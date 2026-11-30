@@ -217,7 +217,8 @@ class BriefsCommandTests(unittest.TestCase):
             written = (self.repo.dir / ".claude/state/briefs" / f"{ident}.md").read_text(encoding="utf-8")
             self.assertEqual((written, info["briefs"][ident]["sliced"]), (expected, sliced))
         self.assertLess(info["briefs"]["WP-01"]["words"], info["full_words"])
-        self.assertTrue(all(f.startswith(".claude/state/briefs/") for f in self.files() - before))
+        new = self.files() - before - {".claude/state/commands.jsonl"}  # the step's seconds (design 0037)
+        self.assertTrue(all(f.startswith(".claude/state/briefs/") for f in new))
 
     def test_briefs_run_inside_seq_and_fail_without_a_manifest(self):
         steps = json.loads(self.repo.run("seq", "pipeline-plan", "+", "briefs").stdout)["steps"]

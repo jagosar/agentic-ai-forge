@@ -153,6 +153,18 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.23.0": [
+        "A run stops repeating the whole suite. A manifest may add `acceptance.files_command`, the acceptance command "
+        "with `{files}` as an argument of its own: the close of wave 0, the stop gate and `agentic.py acceptance` then "
+        "run only the acceptance files the run wrote, and verification still runs the whole command. Without the "
+        "field nothing is scoped. A manifest command is not run twice on unchanged code within a run "
+        "(`AGENTIC_NO_CACHE=1` turns that off).",
+        "Agents run `agentic.py acceptance` (implementers, the test-author) and `agentic.py suite` (QA); the hook "
+        "refuses the whole acceptance command typed by hand and names the one to use. The run's result gains "
+        "`timings`: seconds per step and command, reused runs and `repeats`.",
+        "A verify or acceptance command that ends while a process it started keeps its output open returns its own "
+        "exit code after five seconds instead of the timeout.",
+    ],
     "2.22.4": [
         "A QA test left red on purpose no longer stops the run after a fix (issue 148). QA names those tests in its "
         "report's `red_tests`; when every blocking phase of a later verification fails only on them, the run goes "

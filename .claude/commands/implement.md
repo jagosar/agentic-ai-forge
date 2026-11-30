@@ -58,6 +58,7 @@ Then present it like this:
   - whether the rules reached the agents printed or only as paths (`rules`: `printed`, `pointed` or `none`).
 - **QA:** status, plan, defects and coverage gaps. `qa_passes` says how each pass ran: `full`, `scoped` (a re-check of what was fixed) or `kept` (a Standards-only fix: the earlier report stands; never after a QA blocked by the environment, which is called again in full). `qa_known_failures` lists the failing lines of tests QA left red on purpose (its `red_tests`) that a later verification saw: they did not count as new failures, so `verification` may show a failed phase beside a run that went on.
 - **Usage (`usage`, if recorded):** tokens by agent type from `usage.by_agent` (new input, cache read, output), and how many agents had no transcript (`missing`).
+- **Time (`timings`):** the total seconds of the flow's own steps, the three slowest steps, and each manifest command with its runs, how many were reused and its seconds. A command with `repeats` above 0 ran more than once on unchanged code: say so as a notice, with the command.
 - **Fixes:** `fix_cycles` and which WPs were fixed. A failed verification also goes to a fix cycle when `verification.suspects` names the package that owns the failure.
 - **Documentation (`docs`, if there was any):** files the doc-updater updated, whether the code map changed, and the result of `docs-check`.
 - **Pending (`pending`):** each item with its type.

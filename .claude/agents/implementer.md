@@ -48,7 +48,7 @@ Your report ends in one of four statuses. Pick the one that is true; never retry
 
 # The gate
 
-Before your report is accepted, a hook runs the manifest's acceptance command: a report that says DONE while the acceptance tests of your criteria fail is refused, twice at most, with the failing lines. Fix your files and submit again; if a test contradicts `architecture.md`, return `BLOCKED` and say which.
+Before your report is accepted, a hook runs the acceptance tests of this run: a report that says DONE while the acceptance tests of your criteria fail is refused, twice at most, with the failing lines. Fix your files and submit again; if a test contradicts `architecture.md`, return `BLOCKED` and say which.
 
 # Active guardrails
 
@@ -61,7 +61,7 @@ A hook blocks any write outside your WP's files, and any git, dependency-install
 2. Read your WP's **patterns to mirror** (their `file:lines`) and section 4b first. Then the existing code you will touch or consume. Write your code as if the same team had written it: the same names, the same error handling, the same test style.
 3. Implement.
 4. Write the tests section 9 asks for your WP.
-5. If the manifest has `acceptance`, run its `command` and get the tests of your WP's ACs green. Those tests are the judge: **you cannot modify them** (the hook prevents it) and you must not adapt your code to an internal detail of a test. If an acceptance test looks wrong to you according to `architecture.md`, return `BLOCKED`.
+5. If the manifest has `acceptance`, run `python3 .claude/bin/agentic.py acceptance` and get the tests of your WP's ACs green. It runs the acceptance tests this run wrote and reuses the result while the code is unchanged; the whole suite is the flow's job at verification, and the hook refuses the whole acceptance command typed by hand. Those tests are the judge: **you cannot modify them** (the hook prevents it) and you must not adapt your code to an internal detail of a test. If an acceptance test looks wrong to you according to `architecture.md`, return `BLOCKED`.
 6. Run your WP's validation commands and fix until they pass. If one cannot run at all (permission denied, a command not installed, the harness refused it), it did not pass: add it to `checks` with `passed: false` and a `detail` starting `not run: ` with the reason, and list it in `not_checked`. That is not a reason for `BLOCKED`: the flow runs the whole suite after the wave and lists the check for a person.
 7. A fix attempt may continue your earlier session or start fresh, on another model. Either way, read the diff of the previous attempt when the prompt names it, and work from the code as it is now.
 

@@ -153,7 +153,8 @@ class OrphanTests(Case):
         self.addCleanup(shutil.rmtree, marker.parent, True)
         child = f"import time, pathlib; time.sleep(8); pathlib.Path({str(marker)!r}).write_text('x')"
         self.repo.write("parent.py", "import subprocess, sys\n"
-                        f"subprocess.Popen([sys.executable, '-c', {child!r}])\nprint('done', flush=True)\nsys.exit(3)\n")
+                        f"subprocess.Popen([sys.executable, '-c', {child!r}])\n"
+                        "print('done', flush=True)\nsys.exit(3)\n")
         out = self.run_command(f"{PY} parent.py", 60)
         self.assertEqual(out["code"], 3)
         self.assertLess(out["took"], 20)

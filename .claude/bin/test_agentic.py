@@ -740,6 +740,7 @@ class BrownfieldTests(Base):
         r = self.repo.run("save-result", stdin=json.dumps(payload))
         self.assertEqual(r.returncode, 0, r.stderr)
         saved = json.loads((self.repo.dir / ".claude/state/runs/workflow-result.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved.pop("timings"), {"seconds": 0.0, "steps": [], "commands": []})  # design 0037
         self.assertEqual(saved, payload)
         self.assertEqual(self.repo.run("save-result", stdin="not json").returncode, 1)
         (self.repo.dir / ".agentic-result.json").write_text(json.dumps({"result": "REVIEW"}), encoding="utf-8")

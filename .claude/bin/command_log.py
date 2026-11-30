@@ -167,5 +167,5 @@ def timings():
         else:
             continue
         row["seconds"] = round(row["seconds"] + seconds, 2)
-    total = round(sum(s["seconds"] for s in steps.values()), 2)
+    total = round(float(sum(s["seconds"] for s in steps.values())), 2)
     return {"seconds": total, "steps": _by_seconds(steps.values()), "commands": _by_seconds(commands.values())}

@@ -78,7 +78,8 @@ def _run(cmd, timeout, scan):
     except (OSError, ValueError) as e:  # not executable, or quotes that do not close
         return 126, [f"the command cannot be run: {cmd} ({e})"]
     out, err = [], []
-    readers = [threading.Thread(target=_drain, args=pair, daemon=True) for pair in ((proc.stdout, out), (proc.stderr, err))]
+    pipes = ((proc.stdout, out), (proc.stderr, err))
+    readers = [threading.Thread(target=_drain, args=pair, daemon=True) for pair in pipes]
     for reader in readers:
         reader.start()
     try:

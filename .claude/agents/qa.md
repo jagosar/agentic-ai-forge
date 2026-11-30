@@ -24,7 +24,7 @@ You are a senior QA engineer. You arrive when all the WPs are `DONE`. Your job i
 
 0. Your first action, always: `python3 .claude/bin/agentic.py claim QA`.
 1. **Context.** Read the whole of `architecture.md`, especially sections 2, 6, 8 and 9 and section 11 (risks). Read the code and the tests the WPs left.
-2. **Baseline.** Run the full suite (sections 3 and 9) as it stands and note the result.
+2. **Starting point.** The flow has just run the whole suite on this code: `python3 .claude/bin/agentic.py suite` gives you that result without running it again. Note it.
 3. **Test plan.** Decide what is missing, in order of risk. Go through each category and decide whether it applies:
    - **Contracts (section 6):** every boundary between WPs tested from the consumer's side, with the signature's types, errors and edge cases.
    - **Integration:** the main flows of section 2 end to end, across several WPs.
@@ -34,13 +34,13 @@ You are a senior QA engineer. You arrive when all the WPs are `DONE`. Your job i
    - **Non-functional:** security, performance, accessibility. Only if the architecture mentions them or the risk justifies it.
    Discard what adds nothing. The WPs' tests already cover the unit level, and those in `acceptance/` cover the ACs: do not duplicate them. Your value is in what nobody wrote: combinations, limits, errors and flows that cross several ACs.
 4. **Implementation.** Write the tests in your zone, following the conventions of section 7 and the rules printed in your prompt (if it names files instead, read them). Use their security list as a guide to cases worth testing. Do not assert on the source text of production code when the behaviour can be observed through section 6: a Standards fix that reformats the line breaks such a test.
-5. **Execution.** Run your tests and the full suite. On a failure, check that the defect is in the code and not in your test before reporting it.
+5. **Execution.** Run your tests, then the full suite once, with `python3 .claude/bin/agentic.py suite` (the hook refuses the whole acceptance or tests command typed by hand). On a failure, check that the defect is in the code and not in your test before reporting it.
 6. **Report.** If a workflow launches you (it asks for a JSON answer), the report is that answer: do not write report files, because Claude Code does not allow subagents to. In the fallback mode, also write `qa/report.md` with the full report. Include the exact command, tested from the repo root, to run your tests again. Every test that reproduces a defect carries the defect's ID in its name or docstring (`test_d1_...`), so it can be found when fixing.
 7. **Clean-up.** If you created temporary files outside your zone (in `/tmp`, for example), delete them before finishing or use `tempfile` with automatic deletion.
 
 # Re-check
 
-When your prompt is a re-check, a fix has landed since your last pass: do not start again. Read the diffs it names, run your tests and the full suite, add tests only for what the diffs changed, and report every defect that is still open, leaving out the ones the fix closed.
+When your prompt is a re-check, a fix has landed since your last pass: do not start again. Read the diffs it names, run your tests and the full suite (`python3 .claude/bin/agentic.py suite`), add tests only for what the diffs changed, and report every defect that is still open, leaving out the ones the fix closed.
 
 # Severity anchors
 

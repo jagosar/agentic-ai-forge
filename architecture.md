@@ -48,13 +48,14 @@ Python 3.9+ (standard library only) and the Node.js the CI uses for `test_workfl
 .claude/bin/verification.py              WP-01  run_command (argv, early return); run_phases through run_logged; acceptance_result, acceptance_argv
 .claude/bin/core.py                      WP-01  at_entity: files_command; RUN_FILES, FILES_TOKEN
 .claude/bin/installer.py                 WP-01  INSTALL_BIN gains command_log
-.claude/bin/test_command_log.py          WP-01  new: unit cases
+.claude/bin/test_command_log.py          WP-01  new: unit cases (timings, the cache key, the scoped argv)
+.claude/bin/test_agentic.py              by hand: test_save_result expects `timings` in the saved result
+.claude/bin/test_brief.py                by hand: the briefs test allows the step log beside the briefs
 .claude/bin/manifest_check.py            WP-02  files_command validation
 .claude/bin/stage.py                     WP-02  run_files, record_run_files; open-stage, close-stage and gate_check
 .claude/bin/guardrail.py                 WP-02  the redirect, the raw log, the gate's message
 .claude/bin/agentic.py                   WP-02  acceptance [--all], suite, the step timing in main, timings in save-result, the reset in pipeline-plan
 .claude/bin/launch.py                    WP-02  timings in run-pipeline's result; the fallback agents' permission for the new commands
-.claude/bin/test_scoped_acceptance.py    WP-02  new: unit cases
 .claude/bin/test_definitions.py          WP-02  the pinned number of commands (line 510): 39
 .claude/agents/implementer.md            WP-03
 .claude/agents/test-author.md            WP-03
@@ -230,7 +231,7 @@ In `bash_rules`, for an agent with a zone. Let `head` be the command line up to 
 
 ### C6 · `timings` in the result (WP-02)
 
-- `main` in `agentic.py` measures every command except `hook`, `claim`, `seq`, `save-result` and `run-pipeline`, and calls `log_step(name, seconds)` in a `finally`, never raising.
+- `main` in `agentic.py` measures the steps the engines issue (`launch.SEQ_COMMANDS`) and `suite`, and calls `log_step(name, seconds)` in a `finally`, never raising. Other commands (`validate`, `status`, `doctor`, the hook) are not logged, so the log does not grow outside a run.
 - `pipeline-plan` calls `command_log.reset()` before anything else it does.
 - `save-result` and `run-pipeline` set `result["timings"] = command_log.timings()`.
 
@@ -378,13 +379,13 @@ In `launch.py`, beside the `claim` rule every agent gets (`.claude/bin/launch.py
 #### WP-02 · Scoped acceptance, the agents' commands, the redirect and the timings
 
 - Wave: 2 (it runs WP-01's code).
-- Files: `.claude/bin/manifest_check.py`, `.claude/bin/stage.py`, `.claude/bin/guardrail.py`, `.claude/bin/agentic.py`, `.claude/bin/launch.py`, `.claude/bin/test_scoped_acceptance.py`, `.claude/bin/test_definitions.py`.
+- Files: `.claude/bin/manifest_check.py`, `.claude/bin/stage.py`, `.claude/bin/guardrail.py`, `.claude/bin/agentic.py`, `.claude/bin/launch.py`, `.claude/bin/test_definitions.py`.
 - Implements C3 to C8. Consumes C1 and C2 by implementation.
 - ACs: AC-003 to AC-009, AC-011.
 - Patterns to mirror: `.claude/bin/stage.py:343-369` (the gate's fail-open structure); `.claude/bin/guardrail.py:316-320` (a Bash rule and its `block` text); `.claude/bin/agentic.py:251-297` (how `save-result` adds `usage`); `.claude/bin/manifest_check.py:174-178` (an `acceptance` error).
 - Gotchas: `close-stage acceptance` without `--expect` (the repair) must record the files too; the hook runs in its own process, so everything it needs is in `.claude/state`; `own_failure` and the denial counter work on `scan` exactly as before, also on a replayed result; `agentic.py` has 468 lines and `stage.py` 389, both far from the 800 limit, but each new function stays under 60 lines; `main` must log the step even when the handler calls `sys.exit`; `agentic.py`'s `Subcommands:` docstring lists `suite` and `acceptance [--all | --expect red|green]`, and `test_definitions.py:510` becomes 39.
 - Imports: `import command_log`, `from verification import acceptance_argv, acceptance_result`, `from core import RUN_FILES, FILES_TOKEN, GATE_MAX_LINES`.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_scoped_acceptance.py`; `python3 -m unittest discover -s .claude/bin -p test_faster_runs.py` with only `ac_010` and `ac_012` allowed red; `node .claude/bin/test_workflow.mjs` (the engines must be untouched and green); `python3 .claude/bin/agentic.py quality`.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_faster_runs.py` with only `ac_010` and `ac_012` allowed red; `node .claude/bin/test_workflow.mjs` (the engines must be untouched and green); `python3 .claude/bin/agentic.py quality`.
 
 #### WP-03 · The agents' and the commands' text
 
@@ -416,7 +417,7 @@ In `launch.py`, beside the `claim` rule every agent gets (`.claude/bin/launch.py
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/command_log.py", ".claude/bin/verification.py", ".claude/bin/core.py", ".claude/bin/installer.py", ".claude/bin/test_command_log.py"],
      "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/verification.py:49-70", ".claude/bin/verification.py:259-275", ".claude/bin/stage.py:39-58"]},
-    {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"], "files": [".claude/bin/manifest_check.py", ".claude/bin/stage.py", ".claude/bin/guardrail.py", ".claude/bin/agentic.py", ".claude/bin/launch.py", ".claude/bin/test_scoped_acceptance.py", ".claude/bin/test_definitions.py"],
+    {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"], "files": [".claude/bin/manifest_check.py", ".claude/bin/stage.py", ".claude/bin/guardrail.py", ".claude/bin/agentic.py", ".claude/bin/launch.py", ".claude/bin/test_definitions.py"],
      "acs": ["AC-003", "AC-004", "AC-005", "AC-006", "AC-007", "AC-008", "AC-009", "AC-011"], "mirror": [".claude/bin/stage.py:343-369", ".claude/bin/guardrail.py:316-320", ".claude/bin/agentic.py:251-297", ".claude/bin/manifest_check.py:174-178"]},
     {"id": "WP-03", "wave": 1, "depends_on": [], "files": [".claude/agents/implementer.md", ".claude/agents/test-author.md", ".claude/agents/qa.md", ".claude/commands/architect.md", ".claude/commands/implement.md"],
      "acs": ["AC-010"], "mirror": [".claude/agents/qa.md:27-43", ".claude/agents/implementer.md:51-64", ".claude/commands/implement.md:60"]},
@@ -428,7 +429,7 @@ In `launch.py`, beside the `claim` rule every agent gets (`.claude/bin/launch.py
 
 ## 9. Test strategy
 
-- Unit: `test_command_log.py` (WP-01) and `test_scoped_acceptance.py` (WP-02), with `unittest`, temporary git repos built with `test_agentic.Repo` and commands written as small Python scripts; counters and argument records live in `.claude/state/` so they never change the tree key.
+- Unit: `test_command_log.py` (WP-01), with `unittest`, for what needs no repository. Everything that needs one (the cache, the scoped close, the gate, the hook) is exercised by the acceptance tests, in temporary git repos built with `test_agentic.Repo` and commands written as small Python scripts; counters and argument records live in `.claude/state/` so they never change the tree key.
 - Acceptance: `test_faster_runs.py`, one or more tests per criterion, written before the code.
 - The engines: `node .claude/bin/test_workflow.mjs` and `test_pipeline.ConformanceTests` must pass unchanged.
 - Executed by hand (`"maintainer": true`): the person executing the plan writes the acceptance tests first, sees them red, then the packages in wave order.
@@ -447,6 +448,7 @@ In `launch.py`, beside the `claim` rule every agent gets (`.claude/bin/launch.py
 | Timings are written by `agentic.py` to a log in the state folder | Clocks in both engines | The engines cannot see the gate's or the agents' runs, and the native engine has no clock of its own |
 | `files_command` needs no permission rule | A prefix rule up to `{files}` | Only `agentic.py` runs it, and `Bash(python3 .claude/bin/agentic.py:*)` is already synced |
 | The early return measures "the command ended and its output is still open after 5 s" | A message only, after the whole timeout | The field case lost 15 minutes; the real exit code is known the moment the command ends |
+| Seconds are kept with two decimals | One decimal | A step of a few hundredths of a second would read 0.0 |
 | Version 2.23.0 | 2.22.5 | A new manifest field and two new commands |
 | Written with Fable 5.2 at the user's choice | The latest Opus the flow's rule names | The user had switched the session's model and confirmed it at the gate |
 

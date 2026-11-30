@@ -1,5 +1,5 @@
 {
-  "code_lines": 8633,
-  "prompt_bytes": 104707,
-  "why": "2.22.4 (design 0036, issue 148): +194 code lines for qa_triage and the failed-verification helper in both engines and QA's zone in pinned; +672 prompt bytes for qa.md's red_tests and source-text rules and /implement's qa_known_failures"
+  "code_lines": 9081,
+  "prompt_bytes": 106049,
+  "why": "2.23.0 (design 0037): +448 code lines for command_log (the result cache per tree, the command log and timings), run_command's early return, the scoped acceptance command with the run's file list, the agents' acceptance and suite commands and the hook's whole-suite rule; +1342 prompt bytes for the agents' new commands, /architect's files_command and /implement's timings"
 }

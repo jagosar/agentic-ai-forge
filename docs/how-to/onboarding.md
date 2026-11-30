@@ -76,7 +76,8 @@ The architect explores the code first (the presets live in `src/core/focus.ts:11
 {
   "stack": ["typescript"],
   "allow_bash": ["Bash(npm run typecheck)", "Bash(npm run lint)", "Bash(npm test)", "Bash(npx vitest run:*)"],
-  "acceptance": {"files": ["tests/core/acceptance/"], "command": "npx vitest run tests/core/acceptance"},
+  "acceptance": {"files": ["tests/core/acceptance/"], "command": "npx vitest run tests/core/acceptance",
+                 "files_command": "npx vitest run {files}"},
   "verify": {"types": "npm run typecheck", "lint": "npm run lint", "tests": "npm test"},
   "docs": {"files": ["README.md", "CHANGELOG.md"], "codemap": null},
   "work_packages": [
