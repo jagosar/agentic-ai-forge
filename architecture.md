@@ -45,16 +45,15 @@ Python 3.9+ (standard library only) and the Node.js the CI uses for `test_workfl
 
 ```
 .claude/bin/command_log.py               WP-01  new: tree_key, run_logged, log_raw, reset, timings
-.claude/bin/verification.py              WP-01  run_command (argv, early return); run_phases and acceptance_check through run_logged; acceptance_argv
+.claude/bin/verification.py              WP-01  run_command (argv, early return); run_phases through run_logged; acceptance_result, acceptance_argv
+.claude/bin/core.py                      WP-01  at_entity: files_command; RUN_FILES, FILES_TOKEN
 .claude/bin/test_command_log.py          WP-01  new: unit cases
-.claude/bin/core.py                      WP-02  at_entity: files_command; RUN_FILES, COMMAND_LOG, CACHE_DIR
 .claude/bin/manifest_check.py            WP-02  files_command validation
-.claude/bin/stage.py                     WP-02  run_files, record_run_files; close-stage and gate_check scoped
+.claude/bin/stage.py                     WP-02  run_files, record_run_files; open-stage, close-stage and gate_check
 .claude/bin/guardrail.py                 WP-02  the redirect, the raw log, the gate's message
 .claude/bin/agentic.py                   WP-02  acceptance [--all], suite, the step timing in main, timings in save-result, the reset in pipeline-plan
-.claude/bin/launch.py                    WP-02  timings in run-pipeline's result; SEQ_COMMANDS unchanged
+.claude/bin/launch.py                    WP-02  timings in run-pipeline's result; the fallback agents' permission for the new commands
 .claude/bin/test_scoped_acceptance.py    WP-02  new: unit cases
-.claude/bin/test_guardrail.py            WP-02  the gate's message, if a test pins the old one (4b)
 .claude/agents/implementer.md            WP-03
 .claude/agents/test-author.md            WP-03
 .claude/agents/qa.md                     WP-03
@@ -86,7 +85,7 @@ docs/how-to/onboarding.md                WP-04  the example manifest
 | The gate's denial message embeds the manifest command: "Run `{cmd}`, fix your files and submit the report again." | `.claude/bin/guardrail.py:284-303` | It names `python3 .claude/bin/agentic.py acceptance` instead | read |
 | `guard`: owner from `AGENTIC_WP` or the claims; `bash_rules(owner_id, cmd)` runs for a Bash call of an agent with a zone; no owner means no restriction | `.claude/bin/guardrail.py:316-372` | The redirect is one more rule in `bash_rules`; the main thread is never refused | read |
 | `FORBIDDEN_BASH` and `InOrder` | `.claude/bin/guardrail.py:44-72` | A blocked command calls `block(f"{owner_id}: command blocked, {why}: {cmd}")` | read |
-| `at_entity` copies only `files`, `allow_bash`, `command` | `.claude/bin/core.py:248-251` | Add `files_command` here or nothing downstream sees it | read |
+| `at_entity` copies only `files`, `allow_bash`, `command` | `.claude/bin/core.py:248-251` | Add `files_command` here or nothing downstream sees it (WP-01) | read |
 | The `acceptance` section's only validation | `.claude/bin/manifest_check.py:174-178` | New errors are appended in the same function, same style | read |
 | `cmd_acceptance` accepts only `--expect` with `red` or `green` | `.claude/bin/agentic.py:405-408` | It gains the no-argument form and `--all` | read |
 | `cmd_save_result` reads the workflow's JSON, adds `usage`, writes `runs/workflow-result.json` | `.claude/bin/agentic.py:251-297` | `timings` is added the same way `usage` is, always overwriting | read |
@@ -94,14 +93,15 @@ docs/how-to/onboarding.md                WP-04  the example manifest
 | `cmd_pipeline_plan` is the first write step of every run (the engines issue `hooks-check`, `pipeline-plan`, `briefs`) | `.claude/bin/agentic.py:202-207` | It empties the log and the cache | read |
 | `run-pipeline` adds `usage` to the result and writes it | `.claude/bin/launch.py:645-651` | `timings` is added on the next line | read |
 | `sync_permissions` writes `Bash(python3 .claude/bin/agentic.py:*)` | `.claude/bin/installer.py:117-126` | `files_command` needs no permission of its own: only `agentic.py` runs it | read |
-| `compat.split` tokenises without a shell; `compat.end(proc, grace)` ends a tree but finishes with an unbounded `communicate()` | `.claude/bin/compat.py:60-93` | The early return cannot use `compat.end` once reader threads own the pipes: end the tree with `compat.kill_tree` and bounded waits | inferred |
+| `compat.kill_tree(pid)`: `taskkill /T /F /PID` on Windows, `os.killpg(pid, SIGTERM)` elsewhere; `compat.end` finishes with an unbounded `communicate()` | `.claude/bin/compat.py:60-86` | Once the command has exited, Windows can no longer reach its children through its PID: the early return ends them on POSIX only (C1). `compat.py` is not changed: the `SIGKILL` after the grace is done in `verification.py` | read |
+| The fallback launches each agent with `--allowedTools` from `pipeline_tools` plus `Bash(python3 .claude/bin/agentic.py claim:*)`; an implementer also gets the raw acceptance command | `.claude/bin/launch.py:229-234` | The new commands are added to that list (C8); the raw rule stays, because a subset of the command is still allowed | read |
+| `open_ended_command(cmd)` looks for `*` in or right after an open-ended program | `.claude/bin/manifest_check.py:99-112` | `files_command` is checked with `{files}` replaced by `*` (C7) | read |
 | `locked_json(path, fn)` is the cross-process JSON store of the state folder | `.claude/bin/core.py:368-371` | The run's file list uses it; the log is appended under `compat.locked` | read |
 | `implementer.md` step 5 tells the agent to run the manifest's `command`; "The gate" paragraph says the hook runs the manifest's acceptance command | `.claude/agents/implementer.md:51-64` | Both name `agentic.py acceptance` | read |
 | `test-author.md` rule 5 and process step 3 say "Run the acceptance command" | `.claude/agents/test-author.md:23-32` | Both name `agentic.py acceptance` | read |
 | `qa.md`: step 2 "**Baseline.** Run the full suite"; step 5 and "Re-check" say "the full suite" | `.claude/agents/qa.md:27-43` | Step 2 reads the result the flow already has; the suite runs through `agentic.py suite` | read |
-| The engines' fakes and the compared keys; `gates` is the list of commands issued | `.claude/bin/test_pipeline.py:204-231` | AC-010 counts steps in `gates`; no scenario changes | inferred |
-| A test that asserts the gate's message may pin the word Run followed by the command | `.claude/bin/test_guardrail.py:203-260` | Update it in WP-02 if it does (the grep for "submit the report again" in `test_*.py` found nothing) | inferred |
-| Tests whose command depends on something outside the tree (a counter in the system temp folder, an ignored path) would now get a replayed result | `.claude/bin/test_agentic.py:493-700` | Run the whole suite after WP-01; such a test changes a tracked file between runs or sets `AGENTIC_NO_CACHE=1` | inferred |
+| The engines' fakes and the compared keys; `gates` is the list of commands issued | `.claude/bin/test_pipeline.py:204-231` | AC-009 counts steps in `gates`; no scenario changes | inferred |
+| An existing test that runs the same command twice on an unchanged temporary repo and expects two executions would now get a replayed result; none is known (the baseline and verify tests rewrite a tracked script between runs) | `.claude/bin/test_agentic.py:493-700` | Run the whole suite after WP-01; a test that needs two executions changes a tracked file or sets `AGENTIC_NO_CACHE=1` | inferred |
 | The size budget is two-sided (5 %) and needs a `why` | `.claude/bin/test_lean.py:138-150` | Raise `code_lines` and `prompt_bytes` to the measured values in WP-04 | inferred |
 | The exact version pin | `.claude/bin/test_acceptance_v222.py:229` | `"2.23.0"` | inferred |
 
@@ -129,7 +129,9 @@ run result, both engines:
 
 `by` is one of `baseline`, `verify`, `acceptance` (`close-stage --expect`, `acceptance --expect`), `gate:<WP>`, `agent` (`agentic.py acceptance` or `suite` run by an agent or a person), `raw:<owner>`. `runs` counts executions (raw ones included), `cached` counts replays, `repeats` is, summed over the trees that are not null, the executions beyond the first on one tree.
 
-Constants (in `core.py` unless said): `RUN_FILES = STATE / "acceptance-files.json"`, `COMMAND_LOG = STATE / "commands.jsonl"`, `CACHE_DIR = STATE / "cache"`, `CACHE_MAX_ENTRIES = 40`, `FILES_TOKEN = "{files}"`; in `verification.py`, `ORPHAN_GRACE_S = 5`.
+Constants: in `core.py`, `RUN_FILES = STATE / "acceptance-files.json"` and `FILES_TOKEN = "{files}"`; in `command_log.py`, `COMMAND_LOG = STATE / "commands.jsonl"`, `CACHE_DIR = STATE / "cache"` and `CACHE_MAX_ENTRIES = 40`; in `verification.py`, `ORPHAN_GRACE_S = 5`.
+
+A cache entry's file name is the sha256 of the JSON of `[key, argv, tree]`, so two phases with the same command do not share a parsed report.
 
 ## 6. Contracts between modules
 
@@ -137,9 +139,21 @@ Constants (in `core.py` unless said): `RUN_FILES = STATE / "acceptance-files.jso
 
 - `cmd` is a string (split with `compat.split`, as today) or a list of arguments used as it is. Both go through `compat.resolve`.
 - Codes 124, 126 and 127 and their messages are unchanged. The timeout message stays `the command exceeded N minute(s)`.
-- New: when the command's own process has ended and its output is still open `ORPHAN_GRACE_S` seconds later, the function ends the process group (`compat.kill_tree`), stops waiting and returns the command's real exit code. `tail` is the last lines read so far, at most 8, the last one being exactly `the command ended, but a process it started kept its output open; it was ended`. `scan` receives the lines read so far.
+- New: when the command's own process has ended and its output is still open `ORPHAN_GRACE_S` seconds later, the function stops waiting and returns the command's real exit code. `tail` is the last lines read so far, at most 8, plus one last line; `scan` receives the lines read so far.
+  - Outside Windows it ends the process group (`compat.kill_tree`, then `os.killpg(pid, SIGKILL)` if the output is still open after another `ORPHAN_GRACE_S`), and the last line is exactly `the command ended, but a process it started kept its output open; it was ended`.
+  - On Windows the leftover process cannot be reached through the ended command's PID: nothing is ended, and the last line is exactly `the command ended, but a process it started kept its output open; it may still be running`.
 - It never waits longer than `timeout` plus the grace periods, on any path.
 - After a call, `verification.last_seconds` (module attribute, float) holds the seconds the last call took.
+
+```python
+def acceptance_argv(manifest, files)      # -> list of str, or None
+def acceptance_result(manifest, expect, argv=None, by="acceptance")   # -> dict
+def acceptance_check(manifest, expect, quiet=False, scan=None)        # -> (ok, verdict), as today
+```
+- `acceptance_argv` returns `compat.split(files_command)` with the `{files}` token replaced by `files`, or `None` when the manifest has no `files_command` or `files` is empty. Paths are repo-relative with forward slashes. The substitution is on the token list, never on the string.
+- `acceptance_result` runs `argv` (the whole `command` when `None`) through `run_logged(manifest, "acceptance", ..., by)`, decides `ok` and `verdict` with today's rules and strings, writes today's ledger line, and returns the `run_logged` dict plus `ok`, `verdict` and `display` (the command as run).
+- `acceptance_check` keeps its signature and what it prints; it calls `acceptance_result` with the whole command and, when `scan` is a list, extends it with the result's `lines`.
+- `verify` calls `acceptance_result(manifest, "green", by="verify")` and takes the phase's `_scan` and `report` from that dict; it no longer calls `scan_lines` for the acceptance phase, so a replayed result never reads a report file another run wrote.
 
 ### C2 · `command_log` (WP-01)
 
@@ -170,25 +184,25 @@ def display(argv: list[str]) -> str               # shlex.join; the string logge
 
 ```python
 # stage.py
-def record_run_files(manifest) -> list[str]
-def run_files(manifest) -> list[str]
-# verification.py
-def acceptance_argv(manifest, files) -> list[str] | None
+def record_run_files(manifest)   # -> list of str
+def run_files(manifest)          # -> list of str
 ```
-- `record_run_files` is called by `close_stage` for the label `acceptance`, after `check_stage`. It takes the files that differ between `snapshot-acceptance.json` and `digest()`, keeps those inside the acceptance zone that exist, and stores their union with the stored list when the stored `plan` equals the hash of `architecture.md` (otherwise it starts from an empty list). Returns the stored list, sorted.
-- `run_files` returns the stored list filtered to files that still exist, or `[]` when the file is missing, unreadable or of another plan.
-- `acceptance_argv` returns `compat.split(files_command)` with the `{files}` token replaced by `files`, or `None` when the manifest has no `files_command` or `files` is empty. Paths are repo-relative with forward slashes. The substitution is on the token list, never on the string.
+- `open_stage` for the label `acceptance` writes `RUN_FILES` with the hash of `architecture.md`: it keeps the stored `files` when the stored `plan` is that hash, and starts from `[]` otherwise.
+- `run_files` returns `[]` when `RUN_FILES` is missing, unreadable or of another plan. Otherwise it returns, sorted, the stored files plus the files inside the acceptance zone that differ between `snapshot-acceptance.json` and `digest()`, keeping only files that exist. So it is right both while the test-author is still writing (the stage is open) and after the close.
+- `record_run_files` is called by `close_stage` for the label `acceptance`, after `check_stage`, with or without `--expect`: it stores what `run_files` returns and returns it.
 
 ### C4 · Who runs what (WP-02)
 
 | Caller | Command | `by` |
 |---|---|---|
-| `close-stage acceptance ... --expect red` | scoped to `record_run_files`' result; the whole command when `acceptance_argv` is `None` | `acceptance` |
+| `close-stage acceptance ... --expect red` | scoped to `record_run_files`' result, through `acceptance_result(manifest, "red", argv)`; the whole command when `acceptance_argv` is `None` | `acceptance` |
 | `gate_check` | scoped to `run_files`; whole when `None` | `gate:<WP>` |
 | `agentic.py acceptance` | scoped to `run_files`; whole when `None` | `agent` |
 | `agentic.py acceptance --all` | whole | `agent` |
 | `agentic.py suite` | `verify.tests` (if the manifest has it), then the whole acceptance command | `agent` |
 | `acceptance --expect green`, `verify`, `baseline` | whole | `acceptance`, `verify`, `baseline` |
+
+`gate_check`, `agentic.py acceptance` and `suite` call `command_log.run_logged` directly: they write no ledger line.
 
 - `agentic.py acceptance [--all]` prints `$ <display>  ->  exit N` followed by ` (reused)` on a hit or ` (S s)` otherwise; then the failing lines (`scan`, at most `GATE_MAX_LINES`) or, when there are none, `tail`. When scoped it ends with `Scope: N acceptance file(s) of this run; the whole suite runs at verification.` It exits with the command's code. It writes no ledger line.
 - `agentic.py suite` prints the same block per command and exits 0 only if every command did.
@@ -196,7 +210,7 @@ def acceptance_argv(manifest, files) -> list[str] | None
 
 ### C5 · The hook's redirect (WP-02)
 
-In `bash_rules`, for an agent with a zone. Let `argv = compat.split(command)` (a command that cannot be split is not judged), and say a command *is the whole* command `W` when `argv` starts with `compat.split(W)` and what follows is nothing or begins with a shell operator (a token starting with `|`, `>`, `2>`, `&` or `;`).
+In `bash_rules`, for an agent with a zone. Let `head` be the command line up to its first shell operator, `re.split(r"\s*(?:\d?[<>]|[|;&])", command, 1)[0]`. A command *is the whole* command `W` when `compat.split(head) == compat.split(W)`; a `head` that cannot be split is not judged. A manifest command that itself holds one of those characters is therefore never matched: the rule fails open.
 
 - Owner `AT` or a work package, and the command is the whole acceptance command, or is `agentic.py acceptance --all`: refused with `{owner}: command blocked, run the acceptance tests of this run with \`python3 .claude/bin/agentic.py acceptance\` (it reuses a result on unchanged code; the whole suite runs at verification): {cmd}`.
 - Owner `QA`, and the command is the whole acceptance command or the whole `verify.tests` command: refused with `{owner}: command blocked, run the whole suite with \`python3 .claude/bin/agentic.py suite\` (it reuses a result on unchanged code): {cmd}`.
@@ -216,13 +230,18 @@ In `manifest_check`, errors, with these exact texts:
 - not a non-blank string: `acceptance: 'files_command' must be the acceptance command with {files} where the test files go.`
 - no token, or more than one, equal to `{files}` (a token that only contains it, such as `--path={files}`, does not count): `acceptance: 'files_command' needs {files} exactly once, as an argument of its own.`
 - `{files}` is the first token: `acceptance: 'files_command' cannot start with {files}.`
-- the existing open-ended check (`open_ended_command`) applies to it with the same message as for `command`.
+- `open_ended_command(files_command.replace("{files}", "*"))` is true: `acceptance: 'files_command' is too broad: the program and its script must be fixed before {files} (e.g. python3 -m pytest {files}).`
+
+### C8 · The fallback's agents may run the new commands (WP-02)
+
+In `launch.py`, beside the `claim` rule every agent gets (`.claude/bin/launch.py:229-234`): `Bash(python3 .claude/bin/agentic.py acceptance)`, `Bash(python3 .claude/bin/agentic.py acceptance:*)` and `Bash(python3 .claude/bin/agentic.py suite)`. The list is built by a function, `flow_tools()`, that returns those three and the `claim` rule, so a test can read it.
 
 ## 7. Conventions
 
 - Mirror the module the code lives in: plain functions, a one-line docstring that states the rule, constants in capitals with a trailing comment that says why.
 - A guardrail that cannot decide lets the call through (the gate and the hook fail open), and says so on stderr with the `[agentic guard]` prefix where the surrounding code does.
 - No new dependency. No shell: every command is an argv list.
+- CI runs Python 3.9: no `X | None` in an annotation. The signatures of section 6 give the return type in a comment; in code, follow the module (`verification.py` and `stage.py` annotate nothing, `compat.py` uses plain `list[str]`).
 - Messages are in English, without internal paths beyond the repo-relative ones already printed.
 - Functions stay within 60 lines and files within 800 (`agentic.py quality`); a line within 120 characters.
 - Commits: `feat(flow): ...` for the code, `docs: ...` for the archive; the release commit regenerates `flow-history.json` last.
@@ -250,15 +269,15 @@ In `manifest_check`, errors, with these exact texts:
 - AC-003 · `files_command` is validated
   - Scenario: manifests whose `acceptance` adds `files_command`.
   - Action: `agentic.py validate`.
-  - Expected: `"PY acc.py {files} -q"` is valid; a number, `"PY acc.py"`, `"PY acc.py {files} {files}"`, `"PY acc.py --path={files}"` and `"{files} acc.py"` are each rejected with the text C7 gives.
-  - Must not: reject a manifest without the field; accept `"python3 {files}"`-style templates the open-ended check refuses for `command`.
+  - Expected: `"PY acc.py {files} -q"` is valid; a number, `"PY acc.py"`, `"PY acc.py {files} {files}"`, `"PY acc.py --path={files}"`, `"{files} acc.py"` and `"python3 {files}"` are each rejected with the text C7 gives for its case.
+  - Must not: reject a manifest without the field.
   - Check: `test_faster_runs.py`, `test_ac_003_*`
   - WP: WP-02
 
 - AC-004 · The close of wave 0 runs only the run's acceptance files
   - Scenario: a temporary repo with `acceptance/test_old.py` committed to the snapshot, `files_command` `"PY acc.py {files}"` where `acc.py` writes its arguments to `.claude/state/argv.txt` and exits 1.
-  - Action: `open-stage acceptance`; as `AT`, write `acceptance/test_new.py`, create and delete `acceptance/test_gone.py`; `close-stage acceptance AT=done --expect red`.
-  - Expected: `argv.txt` holds exactly `acceptance/test_new.py`; the output has `RED` and `(1 acceptance file(s) of this run)`; `acceptance-files.json` lists that file with the hash of `architecture.md`. With the same repo and no `files_command`, the whole `command` runs and the output has no such suffix.
+  - Action: `open-stage acceptance`; as `AT`, write `acceptance/test_new.py`, create and delete `acceptance/test_gone.py`; run `agentic.py acceptance`; then `close-stage acceptance AT=done --expect red`.
+  - Expected: the test-author's `agentic.py acceptance`, before the close, already runs only `acceptance/test_new.py`, and the close replays it (one execution in all); `argv.txt` holds exactly `acceptance/test_new.py`; the close's output has `RED` and `(1 acceptance file(s) of this run)`; `acceptance-files.json` lists that file with the hash of `architecture.md`. With the same repo and no `files_command`, the whole `command` runs and the output has no such suffix.
   - Must not: pass `test_old.py` or `test_gone.py`; lose the list when the stage is reopened and closed again without `--expect` (the repair): a second new file is added to it.
   - Check: `test_faster_runs.py`, `test_ac_004_*`
   - WP: WP-02
@@ -293,7 +312,7 @@ In `manifest_check`, errors, with these exact texts:
   - WP: WP-02
 
 - AC-008 · The result says where the time went
-  - Scenario: a temporary repo; `pipeline-plan`, `baseline`, `verify`, `verify` again on the same tree, then a raw run logged for `QA` on that tree.
+  - Scenario: a temporary repo; `pipeline-plan`, `baseline`, `verify`, `verify` again on the same tree, then `command_log.log_raw(<the tests command>, "QA")` called directly on that tree.
   - Action: `save-result` with `{"result": "OK"}` on stdin; separately, a fallback `run-pipeline` with the suite's fake agents.
   - Expected: both saved results have `timings` with `seconds`, `steps` and `commands`; in the first, the `verify` step has `runs: 2`, the tests command has `cached` of at least 1 and `repeats: 1` (the raw run), and every `seconds` is a number that is not negative.
   - Must not: carry lines from before `pipeline-plan`; fail `save-result` or the run when the log is missing or unreadable (`timings` is then the empty shape).
@@ -303,7 +322,7 @@ In `manifest_check`, errors, with these exact texts:
 - AC-009 · The engines' whole-suite steps are pinned
   - Scenario: every scenario of `conformance.json`, in the fallback engine and (with Node) in the native one's `--dump`.
   - Action: count, in the commands each run issued (`gates`, split on ` + `), the steps `verify`, `baseline` and those containing `--expect`.
-  - Expected: `verify` steps are at most `1 + fix_cycles`; `baseline` steps at most 1; `--expect` steps at most 2.
+  - Expected: `verify` steps are at most `1 + fix_cycles`; `baseline` steps at most 1; `--expect` steps at most 2. These are today's values, measured on `main` at `f2cec76` over its 98 scenarios in the fallback engine: the test is a ratchet, green before the change, and fails when a later change adds a whole-suite step.
   - Must not: be met by leaving scenarios out: the test fails if it counted fewer than 90 scenarios.
   - Check: `test_faster_runs.py`, `test_ac_009_*`
   - WP: WP-02
@@ -311,17 +330,25 @@ In `manifest_check`, errors, with these exact texts:
 - AC-010 · The agents are told
   - Scenario: the installed agent and command files.
   - Action: read them.
-  - Expected: `implementer.md` and `test-author.md` each name `python3 .claude/bin/agentic.py acceptance`, and no line of theirs says to run the manifest's `command` or `acceptance.command`; `qa.md` names `python3 .claude/bin/agentic.py suite` in its process and in "Re-check", and has no line with both `Baseline` and `Run the full suite`; `architect.md` has a line with `files_command` and `{files}`; `implement.md` has exactly one line with `` `timings` ``, and it mentions `repeats`.
+  - Expected: `implementer.md` and `test-author.md` each name `python3 .claude/bin/agentic.py acceptance`; `implementer.md` has no line containing ``run its `command` ``, and `test-author.md` none containing `Run the acceptance command` or `` `acceptance.command` ``; `qa.md` names `python3 .claude/bin/agentic.py suite` in its process and in "Re-check", and has no line with both `Baseline` and `Run the full suite`; `architect.md` has a line with `files_command` and `{files}`; `implement.md` has exactly one line with `` `timings` ``, and it mentions `repeats`.
   - Must not: remove the phrases other tests pin (4b of the plan lists none in these lines; `# Statuses`, `the rules at the end of your brief`, `red_tests`, `source text` stay).
   - Check: `test_faster_runs.py`, `test_ac_010_*`
   - WP: WP-03
 
-- AC-011 · Release 2.23.0
+- AC-011 · The fallback's agents may run the new commands
+  - Scenario: the fallback launcher.
+  - Action: `launch.flow_tools()`.
+  - Expected: it returns the four rules of C8, the `claim` rule included.
+  - Must not: drop the raw acceptance rules `pipeline_tools` gives an implementer.
+  - Check: `test_faster_runs.py`, `test_ac_011_*`
+  - WP: WP-02
+
+- AC-012 · Release 2.23.0
   - Scenario: the repository after the change.
   - Action: read the release files; run `agentic.py quality`.
   - Expected: the plugin version is at least 2.23.0; in `upgrade.NOTES` the key after `"2.23.0"` is `"2.22.4"`, and its text names `files_command`; `docs/how-it-works.md` names `files_command`, `timings` and `agentic.py suite`, and does not contain `2.23.0`; `quality` exits 0.
   - Must not: leave the exact pin of `test_acceptance_v222.py` on the old version.
-  - Check: `test_faster_runs.py`, `test_ac_011_*` (the flow's own repo only)
+  - Check: `test_faster_runs.py`, `test_ac_012_*` (the flow's own repo only)
   - WP: WP-04
 
 ### Work packages
@@ -329,24 +356,24 @@ In `manifest_check`, errors, with these exact texts:
 #### WP-01 · The command log, the result cache and the early return
 
 - Wave: 1.
-- Files: `.claude/bin/command_log.py`, `.claude/bin/verification.py`, `.claude/bin/test_command_log.py`.
-- Implements C1 and C2. Consumes `stage.digest` by implementation (existing code).
+- Files: `.claude/bin/command_log.py`, `.claude/bin/verification.py`, `.claude/bin/core.py`, `.claude/bin/test_command_log.py`.
+- Implements C1 and C2, and `at_entity`'s `files_command`. Consumes `stage.digest` by implementation (existing code).
 - ACs: AC-001, AC-002.
 - Patterns to mirror: `.claude/bin/verification.py:49-70` (the shape and the error codes of `run_command`); `.claude/bin/verification.py:259-275` (the phase loop that becomes one call); `.claude/bin/stage.py:39-58` (the file set of the key).
 - Gotchas: `stage.py` imports `verification`, so `command_log` must import `stage` inside `tree_key`, not at module level; with reader threads on the pipes, never call `proc.communicate()`; on Windows the group is ended with `compat.kill_tree` only; `run_phases` must keep `_scan`, `tail`, `exit`, `passed`, `command` and `report` exactly as today, since `baseline` and `verify` read them; the `quality` phase does not go through `run_command`.
-- Imports: `import compat`, `from core import STATE, COMMAND_LOG, CACHE_DIR, CACHE_MAX_ENTRIES` (added by WP-02; WP-01 is executed by the same person, so define them first), `from reports import clear_report`.
-- Validation: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`; `python3 .claude/bin/agentic.py quality`.
+- Imports: `import compat`, `from core import STATE, FILES_TOKEN, at_entity`, `from reports import clear_report`.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_command_log.py`; `python3 -m unittest discover -s .claude/bin -p test_faster_runs.py -k ac_001 -k ac_002`; `python3 .claude/bin/agentic.py quality`. The whole suite (`-p "test_*.py"`) is run too: only the later criteria of `test_faster_runs.py` and `test_lean`'s budget may be red until WP-04.
 
 #### WP-02 · Scoped acceptance, the agents' commands, the redirect and the timings
 
 - Wave: 2 (it runs WP-01's code).
-- Files: `.claude/bin/core.py`, `.claude/bin/manifest_check.py`, `.claude/bin/stage.py`, `.claude/bin/guardrail.py`, `.claude/bin/agentic.py`, `.claude/bin/launch.py`, `.claude/bin/test_scoped_acceptance.py`, `.claude/bin/test_guardrail.py`.
-- Implements C3 to C7. Consumes C1 and C2 by implementation.
-- ACs: AC-003 to AC-009.
+- Files: `.claude/bin/manifest_check.py`, `.claude/bin/stage.py`, `.claude/bin/guardrail.py`, `.claude/bin/agentic.py`, `.claude/bin/launch.py`, `.claude/bin/test_scoped_acceptance.py`.
+- Implements C3 to C8. Consumes C1 and C2 by implementation.
+- ACs: AC-003 to AC-009, AC-011.
 - Patterns to mirror: `.claude/bin/stage.py:343-369` (the gate's fail-open structure); `.claude/bin/guardrail.py:316-320` (a Bash rule and its `block` text); `.claude/bin/agentic.py:251-297` (how `save-result` adds `usage`); `.claude/bin/manifest_check.py:174-178` (an `acceptance` error).
 - Gotchas: `close-stage acceptance` without `--expect` (the repair) must record the files too; the hook runs in its own process, so everything it needs is in `.claude/state`; `own_failure` and the denial counter work on `scan` exactly as before, also on a replayed result; `agentic.py` has 468 lines and `stage.py` 389, both far from the 800 limit, but each new function stays under 60 lines; `main` must log the step even when the handler calls `sys.exit`.
-- Imports: `import command_log`, `from verification import acceptance_argv, run_command`, `from core import RUN_FILES, FILES_TOKEN, GATE_MAX_LINES`.
-- Validation: the same two commands, and `node .claude/bin/test_workflow.mjs` (the engines must be untouched and green).
+- Imports: `import command_log`, `from verification import acceptance_argv, acceptance_result`, `from core import RUN_FILES, FILES_TOKEN, GATE_MAX_LINES`.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_scoped_acceptance.py`; `python3 -m unittest discover -s .claude/bin -p test_faster_runs.py` with only `ac_010` and `ac_012` allowed red; `node .claude/bin/test_workflow.mjs` (the engines must be untouched and green); `python3 .claude/bin/agentic.py quality`.
 
 #### WP-03 · The agents' and the commands' text
 
@@ -356,16 +383,16 @@ In `manifest_check`, errors, with these exact texts:
 - ACs: AC-010.
 - Patterns to mirror: `.claude/agents/qa.md:27-43`; `.claude/agents/implementer.md:51-64`; `.claude/commands/implement.md:60` (the `usage` bullet, beside which `timings` goes).
 - Text to convey: the implementer and the test-author run `python3 .claude/bin/agentic.py acceptance`, which runs the acceptance tests this run wrote and reuses a result on unchanged code; the whole suite is the flow's job at verification, and the hook refuses the raw whole command. QA's step 2 becomes: the flow has just run the whole suite on this code; `python3 .claude/bin/agentic.py suite` gives that result without running it again; QA runs it once more at the end, after its own tests. `/architect` documents `files_command` after the `acceptance` bullet: optional, the same command with `{files}` as an argument of its own, used for the run's own test files, recommended when the suite takes minutes. `/implement` presents `timings`: the total, the three slowest steps, each command with runs, reused and seconds, and any command with `repeats` above 0 as a notice.
-- Validation: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_faster_runs.py -k ac_010`; `python3 -m unittest discover -s .claude/bin -p test_definitions.py`.
 
 #### WP-04 · Documentation and release 2.23.0
 
 - Wave: 3.
 - Files: `docs/how-it-works.md`, `docs/how-to/onboarding.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`, `.claude/bin/test_acceptance_v222.py`.
-- ACs: AC-011.
+- ACs: AC-012.
 - Patterns to mirror: `.claude/bin/upgrade.py:156-162` (a NOTES entry); `docs/how-it-works.md:155-159` (how a mechanism is described).
 - Gotchas: the note goes directly above `"2.22.4"`; `how-it-works.md` never names a version; the budget is measured after every other file is final (`test_lean.code_lines`, `test_lean.prompt_bytes`) and its `why` says what was added; `flow-history.json` is regenerated last, on a full clone.
-- Validation: the unit command and `python3 .claude/bin/agentic.py quality`.
+- Validation: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`, all green; `node .claude/bin/test_workflow.mjs`; `python3 .claude/bin/agentic.py quality`.
 
 ```json wp-manifest
 {
@@ -376,14 +403,14 @@ In `manifest_check`, errors, with these exact texts:
   "verify": {"build": "python3 -m unittest discover -s bench -p \"test_*.py\"", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s bench/acceptance", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
   "work_packages": [
-    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/command_log.py", ".claude/bin/verification.py", ".claude/bin/test_command_log.py"],
+    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/command_log.py", ".claude/bin/verification.py", ".claude/bin/core.py", ".claude/bin/test_command_log.py"],
      "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/verification.py:49-70", ".claude/bin/verification.py:259-275", ".claude/bin/stage.py:39-58"]},
-    {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"], "files": [".claude/bin/core.py", ".claude/bin/manifest_check.py", ".claude/bin/stage.py", ".claude/bin/guardrail.py", ".claude/bin/agentic.py", ".claude/bin/launch.py", ".claude/bin/test_scoped_acceptance.py", ".claude/bin/test_guardrail.py"],
-     "acs": ["AC-003", "AC-004", "AC-005", "AC-006", "AC-007", "AC-008", "AC-009"], "mirror": [".claude/bin/stage.py:343-369", ".claude/bin/guardrail.py:316-320", ".claude/bin/agentic.py:251-297", ".claude/bin/manifest_check.py:174-178"]},
+    {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"], "files": [".claude/bin/manifest_check.py", ".claude/bin/stage.py", ".claude/bin/guardrail.py", ".claude/bin/agentic.py", ".claude/bin/launch.py", ".claude/bin/test_scoped_acceptance.py"],
+     "acs": ["AC-003", "AC-004", "AC-005", "AC-006", "AC-007", "AC-008", "AC-009", "AC-011"], "mirror": [".claude/bin/stage.py:343-369", ".claude/bin/guardrail.py:316-320", ".claude/bin/agentic.py:251-297", ".claude/bin/manifest_check.py:174-178"]},
     {"id": "WP-03", "wave": 1, "depends_on": [], "files": [".claude/agents/implementer.md", ".claude/agents/test-author.md", ".claude/agents/qa.md", ".claude/commands/architect.md", ".claude/commands/implement.md"],
      "acs": ["AC-010"], "mirror": [".claude/agents/qa.md:27-43", ".claude/agents/implementer.md:51-64", ".claude/commands/implement.md:60"]},
     {"id": "WP-04", "wave": 3, "depends_on": ["WP-01", "WP-02", "WP-03"], "files": ["docs/how-it-works.md", "docs/how-to/onboarding.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
-     "acs": ["AC-011"], "mirror": [".claude/bin/upgrade.py:156-162", "docs/how-it-works.md:155-159"]}
+     "acs": ["AC-012"], "mirror": [".claude/bin/upgrade.py:156-162", "docs/how-it-works.md:155-159"]}
   ]
 }
 ```
@@ -418,7 +445,7 @@ In `manifest_check`, errors, with these exact texts:
 - **A package that breaks an old acceptance test** is no longer stopped at the gate, only at `verify`, where it costs a fix cycle. Accepted by the user.
 - **A refactor** has no wave 0, so its gate still runs the whole suite; only the cache helps there.
 - **The redirect matches the command as the manifest writes it.** An agent that reaches the whole suite another way (`cd` first, another spelling) is not refused and not logged. The count is a floor, not a proof.
-- **Windows**: the early return's test is skipped there; the behaviour is the same code path with `taskkill`, not exercised by CI. Not measured.
-- **The fallback's agents** must be allowed to run `python3 .claude/bin/agentic.py acceptance`; they already run `agentic.py claim`, so the rule is expected to cover it. To confirm in WP-02 with a fallback run of the suite's fake agents.
+- **Windows**: the early return gives back the time and the real exit code, but cannot end the leftover process, which may keep running and holding files; the message says so. Its test is skipped there. Ending it would need a job object, which the standard library does not offer.
+- **`tree_key` reads every file of the repository**, before and after each command that runs. Its cost on a large repository is not measured; a stage snapshot already pays the same once per stage.
 - **How much time this saves** is not measured. The first real run with `timings` gives the figure.
 - **Rollback**: the change is one release; a project returns to 2.22.4 by installing that version. A manifest that already uses `files_command` stays valid there, because 2.22.4 ignores unknown keys of `acceptance`.
