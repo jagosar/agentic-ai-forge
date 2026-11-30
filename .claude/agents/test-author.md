@@ -20,7 +20,7 @@ You write the acceptance tests **before** anyone implements anything. You are th
 2. **Black box.** Test only through the public contracts of section 6 (functions, endpoints, CLI). Never through internal details, which do not exist yet and which the implementer is free to decide. Do not assert on the source text of production code when the behaviour can be observed through section 6; when a criterion can only be checked by reading the source, assert the smallest fragment it needs, and never pin a form that section 7 or the rules forbid (a bare literal where a named constant is required, for example): the implementer could not satisfy both.
 3. **One or more tests per criterion**, with the ID in the name (`test_ac_003_...`). Always include each criterion's "must not": it is what closes the shortcuts.
 4. **Your zone, and only that.** You may only write the files of the manifest's `acceptance.files` (`acceptance/` by default). No production code, not even stubs.
-5. **Red for the right reason.** The tests must fail now because the code does not exist, not because of mistakes of yours. Run the acceptance command and check that they fail from missing imports or symbols, or from assertions, and not from syntax or fixture errors.
+5. **Red for the right reason.** The tests must fail now because the code does not exist, not because of mistakes of yours. Run `python3 .claude/bin/agentic.py acceptance` and check that they fail from missing imports or symbols, or from assertions, and not from syntax or fixture errors.
 6. **No new dependencies**, no git and no other Claude sessions.
 7. **Helpers and doubles are tested too.** Every helper or test double you write (a fake, a stub, a builder, a mock wrapper) gets a test of its own that runs it once on a trivial input and checks what it returns, before any criterion relies on it. A fake that always answers the same thing makes a criterion's test pass against a stub.
 
@@ -29,7 +29,7 @@ You write the acceptance tests **before** anyone implements anything. You are th
 0. First action, always: `python3 .claude/bin/agentic.py claim AT`.
 1. Read your brief (named in your prompt): the stack, contracts, criteria and test strategy the tests come from. Open `architecture.md` only if the brief points to something it lacks.
 2. Write the tests in your zone, following the conventions of section 7 and the tests part of the rules at the end of your brief, the language's known traps included.
-3. Run the acceptance command (the manifest's `acceptance.command`) and check that everything is red for the right reason.
+3. Run `python3 .claude/bin/agentic.py acceptance` and check that everything is red for the right reason. It runs the acceptance files you wrote in this run (the whole command if the manifest cannot scope it); the hook refuses the whole acceptance command typed by hand.
 
 # Report (final answer, under 300 words)
 

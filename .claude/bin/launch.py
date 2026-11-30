@@ -24,6 +24,7 @@ from core import (  # noqa: E402
     ledger_update, load_config, now_hm, qa_entity, sibling, stage_of, status_to_state,
     usage_records, usage_summary, wps
 )
+import command_log  # noqa: E402
 from stage import check_stage, snapshot, stage_owners  # noqa: E402
 from verification import quality_limits_text  # noqa: E402
 from repo_scan import injected_by_claude_code, render_rules, rule_files, rules_text  # noqa: E402
@@ -230,8 +231,7 @@ def run_agent(manifest, cfg, spec, agent_type, ident, label, prompt, out_path, f
         "-p", *(["--resume", resume] if resume else []), "--agent", agent_type, "--model", model or WORKER_MODEL,
         *(["--advisor", advisor] if advisor else []), "--output-format", "json",
         "--json-schema", json.dumps(schema, separators=(",", ":")), "--permission-mode", "acceptEdits",
-        "--strict-mcp-config", "--allowedTools", *pipeline_tools(manifest, agent_type),
-        "Bash(python3 .claude/bin/agentic.py claim:*)"]
+        "--strict-mcp-config", "--allowedTools", *pipeline_tools(manifest, agent_type), *flow_tools()]
     zone = entity or ident
     env = child_env(cfg, AGENTIC_WP=zone or "REVIEW", CLAUDE_PROJECT_DIR=str(ROOT))
     tracked = agent_type not in READ_ONLY_AGENTS and zone in entities(manifest)
@@ -511,6 +511,12 @@ def seq(steps):
 
 # ---------- the whole pipeline, without a workflow (fallback mode and CI) ----------
 
+def flow_tools():
+    """The flow's own commands every fallback agent may run: the claim, the run's acceptance tests and the suite."""
+    acceptance, suite = "python3 .claude/bin/agentic.py acceptance", "python3 .claude/bin/agentic.py suite"
+    return ["Bash(python3 .claude/bin/agentic.py claim:*)", f"Bash({acceptance})", f"Bash({acceptance}:*)",
+            f"Bash({suite})"]
+
 def pipeline_tools(manifest, agent_type):
     """The tools each kind of agent may use (the same sets the one-off run-* commands give them)."""
     bash = manifest.get("allow_bash", [])
@@ -641,6 +647,7 @@ def run_pipeline(manifest, args):
                                phase=lambda t: print(f"== {t}", flush=True), wave_done=wave_done)
     result = engine.execute()
     result["usage"] = usage_summary(usage_records()[seen:])
+    result["timings"] = command_log.timings()
     out = STATE / "runs" / "workflow-result.json"
     out.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({"result": result["result"], "failed_stage": result.get("failed_stage"),

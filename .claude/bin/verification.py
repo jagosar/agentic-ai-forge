@@ -6,13 +6,16 @@ import os
 import re
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import command_log  # noqa: E402
 import compat  # noqa: E402  - the operating-system layer, next to this file
-from reports import clear_report, failed_tests, failure_text, report_path  # noqa: E402
+from reports import failed_tests, failure_text, report_path  # noqa: E402
 from core import (  # noqa: E402
-    BASELINE, ENTRY, QUALITY_BASELINE, ROOT, STATE, VERIFY_PHASES, at_entity, child_env, die, is_flow_repo,
+    BASELINE, ENTRY, FILES_TOKEN, QUALITY_BASELINE, ROOT, STATE, VERIFY_PHASES, at_entity, child_env, die, is_flow_repo,
     ledger_stage, load_config, owns, qa_entity, sibling, source_files, symbol_re, wps
 )
 
@@ -46,40 +49,111 @@ MAX_TAIL_LINE = 300  # a failure line can be thousands of characters long; the J
 
 # ---------- commands and acceptance ----------
 
+ORPHAN_GRACE_S = 5  # how long the output may stay open after the command ended (and after each attempt to end it)
+ORPHAN_NOTE = "the command ended, but a process it started kept its output open; "
+last_seconds = 0.0  # how long the last run_command took
+
+
 def run_command(cmd, timeout=900, scan=None):
-    """Runs a manifest command without a shell. Returns (code, last lines of output). With a list in `scan`, the
-    last 200 lines are appended to it, for attributing a failure to the packages that own what it mentions."""
+    """Runs a manifest command (a string, or a list of arguments) without a shell. Returns (code, last lines of
+    output). With a list in `scan`, the last 200 lines are appended to it, for attributing a failure to the packages
+    that own what it mentions. A command that ended while a process it started keeps its output open is not waited
+    for: its own exit code is returned, and the last line says so."""
+    global last_seconds
+    start = time.monotonic()
     try:
+        return _run(cmd, timeout, scan)
+    finally:
+        last_seconds = time.monotonic() - start
+
+def _run(cmd, timeout, scan):
+    try:
+        argv = list(cmd) if isinstance(cmd, (list, tuple)) else compat.split(cmd)
         # Its own process group: on timeout the whole tree is ended (`npm test` would otherwise leave `vitest` running).
-        proc = subprocess.Popen(compat.resolve(compat.split(cmd)), cwd=ROOT, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE,
+        proc = subprocess.Popen(compat.resolve(argv), cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
                                 env=child_env(load_config(), CLAUDE_PROJECT_DIR=str(ROOT)), **compat.group_kwargs())
     except FileNotFoundError:
         return 127, [f"command not found: {cmd}"]
     except (OSError, ValueError) as e:  # not executable, or quotes that do not close
         return 126, [f"the command cannot be run: {cmd} ({e})"]
+    out, err = [], []
+    pipes = ((proc.stdout, out), (proc.stderr, err))
+    readers = [threading.Thread(target=_drain, args=pair, daemon=True) for pair in pipes]
+    for reader in readers:
+        reader.start()
     try:
-        out, err = proc.communicate(timeout=timeout)
+        proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
-        compat.end(proc)
+        _end_tree(proc, readers)
         return 124, [f"the command exceeded {max(timeout // 60, 1)} minute(s)"]
-    lines = (out + err).strip().splitlines()
+    note = [] if _joined(readers) else [_end_leftovers(proc, readers)]
+    lines = "".join(out + err).strip().splitlines()
     if scan is not None:
         scan.extend(lines[-200:])
-    return proc.returncode, [line[:MAX_TAIL_LINE] for line in lines[-8:]]
+    return proc.returncode, [line[:MAX_TAIL_LINE] for line in lines[-8:]] + note
 
-def acceptance_check(manifest, expect, quiet=False, scan=None):
-    """red: they must fail (wave 0). green: they must pass (after the waves). Returns (ok, verdict)."""
+def _drain(pipe, sink):
+    """Reads a pipe line by line, so what was printed is kept even if the pipe never closes."""
+    try:
+        for line in pipe:
+            sink.append(line)
+    except (OSError, ValueError):
+        pass
+
+def _joined(readers, grace=ORPHAN_GRACE_S):
+    """True when the output closed within the grace."""
+    deadline = time.monotonic() + grace
+    for reader in readers:
+        reader.join(max(deadline - time.monotonic(), 0))
+    return not any(reader.is_alive() for reader in readers)
+
+def _kill_group(proc):
+    if not compat.IS_WINDOWS:
+        import signal
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+def _end_tree(proc, readers):
+    """A command over its time: the request to end, then the kill; never an unbounded wait."""
+    compat.kill_tree(proc.pid)
+    try:
+        proc.wait(timeout=ORPHAN_GRACE_S)
+    except subprocess.TimeoutExpired:
+        _kill_group(proc)
+    _joined(readers)
+
+def _end_leftovers(proc, readers):
+    """The command ended and something it started still holds its output. Outside Windows the process group
+    outlives its leader and is ended; on Windows the leftovers cannot be reached through the ended command's PID."""
+    if compat.IS_WINDOWS:
+        return ORPHAN_NOTE + "it may still be running"
+    compat.kill_tree(proc.pid)
+    if not _joined(readers):
+        _kill_group(proc)
+        _joined(readers)
+    return ORPHAN_NOTE + "it was ended"
+
+def acceptance_argv(manifest, files):
+    """The scoped acceptance command for those files, or None: no files_command in the manifest, or no files."""
+    template = at_entity(manifest).get("files_command")
+    if not template or not files:
+        return None
+    argv = []
+    for token in compat.split(template):
+        argv += list(files) if token == FILES_TOKEN else [token]
+    return argv
+
+def acceptance_result(manifest, expect, argv=None, by="acceptance"):
+    """Runs the acceptance command (argv: the scoped one). red: it must fail (wave 0); green: it must pass. Returns
+    run_logged's result plus "ok", "verdict" and "display" (the command as run)."""
     cmd = at_entity(manifest)["command"]
     if not cmd:
         die("The manifest has no 'acceptance' section.")
-    clear_report(manifest, "acceptance")
-    code, tail = run_command(cmd, scan=scan)
-    if not quiet:
-        print(f"$ {cmd}  ->  exit {code}")
-        for line in tail:
-            print("  " + line)
+    result = command_log.run_logged(manifest, "acceptance", argv or cmd, by)
+    code = result["code"]
     if code in (124, 126, 127):
         ok, verdict = False, "ERROR: the command could not be run; that counts as neither red nor green"
     elif expect == "red":
@@ -89,7 +163,18 @@ def acceptance_check(manifest, expect, quiet=False, scan=None):
         ok = code == 0
         verdict = "GREEN" if ok else "STILL FAILING"
     ledger_stage(f"acceptance ({expect})", "OK" if ok else "REVIEW")
-    return ok, verdict
+    return dict(result, ok=ok, verdict=verdict, display=command_log.display(argv) if argv else cmd)
+
+def acceptance_check(manifest, expect, quiet=False, scan=None):
+    """The whole acceptance command against what is expected. Returns (ok, verdict)."""
+    result = acceptance_result(manifest, expect)
+    if scan is not None:
+        scan.extend(result["lines"])
+    if not quiet:
+        print(f"$ {result['display']}  ->  exit {result['code']}")
+        for line in result["tail"]:
+            print("  " + line)
+    return result["ok"], result["verdict"]
 
 def acceptance(manifest, expect):
     ok, verdict = acceptance_check(manifest, expect)
@@ -256,19 +341,17 @@ def console_lines(console):
             kept.append(line)
     return kept
 
-def run_phases(manifest):
+def run_phases(manifest, by):
     cfg = manifest.get("verify", {})
     phases = []
     for name in VERIFY_PHASES:
         if name not in cfg:
             phases.append({"name": name, "skipped": True})
             continue
-        console = []
-        clear_report(manifest, name)
-        code, tail = run_command(cfg[name], scan=console)
-        scan, state = scan_lines(manifest, name, console)
-        phase = {"name": name, "command": cfg[name], "exit": code, "passed": code == 0, "tail": tail, "_scan": scan}
-        phases.append(dict(phase, report=state) if state else phase)
+        r = command_log.run_logged(manifest, name, cfg[name], by)
+        phase = {"name": name, "command": cfg[name], "exit": r["code"], "passed": r["code"] == 0, "tail": r["tail"],
+                 "_scan": r["scan"], "seconds": r["seconds"], "cached": r["cached"]}
+        phases.append(dict(phase, report=r["report"]) if r["report"] else phase)
     extra = quality_phase()
     if extra:
         phases.append(extra)
@@ -339,7 +422,7 @@ def baseline(manifest):
         BASELINE.unlink(missing_ok=True)
         print(json.dumps({"phases": [], "preexisting_failures": [], "skipped": True}))
         sys.exit(0)
-    phases = run_phases(manifest)
+    phases = run_phases(manifest, "baseline")
     saved = []
     for ph in phases:
         scan = ph.pop("_scan", None)
@@ -357,7 +440,7 @@ def verify(manifest):
     (reported, does not block) and one that passed and now fails is a 'regression' (blocks). JSON output."""
     saved = json.loads(BASELINE.read_text(encoding="utf-8")).get("phases", []) if BASELINE.exists() else []
     base = {p["name"]: p for p in saved}
-    phases = run_phases(manifest)
+    phases = run_phases(manifest, "verify")
     for ph in phases:
         if ph.get("skipped"):
             continue
@@ -379,12 +462,11 @@ def verify(manifest):
         else:
             ph["status"] = "regression" if was else "fails"
     if at_entity(manifest)["command"]:
-        console = []
-        acc_ok, verdict = acceptance_check(manifest, "green", quiet=True, scan=console)
-        scan, state = scan_lines(manifest, "acceptance", console)
-        phase = {"name": "acceptance", "command": at_entity(manifest)["command"], "passed": acc_ok,
-                 "verdict": verdict, "status": "ok" if acc_ok else "fails", "_scan": scan}
-        phases.append(dict(phase, report=state) if state else phase)
+        r = acceptance_result(manifest, "green", by="verify")  # the whole command, always
+        phase = {"name": "acceptance", "command": at_entity(manifest)["command"], "passed": r["ok"],
+                 "verdict": r["verdict"], "status": "ok" if r["ok"] else "fails", "_scan": r["scan"],
+                 "seconds": r["seconds"], "cached": r["cached"]}
+        phases.append(dict(phase, report=r["report"]) if r["report"] else phase)
     blocking = [p["name"] for p in phases if p.get("status") in ("regression", "fails")]
     suspects, zone_suspects = {}, {}
     for ph in phases:
