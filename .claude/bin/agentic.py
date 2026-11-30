@@ -28,9 +28,10 @@ Subcommands:
                       adds the token usage of that workflow run, read from Claude Code's own files when they are there.
   briefs              Writes the slice of architecture.md each WP and the test-author need, in .claude/state/briefs/.
   run-acceptance      Wave 0: launches the test-author agent, which writes the acceptance tests before the code.
-  acceptance --expect red|green
-                      Runs the manifest's acceptance command. In wave 0 they must fail (red);
-                      after the waves, pass (green).
+  acceptance [--all | --expect red|green]
+                      Alone: the acceptance tests of this run (the whole command with --all), reusing a result
+                      on unchanged code. --expect: the whole command; red in wave 0, green after the waves.
+  suite               The tests phase and the whole acceptance command, reusing a result on unchanged code (QA).
   run-review          Launches the code reviewer (read-only) on the integrated result.
   run-qa              Launches the QA agent (`claude -p --agent qa`) on the integrated result.
   run-docs            Launches the doc-updater, which brings the project's documentation up to date (the "docs" zone).
@@ -74,6 +75,7 @@ Launcher timeout and authentication: .claude/agentic.json (optional) and AGENTIC
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -103,13 +105,16 @@ from repo_scan import (  # noqa: E402
     PATH_RE, callers, codemap, declared_stack, detect_stack, docs_check, pinned, rules_sync
 )
 from verification import acceptance, attribute, baseline, quality, quality_files, run_command, verify  # noqa: E402
-from stage import STAGE_LABELS, check_stage, close_stage, open_stage, snapshot, stage_label  # noqa: E402
+import command_log  # noqa: E402
+from stage import (  # noqa: E402
+    STAGE_LABELS, agent_acceptance, agent_suite, check_stage, close_stage, open_stage, snapshot, stage_label
+)
 from installer import (  # noqa: E402
     RESULT_FILE, flow_history, flow_history_check, flow_version, install, merge_settings, sync_permissions,
 )
 from launch import (  # noqa: E402
     load_spec, pipeline_plan, render_prompt, run_acceptance, run_docs, run_pipeline, run_qa,
-    run_review, run_steps, run_wave, seq, structured_report, write_briefs,
+    SEQ_COMMANDS, run_review, run_steps, run_wave, seq, structured_report, write_briefs,
 )
 from guardrail import hook, hooks_check, sessions_check  # noqa: E402
 
@@ -202,6 +207,7 @@ def cmd_run_qa(args):
 def cmd_pipeline_plan(args):
     if args:
         die("Uso: pipeline-plan")
+    command_log.reset()  # a run starts here: its timings and its reused results are its own
     manifest = require_runnable()
     plan_provenance()
     pipeline_plan(manifest)
@@ -289,6 +295,7 @@ def cmd_save_result(args):
     if not isinstance(data, dict):
         die("save-result: the workflow's result is a JSON object.")
     note = _usage_note(data, run) if run is not None else ""
+    data["timings"] = command_log.timings()
     out = STATE / "runs" / "workflow-result.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -403,9 +410,17 @@ def cmd_run_review(args):
 
 
 def cmd_acceptance(args):
-    if args[:1] != ["--expect"] or args[1:2] not in (["red"], ["green"]):
-        die("Uso: acceptance --expect red|green")
-    acceptance(require_valid(), args[1])
+    if args[:1] == ["--expect"] and args[1:2] in (["red"], ["green"]):
+        return acceptance(require_valid(), args[1])
+    if args not in ([], ["--all"]):
+        die("Uso: acceptance [--all | --expect red|green]")
+    return agent_acceptance(require_valid(), whole=bool(args))
+
+
+def cmd_suite(args):
+    if args:
+        die("Uso: suite")
+    return agent_suite(require_valid())
 
 
 def stage_arg(cmd, args):
@@ -442,10 +457,14 @@ COMMANDS = {
     "docs-check": cmd_docs_check,
     "install": cmd_install, "flow-history": cmd_flow_history, "release-notes": cmd_release_notes,
     "run-acceptance": cmd_run_acceptance, "run-review": cmd_run_review, "acceptance": cmd_acceptance,
+    "suite": cmd_suite,
     "snapshot": cmd_snapshot, "check-wave": cmd_check_wave, "run-wave": cmd_run_wave, "doctor": cmd_doctor,
     "plan-picture": cmd_plan_picture, "sessions-check": cmd_sessions_check,
 }
 
+
+# The steps whose seconds a run's result reports: the ones the engines issue, and the agents' two commands.
+TIMED_COMMANDS = SEQ_COMMANDS | {"suite"}
 
 # They act on their target and the source, never on ROOT.
 ROOT_FREE_COMMANDS = {"install", "flow-history", "release-notes"}
@@ -459,7 +478,12 @@ def main():
     problem = None if sys.argv[1] in ROOT_FREE_COMMANDS else root_drift()
     if problem:
         die(problem)
-    code = COMMANDS[sys.argv[1]](sys.argv[2:])
+    start = time.monotonic()
+    try:
+        code = COMMANDS[sys.argv[1]](sys.argv[2:])
+    finally:
+        if sys.argv[1] in TIMED_COMMANDS:
+            command_log.log_step(sys.argv[1], time.monotonic() - start)
     if isinstance(code, int):
         sys.exit(code)
 

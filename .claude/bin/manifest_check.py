@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from core import (  # noqa: E402
-    ARCHIVE_DIR, FLOW_NAME, ManifestError, RESERVED_IDS, ROOT, RULES_DIR, RULES_LIBRARY, TEMPLATE_MARKER, VERIFY_PHASES,
+    ARCHIVE_DIR, FILES_TOKEN, FLOW_NAME, ManifestError, RESERVED_IDS, ROOT, RULES_DIR, RULES_LIBRARY, TEMPLATE_MARKER, VERIFY_PHASES,
     WORKER_MODEL, WP_ID_RE, at_entity, die, docs_entity, entities, is_flow_repo, load_manifest, maintainer_mode,
     never_owned_problem, owner_conflict, owns, qa_entity, wps
 )
@@ -165,6 +165,27 @@ def maintainer_errors(manifest):
                       f"named {FLOW_NAME} and {TEMPLATE_MARKER} on README.md's first line).")
     return errors
 
+def files_command_errors(at):
+    """acceptance.files_command, when given: the acceptance command with {files} once, as an argument of its own,
+    after a fixed program. The first check that fails is the one reported."""
+    if not isinstance(at, dict) or "files_command" not in at:
+        return []
+    value = at["files_command"]
+    if not isinstance(value, str) or not value.strip():
+        return ["acceptance: 'files_command' must be the acceptance command with {files} where the test files go."]
+    try:
+        tokens = shlex.split(value)
+    except ValueError:
+        tokens = value.split()
+    if tokens.count(FILES_TOKEN) != 1:
+        return ["acceptance: 'files_command' needs {files} exactly once, as an argument of its own."]
+    if tokens[0] == FILES_TOKEN:
+        return ["acceptance: 'files_command' cannot start with {files}."]
+    if open_ended_command(value.replace(FILES_TOKEN, "*")):
+        return ["acceptance: 'files_command' is too broad: the program and its script must be fixed before {files} "
+                "(e.g. python3 -m pytest {files})."]
+    return []
+
 def package_errors(manifest, table):
     """The work packages: at least one, no reserved or duplicate IDs, the acceptance command, each WP's fields,
     its mirror references and its dependencies."""
@@ -176,6 +197,7 @@ def package_errors(manifest, table):
     at = manifest.get("acceptance")
     if at is not None and not (isinstance(at, dict) and isinstance(at.get("command"), str) and at["command"].strip()):
         errors.append("acceptance: needs 'command', the command that runs the acceptance tests.")
+    errors += files_command_errors(at)
     seen = set()
     for wp in manifest.get("work_packages", []):
         if not isinstance(wp, dict) or "id" not in wp:

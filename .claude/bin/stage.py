@@ -14,15 +14,17 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from core import (  # noqa: E402
     ARCHIVE_DIR, BASELINE, CLAIMS, GATE, GATE_MAX_DENIALS, GATE_MAX_LINES, GATE_STATUSES, GATE_TIMEOUT_S,
-    HOOK_SEEN, LEDGER_STATES, ManifestError, PROTECTED_CONFIG_RE, ROOT, SECRET_RES, SKIP_MARKER_RE, STATE,
+    ARCH, HOOK_SEEN, LEDGER_STATES, ManifestError, PROTECTED_CONFIG_RE, ROOT, RUN_FILES, SECRET_RES, SKIP_MARKER_RE,
+    STATE,
     TEST_PATH_RE, WP_ID_RE, ZONE_GATE_STATUSES, at_entity, codemap_path, die, docs_entity, entities,
     flow_path_refused, ignored,
     ledger_read, ledger_stage, ledger_update, load_manifest, locked_json, owns, qa_entity,
     review_entity, shortcut_problems, sibling, stage_of, wps
 )
-from reports import clear_report, report_paths  # noqa: E402
+import command_log  # noqa: E402
+from reports import report_paths  # noqa: E402
 from verification import (  # noqa: E402
-    acceptance_check, attribute, normal_failure, run_command, scan_lines, zone_quality_lines
+    acceptance_argv, acceptance_result, attribute, normal_failure, zone_quality_lines
 )
 
 # Caches and artefacts that test and build tools generate: they do not count as changes.
@@ -223,10 +225,94 @@ def stage_label(arg):
         die(f"Unknown stage: {arg}. Use a wave number or {', '.join(STAGE_LABELS)}.")
     return arg
 
+# ---------- the acceptance files of this run ----------
+
+def plan_hash():
+    """The plan the run's files belong to: another architecture.md is another run."""
+    try:
+        return hashlib.sha256(ARCH.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+def stored_run_files():
+    """The files recorded for this plan, or None: nothing recorded, unreadable, or another plan's."""
+    try:
+        data = json.loads(RUN_FILES.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("plan") != plan_hash() or not isinstance(data.get("files"), list):
+        return None
+    return [f for f in data["files"] if isinstance(f, str)]
+
+def live_run_files(manifest):
+    """The files of the acceptance zone that differ from the snapshot its stage opened with."""
+    zone = at_entity(manifest)["files"]
+    try:
+        before = json.loads((STATE / "snapshot-acceptance.json").read_text(encoding="utf-8"))
+        after = digest()
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return []
+    return [p for p in after if before.get(p) != after[p] and any(owns(f, p) for f in zone)]
+
+def run_files(manifest, stored=None):
+    """The acceptance files this run created or changed that still exist: the recorded ones and those written since
+    the acceptance stage opened. [] for another plan, so its caller runs the whole command."""
+    stored = stored_run_files() if stored is None else stored
+    if stored is None:
+        return []
+    return sorted(p for p in set(stored) | set(live_run_files(manifest)) if (ROOT / p).is_file())
+
+def write_run_files(files):
+    STATE.mkdir(parents=True, exist_ok=True)
+    RUN_FILES.write_text(json.dumps({"plan": plan_hash(), "files": files}), encoding="utf-8")
+
+def record_run_files(manifest):
+    """At the close of the acceptance stage (a repair's close too): the run's files, kept for the gate."""
+    files = run_files(manifest, stored_run_files() or [])
+    write_run_files(files)
+    return files
+
+def show_run(shown, result):
+    """What an agent sees of a command: how it ended, whether it was reused, and its failing lines."""
+    how = "(reused)" if result["cached"] else f"({result['seconds']} s)"
+    print(f"$ {shown}  ->  exit {result['code']} {how}")
+    failing = result["scan"][:GATE_MAX_LINES] if result["code"] != 0 else []
+    for line in failing or result["tail"]:
+        print("  " + line)
+
+def agent_acceptance(manifest, whole=False):
+    """`acceptance` without --expect: the run's acceptance tests (the whole command with --all, or when the manifest
+    cannot scope it), reused on an unchanged tree. Returns the command's exit code; no ledger line."""
+    cmd = at_entity(manifest)["command"]
+    if not cmd:
+        die("The manifest has no 'acceptance' section.")
+    files = [] if whole else run_files(manifest)
+    argv = acceptance_argv(manifest, files)
+    result = command_log.run_logged(manifest, "acceptance", argv or cmd, "agent")
+    show_run(command_log.display(argv) if argv else cmd, result)
+    if argv:
+        print(f"Scope: {len(files)} acceptance file(s) of this run; the whole suite runs at verification.")
+    return result["code"]
+
+def agent_suite(manifest):
+    """`suite`: the tests phase and the whole acceptance command, reused on an unchanged tree. 0 only if both pass."""
+    commands = [("tests", manifest.get("verify", {}).get("tests")), ("acceptance", at_entity(manifest)["command"])]
+    commands = [(key, cmd) for key, cmd in commands if cmd]
+    if not commands:
+        die("The manifest has no 'acceptance' section.")
+    codes = []
+    for key, cmd in commands:
+        result = command_log.run_logged(manifest, key, cmd, "agent")
+        show_run(cmd, result)
+        codes.append(result["code"])
+    return 0 if not any(codes) else 1
+
 def open_stage(manifest, label):
     owners = sorted(o["id"] for o in stage_owners(manifest, label))
     if owners:
         gate_reset(owners)
+        if label == "acceptance":
+            write_run_files(stored_run_files() or [])
         # the snapshot must not pollute the JSON output
         with open(os.devnull, "w", encoding="utf-8") as quiet, contextlib.redirect_stdout(quiet):
             snapshot(label)
@@ -268,10 +354,13 @@ def close_stage(manifest, label, items):
     # In the judge stages a fail or a blocker is a verdict, already in the ledger: only a write outside the zone stops.
     judged = label in ("review", "qa", "docs")
     ok = check_stage(manifest, label) and (judged or all(state in ("done", "pass") for _, state in marks))
+    files = record_run_files(manifest) if label == "acceptance" else []
     if expect:
-        acc_ok, verdict = acceptance_check(manifest, expect, quiet=True)
-        print(f"ACCEPTANCE ({expect}): {verdict}")
-        ok = ok and acc_ok
+        argv = acceptance_argv(manifest, files) if expect == "red" else None
+        result = acceptance_result(manifest, expect, argv)
+        scope = f" ({len(files)} acceptance file(s) of this run)" if argv else ""
+        print(f"ACCEPTANCE ({expect}): {result['verdict']}{scope}")
+        ok = ok and result["ok"]
     gate = gate_line(marks)
     if gate:  # the stop gate's denials, for the engines' run record
         print("GATE: " + gate)
@@ -352,13 +441,11 @@ def gate_check(owner_id, status):
         cmd = at_entity(manifest)["command"]
         if not cmd or gate_denials(lambda d: None).get(owner_id, {}).get("denials", 0) >= GATE_MAX_DENIALS:
             return None
-        console = []
-        clear_report(manifest, "acceptance")
-        code, _ = run_command(cmd, timeout=GATE_TIMEOUT_S, scan=console)
-        if code == 0 or code in (124, 126, 127):
+        argv = acceptance_argv(manifest, run_files(manifest))  # the run's tests; the whole suite is verify's
+        result = command_log.run_logged(manifest, "acceptance", argv or cmd, f"gate:{owner_id}", GATE_TIMEOUT_S)
+        if result["code"] == 0 or result["code"] in (124, 126, 127):
             return None
-        lines, _ = scan_lines(manifest, "acceptance", console)
-        own = own_failure(manifest, owner_id, lines)
+        own = own_failure(manifest, owner_id, result["scan"])
         if not own:
             return None
         shown = [normal_failure(line) for line in own][:GATE_MAX_LINES]

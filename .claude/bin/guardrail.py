@@ -20,6 +20,7 @@ from core import (  # noqa: E402
     codemap_path, entities, flow_hooks, flow_path_refused, ledger_update, load_manifest, locked_json,
     now_hm, owns, shortcut_problems, stage_of, with_claims, wps
 )
+import command_log  # noqa: E402
 from stage import gate_check, gate_denials, zone_gate_check  # noqa: E402
 
 # A claim is the whole command, never part of one: `claim WP-01 && git push` must still meet the Bash rules.
@@ -49,6 +50,10 @@ class InOrder:
             pos = m.end()
         return True
 
+
+AGENT_ACCEPTANCE = "python3 .claude/bin/agentic.py acceptance"  # the run's acceptance tests, for the writers
+AGENT_SUITE = "python3 .claude/bin/agentic.py suite"  # the tests phase and the whole acceptance command, for QA
+HEAD_RE = re.compile(r"\s*(?:\d?[<>]|[|;&])")  # where a command line stops being one command
 
 GIT_WRITE_RE = re.compile(
     r"\bgit\b[^;&|\n]*?\s[\"']?(commit|push|pull|fetch|checkout|switch|reset|rebase|merge|stash|branch|tag|restore|"
@@ -289,10 +294,9 @@ def report_gate(owner_id, tinput):
         failing = gate_check(owner_id, tinput.get("status"))
         if failing:
             denials = gate_denials(lambda d: None).get(owner_id, {}).get("denials", 0)
-            cmd = at_entity(load_manifest())["command"]
             block(f"{owner_id}: the report says {tinput.get('status')} but the acceptance tests of your package fail "
                   f"(denial {denials} of {GATE_MAX_DENIALS}). Failing lines:\n  " + "\n  ".join(failing)
-                  + f"\nRun `{cmd}`, fix your files and submit the report again. If a test contradicts "
+                  + f"\nRun `{AGENT_ACCEPTANCE}`, fix your files and submit the report again. If a test contradicts "
                   "architecture.md, return BLOCKED and say which.")
         return
     over = zone_gate_check(owner_id, tinput.get("status"))
@@ -313,11 +317,47 @@ def require_claim(data, agent_id, owner_id):
             block("First of all, run `python3 .claude/bin/agentic.py claim <ID>` with your WP-ID "
                   "(or QA, AT, REVIEW, DOCS).")
 
+def whole_commands(cmd):
+    """(the command's arguments up to its first shell operator, the manifest's acceptance command, its verify
+    commands by phase), or None when the command or the manifest cannot be read: then nothing is judged."""
+    try:
+        head = compat.split(HEAD_RE.split(cmd, 1)[0])
+        manifest = load_manifest()
+        verify = manifest.get("verify", {})
+        return head, at_entity(manifest)["command"], verify if isinstance(verify, dict) else {}
+    except (ManifestError, OSError, ValueError):
+        return None
+
+def whole_suite_rule(owner_id, cmd):
+    """A whole manifest command typed by an agent (design 0037): the writers are sent to the run's acceptance tests
+    and QA to the suite, both reused on unchanged code; any other whole run is let through and counted. A subset of
+    a command is never judged."""
+    found = whole_commands(cmd)
+    if not found:
+        return
+    head, acceptance, verify = found
+
+    def whole(command):
+        try:
+            return isinstance(command, str) and bool(command.strip()) and compat.split(command) == head
+        except ValueError:
+            return False
+    writer = owner_id == "AT" or bool(WP_ID_RE.fullmatch(owner_id))
+    if writer and (whole(acceptance) or head == compat.split(AGENT_ACCEPTANCE) + ["--all"]):
+        block(f"{owner_id}: command blocked, run the acceptance tests of this run with `{AGENT_ACCEPTANCE}` (it "
+              f"reuses a result on unchanged code; the whole suite runs at verification): {cmd}")
+    if owner_id == "QA" and (whole(acceptance) or whole(verify.get("tests"))):
+        block(f"{owner_id}: command blocked, run the whole suite with `{AGENT_SUITE}` (it reuses a result on "
+              f"unchanged code): {cmd}")
+    if whole(acceptance) or any(whole(c) for c in verify.values()):
+        command_log.log_raw(head, owner_id)
+
 def bash_rules(owner_id, cmd):
     """The Bash rules for an agent with a zone."""
     for rx, why in FORBIDDEN_BASH:
         if rx.search(cmd):
             block(f"{owner_id}: command blocked, {why}: {cmd}")
+    whole_suite_rule(owner_id, cmd)
 
 def write_rules(data, owner_id, tool, tinput):
     """A write: inside the repo, outside the protected paths, inside the owner's zone, and clean."""
