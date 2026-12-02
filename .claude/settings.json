@@ -43,6 +43,15 @@
             "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/bin/waiting.py\" || true"
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/bin/outputs.py\" || true"
+          }
+        ]
       }
     ],
     "PostToolUseFailure": [
@@ -52,6 +61,15 @@
           {
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/bin/waiting.py\" || true"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/bin/outputs.py\" || true"
           }
         ]
       }

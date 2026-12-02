@@ -52,6 +52,10 @@ In a repo with code, imitating what exists is worth more than applying a prefere
 - Escape output in HTML templates and treat as suspicious everything that comes from an external API, a webhook or an uploaded file.
 - Authentication and cryptography with established libraries; never your own implementations.
 
+## Commands
+
+- Run tests, builds and linters with their quiet or summary flags (`-q`, `--silent`, `--reporter=dot`) and filter a long output (`| tail -n 80`, `grep`): every line you print stays in your context and is read again on each later turn. The flow cuts a Bash output over 80 lines to its failing lines and its end, and saves the whole of it under `.claude/state/outputs/`, where you can read or grep it.
+
 ## Before saying DONE
 
 - The WP's validation commands and the acceptance tests of its ACs pass.

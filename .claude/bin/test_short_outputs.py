@@ -207,6 +207,7 @@ class InstallTests(unittest.TestCase):
         target = Path(tempfile.mkdtemp(prefix="outputs-install-"))
         self.addCleanup(shutil.rmtree, target, True)
         mine = {"matcher": "Edit", "hooks": [{"type": "command", "command": "echo mine"}]}
+        subprocess.run(["git", "init", "-q"], cwd=target, check=True)
         (target / ".claude").mkdir()
         (target / ".claude/settings.json").write_text(json.dumps({"hooks": {"PostToolUse": [mine]}}), encoding="utf-8")
         for _ in range(2):
