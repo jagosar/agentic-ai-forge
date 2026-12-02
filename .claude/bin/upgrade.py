@@ -153,6 +153,13 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.24.0": [
+        "Long command outputs stay out of the agents' context. A new PostToolUse hook (`outputs.py`, matcher Bash, "
+        "added to .claude/settings.json by install) cuts a flow agent's Bash output over 80 lines or 8000 "
+        "characters to its failing lines and its end, and saves the whole of it under `.claude/state/outputs/`. "
+        "A long failure is only counted. The run's `timings.outputs` gives the cuts per agent; the common rules ask "
+        "for quiet flags.",
+    ],
     "2.23.0": [
         "A run stops repeating the whole suite. A manifest may add `acceptance.files_command`, the acceptance command "
         "with `{files}` as an argument of its own: the close of wave 0, the stop gate and `agentic.py acceptance` then "

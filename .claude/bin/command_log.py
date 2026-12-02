@@ -125,6 +125,19 @@ def reset():
     except OSError:
         pass
     shutil.rmtree(CACHE_DIR, ignore_errors=True)
+    from outputs import OUTPUTS_DIR
+    shutil.rmtree(STATE.parent.parent / OUTPUTS_DIR, ignore_errors=True)  # the outputs a run's agents saw cut
+
+
+def log_output(state_dir, owner, event, lines, chars, kept_chars, cut):
+    """One Bash output of an agent the outputs hook cut (or, a failure, only counted), in that root's log."""
+    line = {"output": owner, "event": event, "lines": lines, "chars": chars, "kept_chars": kept_chars, "cut": cut}
+    try:
+        Path(state_dir).mkdir(parents=True, exist_ok=True)
+        with open(Path(state_dir) / COMMAND_LOG.name, "a", encoding="utf-8") as fh, compat.locked(fh):
+            fh.write(json.dumps(line, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
 
 
 def _lines():
@@ -151,7 +164,8 @@ def timings():
     """The run result's "timings": seconds per step and per command, replays, and `repeats`, the executions beyond
     the first that a command had on one tree."""
     steps, commands, trees = {}, {}, {}
-    for line in _lines():
+    lines = _lines()
+    for line in lines:
         seconds = line.get("seconds") if isinstance(line.get("seconds"), (int, float)) else 0.0
         if isinstance(line.get("step"), str):
             row = steps.setdefault(line["step"], {"step": line["step"], "runs": 0, "seconds": 0.0})
@@ -168,4 +182,23 @@ def timings():
             continue
         row["seconds"] = round(row["seconds"] + seconds, 2)
     total = round(float(sum(s["seconds"] for s in steps.values())), 2)
-    return {"seconds": total, "steps": _by_seconds(steps.values()), "commands": _by_seconds(commands.values())}
+    result = {"seconds": total, "steps": _by_seconds(steps.values()), "commands": _by_seconds(commands.values())}
+    cuts = _outputs(lines)
+    return dict(result, outputs=cuts) if cuts else result
+
+
+def _outputs(lines):
+    """Per agent, the Bash outputs the outputs hook cut, the long failures it only counted, and the characters the
+    cuts kept out of the agent's context (if Claude Code honoured the replacement)."""
+    rows = {}
+    for line in lines:
+        owner = line.get("output")
+        if not isinstance(owner, str):
+            continue
+        row = rows.setdefault(owner, {"owner": owner, "cut": 0, "not_cut": 0, "chars_saved": 0})
+        if line.get("cut"):
+            row["cut"] += 1
+            row["chars_saved"] += max(int(line.get("chars") or 0) - int(line.get("kept_chars") or 0), 0)
+        else:
+            row["not_cut"] += 1
+    return sorted(rows.values(), key=lambda r: -r["chars_saved"])
