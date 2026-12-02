@@ -225,8 +225,9 @@ class InstallTests(unittest.TestCase):
 class TextTests(unittest.TestCase):
     def test_ac_007_the_agents_are_told(self):
         library = (ROOT / ".claude/rules-library/common.md").read_text(encoding="utf-8")
-        installed = (ROOT / ".claude/rules/agentic/common.md").read_text(encoding="utf-8")
-        self.assertEqual(library, installed)
+        installed = ROOT / ".claude/rules/agentic/common.md"  # rules-sync's copy, git-ignored: absent in a clone
+        if installed.is_file():
+            self.assertEqual(library, installed.read_text(encoding="utf-8"))
         section = library.split("## Commands", 1)[1].split("\n## ", 1)[0] if "## Commands" in library else ""
         self.assertTrue([x for x in section.splitlines() if "-q" in x and "tail -n 80" in x and OUTPUTS + "/" in x])
         self.assertIn("## Before saying DONE", library)
