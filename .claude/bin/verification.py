@@ -407,7 +407,8 @@ def zone_files(manifest, lines):
 
 def zone_quality_lines(manifest, owner_id):
     """The quality violations of the files of that owner's zone ("AT" or "QA") or package (design 0039): each
-    violation line followed by its detail, as quality_check prints them; [] when the zone is within the limits. Measures only the zone's files.
+    violation line followed by its detail, as quality_check prints them; [] when the zone is within the limits.
+    Measures only the zone's files.
     [] without a quality baseline, with an unreadable one, or for any other owner."""
     entity, state = dict(ZONES).get(owner_id), quality_state()
     package = wps(manifest).get(owner_id) if entity is None else None
