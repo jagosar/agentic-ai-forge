@@ -1,30 +1,30 @@
-# Architecture: each package gets its own failure, every finding names its owner, and claimed paths are read as the flow reads paths (issues 157, 158, 159; agentic-flow 2.24.1)
-Type: fix · Size: standard
+# Architecture: a person can free a stopped agent's claim, and tests stop what they start (issues 161, 162; agentic-flow 2.24.2)
+Type: fix · Size: small
 
 ## 1. Goal
 
-Three bugs from the xmm-test-tool nightly, cycle 4 (Windows, Go and PowerShell). **#157:** a verification failed on `quality` in two files of two packages, and both engines gave each suspect package the same evidence with every failing line. WP-01 fixed the other package's file too, and the run stopped for writing outside its ownership. **#159:** only the confirmed review findings go through the path-by-path ownership of design 0035; advisory, refuted and waived findings keep the reviewer's `wp`, which can name a package that is not in the plan (`WP-03`). **#158:** the flow reported "the doc-updater claims changes that are not on disk" when the change was on disk; the comparison accepts a claimed path only if it equals the path `close-stage` saw or ends in `/` plus it, and a Windows path such as `C:\...\next\README.md` never does. That this was the cause of that run is not confirmed (the report's `files` was not available); the comparison is wrong for such paths either way. With the user's decision, the stop gate also holds each implementer to the quality limits of its own files, as it already does for the test-author and QA (design 0029): the long lines of #157 would then have been refused at the package's report.
+Two problems from the xmm-test-tool field runs (agentic-flow 2.23.0, Windows 11, PowerShell 5.1). **#161:** a workflow run was stopped while QA held its claim; on resume the call that opens the stage, the only place that empties `.claude/state/claims.json`, was served from the workflow's cache, so the new QA agent's `claim QA` was refused ("QA was already claimed by another agent in this stage") and the run ended `REVIEW` without QA, twice. The flow cannot tell whether a claim's holder is still alive, so it cannot free the claim by itself; a person can. A new `agentic.py release [ID]` frees a claim, only from the main thread or a terminal, never from an agent, and the refusal and `/implement` name it. **#162:** a QA test started a background server and never stopped it; QA piped the run into `tail`, the server inherited the pipe, and the Bash call never returned, five times. The common test rules, QA and the test-author now say: a process a test starts is stopped in that test or its clean-up, and a command that may leave one is not piped without a timeout.
 
 ## 2. Scope
 
 ### Included
 
-- `verify`: each suspect package gets `lines`, the failing lines that name its files or criteria.
-- Both engines: a verification defect's evidence is the package's own lines, plus a note naming the other suspect packages.
-- Both engines: advisory, refuted and waived findings get the `wp` of the package that owns their file (`wp_from` keeps the reviewer's), or `null`.
-- Both engines: the doc-updater's claimed paths are compared after the flow's path normalisation.
-- The stop gate: a finished implementer report is refused, at most twice (the counter the acceptance gate already uses), when its package's files are over the quality limits.
-- Release 2.24.1.
+- `agentic.py release [ID]` and `guardrail.release_claims(ids)`.
+- The hook refuses `agentic.py release` from any agent (with an `agent_id`, or a fallback agent's `AGENTIC_WP`).
+- The `claim` refusal names `release` for a stopped holder.
+- `/implement`: what to do when a resumed run's agent cannot claim.
+- The common rules (`## Tests`, `## Commands`), `qa.md` and `test-author.md`: background processes and pipes.
+- Release 2.24.2.
 
 ### Excluded (non-goals)
 
-- A shell write to another package's file refused when it happens (#154 (a)); it stays a separate issue.
-- Ownership by zone (`AT`, `QA`, `DOCS`) for a finding no package owns: it gets `null` (the plan the engines hold has only the packages' files).
-- Splitting an advisory, refuted or waived finding into parts, as `split_by_owner` does with confirmed ones: they are records, not work.
+- Freeing a claim automatically (a holder silent for a while may be running a long test; two agents would then share a zone).
+- Re-opening the stage on resume (the workflow's cache is not the flow's to control).
+- Issues 157, 158 and 159: fixed in 2.24.1 (`main` `6a82c56`).
 
 ## 3. Stack
 
-Python 3.9+ (standard library only) and the Node.js the CI uses for `test_workflow.mjs`. No new dependency.
+Python 3.9+ (standard library only). No new dependency.
 
 - Unit and acceptance: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`
 - The workflow: `node .claude/bin/test_workflow.mjs`
@@ -33,263 +33,190 @@ Python 3.9+ (standard library only) and the Node.js the CI uses for `test_workfl
 ## 4. Repository structure
 
 ```
-.claude/bin/verification.py            WP-01  verify: suspects[wp]["lines"]; zone_quality_lines for a package
-.claude/bin/findings.py                WP-01  verification_evidence, owned, claims_unseen
-.claude/bin/test_fix_157_159.py        WP-01  new: unit cases of the three functions and of verify's lines
-.claude/bin/test_quality_limits.py     WP-01  its expected suspects gain `lines` (lines 66, 90)
-.claude/bin/test_failure_evidence.py   WP-01  its expected suspects gain `lines` (line 80)
-.claude/bin/pipeline.py                WP-02  the three call sites
-.claude/workflows/agentic-implement.js WP-02  mirrors and the three call sites
-.claude/bin/conformance.json           WP-02  three scenarios (Annex A)
-.claude/bin/test_pipeline.py           WP-02  summarize: review_wps
-.claude/bin/test_workflow.mjs          WP-02  summarize: reviewWps
-.claude/bin/stage.py                   WP-03  zone_gate_check for a package
-.claude/bin/guardrail.py               WP-03  report_gate: the package's quality refusal
-.claude/bin/test_zone_gate.py          WP-03  its WP-01 case now expects a measurement (line 74)
-docs/how-it-works.md                   WP-04
-.claude-plugin/plugin.json             WP-04  2.24.1
-.claude/bin/upgrade.py                 WP-04  NOTES["2.24.1"]
-.claude/flow-budget.json               WP-04
-.claude/bin/test_acceptance_v222.py    WP-04  its version pin (line 229)
-.claude/bin/test_fix_cycle4.py         AT     the acceptance tests of this design
-.claude/quality-baseline.json          by hand, only if a stored size must move
-.claude/flow-history.json              by hand, last commit
+.claude/bin/guardrail.py             WP-01  release_claims; RELEASE_RE refused in universal_checks; the claim message
+.claude/bin/agentic.py               WP-01  cmd_release, COMMANDS, the Subcommands docstring
+.claude/bin/test_definitions.py      WP-01  the pinned number of commands (line 510): 40
+.claude/rules-library/common.md      WP-02  ## Tests and ## Commands
+.claude/agents/qa.md                 WP-02  Execution and Clean-up
+.claude/agents/test-author.md        WP-02  rule 5
+.claude/commands/implement.md        WP-02  the resume procedure
+docs/how-it-works.md                 WP-03
+docs/how-to/README.md                WP-03  release beside stop
+.claude-plugin/plugin.json           WP-03  2.24.2
+.claude/bin/upgrade.py               WP-03  NOTES["2.24.2"]
+.claude/flow-budget.json             WP-03
+.claude/bin/test_acceptance_v222.py  WP-03  its version pin (line 229)
+.claude/bin/test_release_claims.py   AT     the acceptance tests of this design
+.claude/flow-history.json            by hand, last commit
 ```
+
+`.claude/rules/agentic/common.md` is the git-ignored copy `rules-sync` writes from the library; it is not owned and is refreshed with `agentic.py rules-sync`.
 
 ## 4b. Existing code context
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| `verify` builds `suspects` from each blocking phase's `_scan` through `attribute`; quality lines are attributed by path only | `.claude/bin/verification.py:471-483` | `lines` is added in the same loop, from the same `scan` | read |
-| `attribute(manifest, lines, by_criteria)` normalises `\` to `/`, removes the root, and matches whole paths and whole criteria | `.claude/bin/verification.py:360-378` | A line is a package's when the same matching finds one of its attributed files or criteria in that one line | read |
-| `zone_quality_lines(manifest, owner_id)` measures only a zone's files against the baseline; `[]` for any other owner | `.claude/bin/verification.py:394-404` | It also accepts a package id, measuring that package's `files` | read |
-| `zone_gate_check(owner_id, status)`: statuses from `ZONE_GATE_STATUSES`, the shared denial counter, fails open on any error | `.claude/bin/stage.py:458-476` | A package uses the same function; its statuses are `GATE_STATUSES` | read |
-| `report_gate` runs `gate_check` for a package and returns; the zone check only runs for AT and QA | `.claude/bin/guardrail.py:289-308` | For a package, the quality check runs when `gate_check` lets the report through | read |
-| `GATE_STATUSES`, `ZONE_GATE_STATUSES` (a dict per zone) | `.claude/bin/core.py:59-60` | Unchanged: `zone_gate_check` branches on `WP_ID_RE` and uses `GATE_STATUSES` for a package | read |
-| A test asserts that a package's `DONE` costs no quality measurement | `.claude/bin/test_zone_gate.py:70-78` | WP-03 changes that case: a package's report is now measured | read |
-| `without_cleared` removes QA-cleared phases from `suspects[wp]["phases"]` | `.claude/bin/pipeline.py:32-41` | `lines` of a phase no longer in `phases` are left out of the evidence | read |
-| `fix --all` sends advisory findings to packages by their `wp` | `.claude/bin/launch.py:391-397` | With `owned`, an advisory on a package's file goes to that package; an unowned one (`null`) goes to none | read |
-| Both engines build one evidence string for every suspect | `.claude/bin/pipeline.py:193-206`, `.claude/workflows/agentic-implement.js:438-448` | Replaced by `verification_evidence` / `verificationEvidence` | read |
-| `_without_root`, `_paths`, `_owner_of`, `ASCII_LOWER` in `findings.py`, and their JS mirrors `noRoot`, `pathsOf`, `ownerOf`, `lowAscii` | `.claude/bin/findings.py:119-163`, `.claude/workflows/agentic-implement.js:181-202` | The new functions reuse them; nothing new normalises paths | read |
-| `split_by_owner` corrects `wp` and records `wp_from` | `.claude/bin/findings.py:166-215` | `owned` mirrors its correction without its parts | read |
-| Where the engines record a review axis | `.claude/bin/pipeline.py:541-551`, `.claude/workflows/agentic-implement.js:736-750` | `refuted` and `advisory` go through `owned`; `waived` too where it is recorded | read |
-| `unchanged_claims` / `unchangedClaims` and `changed_by` / `changedBy` | `.claude/bin/pipeline.py:150-160`, `.claude/workflows/agentic-implement.js:340-350` | `changed_by` stays; the comparison becomes `claims_unseen` / `claimsUnseen` with the plan's `root` | read |
-| The plan both engines hold has `owners` (package → files) and `root` | `.claude/bin/launch.py:690-692` | `plan.root` and `plan.owners` in the JS; `self.plan.get(...)` in Python | read |
-| Three tests compare `suspects` as whole dicts | `.claude/bin/test_quality_limits.py:60-92`, `.claude/bin/test_failure_evidence.py:75-82` | Their expected dicts gain `lines`; nothing else in them changes | inferred |
-| The JS review record filters with `refuted.includes(f)`, an identity comparison | `.claude/workflows/agentic-implement.js:740-746` | `ownedBy` runs on the lists those filters produced, never before them | read |
-| The conformance summary and `review_axes` | `.claude/bin/test_pipeline.py:158-201`, `.claude/bin/test_workflow.mjs:549-590` | `review_wps` / `reviewWps` is added to both and compared | read |
-| `pipeline.py` has 779 lines under an 800 limit, `agentic-implement.js` 1037 under its stored 1067 | `.claude/quality-baseline.json:22-60` | Logic goes in `findings.py`; each engine only calls it | read |
+| `claim(agent_id, wanted, agent_type)` refuses an id another agent holds, through `with_claims(update)`, and blocks with the conflict message | `.claude/bin/guardrail.py:155-185` | `release_claims` uses `with_claims` the same way; the message gains one sentence | read |
+| `with_claims(fn)` is `locked_json(CLAIMS, fn)`: `fn(claims)` returns the new dict or None | `.claude/bin/core.py:389-390` | | read |
+| `CLAIM_RE` matches the claim command in any spelling (`python3`, `sh`, a path) | `.claude/bin/guardrail.py:27` | `RELEASE_RE` mirrors it for `release` | read |
+| `universal_checks` runs for every Bash call; `agent_id or owner_id` marks an agent | `.claude/bin/guardrail.py:265-274` | The release refusal goes there, so an agent that has not claimed (the stuck one) is refused too | read |
+| `cmd_claim`, `cmd_mark`: a command validates its arguments with `die("Uso: ...")` and checks ids with `entities(require_valid())` | `.claude/bin/agentic.py:149-180` | `cmd_release` mirrors them | read |
+| The `Subcommands:` docstring lists every command; a test pins the list and the count (39) | `.claude/bin/agentic.py:55-59`, `.claude/bin/test_definitions.py:506-510` | `release` is added to both; the count becomes 40 | read |
+| A test checks that the installed `.claude/rules/agentic/common.md`, when present, equals the library's | `.claude/bin/test_short_outputs.py:225-232` | After editing the library, run `agentic.py rules-sync` at once | read |
+| A test checks that every `agentic.py` command a document cites exists | `.claude/bin/test_definitions.py:524-532` | `implement.md` citing `release` is red until WP-01 adds the command | read |
+| A test checks the claim refusal contains `was already claimed` | `.claude/bin/test_guardrail.py:330-338` | The sentence stays; one is appended | read |
+| The common rules' `## Tests` and `## Commands`; a test pins the Commands line with `-q`, `tail -n 80` and `.claude/state/outputs/` | `.claude/rules-library/common.md:39-58`, `.claude/bin/test_short_outputs.py:225-235` | That line stays; a new one follows it | read |
+| QA's process steps 5 (Execution) and 7 (Clean-up) | `.claude/agents/qa.md:37-39` | The rule goes in step 7 and step 5 | read |
+| The test-author's rule 5 | `.claude/agents/test-author.md:23` | The rule follows it as a new rule | read |
+| `/implement` presents the run's status first | `.claude/commands/implement.md:49-53` | The resume procedure goes after the Status bullet | read |
 
-What must not change: confirmed findings and their split; `verify`'s other keys; the acceptance gate; the evidence of a defect when `lines` is missing (older output, existing scenarios).
+What must not change: `claim`'s behaviour and its existing sentence; the hook's other refusals; the `## Commands` line a test pins.
 
 ## 5. Data model
 
-```
-verify JSON:  "suspects": {"WP-01": {"phases": [...], "files": [...], "acs": [...],
-                                      "lines": ["quality: FAIL file src/a.py exceeds its long_lines allowance", ...]}}
-              lines: "<phase>: <line>", in phase order then line order, each once, at most SUSPECT_MAX_LINES (20)
-finding (advisory, refuted, waived):  "wp": "<owning package>" | null, "wp_from": "<reviewer's wp>" (only when changed)
-```
+No new data. `claims.json` stays `{agent_id: zone}`; `release` removes entries.
 
 ## 6. Contracts between modules
 
-### C1 · `verify`'s `suspects[wp]["lines"]` (WP-01)
+### C1 · `guardrail.release_claims(ids)` → list of (agent_id, zone) (WP-01)
 
-For each blocking phase, the lines of its `scan` (the same list `attribute` reads), each once, that name, on that line alone, one of the files or criteria `attribute` found for that package, prefixed with the phase name and `": "`. Matching is `attribute`'s: run `attribute(manifest, [line], by_criteria)` on the line and keep it when the package is in the result. At most `SUSPECT_MAX_LINES = 20` per package.
+Removes from `claims.json` every entry whose zone is in `ids`, or every entry when `ids` is empty, under the claims lock; returns the removed pairs in the order the file held them. `with_claims` returns the data from before the change and creates a missing file: the removed pairs are collected inside `fn`, and `fn` returns `None` when nothing matches, so the file is not rewritten. Never raises for a missing or empty file (returns `[]`).
 
-### C2 · `findings.verification_evidence(verification, wp, plan_wps)` → str (WP-01; mirrored as `verificationEvidence`)
+### C2 · `agentic.py release [ID...]` (WP-01)
 
-- `verification` is `verify`'s JSON; `wp` a suspect package; `plan_wps` the packages of the plan (`self.plan["wave_of"]` keys; `plan.wave_of` in JS).
-- When `verification["suspects"][wp]["lines"]` is a non-empty list: those of its lines whose `<phase>: ` prefix names a phase still in `suspects[wp]["phases"]` (QA may have cleared some), joined with `\n`; when none is left, the fallback below; then, when other suspects are packages of the plan, a line `Other failing lines belong to <WP-02, WP-03>: leave their files alone.` (sorted, comma-separated). The own lines are cut so that the whole stays within 1500 characters with the note kept whole.
-- Otherwise today's evidence, unchanged: for each blocking phase (`status` `regression` or `fails`), `<name>: ` and its failing lines (`new_failures`, else `failing_lines`, else `tail`) joined with `\n`; all phases joined with `\n`; cut to 1500.
+- It always calls `require_valid()` (an invalid or missing manifest stops it, as every command that reads ids). Each `ID` must be a manifest entity (`entities(require_valid())`, which holds the packages, `AT`, `QA`, `REVIEW`, `DOCS`); otherwise `die(f"{ID} does not exist in the manifest.")`.
+- Its `Subcommands:` docstring line, after `stop`: `  release [ID...]     Frees the claims of those ids (all, without one): only for an agent that was stopped.`
+- Prints one line per freed claim, `Released <zone> (agent <agent_id>).`, or `Nothing to release.`; exits 0.
+- Adds a ledger note to each freed zone: `note="claim released by hand"`, state unchanged (`ledger_update(zone, note=...)`).
 
-### C3 · `findings.owned(findings, owners, root)` → list (WP-01; mirrored as `ownedBy`)
+### C3 · The hook (WP-01)
 
-When `owners` is empty or not a dict, the input is returned unchanged (a plan without owners keeps today's behaviour, as in the default conformance plan). Otherwise, for each dict: the paths of `file` (`_paths`); the first path a package owns (`_owner_of`) gives the new `wp`; with no owned path, the reviewer's `wp` when it is a key of `owners`, else `None`. When the new `wp` differs from the reviewer's, a copy with `wp` and `wp_from` (the reviewer's); otherwise the same object. Non-dicts are kept as they are. Never splits.
-
-### C4 · `findings.claims_unseen(claimed, seen, root)` → list (WP-01; mirrored as `claimsUnseen`)
-
-`claimed` the report's `files`, `seen` the paths `changed_by` returned. A claim is seen when, after `_without_root(claim, root)`, a leading `./` removed and `ASCII_LOWER` applied, it equals a seen path (ASCII-lowered) or ends with `/` plus it. Returns the claims not seen, as written. Non-string claims are dropped.
-
-### C5 · The engines (WP-02)
-
-- `verification_defects`: each defect's `evidence` is `verification_evidence(v, wp, plan_wps)`.
-- The review record: `refuted` and `advisory` of each axis, and `standards.waived`, go through `owned(items, plan owners, plan root)`.
-- `unchanged_claims(report, out, ident)` returns `claims_unseen(report["files"], changed_by(out, ident), plan root)` with today's guards.
-- The conformance summary gains `review_wps` (`reviewWps`): for the last review, `{"<axis>.<kind>": [wp, ...]}` for each of `confirmed`, `refuted`, `advisory` and (standards) `waived`, in order; a kind absent from the record (a scoped re-review records `addressed` and `new` instead) is left out. It is added to the compared keys of `test_pipeline.py:224-230`.
-
-### C6 · The package's quality gate (WP-03)
-
-- `zone_gate_check` branches on `WP_ID_RE`: a package uses `GATE_STATUSES`; AT and QA keep `ZONE_GATE_STATUSES`. `core.py` does not change.
-- `zone_quality_lines(manifest, owner_id)` measures a package's `files` when `owner_id` is a package of the manifest.
-- `report_gate`: for a package (`WP_ID_RE.fullmatch`), when `gate_check` returns `None`, `zone_gate_check(owner_id, status)` runs; a list refuses the report with `"{owner}: the report says {status} but files of your package are over the quality limits (denial {n} of {GATE_MAX_DENIALS}):"` and the lines, then `"Bring those files within the limits (shorter lines, smaller functions, a large file split in two) without changing what they do, and submit the report again."` The denial counter is the package's, shared with the acceptance gate.
+- `RELEASE_RE = re.compile(r"(?:^|[\s;&|(])(?:(?:python3?|sh)\s+)?[\w./\\-]*agentic(?:\.py)?\s+release(?![\w-])")` (a `\` in the class: Windows paths).
+- It is matched against the command with each quoted string replaced: a quoted string whose content is only a path to the script (`fullmatch` of `[\w./\\-]*agentic(?:\.py)?`) becomes that content without its quotes; any other quoted string becomes `''` (through `QUOTED_RE`, `.claude/bin/guardrail.py`). So `python3 ".claude/bin/agentic.py" release QA` is matched, while `release-notes` and `grep -rn "agentic.py release" .` are not.
+- In `universal_checks`, a Bash command matching it from an agent (`agent_id or owner_id`) is blocked with `"freeing a claim is a person's decision: report BLOCKER and name the claim; only the main thread or a terminal runs agentic.py release."`
+- `claim`'s conflict message becomes `"{wanted} was already claimed by another agent in this stage. If that agent was stopped (a resumed run), the person running the flow frees it with `python3 .claude/bin/agentic.py release {wanted}`: report BLOCKER and say so."`
 
 ## 7. Conventions
 
-- Mirror the surrounding code: plain functions with a docstring that states the rule; the JS mirror carries a comment naming its Python twin.
-- A gate that cannot decide lets the report through (fails open), as `zone_gate_check` does.
-- CI runs Python 3.9: no `X | None` in annotations.
-- Functions within 60 lines, files within their limits, lines within 120 characters.
+- Mirror `agentic.py`'s command handlers and `guardrail.py`'s refusals: one-line docstrings that state the rule, `die`/`block` with a message the reader can act on.
+- CI runs Python 3.9: no `X | None` in annotations. Functions within 60 lines, lines within 120 characters.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · Each suspect package gets only its own failing lines (#157)
-  - Scenario: a temporary repo (`test_agentic.Repo`, packages WP-01 `src/a.py`, WP-02 `src/b/`) whose `verify.tests` prints `FAIL file src/a.py exceeds its long_lines allowance` and `FAIL file src/b/x.py exceeds its long_lines allowance` and exits 1; no baseline.
-  - Action: `agentic.py verify`.
-  - Expected: `suspects["WP-01"]["lines"] == ["tests: FAIL file src/a.py exceeds its long_lines allowance"]` and WP-02's holds only its line. `verification_evidence` for WP-01 contains WP-01's line and `Other failing lines belong to WP-02`, and not `src/b/x.py`.
-  - Must not: change the evidence when `lines` is absent (today's string, character for character).
-  - Check: `test_fix_cycle4.py`, `test_ac_001_*`
+- AC-001 · A person frees a stopped agent's claim, and the new agent can claim (#161)
+  - Scenario: a temporary repo (`test_agentic.Repo`); agent `q1` (type `qa`) claims `QA` through the hook.
+  - Action: agent `q2` (type `qa`) claims `QA`; `agentic.py release QA` from the main thread; `q2` claims `QA` again.
+  - Expected: the first `q2` claim exits 2 with `was already claimed` and `agentic.py release QA`; `release` prints `Released QA (agent q1).` and exits 0; the second `q2` claim exits 0 and `claims.json` maps `q2` to `QA` and holds no `q1`.
+  - Must not: free another zone's claim (an implementer's `WP-01` claim made before stays).
+  - Check: `test_release_claims.py`, `test_ac_001_*`; fails on `main` (no `release` command)
   - WP: WP-01
 
-- AC-002 · Both engines give each package its own evidence
-  - Scenario: Annex A, scenario 1.
-  - Action: both engines run it.
-  - Expected: they agree on every compared key; WP-01's fix prompt contains `src/a.py` and `Other failing lines belong to WP-02` and not `src/b/x.py`; WP-02's the reverse.
-  - Must not: change any existing scenario's prompts.
-  - Check: `test_fix_cycle4.py`, `test_ac_002_*`
-  - WP: WP-02
-
-- AC-003 · Every finding of the review names its owner (#159)
-  - Scenario: owners `{"WP-01": ["src/a.py"], "WP-04": ["web/"]}`, root `C:/repo`; findings with `wp` `WP-03` on `web/Logs.svelte`, `wp` `WP-01` on `src/a.py`, `wp` `WP-03` on `docs/x.md`, `wp` `WP-01` on `README.md`, and a string.
-  - Action: `findings.owned`.
-  - Expected: `wp` `WP-04` with `wp_from` `WP-03`; the second is the same object; `wp` `None` with `wp_from` `WP-03`; the fourth is the same object (`WP-01` is a package); the string is kept. A `file` `C:\repo\web\Logs.svelte` gives `WP-04` too.
-  - Must not: split a finding into several.
-  - Check: `test_fix_cycle4.py`, `test_ac_003_*`
+- AC-002 · `release` without an id frees every claim, and refuses an unknown id
+  - Scenario: claims for `WP-01`, `WP-02` and `QA`.
+  - Action: `agentic.py release`; then `agentic.py release`; then `agentic.py release WP-99`.
+  - Expected: the first prints three `Released` lines and leaves `claims.json` empty; the second prints `Nothing to release.` and exits 0; the third exits 1 with `WP-99 does not exist in the manifest.`
+  - Must not: fail on a missing `claims.json` (the call may create an empty one).
+  - Check: `test_release_claims.py`, `test_ac_002_*`
   - WP: WP-01
 
-- AC-004 · Both engines record the owner of advisory, refuted and waived findings
-  - Scenario: Annex A, scenario 2.
-  - Action: both engines run it.
-  - Expected: they agree on `review_wps`; the advisory finding on `src/c.py` reported with `wp` `WP-09` is recorded with `WP-03`; the refuted one on an unowned file with `null`.
-  - Must not: change `review_axes` of any scenario.
-  - Check: `test_fix_cycle4.py`, `test_ac_004_*`
-  - WP: WP-02
-
-- AC-005 · A claimed path is read as the flow reads paths (#158)
-  - Scenario: seen `["next/README.md"]`, root `C:/Repo`.
-  - Action: `findings.claims_unseen` on `["C:\\Repo\\next\\README.md"]`, `["c:\\repo\\Next\\ReadMe.md"]`, `["./next/README.md"]`, `["D:\\other\\next\\READMEX.md"]`, `[5]`.
-  - Expected: `[]`, `[]`, `[]`, `["D:\\other\\next\\READMEX.md"]`, `[]`.
-  - Must not: count `next/README.md.bak` or `xnext/README.md` as seen.
-  - Check: `test_fix_cycle4.py`, `test_ac_005_*`; the engines' path is checked by AC-006
+- AC-003 · No agent can run `release`
+  - Scenario: a temporary repo.
+  - Action: Bash calls through `agentic.py hook`: `python3 .claude/bin/agentic.py release QA` with an `agent_id` and no claim; the same with `AGENTIC_WP=WP-01`; `cd x && agentic.py release` with an `agent_id`; `python3 ".claude/bin/agentic.py" release QA` and `python3 .claude\bin\agentic.py release` with an `agent_id`; `python3 .claude/bin/agentic.py release QA` with no `agent_id` and no `AGENTIC_WP`.
+  - Expected: the first five exit 2 with `freeing a claim is a person's decision`; the last exits 0.
+  - Must not: refuse `agentic.py claim QA`, `agentic.py status`, `agentic.py release-notes`, `echo release` or `grep -rn "agentic.py release" .` from an agent.
+  - Check: `test_release_claims.py`, `test_ac_003_*`
   - WP: WP-01
 
-- AC-006 · No false ghost in either engine
-  - Scenario: Annex A, scenario 3.
-  - Action: both engines run it.
-  - Expected: no `documentation` pending item about claims; the engines agree.
-  - Must not: hide the existing ghost scenario (`the doc-updater claims changes that are not on disk` still reports its item).
-  - Check: `test_fix_cycle4.py`, `test_ac_006_*`
+- AC-004 · The agents are told to stop what their tests start (#162)
+  - Scenario: the rule and agent files.
+  - Action: read them.
+  - Expected: `.claude/rules-library/common.md`'s `## Tests` has a line containing `background` and `cleanup`; its `## Commands` keeps the pinned line and has a line containing `background` and `timeout`; `qa.md` and `test-author.md` each have a line containing `background` and `stop`; `.claude/commands/implement.md` has a line containing `agentic.py release`.
+  - Must not: drop `## Before saying DONE`, or the Commands line `test_short_outputs.py` pins.
+  - Check: `test_release_claims.py`, `test_ac_004_*` (the `implement.md` part in the flow's own repo only)
   - WP: WP-02
 
-- AC-007 · The stop gate holds a package to the quality limits of its files
-  - Scenario: a temporary repo with a quality baseline (`agentic.py quality --init`), an acceptance command that passes, WP-01 owning `src/a.py`; then `src/a.py` gains a line of 130 characters.
-  - Action: a finished report of WP-01 through `agentic.py hook`, three times; and once with status `BLOCKED`.
-  - Expected: the first two are refused (exit 2) with `files of your package are over the quality limits` and a line naming `src/a.py`; the third is let through (two denials); `BLOCKED` is never refused. A file of WP-02 over the limits does not refuse WP-01.
-  - Must not: refuse a package whose files are within the limits; refuse when there is no quality baseline.
-  - Check: `test_fix_cycle4.py`, `test_ac_007_*`
-  - WP: WP-03
-
-- AC-008 · Release 2.24.1
+- AC-005 · Release 2.24.2
   - Scenario: the repository after the change.
   - Action: read the release files; run `agentic.py quality`.
-  - Expected: plugin version at least 2.24.1; the key after `"2.24.1"` in `upgrade.NOTES` is `"2.24.0"`, and its text names issues 157, 158 and 159; `docs/how-it-works.md` names `wp_from` and `lines` for suspects and not `2.24.1`; `quality` exits 0.
+  - Expected: plugin version at least 2.24.2; the key after `"2.24.2"` in `upgrade.NOTES` is `"2.24.1"`, and its text names `agentic.py release` and issues 161 and 162; `docs/how-it-works.md` names `agentic.py release` and not `2.24.2`; `quality` exits 0.
   - Must not: leave `test_acceptance_v222.py`'s exact pin on the old version.
-  - Check: `test_fix_cycle4.py`, `test_ac_008_*` (the flow's own repo only)
-  - WP: WP-04
+  - Check: `test_release_claims.py`, `test_ac_005_*` (the flow's own repo only)
+  - WP: WP-03
 
 ### Work packages
 
-#### WP-01 · The shared functions and verify's lines
+#### WP-01 · `release` and its guard
 
 - Wave: 1.
-- Files: `.claude/bin/verification.py`, `.claude/bin/findings.py`, `.claude/bin/test_fix_157_159.py`, `.claude/bin/test_quality_limits.py`, `.claude/bin/test_failure_evidence.py`.
-- Implements C1 to C4 (Python), and C6's `zone_quality_lines` for a package.
-- ACs: AC-001, AC-003, AC-005.
-- Patterns to mirror: `.claude/bin/findings.py:166-215`; `.claude/bin/verification.py:471-483`; `.claude/bin/verification.py:394-404`.
-- Gotchas: `attribute` normalises the root away; call it per line, not on the joined text, or every line matches every package. `owned` must return the same object when nothing changes, as `split_by_owner` does.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_fix_157_159.py`; `python3 -m unittest discover -s .claude/bin -p test_fix_cycle4.py -k ac_001 -k ac_003 -k ac_005`; `python3 .claude/bin/agentic.py quality`.
+- Files: `.claude/bin/guardrail.py`, `.claude/bin/agentic.py`, `.claude/bin/test_definitions.py`.
+- Implements C1 to C3.
+- ACs: AC-001, AC-002, AC-003.
+- Patterns to mirror: `.claude/bin/guardrail.py:155-185` (`claim`); `.claude/bin/agentic.py:149-180` (`cmd_claim`, `cmd_mark`); `.claude/bin/guardrail.py:265-274` (`universal_checks`).
+- Gotchas: the stuck agent has an `agent_id` but no owner (its claim failed), so the refusal must use `agent_id or owner_id`, not the zone rules; `release` is not a `seq` step; `agentic.py`'s `Subcommands:` docstring must list it or `test_definitions` fails.
+- Imports: `from core import with_claims, ledger_update` (already imported where needed); `release_claims` is imported by `agentic.py` from `guardrail`.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_release_claims.py -k ac_001 -k ac_002 -k ac_003`; `python3 -m unittest discover -s .claude/bin -p test_guardrail.py`; `python3 -m unittest discover -s .claude/bin -p test_definitions.py`.
 
-#### WP-02 · Both engines
+#### WP-02 · The rules and the agents
 
-- Wave: 2 (the Python engine imports and runs WP-01's functions).
-- Files: `.claude/bin/pipeline.py`, `.claude/workflows/agentic-implement.js`, `.claude/bin/conformance.json`, `.claude/bin/test_pipeline.py`, `.claude/bin/test_workflow.mjs`.
-- Implements C5 and the JS mirrors of C2 to C4. Consumes C2 to C4 by implementation.
-- ACs: AC-002, AC-004, AC-006.
-- Patterns to mirror: `.claude/workflows/agentic-implement.js:181-212` (mirrors of findings.py); `.claude/bin/pipeline.py:541-551`; `.claude/bin/test_pipeline.py:195-201`.
-- Gotchas: `ownedBy` runs after the `refuted.includes(f)` filters (identity comparison). `pipeline.py` has 21 lines of room under its limit; the logic stays in `findings.py`. The JS mirrors must give byte-identical prompts.
-- Validation: `node .claude/bin/test_workflow.mjs`; `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`; the AC-002, AC-004 and AC-006 tests.
+- Wave: 1.
+- Files: `.claude/rules-library/common.md`, `.claude/agents/qa.md`, `.claude/agents/test-author.md`, `.claude/commands/implement.md`.
+- Consumes C2 by signature (the command and what it prints).
+- ACs: AC-004.
+- Patterns to mirror: `.claude/rules-library/common.md:39-58`; `.claude/agents/qa.md:37-39`; `.claude/commands/implement.md:49-53`.
+- Text to convey: in `## Tests`, a process a test starts (a server, a watcher, a child of the test) is stopped in that test or its cleanup block, and the test waits for it to end. In `## Commands`, after the pinned line: a command that may leave a background process is not piped (`| tail`, `| grep`), because the process keeps the pipe open and the call never returns; write its output to a file and read the end, or give it an explicit timeout. In `qa.md` step 5 and step 7, and as a new test-author rule after rule 5: stop every background process a test starts. In `/implement`, after the Status bullet: when a resumed run's agent reports that its zone `was already claimed`, the agent that held it was stopped; run `python3 .claude/bin/agentic.py release <ID>` from the main thread and resume the run.
+- Gotchas: run `python3 .claude/bin/agentic.py rules-sync` right after editing the library file, or `test_short_outputs.py` finds the installed copy out of date.
+- Validation: `python3 .claude/bin/agentic.py rules-sync`; `python3 -m unittest discover -s .claude/bin -p test_release_claims.py -k ac_004`; `python3 -m unittest discover -s .claude/bin -p test_short_outputs.py`.
 
-#### WP-03 · The package's quality gate
+#### WP-03 · Documentation and release 2.24.2
 
-- Wave: 2 (it runs WP-01's `zone_quality_lines` for a package).
-- Files: `.claude/bin/stage.py`, `.claude/bin/guardrail.py`, `.claude/bin/test_zone_gate.py`.
-- Implements C6 (consumes `zone_quality_lines` for a package by implementation).
-- ACs: AC-007.
-- Patterns to mirror: `.claude/bin/stage.py:458-476`; `.claude/bin/guardrail.py:289-308`.
-- Gotchas: `test_zone_gate.py`'s `("WP-01", "DONE")` case passes today only because `zone_gate_check` catches the mocked error; rewrite it to assert that a package's finished report is measured (a patched `zone_quality_lines` returning one line gives a refusal). The acceptance gate's denial and the quality gate's share one counter, so a package is refused at most twice in all; the quality check runs only when the acceptance gate let the report through.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_fix_cycle4.py -k ac_007`; `python3 -m unittest discover -s .claude/bin -p test_guardrail.py`; `python3 -m unittest discover -s .claude/bin -p test_zone_gate.py`.
-
-#### WP-04 · Documentation and release 2.24.1
-
-- Wave: 3.
-- Files: `docs/how-it-works.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`, `.claude/bin/test_acceptance_v222.py`.
-- ACs: AC-008.
+- Wave: 2.
+- Files: `docs/how-it-works.md`, `docs/how-to/README.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`, `.claude/bin/test_acceptance_v222.py`.
+- ACs: AC-005.
+- Text: `docs/how-to/README.md` names `agentic.py release` beside `stop` in its command list (lines 185-190), within its 260 lines; `how-it-works.md` says when a person runs it. `test_acceptance_v222.py:229` becomes `"2.24.2"`; the acceptance file writes the old version as `"2.24." + "1"` (as `.claude/bin/test_fix_cycle4.py:212-214` does).
 - Patterns to mirror: `.claude/bin/upgrade.py:156-163`.
-- Validation: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`, all green; `node .claude/bin/test_workflow.mjs`; `python3 .claude/bin/agentic.py quality`.
+- Gotchas: the note goes directly above `"2.24.1"`; the budget is measured last and its `why` names 2.24.2, design 0040, `release` and the rules text; `flow-history.json` is regenerated last.
+- Validation: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`, all green; `python3 -m unittest discover -s acceptance`; `python3 -m unittest discover -s qa`; `node .claude/bin/test_workflow.mjs`; `python3 .claude/bin/agentic.py quality`.
 
 ```json wp-manifest
 {
   "maintainer": true,
   "stack": ["python", "typescript"],
   "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(node .claude/bin/test_workflow.mjs)", "Bash(python3 .claude/bin/agentic.py quality)"],
-  "acceptance": {"files": [".claude/bin/test_fix_cycle4.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_fix_cycle4.py"},
+  "acceptance": {"files": [".claude/bin/test_release_claims.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_release_claims.py"},
   "verify": {"build": "python3 -m unittest discover -s bench -p \"test_*.py\"", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s bench/acceptance", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
   "work_packages": [
-    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/verification.py", ".claude/bin/findings.py", ".claude/bin/test_fix_157_159.py", ".claude/bin/test_quality_limits.py", ".claude/bin/test_failure_evidence.py"],
-     "acs": ["AC-001", "AC-003", "AC-005"], "mirror": [".claude/bin/findings.py:166-215", ".claude/bin/verification.py:471-483", ".claude/bin/verification.py:394-404"]},
-    {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"], "files": [".claude/bin/pipeline.py", ".claude/workflows/agentic-implement.js", ".claude/bin/conformance.json", ".claude/bin/test_pipeline.py", ".claude/bin/test_workflow.mjs"],
-     "acs": ["AC-002", "AC-004", "AC-006"], "mirror": [".claude/workflows/agentic-implement.js:181-212", ".claude/bin/pipeline.py:541-551", ".claude/bin/test_pipeline.py:195-201"]},
-    {"id": "WP-03", "wave": 2, "depends_on": ["WP-01"], "files": [".claude/bin/stage.py", ".claude/bin/guardrail.py", ".claude/bin/test_zone_gate.py"],
-     "acs": ["AC-007"], "mirror": [".claude/bin/stage.py:458-476", ".claude/bin/guardrail.py:289-308"]},
-    {"id": "WP-04", "wave": 3, "depends_on": ["WP-01", "WP-02", "WP-03"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
-     "acs": ["AC-008"], "mirror": [".claude/bin/upgrade.py:156-163"]}
+    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/guardrail.py", ".claude/bin/agentic.py", ".claude/bin/test_definitions.py"],
+     "acs": ["AC-001", "AC-002", "AC-003"], "mirror": [".claude/bin/guardrail.py:155-185", ".claude/bin/agentic.py:149-180", ".claude/bin/guardrail.py:265-274"]},
+    {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/rules-library/common.md", ".claude/agents/qa.md", ".claude/agents/test-author.md", ".claude/commands/implement.md"],
+     "acs": ["AC-004"], "mirror": [".claude/rules-library/common.md:39-58", ".claude/agents/qa.md:37-39", ".claude/commands/implement.md:49-53"]},
+    {"id": "WP-03", "wave": 2, "depends_on": ["WP-01", "WP-02"], "files": ["docs/how-it-works.md", "docs/how-to/README.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
+     "acs": ["AC-005"], "mirror": [".claude/bin/upgrade.py:156-163"]}
   ]
 }
 ```
 
 ## 9. Test strategy
 
-- Unit: `test_fix_157_159.py` (WP-01); the engines' mirrors are compared through conformance.
-- Acceptance: `test_fix_cycle4.py`, written first; AC-001, AC-003 and AC-005 fail on `main` because of each bug.
+- Acceptance: `test_release_claims.py`, written first; AC-001 fails on `main`.
+- WP-01's own cases sit in the acceptance file's scenarios and in `test_guardrail.py`'s existing claim test, which keeps passing.
+- Expected red until their owners land: `test_definitions`' cited-commands check while `implement.md` names `release` before WP-01; `test_lean`'s budget until WP-03.
 - Executed by hand (`"maintainer": true`).
 
 ## 10. Decisions
 
 | Decision | Discarded | Why |
 |---|---|---|
-| `verify` computes each package's lines; the engines only pick them | Each engine filters lines itself | One deterministic implementation; the engines stay small and equal |
-| Evidence falls back to today's string without `lines` | Requiring `lines` | Existing scenarios and older output keep working |
-| A note names the other packages | Their lines | The package knows the failure is shared without being shown files it must not touch |
-| Unowned findings get `null` (user: "null or the zone") | The zone | The engines' plan holds packages' files only |
-| `claims_unseen` folds ASCII case on every system | Only on Windows | The engines do not know the system; two claimed files that differ only in case are not a real case |
-| The quality gate shares the acceptance gate's counter | A counter of its own | At most two refusals per package, as today |
-| One design and one release for the three bugs (user's choice) | One per bug | The same files in both engines |
+| A person frees the claim with `agentic.py release` (user's choice) | `claim` taking over a silent holder's claim; re-opening the stage on resume | The flow cannot tell a stopped agent from one in a long test; the cache is not the flow's |
+| `release` without an id frees every claim (recommended default; the question was not answered) | An id always required | A wave of implementers stopped at once needs one call |
+| The refusal for agents uses `agent_id or owner_id` | The zone rules (`bash_rules`) | The stuck agent has no zone: its claim was refused |
+| #161 and #162 in one design and one release (user: "all at once") | Two cycles | Small, disjoint files |
+| #157, #158, #159 left out | Re-doing them | Already fixed in 2.24.1 |
 
 ## 11. Risks and open questions
 
-- #158's cause in the field run is not confirmed; if the warning comes back with relative paths, it is another cause.
-- The quality gate compares with the baseline, so violations the baseline already stored stay allowed; a package is refused only for new ones.
-- **The size budget**: `code_lines` is measured at 9281 in `flow-budget.json`; every package adds code, so `test_lean`'s budget test is red from wave 1 until WP-04 raises it. That failure is expected until then.
-- **Quality room in the engines**: `agentic-implement.js` has 30 lines under its stored size and `pipeline.py` 21 under 800; if the mirrors need more, the person executing the plan raises the stored size in `.claude/quality-baseline.json` by hand (no package may), and says so in the PR.
-- Rollback: install 2.24.0.
-
-## Annex A · Conformance scenarios
-
-Scenarios 1 and 2 add to the plan `"owners": {"WP-01": ["src/a.py"], "WP-02": ["src/b/"], "WP-03": ["src/c.py"]}` and `"root": "C:/repo"`; `wave_of` is the default plan's.
-
-1. `verification evidence goes to each package`: the first `verify` exits 3 with `suspects` `{"WP-01": {"phases": ["quality"], "files": ["src/a.py"], "acs": [], "lines": ["quality: FAIL file src/a.py exceeds its long_lines allowance"]}, "WP-02": {"phases": ["quality"], "files": ["src/b/x.py"], "acs": [], "lines": ["quality: FAIL file src/b/x.py exceeds its long_lines allowance"]}}` and a blocking `quality` phase whose `failing_lines` hold both lines; the second entry of `verify` is `null` (the default passing output).
-2. `advisory and refuted findings name their owner`: the Standards reviewer reports an advisory (`tier` `finish`) finding with `wp` `WP-09` on `src/c.py` and a reflex (`tier` `reflex`, `severity` `high`) finding with `wp` `WP-09` (not in the plan) on `tools/x.py`, which no package owns, that the verifier refutes with confidence 0.9.
-3. `a claimed Windows path is the file close-stage saw`: `docs` on, `codemap` `docs/CODEMAP.md`, the plan's `root` `C:/repo`; `close-stage docs` prints `DOCS: 1 file(s) changed: next/README.md\nRESULT: OK`; the doc-updater reports `files` `["C:\\repo\\next\\README.md"]`.
+- `release` frees a claim a live agent still holds if a person runs it at the wrong time; the agent then writes under a zone another agent may also claim. The refusal text and `/implement` tie it to a stopped run.
+- The rules for #162 only instruct; a test that leaves a process behind is still possible. Detecting a hung agent is #150.
+- Rollback: install 2.24.1.

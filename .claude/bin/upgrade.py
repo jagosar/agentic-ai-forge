@@ -153,6 +153,13 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.24.2": [
+        "A resumed run's agent can claim again (issue 161): `python3 .claude/bin/agentic.py release [ID]`, run by a "
+        "person from the main thread or a terminal, frees the claim of an agent that was stopped (every claim "
+        "without an id); the claim refusal names it and the hook refuses it from any agent. The common test rules, "
+        "QA and the test-author now say a process a test starts is stopped in its cleanup, and a command that may "
+        "leave one is not piped without a timeout (issue 162).",
+    ],
     "2.24.1": [
         "Fixes from the xmm-test-tool nightly. A verification failure gives each suspect package only its own "
         "failing lines (`suspects[wp].lines`), with a note naming the others, so a fix no longer edits another "

@@ -43,6 +43,7 @@ In a repo with code, imitating what exists is worth more than applying a prefere
 - Test edge cases and error cases, not just the happy path: empty, null, maximum, duplicate, no permissions.
 - Tests are deterministic: no real network, no dependence on the clock or on execution order. Test doubles are defined in the WP's own files.
 - A failing test is fixed or reported. It is never disabled to turn it green (the hook blocks that).
+- A process a test starts (a server, a watcher, a child of the test) is stopped in that test or its cleanup block, and the test waits for it to end: a background process left alive keeps the run's output open.
 
 ## Security
 
@@ -55,6 +56,7 @@ In a repo with code, imitating what exists is worth more than applying a prefere
 ## Commands
 
 - Run tests, builds and linters with their quiet or summary flags (`-q`, `--silent`, `--reporter=dot`) and filter a long output (`| tail -n 80`, `grep`): every line you print stays in your context and is read again on each later turn. The flow cuts a Bash output over 80 lines to its failing lines and its end, and saves the whole of it under `.claude/state/outputs/`, where you can read or grep it.
+- A command that may leave a background process is not piped (`| tail`, `| grep`): the process keeps the pipe open and the call never returns. Write its output to a file and read the end, or give it an explicit timeout.
 
 ## Before saying DONE
 

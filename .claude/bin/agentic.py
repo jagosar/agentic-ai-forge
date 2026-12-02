@@ -57,6 +57,7 @@ Subcommands:
   mark ID ESTADO [NOTA]
                       Updates the ledger by hand: running, done, blocker, pass, fail, stopped.
   stop [ID...]        Stops the running agents (all of them if none is given) and records it in the ledger.
+  release [ID...]     Frees the claims of those ids (all, without one): only for an agent that was stopped.
   hook                PreToolUse hook (reads JSON from stdin).
   hooks-check         JSON: whether the guardrail hook runs in this session (exit 3 if it does not).
   sessions-check [--ignore ID]...
@@ -116,7 +117,7 @@ from launch import (  # noqa: E402
     load_spec, pipeline_plan, render_prompt, run_acceptance, run_docs, run_pipeline, run_qa,
     SEQ_COMMANDS, run_review, run_steps, run_wave, seq, structured_report, write_briefs,
 )
-from guardrail import hook, hooks_check, sessions_check  # noqa: E402
+from guardrail import hook, hooks_check, release_claims, sessions_check  # noqa: E402
 
 __all__ = [
     "ROOT", "QUALITY_BASELINE", "SKIP_DIRS", "USAGE", "is_flow_repo", "maintainer_mode",
@@ -182,6 +183,20 @@ def cmd_mark(args):
 
 def cmd_stop(args):
     stop(args)
+
+
+def cmd_release(args):
+    """Frees a stopped agent's claim so a resumed run's new agent can claim (design 0040)."""
+    known = entities(require_valid())
+    for jid in args:
+        if jid not in known:
+            die(f"{jid} does not exist in the manifest.")
+    freed = release_claims(args)
+    for agent_id, jid in freed:
+        print(f"Released {jid} (agent {agent_id}).")
+        ledger_update(jid, note="claim released by hand")
+    if not freed:
+        print("Nothing to release.")
 
 
 def plan_provenance():
@@ -448,7 +463,8 @@ def cmd_run_wave(args):
 
 COMMANDS = {
     "hook": cmd_hook, "hooks-check": cmd_hooks_check, "claim": cmd_claim, "status": cmd_status, "mark": cmd_mark,
-    "stop": cmd_stop, "validate": cmd_validate, "run-qa": cmd_run_qa, "pipeline-plan": cmd_pipeline_plan,
+    "stop": cmd_stop, "release": cmd_release,
+    "validate": cmd_validate, "run-qa": cmd_run_qa, "pipeline-plan": cmd_pipeline_plan,
     "quality": cmd_quality, "open-stage": cmd_open_stage,
     "close-stage": cmd_close_stage, "briefs": cmd_briefs, "seq": cmd_seq, "run-pipeline": cmd_run_pipeline,
     "verify": cmd_verify, "baseline": cmd_baseline, "save-result": cmd_save_result,
