@@ -123,7 +123,8 @@ def trim(payload, env, root):
     """The hook's answer for one call: the replaced output, or None (nothing printed)."""
     if not isinstance(payload, dict) or payload.get("tool_name") != "Bash":
         return None
-    command = (payload.get("tool_input") or {}).get("command", "") if isinstance(payload.get("tool_input"), dict) else ""
+    tool_input = payload.get("tool_input")
+    command = tool_input.get("command", "") if isinstance(tool_input, dict) else ""
     if "agentic.py" in str(command):
         return None
     owner = owner_of(payload, env, root)
