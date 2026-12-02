@@ -41,6 +41,7 @@ Python 3.9+ (standard library only). No new dependency.
 .claude/agents/test-author.md        WP-02  rule 5
 .claude/commands/implement.md        WP-02  the resume procedure
 docs/how-it-works.md                 WP-03
+docs/how-to/README.md                WP-03  release beside stop
 .claude-plugin/plugin.json           WP-03  2.24.2
 .claude/bin/upgrade.py               WP-03  NOTES["2.24.2"]
 .claude/flow-budget.json             WP-03
@@ -62,7 +63,7 @@ docs/how-it-works.md                 WP-03
 | `cmd_claim`, `cmd_mark`: a command validates its arguments with `die("Uso: ...")` and checks ids with `entities(require_valid())` | `.claude/bin/agentic.py:149-180` | `cmd_release` mirrors them | read |
 | The `Subcommands:` docstring lists every command; a test pins the list and the count (39) | `.claude/bin/agentic.py:55-59`, `.claude/bin/test_definitions.py:506-510` | `release` is added to both; the count becomes 40 | read |
 | A test checks that the installed `.claude/rules/agentic/common.md`, when present, equals the library's | `.claude/bin/test_short_outputs.py:225-232` | After editing the library, run `agentic.py rules-sync` at once | read |
-| A test checks that every `agentic.py` command a document cites exists | `.claude/bin/test_definitions.py:500-520` | `implement.md` citing `release` is red until WP-01 adds the command | inferred |
+| A test checks that every `agentic.py` command a document cites exists | `.claude/bin/test_definitions.py:524-532` | `implement.md` citing `release` is red until WP-01 adds the command | read |
 | A test checks the claim refusal contains `was already claimed` | `.claude/bin/test_guardrail.py:330-338` | The sentence stays; one is appended | read |
 | The common rules' `## Tests` and `## Commands`; a test pins the Commands line with `-q`, `tail -n 80` and `.claude/state/outputs/` | `.claude/rules-library/common.md:39-58`, `.claude/bin/test_short_outputs.py:225-235` | That line stays; a new one follows it | read |
 | QA's process steps 5 (Execution) and 7 (Clean-up) | `.claude/agents/qa.md:37-39` | The rule goes in step 7 and step 5 | read |
@@ -84,12 +85,14 @@ Removes from `claims.json` every entry whose zone is in `ids`, or every entry wh
 ### C2 · `agentic.py release [ID...]` (WP-01)
 
 - It always calls `require_valid()` (an invalid or missing manifest stops it, as every command that reads ids). Each `ID` must be a manifest entity (`entities(require_valid())`, which holds the packages, `AT`, `QA`, `REVIEW`, `DOCS`); otherwise `die(f"{ID} does not exist in the manifest.")`.
+- Its `Subcommands:` docstring line, after `stop`: `  release [ID...]     Frees the claims of those ids (all, without one): only for an agent that was stopped.`
 - Prints one line per freed claim, `Released <zone> (agent <agent_id>).`, or `Nothing to release.`; exits 0.
 - Adds a ledger note to each freed zone: `note="claim released by hand"`, state unchanged (`ledger_update(zone, note=...)`).
 
 ### C3 · The hook (WP-01)
 
-- `RELEASE_RE = re.compile(r"(?:^|[\s;&|(])(?:(?:python3?|sh)\s+)?[\w./-]*agentic(?:\.py)?\s+release(?![\w-])")`, matched against the command with its quoted strings blanked (`QUOTED_RE.sub("''", cmd)`, as `commit_skips_hooks` is called), so `release-notes` and a quoted `"agentic.py release"` in a grep are not matched.
+- `RELEASE_RE = re.compile(r"(?:^|[\s;&|(])(?:(?:python3?|sh)\s+)?[\w./\\-]*agentic(?:\.py)?\s+release(?![\w-])")` (a `\` in the class: Windows paths).
+- It is matched against the command with each quoted string replaced: a quoted string whose content is only a path to the script (`fullmatch` of `[\w./\\-]*agentic(?:\.py)?`) becomes that content without its quotes; any other quoted string becomes `''` (through `QUOTED_RE`, `.claude/bin/guardrail.py`). So `python3 ".claude/bin/agentic.py" release QA` is matched, while `release-notes` and `grep -rn "agentic.py release" .` are not.
 - In `universal_checks`, a Bash command matching it from an agent (`agent_id or owner_id`) is blocked with `"freeing a claim is a person's decision: report BLOCKER and name the claim; only the main thread or a terminal runs agentic.py release."`
 - `claim`'s conflict message becomes `"{wanted} was already claimed by another agent in this stage. If that agent was stopped (a resumed run), the person running the flow frees it with `python3 .claude/bin/agentic.py release {wanted}`: report BLOCKER and say so."`
 
@@ -114,14 +117,14 @@ Removes from `claims.json` every entry whose zone is in `ids`, or every entry wh
   - Scenario: claims for `WP-01`, `WP-02` and `QA`.
   - Action: `agentic.py release`; then `agentic.py release`; then `agentic.py release WP-99`.
   - Expected: the first prints three `Released` lines and leaves `claims.json` empty; the second prints `Nothing to release.` and exits 0; the third exits 1 with `WP-99 does not exist in the manifest.`
-  - Must not: fail on a missing `claims.json`.
+  - Must not: fail on a missing `claims.json` (the call may create an empty one).
   - Check: `test_release_claims.py`, `test_ac_002_*`
   - WP: WP-01
 
 - AC-003 · No agent can run `release`
   - Scenario: a temporary repo.
-  - Action: Bash calls through `agentic.py hook`: `python3 .claude/bin/agentic.py release QA` with an `agent_id` and no claim; the same with `AGENTIC_WP=WP-01`; `cd x && agentic.py release` with an `agent_id`; the same command with no `agent_id` and no `AGENTIC_WP`.
-  - Expected: the first three exit 2 with `freeing a claim is a person's decision`; the last exits 0.
+  - Action: Bash calls through `agentic.py hook`: `python3 .claude/bin/agentic.py release QA` with an `agent_id` and no claim; the same with `AGENTIC_WP=WP-01`; `cd x && agentic.py release` with an `agent_id`; `python3 ".claude/bin/agentic.py" release QA` and `python3 .claude\bin\agentic.py release` with an `agent_id`; `python3 .claude/bin/agentic.py release QA` with no `agent_id` and no `AGENTIC_WP`.
+  - Expected: the first five exit 2 with `freeing a claim is a person's decision`; the last exits 0.
   - Must not: refuse `agentic.py claim QA`, `agentic.py status`, `agentic.py release-notes`, `echo release` or `grep -rn "agentic.py release" .` from an agent.
   - Check: `test_release_claims.py`, `test_ac_003_*`
   - WP: WP-01
@@ -169,11 +172,12 @@ Removes from `claims.json` every entry whose zone is in `ids`, or every entry wh
 #### WP-03 · Documentation and release 2.24.2
 
 - Wave: 2.
-- Files: `docs/how-it-works.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`, `.claude/bin/test_acceptance_v222.py`.
+- Files: `docs/how-it-works.md`, `docs/how-to/README.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`, `.claude/bin/test_acceptance_v222.py`.
 - ACs: AC-005.
+- Text: `docs/how-to/README.md` names `agentic.py release` beside `stop` in its command list (lines 185-190), within its 260 lines; `how-it-works.md` says when a person runs it. `test_acceptance_v222.py:229` becomes `"2.24.2"`; the acceptance file writes the old version as `"2.24." + "1"` (as `.claude/bin/test_fix_cycle4.py:212-214` does).
 - Patterns to mirror: `.claude/bin/upgrade.py:156-163`.
 - Gotchas: the note goes directly above `"2.24.1"`; the budget is measured last and its `why` names 2.24.2, design 0040, `release` and the rules text; `flow-history.json` is regenerated last.
-- Validation: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`, all green; `node .claude/bin/test_workflow.mjs`; `python3 .claude/bin/agentic.py quality`.
+- Validation: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`, all green; `python3 -m unittest discover -s acceptance`; `python3 -m unittest discover -s qa`; `node .claude/bin/test_workflow.mjs`; `python3 .claude/bin/agentic.py quality`.
 
 ```json wp-manifest
 {
@@ -188,7 +192,7 @@ Removes from `claims.json` every entry whose zone is in `ids`, or every entry wh
      "acs": ["AC-001", "AC-002", "AC-003"], "mirror": [".claude/bin/guardrail.py:155-185", ".claude/bin/agentic.py:149-180", ".claude/bin/guardrail.py:265-274"]},
     {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/rules-library/common.md", ".claude/agents/qa.md", ".claude/agents/test-author.md", ".claude/commands/implement.md"],
      "acs": ["AC-004"], "mirror": [".claude/rules-library/common.md:39-58", ".claude/agents/qa.md:37-39", ".claude/commands/implement.md:49-53"]},
-    {"id": "WP-03", "wave": 2, "depends_on": ["WP-01", "WP-02"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
+    {"id": "WP-03", "wave": 2, "depends_on": ["WP-01", "WP-02"], "files": ["docs/how-it-works.md", "docs/how-to/README.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
      "acs": ["AC-005"], "mirror": [".claude/bin/upgrade.py:156-163"]}
   ]
 }
