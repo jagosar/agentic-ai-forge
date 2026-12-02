@@ -1,5 +1,5 @@
 {
-  "code_lines": 9281,
+  "code_lines": 9418,
   "prompt_bytes": 106703,
-  "why": "2.24.0 (design 0038): +200 code lines for outputs.py (the PostToolUse hook that cuts a flow agent's long Bash output and saves it), command_log's log_output and timings.outputs; +654 prompt bytes for the common rules' Commands section and /implement's outputs"
+  "why": "2.24.1 (design 0039, issues 157-159): +137 code lines for verify's per-package lines, verification_evidence, owned and claims_unseen with their JS mirrors, and the package quality gate; +0 prompt bytes"
 }

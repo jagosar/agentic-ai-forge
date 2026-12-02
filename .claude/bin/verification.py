@@ -41,6 +41,7 @@ PASS_LINE_RE = re.compile(r"\bPASSED\b|^\s*\[\+\]|[✓✔√]|^\s*--- PASS\b|^ok
 HEADER_LINE_RE = re.compile(r"^\s*(?:Describing|Context)\s+\S")
 PESTER_FAILED_RE = re.compile(r"^\s*\[-\]")
 MAX_FAILING_LINES = 10  # as new_failures
+SUSPECT_MAX_LINES = 20  # the failing lines a suspect package is shown as its own (issue 157)
 
 DURATION_RE = re.compile(r"\(?\b\d+(?:\.\d+)?\s?(?:ms|s|sec|secs|seconds)\b\)?|\b0x[0-9a-fA-F]+\b")  # and addresses
 
@@ -377,6 +378,19 @@ def attribute(manifest, lines, by_criteria=True):
             found[wid] = {"files": files, "acs": acs}
     return found
 
+def own_lines(manifest, suspects, phase, scan, by_criteria):
+    """Each suspect package's own failing lines of this phase: those that name, alone, one of its files or criteria,
+    as "<phase>: <line>", each once, at most SUSPECT_MAX_LINES (issue 157)."""
+    for line in scan:
+        for wid in attribute(manifest, [line], by_criteria):
+            entry = suspects.get(wid)
+            if entry is None:
+                continue
+            mine = entry.setdefault("lines", [])
+            text = f"{phase}: {line}"
+            if text not in mine and len(mine) < SUSPECT_MAX_LINES:
+                mine.append(text)
+
 QUALITY_FAIL_RE = re.compile(r"^FAIL (?:file|function) (.+?) exceeds ")
 ZONES = (("AT", at_entity), ("QA", qa_entity))  # the zones no work package may edit, and whose files quality measures
 
@@ -392,13 +406,15 @@ def zone_files(manifest, lines):
     return found
 
 def zone_quality_lines(manifest, owner_id):
-    """The quality violations of the files of that owner's zone ("AT" or "QA"): each violation line followed by its
-    detail, as quality_check prints them; [] when the zone is within the limits. Measures only the zone's files.
+    """The quality violations of the files of that owner's zone ("AT" or "QA") or package (design 0039): each
+    violation line followed by its detail, as quality_check prints them; [] when the zone is within the limits.
+    Measures only the zone's files.
     [] without a quality baseline, with an unreadable one, or for any other owner."""
     entity, state = dict(ZONES).get(owner_id), quality_state()
-    if entity is None or state is None or state.get("unreadable"):
+    package = wps(manifest).get(owner_id) if entity is None else None
+    if (entity is None and package is None) or state is None or state.get("unreadable"):
         return []
-    zone, q = entity(manifest)["files"], quality_module()
+    zone, q = (entity(manifest)["files"] if entity else package.get("files", [])), quality_module()
     files = [f for f in quality_files(state) if any(owns(z, f) for z in zone)]
     result = q.check(state, q.measure(ROOT, files, q.limits_of(state)))
     return [row for pair in zip(result["violations"], result["details"]) for row in pair]
@@ -481,6 +497,7 @@ def verify(manifest):
                 entry["phases"].append(ph["name"])
                 entry["files"] = sorted(set(entry["files"]) | set(info["files"]))
                 entry["acs"] = sorted(set(entry["acs"]) | set(info["acs"]))
+            own_lines(manifest, suspects, ph["name"], scan, not quality)
     preexisting = [p["name"] for p in phases if p.get("status") == "pre-existing failure"]
     ok = not blocking
     ledger_stage("verification", "OK" if ok else "REVIEW: " + ", ".join(blocking))

@@ -172,6 +172,7 @@ def summarize(result, state):
             "gate_denials": result.get("gate_denials", {}),
             "review_callers": (result.get("review") or {}).get("callers", 0),
             "review_axes": review_axes(result.get("review")), "rules": result.get("rules"),
+            "review_wps": review_wps(result.get("review")),
             "verification_failures": len(result.get("verification_failures") or []),
             "agent_calls": result.get("agent_calls"), "models": sorted(models), "re_review": re_review_counts(result),
             "qa_passes": [p["mode"] for p in result.get("qa_passes") or []],
@@ -201,6 +202,17 @@ def review_axes(review):
             "standards": [len(std.get(k) or []) for k in ("confirmed", "refuted", "advisory", "waived")]}
 
 
+def review_wps(review):
+    """The wp of every finding the last review recorded, per "<axis>.<kind>" (design 0039)."""
+    out = {}
+    for axis in ("spec", "standards"):
+        for kind in ("confirmed", "refuted", "advisory", "waived"):
+            items = ((review or {}).get(axis) or {}).get(kind)
+            if isinstance(items, list):
+                out[f"{axis}.{kind}"] = [f.get("wp") if isinstance(f, dict) else None for f in items]
+    return out
+
+
 def run_scenario(decl):
     state, gate, agent = world(decl)
     engine = pipeline.Pipeline(SPEC, gate, agent, parallel=lambda thunks: [t() for t in thunks],
@@ -225,7 +237,7 @@ class ConformanceTests(unittest.TestCase):
                 mine, theirs = run_scenario(decl), self.workflow[decl["name"]]
                 keys = ("result", "failed_stage", "detail", "fix_cycles", "pending", "gates", "gate_calls", "agents",
                         "not_checked", "gate_denials", "review_callers", "verification_failures", "review_axes", "rules",
-                        "agent_calls", "models", "re_review", "qa_passes", "acceptance_repairs")
+                        "agent_calls", "models", "re_review", "qa_passes", "acceptance_repairs", "review_wps")
                 for key in keys:
                     self.assertEqual(mine[key], theirs[key], key)
                 self.assertEqual(mine["prompts"], theirs["prompts"], "the agents must receive the same prompts")

@@ -153,6 +153,13 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.24.1": [
+        "Fixes from the xmm-test-tool nightly. A verification failure gives each suspect package only its own "
+        "failing lines (`suspects[wp].lines`), with a note naming the others, so a fix no longer edits another "
+        "package's file (issue 157); the stop gate also refuses a finished package whose files are over the quality "
+        "limits. Advisory, refuted and waived review findings carry the `wp` that owns their file, or null (issue "
+        "159). The doc-updater's claimed paths are compared after normalising Windows paths (issue 158).",
+    ],
     "2.24.0": [
         "Long command outputs stay out of the agents' context. A new PostToolUse hook (`outputs.py`, matcher Bash, "
         "added to .claude/settings.json by install) cuts a flow agent's Bash output over 80 lines or 8000 "

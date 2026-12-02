@@ -77,7 +77,9 @@ class HeaderTests(Case):
 
     def test_ac_002_a_failing_test_keeps_the_header_of_its_describe(self):
         console = AC601 + AC602 + [f"  {BOM}"] + AC605 + [SUMMARY]
-        self.assertEqual(self.suspects_of(console), {"WP-02": {"phases": ["tests"], "files": [], "acs": ["AC-602"]}})
+        suspects = self.suspects_of(console)
+        self.assertEqual(suspects["WP-02"].pop("lines"), ["tests: Describing AC-602 settings"])  # design 0039
+        self.assertEqual(suspects, {"WP-02": {"phases": ["tests"], "files": [], "acs": ["AC-602"]}})
 
     def test_ac_002_a_failing_test_keeps_the_headers_of_its_context(self):
         console = AC601 + AC602 + AC605 + [f"    {BOM}"] + [SUMMARY]

@@ -15,8 +15,8 @@ the package's own session, which only the fallback can) and schema= (a re-review
 import re
 
 from findings import (
-    QA_NOT_RUN_DETAIL, blocks, conflict_item, pinned_args, qa_environment_blocked, qa_not_run_items, qa_triage,
-    split_by_owner, split_pinned, waiver_for, with_fingerprints
+    QA_NOT_RUN_DETAIL, blocks, claims_unseen, conflict_item, owned, pinned_args, qa_environment_blocked,
+    qa_not_run_items, qa_triage, split_by_owner, split_pinned, verification_evidence, waiver_for, with_fingerprints
 )
 from pipeline_parts import (  # noqa: F401 - re-exported: launch.py and the tests read them as pipeline.<name>
     lines_json, compact, PLACEHOLDER_RE, render, brief, threaded, WAVE_TAIL, ANSWERED, RETRY_OUTPUT, NOT_RUN_RE,
@@ -157,7 +157,7 @@ class Pipeline:
         seen = self.changed_by(out, ident)
         if not (report and isinstance(report.get("files"), list) and seen is not None):
             return []
-        return [f for f in report["files"] if not any(f == s or f.endswith("/" + s) for s in seen)]
+        return claims_unseen(report["files"], seen, self.plan.get("root"))
 
     def pending_now(self):
         return (self.qa_pending + list(self.limit_pending) + self.conflict_pending + list(self.concern_pending)
@@ -193,8 +193,6 @@ class Pipeline:
     def verification_defects(self, v):
         v = v or {}
         suspects = v.get("suspects") or {}
-        failing = [p for p in v.get("phases") or [] if p.get("status") in ("regression", "fails")]
-        evidence = "\n".join(f"{p['name']}: " + "\n".join(failing_lines(p)) for p in failing)[:1500]
         out = []
         for wp, info in suspects.items():
             if wp not in self.plan["wave_of"]:
@@ -202,7 +200,8 @@ class Pipeline:
             acs = info.get("acs") or []
             out.append({"source": "verification", "severity": "high", "wp": wp, "file": (info.get("files") or [""])[0],
                         "problem": f"verification fails ({', '.join(info.get('phases') or [])})"
-                                   + (f" on {', '.join(acs)}" if acs else ""), "evidence": evidence})
+                                   + (f" on {', '.join(acs)}" if acs else ""),
+                        "evidence": verification_evidence(v, wp, self.plan["wave_of"])})
         return out
 
     # ---------- the pipeline ----------
@@ -531,7 +530,8 @@ class Pipeline:
         marked = with_fingerprints([{**f, "axis": "spec"} for f in spec_r["findings"]]
                                    + [{**f, "axis": "standards"} for f in std_r["findings"]])
         axes = {"spec": marked[:len(spec_r["findings"])], "standards": marked[len(spec_r["findings"]):]}
-        waived = [{**f, "waiver": w["reason"]} for f in axes["standards"] for w in [waiver_for(f, waivers)] if w]
+        own = lambda items: owned(items, self.plan.get("owners"), self.plan.get("root"))  # noqa: E731 - issue 159
+        waived = own([{**f, "waiver": w["reason"]} for f in axes["standards"] for w in [waiver_for(f, waivers)] if w])
         graves = [f for f in axes["spec"] + axes["standards"] if blocks(f, self.blocking, waivers)]
         verdicts = self.parallel([
             (lambda f=f: self.call("verifier", f"verify {f['file']}",
@@ -544,8 +544,8 @@ class Pipeline:
         for axis, items in axes.items():
             mine = [f for f in graves if f["axis"] == axis]
             confirmed = split_by_owner([f for f in mine if f not in refuted], self.plan.get("owners"), self.plan.get("root"))
-            record[axis] = {"confirmed": confirmed, "refuted": [f for f in mine if f in refuted],
-                            "advisory": [f for f in items if f not in graves and not waiver_for(f, waivers)]}
+            record[axis] = {"confirmed": confirmed, "refuted": own([f for f in mine if f in refuted]),
+                            "advisory": own([f for f in items if f not in graves and not waiver_for(f, waivers)])}
         record["standards"]["waived"] = waived
         self.run["review"] = {"scoped": False, **record, **{k: record["spec"][k] + record["standards"][k]
                                                             for k in ("confirmed", "refuted", "advisory")},

@@ -461,7 +461,9 @@ def zone_gate_check(owner_id, status):
     report is not a finished one, the owner used up its denials or the zone is within the limits. It runs the
     quality code over a baseline a person may have edited, and the hook turns an uncaught error of a zoned agent
     into a refusal with no count: so it fails open on any error at all."""
-    if not isinstance(status, str) or status not in ZONE_GATE_STATUSES.get(owner_id, ()):
+    statuses = GATE_STATUSES if isinstance(owner_id, str) and WP_ID_RE.fullmatch(owner_id) else \
+        ZONE_GATE_STATUSES.get(owner_id, ())  # a package's own files too (design 0039)
+    if not isinstance(status, str) or status not in statuses:
         return None
     try:
         if gate_denials(lambda d: None).get(owner_id, {}).get("denials", 0) >= GATE_MAX_DENIALS:

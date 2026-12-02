@@ -286,6 +286,16 @@ def resolve_owner(data, tool, tinput, agent_id, owner_id):
         owner_id = with_claims(lambda c: None).get(agent_id)
     return False, owner_id
 
+def package_quality_gate(owner_id, status):
+    """A finished package is also held to the quality limits of its own files (design 0039, issue 157)."""
+    over = zone_gate_check(owner_id, status)
+    if over:
+        denials = gate_denials(lambda d: None).get(owner_id, {}).get("denials", 0)
+        block(f"{owner_id}: the report says {status} but files of your package are over the quality limits "
+              f"(denial {denials} of {GATE_MAX_DENIALS}):\n  " + "\n  ".join(over)
+              + "\nBring those files within the limits (shorter lines, smaller functions, a large file split in "
+              "two) without changing what they do, and submit the report again.")
+
 def report_gate(owner_id, tinput):
     """StructuredOutput: the report itself, checked by the stop gate: a finished package by its acceptance tests,
     the test-author and QA by the quality limits of the files of their own zone."""
@@ -298,6 +308,7 @@ def report_gate(owner_id, tinput):
                   f"(denial {denials} of {GATE_MAX_DENIALS}). Failing lines:\n  " + "\n  ".join(failing)
                   + f"\nRun `{AGENT_ACCEPTANCE}`, fix your files and submit the report again. If a test contradicts "
                   "architecture.md, return BLOCKED and say which.")
+        package_quality_gate(owner_id, tinput.get("status"))
         return
     over = zone_gate_check(owner_id, tinput.get("status"))
     if over:

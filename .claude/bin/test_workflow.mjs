@@ -561,6 +561,17 @@ const reReviewCounts = review => {
   }
   return out
 }
+// test_pipeline.py's review_wps: the wp of every finding the last review recorded, per "<axis>.<kind>" (design 0039).
+const reviewWps = review => {
+  const out = {}
+  for (const axis of ['spec', 'standards']) {
+    for (const kind of ['confirmed', 'refuted', 'advisory', 'waived']) {
+      const items = ((review || {})[axis] || {})[kind]
+      if (Array.isArray(items)) out[`${axis}.${kind}`] = items.map(f => (f && typeof f === 'object' ? (f.wp ?? null) : null))
+    }
+  }
+  return out
+}
 const summarize = ({ result, calls, gates, gateCalls }) => {
   const seen = {}
   const prompts = {}
@@ -580,7 +591,7 @@ const summarize = ({ result, calls, gates, gateCalls }) => {
     gate_denials: result.gate_denials || {},
     review_callers: (result.review && result.review.callers) || 0,
     verification_failures: (result.verification_failures || []).length,
-    review_axes: reviewAxes(result.review), rules: result.rules ?? null,
+    review_axes: reviewAxes(result.review), rules: result.rules ?? null, review_wps: reviewWps(result.review),
     agent_calls: result.agent_calls, models: models.sort(), re_review: reReviewCounts(result.review),
     qa_passes: (result.qa_passes || []).map(p => p.mode),
     acceptance_repairs: result.acceptance_repairs || [],

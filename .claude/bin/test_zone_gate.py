@@ -71,10 +71,16 @@ class RefusalTests(ZoneCase):
 class LetThroughTests(unittest.TestCase):
     def test_owners_without_a_zone_and_unfinished_reports_cost_no_measurement(self):
         with mock.patch.object(stage, "zone_quality_lines", side_effect=AssertionError("measured")):
-            for owner, status in (("WP-01", "DONE"), ("REVIEW", "PASS"), ("DOCS", "DONE"), (None, "DONE"),
+            for owner, status in (("WP-01", "BLOCKED"), ("REVIEW", "PASS"), ("DOCS", "DONE"), (None, "DONE"),
                                   ("AT", "BLOCKER"), ("AT", "PASS"), ("QA", "BLOCKER"), ("QA", "DONE"),
                                   ("AT", None), ("AT", 5)):
                 self.assertIsNone(stage.zone_gate_check(owner, status), (owner, status))
+
+    def test_a_package_s_finished_report_is_measured(self):
+        with mock.patch.object(stage, "zone_quality_lines", return_value=["FAIL file src/a.py", "  detail"]), \
+                mock.patch.object(stage, "gate_denials", return_value={}), \
+                mock.patch.object(stage, "load_manifest", return_value={}):
+            self.assertEqual(stage.zone_gate_check("WP-01", "DONE"), ["FAIL file src/a.py", "  detail"])
 
     def test_any_error_inside_the_check_lets_the_report_through(self):
         for error in (TypeError("bad limits"), AttributeError("bad files"), KeyError("k"), RuntimeError("x")):
