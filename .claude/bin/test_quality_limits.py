@@ -63,6 +63,8 @@ class ZoneAttributionTests(VerifyCase):
         for rel in (ACCEPTANCE_FILE, "src/a.py", "qa/test_qa.py"):
             self.repo.write(rel, LONG_LINE)
         _, out = self.verify()
+        lines = out["suspects"]["WP-01"].pop("lines")  # its own failing lines (design 0039)
+        self.assertTrue(lines and all("src/a.py" in x for x in lines), lines)
         self.assertEqual(out["suspects"], {"WP-01": {"phases": ["quality"], "files": ["src/a.py"], "acs": []}})
         self.assertEqual(out["zone_suspects"], {"AT": {"phases": ["quality"], "files": [ACCEPTANCE_FILE]},
                                                 "QA": {"phases": ["quality"], "files": ["qa/test_qa.py"]}})
@@ -87,6 +89,7 @@ class ZoneAttributionTests(VerifyCase):
         repo.write("acc.py", "raise SystemExit(0)\n")
         repo.write("fail.py", f"print('FAILED {ACCEPTANCE_FILE}::test_ac_001_total')\nraise SystemExit(1)\n")
         out = json.loads(repo.run("verify").stdout.splitlines()[-1])
+        self.assertEqual(out["suspects"]["WP-01"].pop("lines"), [f"tests: FAILED {ACCEPTANCE_FILE}::test_ac_001_total"])
         self.assertEqual(out["suspects"], {"WP-01": {"phases": ["tests"], "files": [], "acs": ["AC-001"]}})
         self.assertEqual(out["zone_suspects"], {}, "only the quality phase names a zone")
 

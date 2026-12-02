@@ -1253,7 +1253,7 @@
               "wp": "WP-01",
               "file": "src/a.py",
               "line": 3,
-              "problem": "  \u00c9T\u00c9 \u00dfTRASSE \ud83d\ude00 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx  ",
+              "problem": "  ÉTÉ ßTRASSE 😀 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx  ",
               "evidence": "e",
               "fix": "f",
               "if_skipped": "s"
@@ -2851,6 +2851,158 @@
           }
         }
       ]
+    },
+    {
+      "name": "verification evidence goes to each package",
+      "plan": {
+        "owners": {
+          "WP-01": [
+            "src/a.py"
+          ],
+          "WP-02": [
+            "src/b/"
+          ],
+          "WP-03": [
+            "src/c.py"
+          ]
+        },
+        "root": "C:/repo"
+      },
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "quality"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "quality"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "quality: FAIL file src/a.py exceeds its long_lines allowance"
+                ]
+              },
+              "WP-02": {
+                "phases": [
+                  "quality"
+                ],
+                "files": [
+                  "src/b/x.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "quality: FAIL file src/b/x.py exceeds its long_lines allowance"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "quality",
+                "passed": false,
+                "status": "fails",
+                "failing_lines": [
+                  "FAIL file src/a.py exceeds its long_lines allowance",
+                  "FAIL file src/b/x.py exceeds its long_lines allowance"
+                ],
+                "tail": [
+                  "FAIL file src/a.py exceeds its long_lines allowance",
+                  "FAIL file src/b/x.py exceeds its long_lines allowance"
+                ]
+              }
+            ]
+          }
+        },
+        null
+      ]
+    },
+    {
+      "name": "advisory and refuted findings name their owner",
+      "plan": {
+        "owners": {
+          "WP-01": [
+            "src/a.py"
+          ],
+          "WP-02": [
+            "src/b/"
+          ],
+          "WP-03": [
+            "src/c.py"
+          ]
+        },
+        "root": "C:/repo"
+      },
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "not_checked": [],
+          "findings": [
+            {
+              "axis": "standards",
+              "tier": "finish",
+              "severity": "low",
+              "rule": "Reuse before writing",
+              "wp": "WP-09",
+              "file": "src/c.py",
+              "line": 3,
+              "problem": "a literal repeats an exported constant",
+              "evidence": "src/c.py:3",
+              "fix": "import it"
+            },
+            {
+              "axis": "standards",
+              "tier": "reflex",
+              "severity": "high",
+              "rule": "Line length",
+              "wp": "WP-09",
+              "file": "tools/x.py",
+              "line": 1,
+              "problem": "a long line",
+              "evidence": "tools/x.py:1",
+              "fix": "split it"
+            }
+          ]
+        }
+      ],
+      "verifier": {
+        "is_real": false,
+        "confidence": 0.9,
+        "reasoning": "the line is short"
+      }
+    },
+    {
+      "name": "a claimed Windows path is the file close-stage saw",
+      "plan": {
+        "docs": true,
+        "codemap": "docs/CODEMAP.md",
+        "root": "C:/repo"
+      },
+      "gate_fail": [
+        {
+          "prefix": "close-stage docs",
+          "exit_code": 0,
+          "output": "DOCS: 1 file(s) changed: next/README.md\nRESULT: OK"
+        }
+      ],
+      "docs": {
+        "status": "DONE",
+        "files": [
+          "C:\\repo\\next\\README.md"
+        ],
+        "changes": [
+          "usage of the new command"
+        ],
+        "unverified": [],
+        "blocker": null
+      }
     }
   ]
 }

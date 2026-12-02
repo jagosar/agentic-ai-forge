@@ -200,6 +200,26 @@ const pathsOf = (file, root) => typeof file !== 'string' ? []
 const ownerOf = (path, owners) => Object.keys(owners).sort().find(o => Array.isArray(owners[o]) &&
   owners[o].some(f => typeof f === 'string' && f && (lowAscii(path) === lowAscii(f) ||
     (f.endsWith('/') && lowAscii(path).startsWith(lowAscii(f)))))) || null
+// findings.py's owned: a recorded finding named by its file's owner, wp_from the reviewer's; never split (issue 159).
+const ownedBy = findings => {
+  const owners = plan.owners && typeof plan.owners === 'object' && !Array.isArray(plan.owners) ? plan.owners : {}
+  if (!Object.keys(owners).length) return findings
+  return findings.map(f => {
+    if (!f || typeof f !== 'object') return f
+    const found = pathsOf(f.file, str(plan.root)).map(p => ownerOf(p, owners)).find(Boolean) || null
+    const wp = found || (Object.prototype.hasOwnProperty.call(owners, f.wp) ? f.wp : null)
+    return wp === f.wp ? f : { ...f, wp, wp_from: f.wp }
+  })
+}
+// findings.py's claims_unseen: claimed paths close-stage did not see, after the flow's normalisation (issue 158).
+const claimsUnseen = (claimed, seen, root) => {
+  const keys = seen.filter(s => typeof s === 'string' && s).map(lowAscii)
+  return (claimed || []).filter(c => typeof c === 'string').filter(c => {
+    const t = noRoot(c, root)
+    const key = lowAscii(t.startsWith('./') ? t.slice(2) : t)
+    return !keys.some(s => key === s || key.endsWith('/' + s))
+  })
+}
 // findings.py's split_by_owner: the finding goes to the owner of its file (wp_from keeps the reviewer's wp), and each
 // other package owning a path of `file` or named in the evidence or fix gets a part, in id order.
 const splitByOwner = findings => {
@@ -345,9 +365,7 @@ const changedBy = (out, id) => {
 // Agents sometimes give absolute paths: it counts as seen if it ends in the relative path close-stage saw.
 const unchangedClaims = (report, out, id) => {
   const seen = changedBy(out, id)
-  return report && Array.isArray(report.files) && seen
-    ? report.files.filter(f => !seen.some(s => f === s || f.endsWith('/' + s)))
-    : []
+  return report && Array.isArray(report.files) && seen ? claimsUnseen(report.files, seen, str(plan.root)) : []
 }
 const run = { result: 'REVIEW', stages: [], baseline: null, work_packages: {}, verification: null, review: null, qa: null, test_audit: null, docs: null, fix_cycles: 0, pending: [], not_checked: [], gate_denials: {}, verification_failures: [], agent_calls: 0, environment_retries: [], qa_passes: [], acceptance_repairs: [], qa_known_failures: [] }
 // Keeps each report's not_checked per call; passes `model` only when set (escalation); counts every call, failed too.
@@ -437,16 +455,25 @@ const wavesOf = by => [...new Set(Object.keys(by).map(wp => plan.wave_of[wp]))].
 
 // A failing phase's lines for a fix: its new failures, else its failing lines, else the end of its output.
 const failingLines = p => [p.new_failures, p.failing_lines].find(x => Array.isArray(x) && x.length) || p.tail || []
-// A verification failure becomes defects of the packages that own what it mentions (agentic.py attributes them).
-const verificationDefects = v => {
+// findings.py's verification_evidence: a package's own failing lines and the other suspects named (issue 157).
+const verificationEvidence = (v, wp) => {
   const suspects = (v && v.suspects) || {}
-  const failing = ((v && v.phases) || []).filter(p => p.status === 'regression' || p.status === 'fails')
-  const evidence = failing.map(p => `${p.name}: ${failingLines(p).join('\n')}`).join('\n').slice(0, 1500)
-  return Object.entries(suspects).filter(([wp]) => isWp(wp)).map(([wp, info]) => ({
-    source: 'verification', severity: 'high', wp, file: (info.files || [])[0] || '',
-    problem: `verification fails (${(info.phases || []).join(', ')})${info.acs && info.acs.length ? ` on ${info.acs.join(', ')}` : ''}`, evidence,
-  }))
+  const mine = suspects[wp] || {}
+  const own = (mine.lines || []).filter(x => typeof x === 'string' && (mine.phases || []).includes(x.split(': ')[0]))
+  if (!own.length) {
+    const failing = ((v && v.phases) || []).filter(p => p.status === 'regression' || p.status === 'fails')
+    return failing.map(p => `${p.name}: ${failingLines(p).join('\n')}`).join('\n').slice(0, 1500)
+  }
+  const others = Object.keys(suspects).filter(o => o !== wp && isWp(o)).sort()
+  const note = others.length ? `\nOther failing lines belong to ${others.join(', ')}: leave their files alone.` : ''
+  return own.join('\n').slice(0, 1500 - note.length) + note
 }
+// A verification failure becomes defects of the packages that own what it mentions (agentic.py attributes them).
+const verificationDefects = v => Object.entries((v && v.suspects) || {}).filter(([wp]) => isWp(wp)).map(([wp, info]) => ({
+  source: 'verification', severity: 'high', wp, file: (info.files || [])[0] || '',
+  problem: `verification fails (${(info.phases || []).join(', ')})${info.acs && info.acs.length ? ` on ${info.acs.join(', ')}` : ''}`,
+  evidence: verificationEvidence(v, wp),
+}))
 
 // Living documentation, only with accepted code: codemap (deterministic), the doc-updater in its zone, docs-check.
 // A documentation problem becomes pending unless a write left its zone. `steps`: [codemap, open-stage docs] results.
@@ -728,8 +755,8 @@ const fullReview = async post => {
   const marked = withFingerprints([...specR.findings.map(f => ({ ...f, axis: 'spec' })),
     ...stdR.findings.map(f => ({ ...f, axis: 'standards' }))])
   const axes = { spec: marked.slice(0, specR.findings.length), standards: marked.slice(specR.findings.length) }
-  const waived = axes.standards.filter(f => waiverFor(f, WAIVERS))
-    .map(f => ({ ...f, waiver: waiverFor(f, WAIVERS).reason }))
+  const waived = ownedBy(axes.standards.filter(f => waiverFor(f, WAIVERS))
+    .map(f => ({ ...f, waiver: waiverFor(f, WAIVERS).reason })))
   const graves = [...axes.spec, ...axes.standards].filter(f => blocks(f, WAIVERS))
   const verdicts = await parallel(graves.map(f => () =>
     report(`Try to refute this finding from the reviewer, as JSON:\n${JSON.stringify(f)}`, { agentType: 'verifier', label: `verify ${f.file}`, schema: VERDICT_SCHEMA })))
@@ -741,8 +768,8 @@ const fullReview = async post => {
     const mine = graves.filter(f => f.axis === axis)
     record[axis] = {
       confirmed: splitByOwner(mine.filter(f => !refuted.includes(f))),
-      refuted: mine.filter(f => refuted.includes(f)),
-      advisory: axes[axis].filter(f => !graves.includes(f) && !waiverFor(f, WAIVERS)),
+      refuted: ownedBy(mine.filter(f => refuted.includes(f))),
+      advisory: ownedBy(axes[axis].filter(f => !graves.includes(f) && !waiverFor(f, WAIVERS))),
     }
   }
   record.standards.waived = waived

@@ -231,6 +231,79 @@ def _parts(f, others, taken):
         parts.append(part)
     return parts
 
+EVIDENCE_MAX_CHARS = 1500  # a fix prompt's evidence, as it always was
+FAILING_STATUSES = ("regression", "fails")
+
+
+def _phase_lines(phase):
+    """A failing phase's lines for a fix (pipeline_parts.failing_lines): new failures, else failing lines, else tail."""
+    for key in ("new_failures", "failing_lines"):
+        if isinstance(phase.get(key), list) and phase[key]:
+            return phase[key]
+    return phase.get("tail") or []
+
+
+def _all_evidence(v):
+    phases = [p for p in v.get("phases") or [] if isinstance(p, dict) and p.get("status") in FAILING_STATUSES]
+    return "\n".join(f"{p['name']}: " + "\n".join(_phase_lines(p)) for p in phases)[:EVIDENCE_MAX_CHARS]
+
+
+def verification_evidence(verification, wp, plan_wps):
+    """A verification defect's evidence for one package (issue 157): the failing lines that name its files or criteria,
+    and a note naming the other suspect packages, whose files it must leave alone. Without own lines (older output, or
+    every phase of them cleared by QA), every failing line, as before."""
+    v = verification if isinstance(verification, dict) else {}
+    suspects = v.get("suspects") if isinstance(v.get("suspects"), dict) else {}
+    mine = suspects.get(wp) if isinstance(suspects.get(wp), dict) else {}
+    phases = mine.get("phases") or []
+    own = [x for x in mine.get("lines") or [] if isinstance(x, str) and x.split(": ", 1)[0] in phases]
+    if not own:
+        return _all_evidence(v)
+    others = sorted(o for o in suspects if o != wp and o in plan_wps)
+    note = f"\nOther failing lines belong to {', '.join(others)}: leave their files alone." if others else ""
+    return "\n".join(own)[:EVIDENCE_MAX_CHARS - len(note)] + note
+
+
+def owned(findings, owners, root):
+    """Advisory, refuted and waived findings named by the package that owns their file (issue 159): the first owned
+    path of `file` gives `wp`; with none, the reviewer's `wp` if it is a package, else None; "wp_from" keeps the
+    reviewer's when it changes. Never splits. A plan without owners changes nothing."""
+    if not isinstance(owners, dict) or not owners:
+        return list(findings)
+    root = root if isinstance(root, str) else ""
+    out = []
+    for f in findings:
+        if not isinstance(f, dict):
+            out.append(f)
+            continue
+        wp = f.get("wp")
+        found = next((o for o in (_owner_of(p, owners) for p in _paths(f.get("file"), root)) if o), None)
+        new_wp = found or (wp if wp in owners else None)
+        out.append(f if new_wp == wp else {**f, "wp": new_wp, "wp_from": wp})
+    return out
+
+
+def _claim_key(path, root):
+    text = _without_root(path, root)
+    return (text[2:] if text.startswith("./") else text).translate(ASCII_LOWER)
+
+
+def claims_unseen(claimed, seen, root):
+    """The claimed paths close-stage did not see change (issue 158), each compared after the flow's normalisation:
+    the root and a leading ./ removed, backslashes read as /, ASCII case folded. A claim is seen when it is a seen
+    path or ends with "/" and one."""
+    root = root if isinstance(root, str) else ""
+    seen_keys = [s.translate(ASCII_LOWER) for s in seen if isinstance(s, str) and s]
+    unseen = []
+    for claim in claimed or []:
+        if not isinstance(claim, str):
+            continue
+        key = _claim_key(claim, root)
+        if not any(key == s or key.endswith("/" + s) for s in seen_keys):
+            unseen.append(claim)
+    return unseen
+
+
 def qa_environment_blocked(qa):
     """QA's report says the environment, not the code, kept it from validating."""
     return isinstance(qa, dict) and qa.get("status") == "BLOCKER" and qa.get("blocker_kind") == "environment"
