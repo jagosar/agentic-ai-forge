@@ -116,6 +116,10 @@ def _has_n(word):
 MAX_CHECKED_COMMAND = 10_000  # longer agent commands are refused: the rules are regexes, and the hook has a time limit
 
 QUOTED_RE = re.compile(r"'[^']*'|\"[^\"]*\"")
+# `agentic.py release` frees a claim: a person's decision, never an agent's (design 0040). A quoted script path still
+# counts; any other quoted text (a grep pattern) does not.
+RELEASE_RE = re.compile(r"(?:^|[\s;&|(])(?:(?:python3?|sh)\s+)?[\w./\\-]*agentic(?:\.py)?\s+release(?![\w-])")
+SCRIPT_PATH_RE = re.compile(r"[\w./\\-]*agentic(?:\.py)?")
 
 # What each of the flow's agent types may claim; an implementer (or a WP's own agent type) claims its packages.
 CLAIM_KINDS = {"qa": {"QA"}, "test-author": {"AT"}, "doc-updater": {"DOCS"}, "reviewer": {"REVIEW"},
@@ -169,7 +173,9 @@ def claim(agent_id, wanted, agent_type=None):
         if current and current != wanted:
             conflict["msg"] = f"this agent already claimed {current}; it cannot also claim {wanted}."
         elif holder:
-            conflict["msg"] = f"{wanted} was already claimed by another agent in this stage."
+            conflict["msg"] = (f"{wanted} was already claimed by another agent in this stage. If that agent was "
+                               "stopped (a resumed run), the person running the flow frees it with `python3 "
+                               f".claude/bin/agentic.py release {wanted}`: report BLOCKER and say so.")
         else:
             return dict(claims, **{agent_id: wanted})
         return None
@@ -182,6 +188,24 @@ def claim(agent_id, wanted, agent_type=None):
                       note="")
     except Exception:  # noqa: BLE001
         pass
+
+def release_claims(ids):
+    """Frees the claims of those ids, or every claim without ids (design 0040): [(agent_id, id)] freed, in file
+    order. The file is not rewritten when nothing matches."""
+    freed = []
+
+    def update(claims):
+        freed.extend((a, w) for a, w in claims.items() if not ids or w in ids)
+        return {a: w for a, w in claims.items() if (a, w) not in freed} if freed else None
+    with_claims(update)
+    return freed
+
+def runs_release(cmd):
+    """The command runs `agentic.py release`: a quoted script path is read as a path, other quoted text is blanked."""
+    def unquote(m):
+        inner = m.group(0)[1:-1]
+        return inner if SCRIPT_PATH_RE.fullmatch(inner) else "''"
+    return bool(RELEASE_RE.search(QUOTED_RE.sub(unquote, cmd)))
 
 def claim_required_types():
     """The flow's agents with a zone of their own, including those a WP declares in "agent": without a claim, they
@@ -272,6 +296,9 @@ def universal_checks(tool, tinput, agent_id, owner_id):
     if bash_cmd and (GIT_HOOK_BYPASS_RE.search(bash_cmd) or commit_skips_hooks(QUOTED_RE.sub("''", bash_cmd))):
         block("bypassing git hooks (--no-verify, commit -n, core.hooksPath) is not allowed for any agent. "
               "If a hook fails, fix the cause or ask the user to decide.")
+    if bash_cmd and (agent_id or owner_id) and runs_release(bash_cmd):
+        block("freeing a claim is a person's decision: report BLOCKER and name the claim; only the main thread or a "
+              "terminal runs agentic.py release.")
 
 def resolve_owner(data, tool, tinput, agent_id, owner_id):
     """(claimed, owner_id): a claim command claims and ends the call; otherwise the owner from the environment or

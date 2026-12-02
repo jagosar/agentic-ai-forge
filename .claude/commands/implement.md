@@ -49,6 +49,7 @@ Do not write it directly into `.claude/`, which is a protected path, and do not 
 Then present it like this:
 
 - **Status:** `result` (`OK` or `REVIEW`) and, if it failed, `failed_stage` and `detail`. A `detail` without `failed_stage` says QA did not run because the environment refused its commands: list the pending items of kind `qa not run`.
+- **A resumed run whose agent cannot claim:** when an agent of a resumed run reports that its zone `was already claimed`, the agent that held it was stopped and the stage that empties the claims was served from the workflow's cache. Free it from the main thread with `python3 .claude/bin/agentic.py release <ID>` (no id frees every claim) and resume the run.
 - **Acceptance tests (`test_audit`):** whether the test-auditor found weak tests and the test-author had to revise them.
 - **WPs:** a table with WP, status, files and checks, taken from `work_packages`.
 - **Verification:** each phase of `verification.phases`, with acceptance green. If its `zone_suspects` names `AT` or `QA`, the quality failure is in the acceptance tests or in QA's tests: no package can fix them, so name the files and let the person fix them or relaunch that agent.

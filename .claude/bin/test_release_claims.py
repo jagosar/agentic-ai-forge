@@ -68,7 +68,8 @@ class ReleaseTests(Case):
 class GuardTests(Case):
     def test_ac_003_no_agent_can_run_release(self):
         refused = [(RELEASE + " QA", "x1", None), (RELEASE + " QA", None, {"AGENTIC_WP": "WP-01"}),
-                   ("cd x && agentic.py release", "x1", None), ('python3 ".claude/bin/agentic.py" release QA', "x1", None),
+                   ("cd x && agentic.py release", "x1", None),
+                   ('python3 ".claude/bin/agentic.py" release QA', "x1", None),
                    ("python3 .claude\\bin\\agentic.py release", "x1", None)]
         for command, agent_id, env in refused:
             with self.subTest(command=command, agent_id=agent_id):
@@ -76,7 +77,8 @@ class GuardTests(Case):
                 self.assertEqual(r.returncode, 2, r.stderr)
                 self.assertIn(PERSON, r.stderr)
         self.assertEqual(self.as_agent(RELEASE + " QA", None).returncode, 0, "the main thread may")
-        allowed = [CLAIM + "QA", "python3 .claude/bin/agentic.py status", "python3 .claude/bin/agentic.py release-notes",
+        allowed = [CLAIM + "QA", "python3 .claude/bin/agentic.py status",
+                   "python3 .claude/bin/agentic.py release-notes",
                    "echo release", 'grep -rn "agentic.py release" .']
         for command in allowed:
             with self.subTest(command=command):
@@ -96,10 +98,12 @@ class TextTests(unittest.TestCase):
         tests, commands = section(common, "## Tests"), section(common, "## Commands")
         self.assertTrue([x for x in tests.splitlines() if "background" in x and "cleanup" in x])
         self.assertTrue([x for x in commands.splitlines() if "background" in x and "timeout" in x])
-        self.assertTrue([x for x in commands.splitlines() if "-q" in x and "tail -n 80" in x and ".claude/state/outputs/" in x])
+        pinned = [x for x in commands.splitlines() if "-q" in x and "tail -n 80" in x and ".claude/state/outputs/" in x]
+        self.assertTrue(pinned, "the Commands line design 0038 pins stays")
         self.assertIn("## Before saying DONE", common)
         for agent in ("qa.md", "test-author.md"):
-            self.assertTrue([x for x in self.lines(f".claude/agents/{agent}") if "background" in x and "stop" in x], agent)
+            told = [x for x in self.lines(f".claude/agents/{agent}") if "background" in x and "stop" in x]
+            self.assertTrue(told, agent)
 
     @FLOW_REPO_ONLY  # the commands are not installed as files a project's tests can read
     def test_ac_004_implement_says_how_to_free_a_claim(self):
