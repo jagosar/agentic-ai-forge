@@ -36,6 +36,8 @@ Python 3.9+ (standard library only) and the Node.js the CI uses for `test_workfl
 .claude/bin/verification.py            WP-01  verify: suspects[wp]["lines"]; zone_quality_lines for a package
 .claude/bin/findings.py                WP-01  verification_evidence, owned, claims_unseen
 .claude/bin/test_fix_157_159.py        WP-01  new: unit cases of the three functions and of verify's lines
+.claude/bin/test_quality_limits.py     WP-01  its expected suspects gain `lines` (lines 66, 90)
+.claude/bin/test_failure_evidence.py   WP-01  its expected suspects gain `lines` (line 80)
 .claude/bin/pipeline.py                WP-02  the three call sites
 .claude/workflows/agentic-implement.js WP-02  mirrors and the three call sites
 .claude/bin/conformance.json           WP-02  three scenarios (Annex A)
@@ -73,6 +75,8 @@ docs/how-it-works.md                   WP-04
 | Where the engines record a review axis | `.claude/bin/pipeline.py:541-551`, `.claude/workflows/agentic-implement.js:736-750` | `refuted` and `advisory` go through `owned`; `waived` too where it is recorded | read |
 | `unchanged_claims` / `unchangedClaims` and `changed_by` / `changedBy` | `.claude/bin/pipeline.py:150-160`, `.claude/workflows/agentic-implement.js:340-350` | `changed_by` stays; the comparison becomes `claims_unseen` / `claimsUnseen` with the plan's `root` | read |
 | The plan both engines hold has `owners` (package → files) and `root` | `.claude/bin/launch.py:690-692` | `plan.root` and `plan.owners` in the JS; `self.plan.get(...)` in Python | read |
+| Three tests compare `suspects` as whole dicts | `.claude/bin/test_quality_limits.py:60-92`, `.claude/bin/test_failure_evidence.py:75-82` | Their expected dicts gain `lines`; nothing else in them changes | inferred |
+| The JS review record filters with `refuted.includes(f)`, an identity comparison | `.claude/workflows/agentic-implement.js:740-746` | `ownedBy` runs on the lists those filters produced, never before them | read |
 | The conformance summary and `review_axes` | `.claude/bin/test_pipeline.py:158-201`, `.claude/bin/test_workflow.mjs:549-590` | `review_wps` / `reviewWps` is added to both and compared | read |
 | `pipeline.py` has 779 lines under an 800 limit, `agentic-implement.js` 1037 under its stored 1067 | `.claude/quality-baseline.json:22-60` | Logic goes in `findings.py`; each engine only calls it | read |
 
@@ -91,12 +95,12 @@ finding (advisory, refuted, waived):  "wp": "<owning package>" | null, "wp_from"
 
 ### C1 · `verify`'s `suspects[wp]["lines"]` (WP-01)
 
-For each blocking phase, the lines of its `scan` (the same list `attribute` reads) that name, on that line alone, one of the files or criteria `attribute` found for that package, prefixed with the phase name and `": "`. Matching is `attribute`'s: run `attribute(manifest, [line], by_criteria)` on the line and keep it when the package is in the result. At most `SUSPECT_MAX_LINES = 20` per package.
+For each blocking phase, the lines of its `scan` (the same list `attribute` reads), each once, that name, on that line alone, one of the files or criteria `attribute` found for that package, prefixed with the phase name and `": "`. Matching is `attribute`'s: run `attribute(manifest, [line], by_criteria)` on the line and keep it when the package is in the result. At most `SUSPECT_MAX_LINES = 20` per package.
 
 ### C2 · `findings.verification_evidence(verification, wp, plan_wps)` → str (WP-01; mirrored as `verificationEvidence`)
 
 - `verification` is `verify`'s JSON; `wp` a suspect package; `plan_wps` the packages of the plan (`self.plan["wave_of"]` keys; `plan.wave_of` in JS).
-- When `verification["suspects"][wp]["lines"]` is a non-empty list: those of its lines whose `<phase>: ` prefix names a phase still in `suspects[wp]["phases"]` (QA may have cleared some), joined with `\n`; when none is left, the fallback below; then, when other suspects are packages of the plan, a line `Other failing lines belong to <WP-02, WP-03>: leave their files alone.` (sorted, comma-separated). Cut to 1500 characters.
+- When `verification["suspects"][wp]["lines"]` is a non-empty list: those of its lines whose `<phase>: ` prefix names a phase still in `suspects[wp]["phases"]` (QA may have cleared some), joined with `\n`; when none is left, the fallback below; then, when other suspects are packages of the plan, a line `Other failing lines belong to <WP-02, WP-03>: leave their files alone.` (sorted, comma-separated). The own lines are cut so that the whole stays within 1500 characters with the note kept whole.
 - Otherwise today's evidence, unchanged: for each blocking phase (`status` `regression` or `fails`), `<name>: ` and its failing lines (`new_failures`, else `failing_lines`, else `tail`) joined with `\n`; all phases joined with `\n`; cut to 1500.
 
 ### C3 · `findings.owned(findings, owners, root)` → list (WP-01; mirrored as `ownedBy`)
@@ -112,13 +116,13 @@ When `owners` is empty or not a dict, the input is returned unchanged (a plan wi
 - `verification_defects`: each defect's `evidence` is `verification_evidence(v, wp, plan_wps)`.
 - The review record: `refuted` and `advisory` of each axis, and `standards.waived`, go through `owned(items, plan owners, plan root)`.
 - `unchanged_claims(report, out, ident)` returns `claims_unseen(report["files"], changed_by(out, ident), plan root)` with today's guards.
-- The conformance summary gains `review_wps` (`reviewWps`): for the last review, `{"<axis>.<kind>": [wp, ...]}` for every kind recorded, in order.
+- The conformance summary gains `review_wps` (`reviewWps`): for the last review, `{"<axis>.<kind>": [wp, ...]}` for each of `confirmed`, `refuted`, `advisory` and (standards) `waived`, in order; a kind absent from the record (a scoped re-review records `addressed` and `new` instead) is left out. It is added to the compared keys of `test_pipeline.py:224-230`.
 
 ### C6 · The package's quality gate (WP-03)
 
 - `zone_gate_check` branches on `WP_ID_RE`: a package uses `GATE_STATUSES`; AT and QA keep `ZONE_GATE_STATUSES`. `core.py` does not change.
 - `zone_quality_lines(manifest, owner_id)` measures a package's `files` when `owner_id` is a package of the manifest.
-- `report_gate`: for a package, when `gate_check` returns `None`, `zone_gate_check(owner_id, status)` runs; a list refuses the report with `"{owner}: the report says {status} but files of your package are over the quality limits (denial {n} of {GATE_MAX_DENIALS}):"` and the lines, then `"Bring those files within the limits (shorter lines, smaller functions, a large file split in two) without changing what they do, and submit the report again."` The denial counter is the package's, shared with the acceptance gate.
+- `report_gate`: for a package (`WP_ID_RE.fullmatch`), when `gate_check` returns `None`, `zone_gate_check(owner_id, status)` runs; a list refuses the report with `"{owner}: the report says {status} but files of your package are over the quality limits (denial {n} of {GATE_MAX_DENIALS}):"` and the lines, then `"Bring those files within the limits (shorter lines, smaller functions, a large file split in two) without changing what they do, and submit the report again."` The denial counter is the package's, shared with the acceptance gate.
 
 ## 7. Conventions
 
@@ -200,7 +204,7 @@ When `owners` is empty or not a dict, the input is returned unchanged (a plan wi
 #### WP-01 · The shared functions and verify's lines
 
 - Wave: 1.
-- Files: `.claude/bin/verification.py`, `.claude/bin/findings.py`, `.claude/bin/test_fix_157_159.py`.
+- Files: `.claude/bin/verification.py`, `.claude/bin/findings.py`, `.claude/bin/test_fix_157_159.py`, `.claude/bin/test_quality_limits.py`, `.claude/bin/test_failure_evidence.py`.
 - Implements C1 to C4 (Python), and C6's `zone_quality_lines` for a package.
 - ACs: AC-001, AC-003, AC-005.
 - Patterns to mirror: `.claude/bin/findings.py:166-215`; `.claude/bin/verification.py:471-483`; `.claude/bin/verification.py:394-404`.
@@ -214,7 +218,7 @@ When `owners` is empty or not a dict, the input is returned unchanged (a plan wi
 - Implements C5 and the JS mirrors of C2 to C4. Consumes C2 to C4 by implementation.
 - ACs: AC-002, AC-004, AC-006.
 - Patterns to mirror: `.claude/workflows/agentic-implement.js:181-212` (mirrors of findings.py); `.claude/bin/pipeline.py:541-551`; `.claude/bin/test_pipeline.py:195-201`.
-- Gotchas: `pipeline.py` has 21 lines of room under its limit; the logic stays in `findings.py`. The JS mirrors must give byte-identical prompts.
+- Gotchas: `ownedBy` runs after the `refuted.includes(f)` filters (identity comparison). `pipeline.py` has 21 lines of room under its limit; the logic stays in `findings.py`. The JS mirrors must give byte-identical prompts.
 - Validation: `node .claude/bin/test_workflow.mjs`; `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`; the AC-002, AC-004 and AC-006 tests.
 
 #### WP-03 · The package's quality gate
@@ -224,7 +228,7 @@ When `owners` is empty or not a dict, the input is returned unchanged (a plan wi
 - Implements C6 (consumes `zone_quality_lines` for a package by implementation).
 - ACs: AC-007.
 - Patterns to mirror: `.claude/bin/stage.py:458-476`; `.claude/bin/guardrail.py:289-308`.
-- Gotchas: the acceptance gate's denial and the quality gate's share one counter, so a package is refused at most twice in all; the quality check runs only when the acceptance gate let the report through.
+- Gotchas: `test_zone_gate.py`'s `("WP-01", "DONE")` case passes today only because `zone_gate_check` catches the mocked error; rewrite it to assert that a package's finished report is measured (a patched `zone_quality_lines` returning one line gives a refusal). The acceptance gate's denial and the quality gate's share one counter, so a package is refused at most twice in all; the quality check runs only when the acceptance gate let the report through.
 - Validation: `python3 -m unittest discover -s .claude/bin -p test_fix_cycle4.py -k ac_007`; `python3 -m unittest discover -s .claude/bin -p test_guardrail.py`; `python3 -m unittest discover -s .claude/bin -p test_zone_gate.py`.
 
 #### WP-04 · Documentation and release 2.24.1
@@ -244,7 +248,7 @@ When `owners` is empty or not a dict, the input is returned unchanged (a plan wi
   "verify": {"build": "python3 -m unittest discover -s bench -p \"test_*.py\"", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s bench/acceptance", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
   "work_packages": [
-    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/verification.py", ".claude/bin/findings.py", ".claude/bin/test_fix_157_159.py"],
+    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/verification.py", ".claude/bin/findings.py", ".claude/bin/test_fix_157_159.py", ".claude/bin/test_quality_limits.py", ".claude/bin/test_failure_evidence.py"],
      "acs": ["AC-001", "AC-003", "AC-005"], "mirror": [".claude/bin/findings.py:166-215", ".claude/bin/verification.py:471-483", ".claude/bin/verification.py:394-404"]},
     {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"], "files": [".claude/bin/pipeline.py", ".claude/workflows/agentic-implement.js", ".claude/bin/conformance.json", ".claude/bin/test_pipeline.py", ".claude/bin/test_workflow.mjs"],
      "acs": ["AC-002", "AC-004", "AC-006"], "mirror": [".claude/workflows/agentic-implement.js:181-212", ".claude/bin/pipeline.py:541-551", ".claude/bin/test_pipeline.py:195-201"]},
@@ -278,6 +282,7 @@ When `owners` is empty or not a dict, the input is returned unchanged (a plan wi
 
 - #158's cause in the field run is not confirmed; if the warning comes back with relative paths, it is another cause.
 - The quality gate compares with the baseline, so violations the baseline already stored stay allowed; a package is refused only for new ones.
+- **The size budget**: `code_lines` is measured at 9281 in `flow-budget.json`; every package adds code, so `test_lean`'s budget test is red from wave 1 until WP-04 raises it. That failure is expected until then.
 - **Quality room in the engines**: `agentic-implement.js` has 30 lines under its stored size and `pipeline.py` 21 under 800; if the mirrors need more, the person executing the plan raises the stored size in `.claude/quality-baseline.json` by hand (no package may), and says so in the PR.
 - Rollback: install 2.24.0.
 
@@ -285,6 +290,6 @@ When `owners` is empty or not a dict, the input is returned unchanged (a plan wi
 
 Scenarios 1 and 2 add to the plan `"owners": {"WP-01": ["src/a.py"], "WP-02": ["src/b/"], "WP-03": ["src/c.py"]}` and `"root": "C:/repo"`; `wave_of` is the default plan's.
 
-1. `verification evidence goes to each package`: the first `verify` exits 3 with `suspects` `{"WP-01": {"phases": ["quality"], "files": ["src/a.py"], "acs": [], "lines": ["quality: FAIL file src/a.py exceeds its long_lines allowance"]}, "WP-02": {"phases": ["quality"], "files": ["src/b/x.py"], "acs": [], "lines": ["quality: FAIL file src/b/x.py exceeds its long_lines allowance"]}}` and a blocking `quality` phase whose `failing_lines` hold both lines; the second `verify` is the default.
-2. `advisory and refuted findings name their owner`: the Standards reviewer reports an advisory (`tier` `finish`) finding with `wp` `WP-09` on `src/c.py` and a reflex (`tier` `reflex`, `severity` `high`) finding with `wp` `WP-01` on `tools/x.py`, which no package owns, that the verifier refutes with confidence 0.9.
+1. `verification evidence goes to each package`: the first `verify` exits 3 with `suspects` `{"WP-01": {"phases": ["quality"], "files": ["src/a.py"], "acs": [], "lines": ["quality: FAIL file src/a.py exceeds its long_lines allowance"]}, "WP-02": {"phases": ["quality"], "files": ["src/b/x.py"], "acs": [], "lines": ["quality: FAIL file src/b/x.py exceeds its long_lines allowance"]}}` and a blocking `quality` phase whose `failing_lines` hold both lines; the second entry of `verify` is `null` (the default passing output).
+2. `advisory and refuted findings name their owner`: the Standards reviewer reports an advisory (`tier` `finish`) finding with `wp` `WP-09` on `src/c.py` and a reflex (`tier` `reflex`, `severity` `high`) finding with `wp` `WP-09` (not in the plan) on `tools/x.py`, which no package owns, that the verifier refutes with confidence 0.9.
 3. `a claimed Windows path is the file close-stage saw`: `docs` on, `codemap` `docs/CODEMAP.md`, the plan's `root` `C:/repo`; `close-stage docs` prints `DOCS: 1 file(s) changed: next/README.md\nRESULT: OK`; the doc-updater reports `files` `["C:\\repo\\next\\README.md"]`.
