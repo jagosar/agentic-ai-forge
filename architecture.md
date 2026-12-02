@@ -61,6 +61,8 @@ docs/how-it-works.md                 WP-03
 | `universal_checks` runs for every Bash call; `agent_id or owner_id` marks an agent | `.claude/bin/guardrail.py:265-274` | The release refusal goes there, so an agent that has not claimed (the stuck one) is refused too | read |
 | `cmd_claim`, `cmd_mark`: a command validates its arguments with `die("Uso: ...")` and checks ids with `entities(require_valid())` | `.claude/bin/agentic.py:149-180` | `cmd_release` mirrors them | read |
 | The `Subcommands:` docstring lists every command; a test pins the list and the count (39) | `.claude/bin/agentic.py:55-59`, `.claude/bin/test_definitions.py:506-510` | `release` is added to both; the count becomes 40 | read |
+| A test checks that the installed `.claude/rules/agentic/common.md`, when present, equals the library's | `.claude/bin/test_short_outputs.py:225-232` | After editing the library, run `agentic.py rules-sync` at once | read |
+| A test checks that every `agentic.py` command a document cites exists | `.claude/bin/test_definitions.py:500-520` | `implement.md` citing `release` is red until WP-01 adds the command | inferred |
 | A test checks the claim refusal contains `was already claimed` | `.claude/bin/test_guardrail.py:330-338` | The sentence stays; one is appended | read |
 | The common rules' `## Tests` and `## Commands`; a test pins the Commands line with `-q`, `tail -n 80` and `.claude/state/outputs/` | `.claude/rules-library/common.md:39-58`, `.claude/bin/test_short_outputs.py:225-235` | That line stays; a new one follows it | read |
 | QA's process steps 5 (Execution) and 7 (Clean-up) | `.claude/agents/qa.md:37-39` | The rule goes in step 7 and step 5 | read |
@@ -77,17 +79,17 @@ No new data. `claims.json` stays `{agent_id: zone}`; `release` removes entries.
 
 ### C1 · `guardrail.release_claims(ids)` → list of (agent_id, zone) (WP-01)
 
-Removes from `claims.json` every entry whose zone is in `ids`, or every entry when `ids` is empty, under the claims lock; returns the removed pairs in the order the file held them. Never raises for a missing or empty file (returns `[]`).
+Removes from `claims.json` every entry whose zone is in `ids`, or every entry when `ids` is empty, under the claims lock; returns the removed pairs in the order the file held them. `with_claims` returns the data from before the change and creates a missing file: the removed pairs are collected inside `fn`, and `fn` returns `None` when nothing matches, so the file is not rewritten. Never raises for a missing or empty file (returns `[]`).
 
 ### C2 · `agentic.py release [ID...]` (WP-01)
 
-- Each `ID` must be a manifest entity (`entities(require_valid())`, which holds the packages, `AT`, `QA`, `REVIEW`, `DOCS`); otherwise `die(f"{ID} does not exist in the manifest.")`.
+- It always calls `require_valid()` (an invalid or missing manifest stops it, as every command that reads ids). Each `ID` must be a manifest entity (`entities(require_valid())`, which holds the packages, `AT`, `QA`, `REVIEW`, `DOCS`); otherwise `die(f"{ID} does not exist in the manifest.")`.
 - Prints one line per freed claim, `Released <zone> (agent <agent_id>).`, or `Nothing to release.`; exits 0.
 - Adds a ledger note to each freed zone: `note="claim released by hand"`, state unchanged (`ledger_update(zone, note=...)`).
 
 ### C3 · The hook (WP-01)
 
-- `RELEASE_RE = re.compile(r"(?:^|[\s;&|(])(?:(?:python3?|sh)\s+)?[\w./-]*agentic(?:\.py)?\s+release\b")`.
+- `RELEASE_RE = re.compile(r"(?:^|[\s;&|(])(?:(?:python3?|sh)\s+)?[\w./-]*agentic(?:\.py)?\s+release(?![\w-])")`, matched against the command with its quoted strings blanked (`QUOTED_RE.sub("''", cmd)`, as `commit_skips_hooks` is called), so `release-notes` and a quoted `"agentic.py release"` in a grep are not matched.
 - In `universal_checks`, a Bash command matching it from an agent (`agent_id or owner_id`) is blocked with `"freeing a claim is a person's decision: report BLOCKER and name the claim; only the main thread or a terminal runs agentic.py release."`
 - `claim`'s conflict message becomes `"{wanted} was already claimed by another agent in this stage. If that agent was stopped (a resumed run), the person running the flow frees it with `python3 .claude/bin/agentic.py release {wanted}`: report BLOCKER and say so."`
 
@@ -120,7 +122,7 @@ Removes from `claims.json` every entry whose zone is in `ids`, or every entry wh
   - Scenario: a temporary repo.
   - Action: Bash calls through `agentic.py hook`: `python3 .claude/bin/agentic.py release QA` with an `agent_id` and no claim; the same with `AGENTIC_WP=WP-01`; `cd x && agentic.py release` with an `agent_id`; the same command with no `agent_id` and no `AGENTIC_WP`.
   - Expected: the first three exit 2 with `freeing a claim is a person's decision`; the last exits 0.
-  - Must not: refuse `agentic.py claim QA`, `agentic.py status` or `echo release` from an agent.
+  - Must not: refuse `agentic.py claim QA`, `agentic.py status`, `agentic.py release-notes`, `echo release` or `grep -rn "agentic.py release" .` from an agent.
   - Check: `test_release_claims.py`, `test_ac_003_*`
   - WP: WP-01
 
@@ -161,7 +163,8 @@ Removes from `claims.json` every entry whose zone is in `ids`, or every entry wh
 - ACs: AC-004.
 - Patterns to mirror: `.claude/rules-library/common.md:39-58`; `.claude/agents/qa.md:37-39`; `.claude/commands/implement.md:49-53`.
 - Text to convey: in `## Tests`, a process a test starts (a server, a watcher, a child of the test) is stopped in that test or its cleanup block, and the test waits for it to end. In `## Commands`, after the pinned line: a command that may leave a background process is not piped (`| tail`, `| grep`), because the process keeps the pipe open and the call never returns; write its output to a file and read the end, or give it an explicit timeout. In `qa.md` step 5 and step 7, and as a new test-author rule after rule 5: stop every background process a test starts. In `/implement`, after the Status bullet: when a resumed run's agent reports that its zone `was already claimed`, the agent that held it was stopped; run `python3 .claude/bin/agentic.py release <ID>` from the main thread and resume the run.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_release_claims.py -k ac_004`; `python3 -m unittest discover -s .claude/bin -p test_short_outputs.py`; `python3 .claude/bin/agentic.py rules-sync`.
+- Gotchas: run `python3 .claude/bin/agentic.py rules-sync` right after editing the library file, or `test_short_outputs.py` finds the installed copy out of date.
+- Validation: `python3 .claude/bin/agentic.py rules-sync`; `python3 -m unittest discover -s .claude/bin -p test_release_claims.py -k ac_004`; `python3 -m unittest discover -s .claude/bin -p test_short_outputs.py`.
 
 #### WP-03 · Documentation and release 2.24.2
 
@@ -169,7 +172,7 @@ Removes from `claims.json` every entry whose zone is in `ids`, or every entry wh
 - Files: `docs/how-it-works.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`, `.claude/bin/test_acceptance_v222.py`.
 - ACs: AC-005.
 - Patterns to mirror: `.claude/bin/upgrade.py:156-163`.
-- Gotchas: the note goes directly above `"2.24.1"`; the budget is measured last; `flow-history.json` is regenerated last.
+- Gotchas: the note goes directly above `"2.24.1"`; the budget is measured last and its `why` names 2.24.2, design 0040, `release` and the rules text; `flow-history.json` is regenerated last.
 - Validation: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`, all green; `node .claude/bin/test_workflow.mjs`; `python3 .claude/bin/agentic.py quality`.
 
 ```json wp-manifest
@@ -195,6 +198,7 @@ Removes from `claims.json` every entry whose zone is in `ids`, or every entry wh
 
 - Acceptance: `test_release_claims.py`, written first; AC-001 fails on `main`.
 - WP-01's own cases sit in the acceptance file's scenarios and in `test_guardrail.py`'s existing claim test, which keeps passing.
+- Expected red until their owners land: `test_definitions`' cited-commands check while `implement.md` names `release` before WP-01; `test_lean`'s budget until WP-03.
 - Executed by hand (`"maintainer": true`).
 
 ## 10. Decisions
