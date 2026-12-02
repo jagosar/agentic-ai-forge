@@ -62,27 +62,31 @@ docs/how-it-works.md                    WP-03
 | `install` adds each entry of the other events once, by command, next to the project's own | `.claude/bin/installer.py:96-105` | No installer logic changes; only `INSTALL_BIN` (`.claude/bin/installer.py:19-22`), or installed projects run a missing module | read |
 | A test requires every PostToolUse command of an installed project to end in `\|\| true` | `.claude/bin/test_agentic.py:1182-1189` | The new command ends in `\|\| true` | read |
 | `FAILURE_LINE_RE` and `MAX_TAIL_LINE` (300) | `.claude/bin/verification.py:24-47` | The cut keeps the lines `FAILURE_LINE_RE` matches, each at most `MAX_TAIL_LINE` characters | read |
-| `command_log` writes to `core.STATE`, fixed at import from `CLAUDE_PROJECT_DIR` (`.claude/bin/core.py:40-42`); `_append(line)` appends one JSON line under `compat.locked` and never raises; `reset()` empties the log and the cache; `timings()` builds steps and commands | `.claude/bin/command_log.py:77-171` | `log_output` takes the state folder as an argument, so the hook writes where `choose_root` sent it; `timings()` gains `outputs`; `reset()` also removes `STATE / "outputs"` | read |
+| `command_log` writes to `core.STATE`, fixed at import from `CLAUDE_PROJECT_DIR` (`.claude/bin/core.py:40-42`); `_append(line)` appends one JSON line under `compat.locked` and never raises; `reset()` empties the log and the cache; `timings()` builds steps and commands | `.claude/bin/command_log.py:77-171` | `log_output` takes the state folder as an argument, so the hook writes where `choose_root` sent it; `timings()` gains `outputs` only when an output was logged; `reset()` also removes the outputs folder | read |
+| Two tests pin the empty `timings` as `{"seconds": 0.0, "steps": [], "commands": []}` | `.claude/bin/test_agentic.py:740-745`, `.claude/bin/test_faster_runs.py:330-340` | `outputs` is absent when nothing was logged, so both stay valid unchanged | read |
+| The `REVIEW` claim is shared by several reviewers at once | `.claude/bin/guardrail.py:120-130` | Two calls can save as `REVIEW` at the same moment: a file is created exclusively, never overwritten | read |
+| `waiting._read` reads a state file under `compat.locked`, required on Windows | `.claude/bin/waiting.py:25-35` | `claims.json` is read the same way | read |
 | The PostToolUse output Claude Code reads. The hooks page says "`updatedToolOutput`: Replaces the tool's output with the provided value before it is sent to Claude", that Bash "returns an object with `stdout`, `stderr`, `interrupted`, and `isImage` fields", and that "a value that doesn't match the tool's output schema is ignored and the original output is used"; the changelog says PostToolUse hooks "can now replace tool output for all tools via hookSpecificOutput.updatedToolOutput (previously MCP-only)", with no version | Claude Code docs, `code.claude.com/docs/en/hooks` and `/changelog` (read through the docs agent in this design session) | The contract of C1; checked against the docs, not against a running Claude Code (section 11) | inferred |
 | For a failed call the hooks page says "`tool_response` is the error text as a string"; a reviewer recalls the PostToolUseFailure input as an `error` string instead. The docs do not say `updatedToolOutput` applies to PostToolUseFailure, nor which Bash exits count as failures | Claude Code docs, hooks page | The hook reads `error`, else a string `tool_response`; on PostToolUseFailure it only logs | inferred |
 | The common rules are installed as an identical copy | `.claude/rules-library/common.md:55-59` | Both files change together; `rules-sync` keeps them equal | read |
 | `/implement` presents `timings` in one bullet | `.claude/commands/implement.md:61` | `outputs` is described in that bullet | read |
 
-What must not change: the PreToolUse guard and `waiting.py`; the output of the main thread, of the gatekeeper and of `agentic.py` commands; `timings`' existing keys.
+What must not change: the PreToolUse guard and `waiting.py`; the output of the main thread, of the gatekeeper and of `agentic.py` commands; `timings`' existing keys, and its shape when no output was logged.
 
 ## 5. Data model
 
 ```
 .claude/state/outputs/<owner>-<n>.txt      the whole output of one cut call: stdout, then stderr after a line "--- stderr ---"
-                                          n = 1 + the highest n of that owner's files there (1 when none), so a name is never reused;
-                                          at most OUTPUTS_MAX_FILES files in the folder, all owners together (the oldest by n, then by owner, removed)
+                                          n starts at 1 + the highest n of that owner's files there (1 when none); the file is created
+                                          exclusively (open mode "x"), and on FileExistsError n grows by one, so no file is overwritten;
+                                          at most OUTPUTS_MAX_FILES files in the folder, all owners together (the oldest by modification time removed)
 .claude/state/commands.jsonl, a new line:  {"output": "<owner>", "event": "PostToolUse" | "PostToolUseFailure",
                                             "lines": 210, "chars": 18000, "kept_chars": 3100, "cut": true}
 run result:  "timings": {..., "outputs": [{"owner": "WP-01", "cut": 2, "not_cut": 1, "chars_saved": 29800}, ...]}
-             sorted by chars_saved, descending; [] when nothing was logged
+             sorted by chars_saved, descending; the key is absent when nothing was logged
 ```
 
-Constants of `outputs.py`: `OUTPUT_MAX_LINES = 80`, `OUTPUT_MAX_CHARS = 8000`, `FAILING_SHOWN = 40`, `TAIL_SHOWN = 20`, `OUTPUTS_MAX_FILES = 50`. `OUTPUTS_DIR = ".claude/state/outputs"` (relative to the root), in `outputs.py`. `OWNER_RE = ^[A-Za-z0-9_-]+$`: an owner that does not match is no owner.
+Constants of `outputs.py`: `OUTPUT_MAX_LINES = 80`, `OUTPUT_MAX_CHARS = 8000`, `FAILING_SHOWN = 40`, `TAIL_SHOWN = 20`, `OUTPUTS_MAX_FILES = 50`. `OUTPUTS_DIR = ".claude/state/outputs"` (relative to the root), defined once in `outputs.py`; `command_log.reset()` imports it. `OWNER_RE = ^[A-Za-z0-9_-]+$`: an owner that does not match is no owner.
 
 ## 6. Contracts between modules
 
@@ -90,11 +94,11 @@ Constants of `outputs.py`: `OUTPUT_MAX_LINES = 80`, `OUTPUT_MAX_CHARS = 8000`, `
 
 - `payload` is the hook's JSON object; `env` a mapping (the process environment in `main`); `root` the project root.
 - The owner is `env["AGENTIC_WP"]` when set, else `claims.json[payload["agent_id"]]` under `root/.claude/state`. No owner, or one that does not match `OWNER_RE`: returns `None`.
-- The text of a call is its stdout, then, when stderr is not empty, a line `--- stderr ---` and the stderr. The thresholds, the failing lines and the tail are all taken from that text (a runner such as `unittest` prints everything on stderr).
+- The text of a call: `text = stdout.rstrip("\n")`, plus `"\n--- stderr ---\n" + stderr.rstrip("\n")` when `stderr.strip()` is not empty. `lines = len(text.splitlines())`, `chars = len(text)`. The thresholds, the failing lines and the tail are all taken from that text (a runner such as `unittest` prints everything on stderr).
 - Returns `None` (nothing printed, nothing saved, nothing logged) when: the tool is not `Bash`; the command contains `agentic.py`; the text has at most `OUTPUT_MAX_LINES` lines and at most `OUTPUT_MAX_CHARS` characters.
 - `hook_event_name == "PostToolUse"` and `tool_response` a dict with a string `stdout`: the text is saved to the next file of C2, a `cut: true` line is logged, and it returns
   `{"hookSpecificOutput": {"hookEventName": "PostToolUse", "updatedToolOutput": {"stdout": <shown>, "stderr": "", "interrupted": <as received>, "isImage": <as received, false if missing>}}}`.
-  `<shown>` is: first the line `[agentic] output cut: <N> lines, <C> characters. The whole output is in <path>; read or grep it if you need more.` (`<path>` repo-relative, forward slashes), then, in their original order and without repeats, the first `FAILING_SHOWN` lines that `FAILURE_LINE_RE` matches and the last `TAIL_SHOWN` lines, each cut to `MAX_TAIL_LINE` characters.
+  `<shown>` is: first the line `[agentic] output cut: <N> lines, <C> characters. The whole output is in <path>; read or grep it if you need more.` (`<path>` repo-relative, forward slashes), then, in their original order and without repeating a line position, the first `FAILING_SHOWN` lines that `FAILURE_LINE_RE` matches and the last `TAIL_SHOWN` lines, each cut to `MAX_TAIL_LINE` characters, joined with `\n`. `kept_chars = len(<shown>)`, header included.
 - `hook_event_name == "PostToolUseFailure"`: the text is the string in `error`, else a string `tool_response`. When it is long, nothing is saved or printed and a `cut: false` line is logged with its lines and characters. Returns `None`.
 - Any other shape: `None`.
 
@@ -106,7 +110,7 @@ def save(root, owner, text)    # -> the repo-relative path written; removes the 
 # command_log.py
 def log_output(state_dir, owner, event, lines, chars, kept_chars, cut)   # one line in state_dir/commands.jsonl; never raises
 ```
-`log_output` writes under `state_dir`, not under `core.STATE`, with the same lock as `_append`. `timings()["outputs"]` groups the `output` lines by owner: `cut` and `not_cut` count them, `chars_saved` sums `chars - kept_chars` of the cut ones: characters the agent did not receive *if Claude Code honoured the replacement* (section 11). `reset()` also removes `STATE / "outputs"`.
+`log_output` writes under `state_dir`, not under `core.STATE`, with the same lock as `_append`. `claims.json` is read under `compat.locked`, as `waiting._read` does. `timings()["outputs"]` groups the `output` lines by owner: `cut` and `not_cut` count them, `chars_saved` sums `chars - kept_chars` of the cut ones: characters the agent did not receive *if Claude Code honoured the replacement* (section 11). `reset()` also removes `STATE / "outputs"`.
 
 `outputs.main()` reads stdin, resolves the root with `hook.choose_root(raw, project, os.environ)` where `project` is `CLAUDE_PROJECT_DIR` (else the folder two levels above the script), calls `trim`, prints the JSON when it returns one, and exits 0 on every path, any exception included (one stderr line `[agentic outputs] <Type>: <message>`).
 
@@ -124,7 +128,7 @@ def log_output(state_dir, owner, event, lines, chars, kept_chars, cut)   # one l
 - AC-001 · A long output of a flow agent is cut to its failing lines and its end
   - Scenario: a temporary root whose `.claude/state/claims.json` maps agent `ag1` to `WP-01`; a PostToolUse payload for `ag1`, tool `Bash`, command `pytest -q`, stdout of 200 lines `line 1` .. `line 200` where lines 50, 120 and 150 also contain `FAILED`, stderr `ERROR: boom`, `interrupted: false`.
   - Action: `outputs.trim(payload, {}, root)`.
-  - Expected: the text has 202 lines (200, `--- stderr ---`, `ERROR: boom`); `updatedToolOutput.stdout` starts with `[agentic] output cut: 202 lines,` and names `.claude/state/outputs/WP-01-1.txt`; after the header it holds, in order, the `FAILED` lines 50, 120 and 150 and the last 20 lines of the text (lines 183-200, `--- stderr ---`, `ERROR: boom`), 24 lines in all; `stderr` is `""`, `interrupted` is `false`; the file holds the whole text; the state folder's `commands.jsonl` has one line with `"output": "WP-01"`, `"cut": true`. A second long call writes `WP-01-2.txt`.
+  - Expected: the text has 202 lines (200, `--- stderr ---`, `ERROR: boom`); `updatedToolOutput.stdout` starts with `[agentic] output cut: 202 lines,` and names `.claude/state/outputs/WP-01-1.txt`; after the header it holds, in order, the `FAILED` lines 50, 120 and 150 and the last 20 lines of the text (lines 183-200, `--- stderr ---`, `ERROR: boom`), 24 lines in all; `stderr` is `""`, `interrupted` is `false`; the file holds the whole text; the state folder's `commands.jsonl` has one line with `"output": "WP-01"`, `"cut": true`. The 24 lines count the header. A second long call writes `WP-01-2.txt`.
   - Must not: cut a text of 80 lines and 8000 characters or less; cut for a payload without `agent_id` and without `AGENTIC_WP`, for an agent that has not claimed, for an owner `../x`, or for a command containing `agentic.py`.
   - Check: `test_short_outputs.py`, `test_ac_001_*`
   - WP: WP-01
@@ -132,7 +136,8 @@ def log_output(state_dir, owner, event, lines, chars, kept_chars, cut)   # one l
 - AC-002 · The fallback agents, long lines and the file cap
   - Scenario: a temporary root; payloads without `agent_id`.
   - Action: `trim` with `{"AGENTIC_WP": "QA"}` on a 100-line output; on a one-line output of 20,000 characters; 55 long outputs in a row.
-  - Expected: the first writes `QA-1.txt`; the second is cut too (its shown line is at most 300 characters); after 55 cuts exactly 50 files are under `.claude/state/outputs/`, the newest is `QA-57.txt` and `QA-1.txt` .. `QA-7.txt` are gone (no name was written twice).
+  - Expected: the first writes `QA-1.txt`; the second is cut too (`QA-2.txt`; its shown line is at most 300 characters); after the 55 more (57 cuts in all) exactly 50 files are under `.claude/state/outputs/`, the newest is `QA-57.txt`, and `QA-1.txt` .. `QA-7.txt` are gone.
+  - Also: two files already named `REVIEW-1.txt` and `REVIEW-2.txt` (the second written by another agent after the first scan) make the next `REVIEW` cut write `REVIEW-3.txt` and leave both untouched.
   - Must not: raise, or print, for a payload that is not a dict, a `tool_response` that is a list, or a missing `stdout`.
   - Check: `test_short_outputs.py`, `test_ac_002_*`
   - WP: WP-01
@@ -197,7 +202,7 @@ def log_output(state_dir, owner, event, lines, chars, kept_chars, cut)   # one l
 - Gotchas: import `verification` (for `FAILURE_LINE_RE`, `MAX_TAIL_LINE`) and `command_log` only on the long-output path, so the hook that runs after every Bash call of every session stays short; `hook.choose_root` needs the raw bytes of stdin; the gatekeeper never claims, so it is never cut, which keeps the JSON of `agentic.py seq` whole.
 - Imports: `import compat`, `from hook import choose_root`; lazily `from verification import FAILURE_LINE_RE, MAX_TAIL_LINE` and `import command_log`.
 - Validation: `python3 -m unittest discover -s .claude/bin -p test_outputs.py`; `python3 -m unittest discover -s .claude/bin -p test_short_outputs.py -k ac_001 -k ac_002 -k ac_003 -k ac_004 -k ac_005 -k ac_006`; `python3 .claude/bin/agentic.py quality`.
-- Before AC-006 can pass, the person executing the plan adds the two entries to `.claude/settings.json` (no package may own it).
+- Before wave 1 starts, the person executing the plan adds the two entries to `.claude/settings.json` (no package may own it).
 
 #### WP-02 · The rule and /implement
 
@@ -255,6 +260,8 @@ def log_output(state_dir, owner, event, lines, chars, kept_chars, cut)   # one l
 | On a failed call the hook only counts | Replacing it too | The docs do not say `updatedToolOutput` applies to PostToolUseFailure; the count shows how many long failures still reach an agent |
 | Cut counts in `timings.outputs` (user's choice) | `cache_read` alone | Ties a change in `cache_read` to the cuts that made it |
 | Saved outputs are emptied with the run's log | Kept | They belong to one run, like the cache |
+| `timings.outputs` only when an output was logged | Always present, `[]` when empty | The empty `timings` other tests pin keeps its shape |
+| A saved file is created exclusively | Counting the files | Reviewers share the `REVIEW` claim and can save at the same moment |
 | Version 2.24.0 | 2.23.1 | A new hook |
 
 ## 11. Risks and open questions
