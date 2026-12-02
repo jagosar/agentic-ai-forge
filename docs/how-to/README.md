@@ -185,7 +185,7 @@ python3 .claude/bin/agentic.py docs-check              # links, anchors and path
 python3 .claude/bin/agentic.py install ../other-repo   # installs or updates the flow in another repo
 python3 .claude/bin/agentic.py briefs                  # writes each agent's slice of architecture.md in .claude/state/briefs/
 python3 .claude/bin/agentic.py status                  # the ledger: every agent and stage, with tokens and cost
-python3 .claude/bin/agentic.py stop [WP-02]            # stops every running agent, or only the one named
+python3 .claude/bin/agentic.py stop [WP-02]            # stops every running agent, or only the one named; `release [QA]` frees its claim
 python3 .claude/bin/agentic.py mark WP-02 blocker note # annotates by hand
 python3 .claude/bin/agentic.py run-pipeline            # fallback mode, the whole pipeline (--start-wave N, or --resume)
 python3 .claude/bin/agentic.py run-acceptance          # or stage by stage; wave 0: the test-author writes the acceptance tests

@@ -1,5 +1,5 @@
 {
-  "code_lines": 9418,
-  "prompt_bytes": 106703,
-  "why": "2.24.1 (design 0039, issues 157-159): +137 code lines for verify's per-package lines, verification_evidence, owned and claims_unseen with their JS mirrors, and the package quality gate; +0 prompt bytes"
+  "code_lines": 9468,
+  "prompt_bytes": 108025,
+  "why": "2.24.2 (design 0040, issues 161-162): +50 code lines for agentic.py release, release_claims and the hook's refusal; +1322 prompt bytes for the background-process rules in common.md, qa.md and test-author.md and /implement's resume procedure"
 }
