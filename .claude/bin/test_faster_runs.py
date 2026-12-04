@@ -166,7 +166,7 @@ class OrphanTests(Case):
     def test_ac_002_a_command_that_exceeds_the_timeout_is_still_124(self):
         self.repo.write("slow.py", "import time\ntime.sleep(60)\n")
         out = self.run_command(f"{PY} slow.py", 1)
-        self.assertEqual((out["code"], out["tail"]), (124, ["the command exceeded 1 minute(s)"]))
+        self.assertEqual((out["code"], out["tail"]), (124, ["timed out after 1 s"]))
         self.assertLess(out["took"], 20)
 
 

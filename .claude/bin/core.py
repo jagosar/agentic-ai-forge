@@ -127,6 +127,9 @@ SKIP_MARKER_RE = re.compile(
     r"\b(it|test|describe|context)\.(skip|only|todo)\(|\bx(it|describe|test)\(|\bf(it|describe)\(|"
     r"\bt\.Skip(Now)?\(|#\[ignore\]|"
     r"\.skipTest\(|\braise\s+(?:unittest\.)?SkipTest\b|\bskip(?:If|if)\(\s*True\b|\bskipUnless\(\s*False\b")
+# A criterion number as test names and failing lines carry it ("AC-012", "test_ac_012", "ac 12"); verification and
+# validate read it the same way.
+AC_MENTION_RE = re.compile(r"(?<![A-Za-z0-9])AC[-_ ]?(\d+)", re.I)
 TEST_PATH_RE = re.compile(r"(^|/)(tests?|spec|__tests__|acceptance|qa)/|(^|/)test_[^/]*$|"
                           r"_test\.\w+$|\.(test|spec)\.\w+$")
 SECRET_RES = [

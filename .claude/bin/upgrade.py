@@ -153,6 +153,15 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.24.4": [
+        "A slow suite times out by name (issue 165): `command_timeout_s` in .claude/agentic.json (900 s by default) "
+        "limits each verify, baseline, acceptance and suite command, verify and baseline share one Bash call's time "
+        "(BASH_MAX_TIMEOUT_MS minus 60 s), the gatekeeper is told that limit, and a phase cut by time stops the run "
+        "with `verification timed out` and the setting to raise. Mirror ranges and section 4b's read rows are checked "
+        "only by validate, so a cycle that edits a mirrored file no longer breaks its stages (issue 166). validate "
+        "warns when a criterion number of the plan already appears in the tests, and names the first free one (issue "
+        "169).",
+    ],
     "2.24.3": [
         "A shell write outside an agent's zone is refused when it happens (issue 154): the hook reads where a Bash "
         "command writes (redirections, heredocs, tee, cp/mv, touch, Set-Content, Out-File, New-Item and the like) and "

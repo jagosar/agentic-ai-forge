@@ -23,11 +23,8 @@ from pipeline_parts import (  # noqa: F401 - re-exported: launch.py and the test
     HOOKS_DEAD, LOST, Halted, CALLERS_PROMPT, CALLERS_TRUNCATED, callers_of, CONCERNS_PROMPT, wave_states,
     failing_lines, gate_line, concern_item, untested_items, not_run, missing_context, pending_key, REVIEW_SOURCES,
     AXES, AXIS_NAMES, NO_RE_REVIEW, RE_REVIEW_SCHEMA, POINTED_RULES, rules_of, acceptance_blocked,
-    OUTSIDE_ZONE_PROBLEM, outside_zone_files, only_outside_zone
+    OUTSIDE_ZONE_PROBLEM, outside_zone_files, only_outside_zone, NO_OWNER, open_defects_note, verification_stop_detail
 )
-
-
-NO_OWNER = "a verification phase fails and no work package owns the failure (see verification)"
 
 
 def without_cleared(v, cleared):
@@ -40,13 +37,6 @@ def without_cleared(v, cleared):
         if phases:
             suspects[wp] = {**info, "phases": phases}
     return {**v, "suspects": suspects}
-
-
-def open_defects_note(open_):
-    """"; QA's open defects: D1 (WP-07), ..." for the stop's detail, or "" when QA has none."""
-    if not open_:
-        return ""
-    return "; QA's open defects: " + ", ".join("{} ({})".format(d["id"], d["wp"] if isinstance(d["wp"], str) else "no WP") for d in open_)
 
 
 class Pipeline:
@@ -664,7 +654,7 @@ class Pipeline:
         owned = {d["wp"] for d in defects}
         defects += [d for d in triage["defects"] if d["wp"] in self.plan["wave_of"] and d["wp"] not in owned]
         if not defects:
-            return "end", self.stop("verification", NO_OWNER + open_defects_note(triage["open"]))
+            return "end", self.stop("verification", verification_stop_detail(run["verification"], triage["open"]))
         eligible = self.split_by_limit(defects)
         run["pending"] = self.pending_now()
         if not eligible:

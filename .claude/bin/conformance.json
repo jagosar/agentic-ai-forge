@@ -3071,6 +3071,40 @@
         "unverified": [],
         "blocker": null
       }
+    },
+    {
+      "name": "a verification that timed out stops with its reason",
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {},
+            "timed_out": [
+              "tests"
+            ],
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "fails",
+                "timed_out": true,
+                "timeout_s": 900,
+                "tail": [
+                  "timed out after 900 s"
+                ],
+                "failing_lines": [
+                  "timed out after 900 s"
+                ]
+              }
+            ]
+          }
+        }
+      ]
     }
   ]
 }

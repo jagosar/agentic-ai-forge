@@ -100,7 +100,7 @@ from core import (  # noqa: E402
     stage_of, status_to_state, stop, usage_records, with_claims,
 )
 from manifest_check import (  # noqa: E402
-    complexity_warnings, frontmatter_model, known_packs, provenance_problems, require_valid, validate
+    complexity_warnings, frontmatter_model, known_packs, provenance_problems, require_valid, reused_criteria, validate
 )
 from repo_scan import (  # noqa: E402
     PATH_RE, callers, codemap, declared_stack, detect_stack, docs_check, pinned, rules_sync
@@ -199,19 +199,23 @@ def cmd_release(args):
         print("Nothing to release.")
 
 
-def plan_provenance():
-    """The provenance of section 4b, checked before any agent runs: dies on an error, returns the warnings."""
-    errors, warnings = provenance_problems(ARCH.read_text(encoding="utf-8")) if ARCH.exists() else ([], [])
+def plan_provenance(references):
+    """The provenance of section 4b: dies on an error, returns the warnings. references=False (a run's start): the
+    file:line of a read row is not looked up, since the cycle may have edited it (design 0042)."""
+    text = ARCH.read_text(encoding="utf-8") if ARCH.exists() else ""
+    errors, warnings = provenance_problems(text, references) if text else ([], [])
     if errors:
         die("Invalid manifest:\n  " + "\n  ".join(errors))
     return warnings
 
 
 def cmd_validate(args):
-    manifest = require_valid()
-    warnings = plan_provenance()
+    manifest = require_valid(references=True)
+    warnings = plan_provenance(references=True)
+    text = ARCH.read_text(encoding="utf-8") if ARCH.exists() else ""
     print("Manifest valid.")
-    for warning in complexity_warnings(manifest) + warnings:
+    for warning in (complexity_warnings(manifest) + warnings + reused_criteria(manifest, text)
+                    + command_log.timeout_warnings()):
         print(f"warning: {warning}")
 
 
@@ -224,7 +228,7 @@ def cmd_pipeline_plan(args):
         die("Uso: pipeline-plan")
     command_log.reset()  # a run starts here: its timings and its reused results are its own
     manifest = require_runnable()
-    plan_provenance()
+    plan_provenance(references=False)
     pipeline_plan(manifest)
 
 

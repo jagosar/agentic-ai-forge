@@ -12,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compat  # noqa: E402
-from core import STATE  # noqa: E402
+from core import ROOT, STATE, die, load_config  # noqa: E402
 from reports import clear_report  # noqa: E402
 
 COMMAND_LOG = STATE / "commands.jsonl"
@@ -20,6 +20,64 @@ CACHE_DIR = STATE / "cache"
 CACHE_MAX_ENTRIES = 40  # results kept; a run's commands times its trees rarely pass it, and the oldest go first
 NOT_STORED = (124, 126, 127)  # a timeout or a command that could not start says nothing about the tree
 STORED_KEYS = ("code", "tail", "lines", "scan", "report")
+DEFAULT_COMMAND_TIMEOUT_S = 900
+DEFAULT_BASH_LIMIT_MS = 600000  # Claude Code's documented default for BASH_MAX_TIMEOUT_MS (not measured here)
+BASH_MARGIN_S = 60  # what one Bash call keeps for the steps after verify (quality, open-stage review, callers)
+SETTINGS_FILES = (".claude/settings.local.json", ".claude/settings.json")
+NO_TIME_LEFT = "timed out after 0 s: no time left in this Bash call"
+
+
+def command_timeout_s():
+    """The seconds one verify, baseline, acceptance or suite command may take: `command_timeout_s` in
+    .claude/agentic.json, 900 by default. Dies on a value that is not a whole number above 0 (design 0042)."""
+    value = load_config().get("command_timeout_s", DEFAULT_COMMAND_TIMEOUT_S)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        die("command_timeout_s in .claude/agentic.json must be a whole number of seconds above 0")
+    return value
+
+
+def _positive_ms(value):
+    """An int, or a string of digits, above 0; None for anything else."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, str) and value.strip().isdigit():
+        value = int(value.strip())
+    return value if isinstance(value, int) and value > 0 else None
+
+
+def bash_limit_ms():
+    """BASH_MAX_TIMEOUT_MS: the environment, else the settings files' "env" (local first), else Claude Code's
+    default. A value that is not a whole number above 0 is skipped."""
+    found = _positive_ms(os.environ.get("BASH_MAX_TIMEOUT_MS"))
+    for rel in SETTINGS_FILES:
+        if found is not None:
+            break
+        try:
+            env = json.loads((ROOT / rel).read_text(encoding="utf-8")).get("env") or {}
+        except (OSError, ValueError, AttributeError):
+            continue
+        found = _positive_ms(env.get("BASH_MAX_TIMEOUT_MS")) if isinstance(env, dict) else None
+    return found if found is not None else DEFAULT_BASH_LIMIT_MS
+
+
+def budget_s():
+    """The seconds the flow's commands may spend in one Bash call, at least 1."""
+    return max(bash_limit_ms() // 1000 - BASH_MARGIN_S, 1)
+
+
+def timeout_for(spent_s):
+    """The timeout of the next command after `spent_s` seconds of this Bash call; 0 or less: no time left."""
+    return min(command_timeout_s(), budget_s() - int(spent_s))
+
+
+def timeout_warnings():
+    """One warning when command_timeout_s does not fit in one Bash call, else []."""
+    limit, budget = command_timeout_s(), budget_s()
+    if limit <= budget:
+        return []
+    return [f"command_timeout_s is {limit} s but one Bash call of the flow has {budget} s (BASH_MAX_TIMEOUT_MS "
+            f"{bash_limit_ms()} ms minus {BASH_MARGIN_S} s): commands are cut at {budget} s; raise "
+            "BASH_MAX_TIMEOUT_MS in .claude/settings.json"]
 
 
 def tree_key():
@@ -83,10 +141,15 @@ def _append(line):
         pass
 
 
-def run_logged(manifest, key, cmd, by, timeout=900):
+def run_logged(manifest, key, cmd, by, timeout=None):
     """Runs a manifest command, or replays its result when it already ran on this tree. `key` is its report key.
-    Returns {"code", "tail", "lines", "scan", "report", "seconds", "cached"}."""
+    timeout None: timeout_for(0); 0 or less: 124 without running. Returns {"code", "tail", "lines", "scan",
+    "report", "seconds", "cached"}."""
     import verification
+    timeout = timeout_for(0) if timeout is None else timeout
+    if timeout <= 0:
+        return {"code": 124, "tail": [NO_TIME_LEFT], "lines": [], "scan": [], "report": None, "seconds": 0.0,
+                "cached": False}
     argv = _argv(cmd)
     shown = display(argv) if argv is not None else str(cmd)
     tree = tree_key()
