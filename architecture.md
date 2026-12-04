@@ -33,7 +33,7 @@ Python 3.9+ (standard library only) and the Node.js the CI uses for `test_workfl
 
 ```
 .claude/bin/command_log.py               WP-01  command_timeout_s, bash_limit_ms, budget_s, timeout_for, timeout_warnings; run_logged's default
-.claude/bin/verification.py              WP-01  run_command's message, the shared budget in run_phases/verify, timed_out phases, AC_MENTION_RE in attribute
+.claude/bin/verification.py              WP-01  run_command's message, the shared budget in run_phases/verify, timed_out phases
 .claude/bin/launch.py                    WP-01  checked_config checks command_timeout_s; pipeline-plan gives bash_timeout_ms
 .claude/bin/test_faster_runs.py          WP-01  its timeout message pin (line 169)
 .claude/bin/test_command_timeout.py      WP-01  new: unit tests
@@ -42,10 +42,12 @@ Python 3.9+ (standard library only) and the Node.js the CI uses for `test_workfl
 .claude/workflows/agentic-implement.js   WP-02  verificationStopDetail; the gatekeeper's timeout from the plan
 .claude/agents/gatekeeper.md             WP-02  the timeout the prompt names
 .claude/bin/conformance.json             WP-02  one scenario (Annex B)
+.claude/bin/test_workflow.mjs            WP-02  a test: the gatekeeper is told the plan's Bash timeout
 .claude/bin/core.py                      WP-03  AC_MENTION_RE
 .claude/bin/manifest_check.py            WP-03  validate(references), require_valid(references), provenance_problems(references), reused_criteria
 .claude/bin/agentic.py                   WP-03  cmd_validate and cmd_pipeline_plan
 .claude/bin/test_validate_checks.py      WP-03  new: unit tests
+.claude/bin/test_manifest_check.py       WP-03  its pipeline-plan pin (lines 223-227)
 docs/how-it-works.md                     WP-04
 .claude-plugin/plugin.json               WP-04  2.24.4
 .claude/bin/upgrade.py                   WP-04  NOTES["2.24.4"]
@@ -65,7 +67,7 @@ docs/how-it-works.md                     WP-04
 | `run_phases` runs `build`, `types`, `lint`, `tests` in order with run_logged and no timeout | `.claude/bin/verification.py:345-358` | Gets the budget start and marks `timed_out` | read |
 | `verify` adds the acceptance phase through `acceptance_result(manifest, "green", by="verify")`; blocking statuses are `regression`, `fails` | `.claude/bin/verification.py:454-505` | Statuses unchanged; a timed-out phase keeps its status and gains `timed_out`, `timeout_s` | read |
 | `acceptance_result(manifest, expect, argv=None, by="acceptance")` treats 124, 126, 127 as neither red nor green | `.claude/bin/verification.py:150-165` | Gains `timeout=None`, passed to run_logged | read |
-| `attribute` reads criterion numbers with an inline regex | `.claude/bin/verification.py:368` | The regex moves to `core.AC_MENTION_RE`, used here and by `reused_criteria` | read |
+| `attribute` reads criterion numbers with an inline regex | `.claude/bin/verification.py:368` | Unchanged; `core.AC_MENTION_RE` (WP-03) holds the same pattern for `reused_criteria` | read |
 | `baseline` exits 1 when a phase exited 124, 126 or 127; both engines then stop at `baseline` | `.claude/bin/verification.py:440-452` | Unchanged | read |
 | `load_config` merges `.claude/agentic.json` over `DEFAULT_CONFIG` | `.claude/bin/core.py:101-108`, `.claude/bin/core.py:217-224` | `command_timeout_s` is read from it | read |
 | `checked_config` checks the config keys the engines follow; `pipeline_plan` prints the plan JSON | `.claude/bin/launch.py:666-693` | Adds the `command_timeout_s` check and `bash_timeout_ms` | read |
@@ -77,8 +79,10 @@ docs/how-it-works.md                     WP-04
 | `validate` runs every family; `package_errors` calls `mirror_errors(wp)` per package | `.claude/bin/manifest_check.py:116-124`, `.claude/bin/manifest_check.py:190-218`, `.claude/bin/manifest_check.py:390-411` | `references` flag threads down | read |
 | `row_problem` checks each `read` row's `file:lines` with `reference_ok`; `provenance_problems` collects them | `.claude/bin/manifest_check.py:499-535` | `references=False` keeps the token requirement, skips `reference_ok` | read |
 | `require_valid()` is called by every run command; `cmd_validate` and `cmd_pipeline_plan` also call `plan_provenance()` | `.claude/bin/manifest_check.py:536-547`, `.claude/bin/agentic.py:202-228` | Only `cmd_validate` checks references | read |
-| `core.source_files()` lists git's files (tracked and untracked, not ignored); `TEST_PATH_RE` recognises test files | `.claude/bin/core.py:348-358`, `.claude/bin/core.py:130-131` | Used by `reused_criteria` | read |
-| Tests that pin the old timeout message, the version and the 4b messages | `.claude/bin/test_faster_runs.py:166-170`, `.claude/bin/test_acceptance_v222.py:229`, `.claude/bin/test_manifest_check.py:140-146`, `.claude/bin/test_field_fixes.py:125-131` | The first two are updated by their WP; the 4b ones call `provenance_problems` with its default and stay green | read |
+| `core.source_files()` lists git's files (tracked and untracked, not ignored), skipping `SKIP_DIRS`, which includes `.claude`; `TEST_PATH_RE` recognises test files | `.claude/bin/core.py:348-358`, `.claude/bin/core.py:80-81`, `.claude/bin/core.py:130-131` | Used by `reused_criteria` as it is: this repository's own `.claude/bin/test_*.py` are not scanned, and that is intended | read |
+| Tests that pin the old timeout message, the version and the 4b checks | `.claude/bin/test_faster_runs.py:166-170`, `.claude/bin/test_acceptance_v222.py:229`, `.claude/bin/test_manifest_check.py:218-227`, `.claude/bin/test_manifest_check.py:140-146`, `.claude/bin/test_field_fixes.py:125-131` | the `test_faster_runs.py` pin (WP-01) and the version pin (WP-04) are updated; the `test_manifest_check.py` case expects `pipeline-plan` to exit 1 on an out-of-range 4b row: WP-03 changes it to exit 0 (validate still exits 1); the others call `provenance_problems` with its default and stay green | read |
+| `pipeline.py` re-exports `pipeline_parts` names for launch.py and the tests (`test_qa_triage.py` imports `open_defects_note` from `pipeline`) | `.claude/bin/pipeline.py:21-27`, `.claude/bin/test_qa_triage.py:12` | Moved names are added to that re-export list | read |
+| `test_workflow.mjs --dump` leaves gatekeeper calls out of its summary; its own `test(...)` cases see them | `.claude/bin/test_workflow.mjs:575-584`, `.claude/bin/test_workflow.mjs:136-146` | The gatekeeper-timeout check is a node test | read |
 | File sizes: `pipeline.py` 799 lines (limit 800); `agentic-implement.js` 1091 against an allowance of 1094 | `.claude/quality-baseline.json:54-57` | pipeline.py must not grow; the JS stored size is raised by hand | read |
 
 ## 5. Data model
@@ -122,8 +126,10 @@ def timeout_warnings() -> list[str]
 
 - `run_command(cmd, timeout=None, scan=None)`: `None` means `command_log.timeout_for(0)`; on timeout returns `124, [f"timed out after {timeout} s"]`.
 - `acceptance_result(manifest, expect, argv=None, by="acceptance", timeout=None)`: passes `timeout` to run_logged.
-- `verify` and `baseline` take `started = time.monotonic()` first; each phase (and verify's acceptance phase) runs with `timeout_for(time.monotonic() - started)`. A phase whose result code is 124 gets `timed_out: True` and `timeout_s` (the timeout it was given). verify's JSON gains `"timed_out"`.
-- `attribute` uses `core.AC_MENTION_RE` (same pattern as today).
+- `run_phases(manifest, by, started)`: `verify` and `baseline` pass `started = time.monotonic()`, taken first; each phase runs with `timeout_for(time.monotonic() - started)`, and a phase whose result code is 124 gets `timed_out: True` and `timeout_s` (the timeout it was given).
+- verify's acceptance phase runs `acceptance_result(..., timeout=timeout_for(time.monotonic() - started))` and gets the same two keys when the returned `code` is 124 (it has no `exit` key).
+- verify's JSON gains `"timed_out"`: the names of the phases with `timed_out`, in phase order.
+- `attribute` is unchanged.
 
 ### C3 · pipeline-plan (WP-01, `launch.py`)
 
@@ -136,7 +142,7 @@ def timeout_warnings() -> list[str]
 def open_defects_note(open_)                  # moved from pipeline.py unchanged
 def verification_stop_detail(v, open_)        # str
 ```
-JS mirror `verificationStopDetail(v, open)`. When some phase of `v["phases"]` has `timed_out`, the detail is `"verification timed out ({name} after {timeout_s} s, ...): raise command_timeout_s in .claude/agentic.json, and BASH_MAX_TIMEOUT_MS in .claude/settings.json if it does not fit"`; otherwise `NO_OWNER`. Either way followed by `open_defects_note(open_)`. Both engines use it where they stop with `NO_OWNER` today. `NO_OWNER` moves to `pipeline_parts.py` too (pipeline.py imports it).
+JS mirror `verificationStopDetail(v, open)`. When some phase of `v["phases"]` has `timed_out`, the detail is `"verification timed out ({parts}): raise command_timeout_s in .claude/agentic.json, and BASH_MAX_TIMEOUT_MS in .claude/settings.json if it does not fit"`; otherwise `NO_OWNER`. `{parts}` is `", ".join(f"{name} after {timeout_s} s")` over the timed-out phases in the order of `v["phases"]`. Either way followed by `open_defects_note(open_)`. Both engines use it where they stop with `NO_OWNER` today. `NO_OWNER` and `open_defects_note` move to `pipeline_parts.py` and are added to pipeline.py's re-export list (`.claude/bin/pipeline.py:21-27`), since tests import them from `pipeline`.
 
 Native gatekeeper: `let gateTimeoutMs = 1800000` declared before `gate`; after the plan is read, `if (plan && Number.isInteger(plan.bash_timeout_ms)) gateTimeoutMs = plan.bash_timeout_ms`. The prompt becomes `Run exactly this command from the repo root, calling Bash with timeout: ${gateTimeoutMs}, and return its exit code and its full output:\n\n${AGENTIC} ${cmd}`. gatekeeper.md: call Bash with the timeout the prompt names (`timeout: 1800000` when it names none).
 
@@ -179,9 +185,9 @@ The plan's criteria: the `AC-NNN` of `- AC-NNN ·` lines in `text` and of every 
   - WP: WP-01
 
 - AC-002 · Verify's phases share one Bash call's time
-  - Scenario: a temporary repo; `verify.build` sleeps 2 s and `verify.tests` sleeps 5 s; environment `BASH_MAX_TIMEOUT_MS=63000` (a 3 s budget); `command_timeout_s` 900.
+  - Scenario: a temporary repo; `verify.build` sleeps 2 s and `verify.tests` sleeps 10 s; environment `BASH_MAX_TIMEOUT_MS=66000` (a 6 s budget); `command_timeout_s` 900.
   - Action: `agentic.py verify`.
-  - Expected: `build` passes; `tests` is `timed_out` with a `timeout_s` of at most 1.
+  - Expected: `build` passes; `tests` is `timed_out` with a `timeout_s` of at most 4.
   - Must not: give `tests` more than the time left; read a non-number `BASH_MAX_TIMEOUT_MS` (it falls back to the settings files or 600000).
   - Check: `test_cycle_b.py`, `test_ac_002_*`; `command_log.bash_limit_ms`, `budget_s`, `timeout_for`, `timeout_warnings` directly
   - WP: WP-01
@@ -189,9 +195,9 @@ The plan's criteria: the `AC-NNN` of `- AC-NNN ·` lines in `text` and of every 
 - AC-003 · The gatekeeper gets the Bash limit, and a timed-out verification says so (#165)
   - Scenario: Annex B's scenario; a plan with `bash_timeout_ms` 3600000.
   - Action: both engines run the scenario; `pipeline-plan` in a temporary repo with `BASH_MAX_TIMEOUT_MS=3600000`.
-  - Expected: both engines stop at `verification` with a detail starting `verification timed out (tests after 900 s)` and naming `command_timeout_s`; `pipeline-plan`'s JSON has `bash_timeout_ms` 3600000; in the native engine every gatekeeper prompt after the plan contains `timeout: 3600000`, and the first contains `timeout: 1800000`.
+  - Expected: both engines stop at `verification` with a detail starting `verification timed out (tests after 900 s)` and naming `command_timeout_s`; `pipeline-plan`'s JSON has `bash_timeout_ms` 3600000; in the native engine every gatekeeper prompt after the plan contains `timeout: 3600000`, and the first contains `timeout: 1800000` (a node test in `test_workflow.mjs`, which `test_cycle_b.py` runs and requires to pass).
   - Must not: change the detail of a verification that fails without owners and without a timeout (still `a verification phase fails and no work package owns the failure`).
-  - Check: `test_cycle_b.py`, `test_ac_003_*`, running the scenario in both engines as `.claude/bin/test_acceptance_v222.py:79-102` does
+  - Check: `test_cycle_b.py`, `test_ac_003_*`, running the scenario in both engines as `.claude/bin/test_acceptance_v222.py:79-102` does, and `node .claude/bin/test_workflow.mjs` (skipped without Node)
   - WP: WP-02
 
 - AC-004 · Mirror ranges are checked only by validate (#166)
@@ -224,7 +230,7 @@ The plan's criteria: the `AC-NNN` of `- AC-NNN ·` lines in `text` and of every 
 
 - Wave: 1.
 - Files: `.claude/bin/command_log.py`, `.claude/bin/verification.py`, `.claude/bin/launch.py`, `.claude/bin/test_faster_runs.py`, `.claude/bin/test_command_timeout.py`.
-- Implements C1, C2, C3. Consumes `core.AC_MENTION_RE` (C6) by signature.
+- Implements C1, C2, C3.
 - ACs: AC-001, AC-002.
 - Patterns to mirror: `.claude/bin/command_log.py:86-105`; `.claude/bin/verification.py:345-358`; `.claude/bin/launch.py:666-674` (`checked_config`).
 - Gotchas: `verify` is long: put the `timed_out` marking in `run_phases` and keep `verify` within 60 lines; the stop gate's `GATE_TIMEOUT_S` call keeps its explicit timeout; update `test_faster_runs.py:169` to `timed out after 1 s`; `run_logged`'s early 124 is not logged or cached.
@@ -233,26 +239,26 @@ The plan's criteria: the `AC-NNN` of `- AC-NNN ·` lines in `text` and of every 
 #### WP-02 · The engines and the gatekeeper
 
 - Wave: 1.
-- Files: `.claude/bin/pipeline_parts.py`, `.claude/bin/pipeline.py`, `.claude/workflows/agentic-implement.js`, `.claude/agents/gatekeeper.md`, `.claude/bin/conformance.json`.
+- Files: `.claude/bin/pipeline_parts.py`, `.claude/bin/pipeline.py`, `.claude/workflows/agentic-implement.js`, `.claude/agents/gatekeeper.md`, `.claude/bin/conformance.json`, `.claude/bin/test_workflow.mjs`.
 - Implements C4. Consumes the phase keys of C2 and `bash_timeout_ms` of C3 by signature.
 - ACs: AC-003.
 - Patterns to mirror: `.claude/bin/pipeline.py:45-50`; `.claude/workflows/agentic-implement.js:960-967`; `.claude/workflows/agentic-implement.js:106-108`.
 - Gotchas: `pipeline.py` has 799 lines against 800: moving `NO_OWNER` and `open_defects_note` out pays for the change; `plan` is a `const` declared after the first gatekeeper call, so `gate` must read a `let` set later; keep `timeout: 1800000` in gatekeeper.md (`test_definitions.py:244`); the timeout sentence goes before `agentic.py ` in the prompt; conformance.json is written with `json.dumps(indent=2, ensure_ascii=False)` plus a newline.
-- Validation: `node .claude/bin/test_workflow.mjs`; `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`; `python3 -m unittest discover -s .claude/bin -p test_definitions.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_b.py -k ac_003`.
+- Validation: `node .claude/bin/test_workflow.mjs`; `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`; `python3 -m unittest discover -s .claude/bin -p test_qa_triage.py`; `python3 -m unittest discover -s .claude/bin -p test_definitions.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_b.py -k ac_003`.
 
 #### WP-03 · validate: references once, reused criterion numbers
 
-- Wave: 1.
-- Files: `.claude/bin/core.py`, `.claude/bin/manifest_check.py`, `.claude/bin/agentic.py`, `.claude/bin/test_validate_checks.py`.
-- Implements C5, C6. Consumes `command_log.timeout_warnings` (C1) by signature.
+- Wave: 2.
+- Files: `.claude/bin/core.py`, `.claude/bin/manifest_check.py`, `.claude/bin/agentic.py`, `.claude/bin/test_validate_checks.py`, `.claude/bin/test_manifest_check.py`.
+- Implements C5, C6. Consumes `command_log.timeout_warnings` (C1) by implementation: `cmd_validate` imports it, so WP-01 must have landed (until then `agentic.py` would not import).
 - ACs: AC-004, AC-005.
 - Patterns to mirror: `.claude/bin/manifest_check.py:390-411`; `.claude/bin/manifest_check.py:132-155` (warnings as strings); `.claude/bin/agentic.py:202-228`.
-- Gotchas: `provenance_problems` and `validate` keep `references=True` as their default (existing tests call them directly); `require_valid`'s default becomes `False`; a test file the plan names is its own and is skipped.
+- Gotchas: change `.claude/bin/test_manifest_check.py:224-226` to expect `pipeline-plan` to exit 0 on the out-of-range row (the message check goes with it); `provenance_problems` and `validate` keep `references=True` as their default (existing tests call them directly); `require_valid`'s default becomes `False`; a test file the plan names is its own and is skipped.
 - Validation: `python3 -m unittest discover -s .claude/bin -p test_validate_checks.py`; `python3 -m unittest discover -s .claude/bin -p test_manifest_check.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_b.py -k ac_004 -k ac_005`.
 
 #### WP-04 · Docs and release 2.24.4
 
-- Wave: 2.
+- Wave: 3.
 - Files: `docs/how-it-works.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`, `.claude/bin/test_acceptance_v222.py`.
 - ACs: AC-006.
 - Patterns to mirror: `.claude/bin/upgrade.py:156-163`.
@@ -271,11 +277,11 @@ The plan's criteria: the `AC-NNN` of `- AC-NNN ·` lines in `text` and of every 
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/command_log.py", ".claude/bin/verification.py", ".claude/bin/launch.py", ".claude/bin/test_faster_runs.py", ".claude/bin/test_command_timeout.py"],
      "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/command_log.py:86-105", ".claude/bin/verification.py:345-358", ".claude/bin/launch.py:666-674"]},
-    {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/bin/pipeline_parts.py", ".claude/bin/pipeline.py", ".claude/workflows/agentic-implement.js", ".claude/agents/gatekeeper.md", ".claude/bin/conformance.json"],
+    {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/bin/pipeline_parts.py", ".claude/bin/pipeline.py", ".claude/workflows/agentic-implement.js", ".claude/agents/gatekeeper.md", ".claude/bin/conformance.json", ".claude/bin/test_workflow.mjs"],
      "acs": ["AC-003"], "mirror": [".claude/bin/pipeline.py:45-50", ".claude/workflows/agentic-implement.js:960-967", ".claude/workflows/agentic-implement.js:106-108"]},
-    {"id": "WP-03", "wave": 1, "depends_on": [], "files": [".claude/bin/core.py", ".claude/bin/manifest_check.py", ".claude/bin/agentic.py", ".claude/bin/test_validate_checks.py"],
+    {"id": "WP-03", "wave": 2, "depends_on": ["WP-01"], "files": [".claude/bin/core.py", ".claude/bin/manifest_check.py", ".claude/bin/agentic.py", ".claude/bin/test_validate_checks.py", ".claude/bin/test_manifest_check.py"],
      "acs": ["AC-004", "AC-005"], "mirror": [".claude/bin/manifest_check.py:390-411", ".claude/bin/manifest_check.py:132-155", ".claude/bin/agentic.py:202-228"]},
-    {"id": "WP-04", "wave": 2, "depends_on": ["WP-01", "WP-02", "WP-03"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
+    {"id": "WP-04", "wave": 3, "depends_on": ["WP-01", "WP-02", "WP-03"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
      "acs": ["AC-006"], "mirror": [".claude/bin/upgrade.py:156-163"]}
   ]
 }
@@ -295,7 +301,8 @@ The plan's criteria: the `AC-NNN` of `- AC-NNN ·` lines in `text` and of every 
 | One budget per Bash call (`BASH_MAX_TIMEOUT_MS` − 60 s), the gatekeeper told the same limit (user's choice) | The flow raising the settings itself; a warning only | A slow phase ends by name inside agentic.py instead of the gatekeeper's call being lost; settings stay the person's |
 | The budget also applies under the fallback engine | Only in the native engine | Both engines send the same gate commands (conformance); the limit is read where verify runs |
 | A timed-out phase keeps its status and gains `timed_out` | A new status | Every engine filter on `regression`/`fails` keeps working; only the stop detail changes |
-| References (mirror and 4b) checked only by `validate` (user's choice) | Also at a fresh run's start | pipeline-plan cannot tell a fresh run from a resumed one; the ranges describe the code before the cycle |
+| References (mirror and 4b) checked only by `validate` (user's choice) | Also at a fresh run's start | pipeline-plan cannot tell a fresh run from a resumed one; the ranges describe the code before the cycle. This reverses the earlier rule that pipeline-plan checks 4b too (`.claude/bin/test_manifest_check.py:223-227`) |
+| WP-03 in wave 2 after WP-01, WP-04 in wave 3 | All of WP-01..03 in wave 1 | `cmd_validate` imports `command_log.timeout_warnings`: an import cannot be simulated by signature; WP-02 still runs beside WP-01 |
 | A warning with the first free number (user's choice) | Attribution by acceptance file | Attribution stays as it is; the architect renumbers |
 | Version 2.24.4 | 2.25.0 | Fixes |
 
@@ -304,8 +311,8 @@ The plan's criteria: the `AC-NNN` of `- AC-NNN ·` lines in `text` and of every 
 - `DEFAULT_BASH_LIMIT_MS` (600000) is Claude Code's documented default, not measured here; the flow installs 1800000 in `.claude/settings.json`.
 - Whether Claude Code honours a gatekeeper timeout above `BASH_MAX_TIMEOUT_MS`: not measured; the plan sends exactly that limit.
 - Under the fallback engine a verify that today takes more than the Bash budget would now time out; the message names the setting to raise.
-- In this repository every design's tests use `test_ac_001...`, so `validate` will warn on most designs (accepted by the user).
-- `agentic-implement.js` is at 1091 lines against an allowance of 1094: the person executing the plan raises its stored `lines` in `.claude/quality-baseline.json` by the lines WP-02 adds, after WP-02 and before WP-04, and says so in the PR.
+- `reused_criteria` does not scan `.claude/` (`SKIP_DIRS`), so this repository's own `.claude/bin/test_*.py` never trigger it; projects whose tests carry `AC-NNN` will see it on most new plans until they renumber.
+- `agentic-implement.js` is at 1091 lines against an allowance of 1094: the person executing the plan raises its stored `lines` (and `long_lines`, 64, if WP-02 adds a line over 120 characters) in `.claude/quality-baseline.json` by what WP-02 adds, after WP-02 and before WP-04, and says so in the PR.
 - Rollback: install 2.24.3.
 
 ## Annex B · Conformance scenario
