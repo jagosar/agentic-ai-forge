@@ -72,7 +72,8 @@ docs/how-it-works.md                     WP-03
 | Other reasons a close fails: `git state changed during the stage`, `GUARDRAIL HOOK SAW NO FLOW AGENT`, `CONTENT NOT ALLOWED` | `.claude/bin/stage.py:186-208` | With any of them the run stops as today | read |
 | Python engine, QA with owned defects: `close_seq([close_qa, open-stage W])`, stop on a failed close | `.claude/bin/pipeline.py:731-735` | Changed: C3 | read |
 | Native engine, the same | `.claude/workflows/agentic-implement.js:1054-1058` | Changed: C3 | read |
-| `qa_pending` / `qaPending` hold QA's pending items; `pending_now` / `pendingNow` list them | `.claude/bin/pipeline.py:162-164`, `.claude/workflows/agentic-implement.js:427-429` | The outside-zone item is appended to them | read |
+| `qa_pending` / `qaPending` are reset to the baseline at the start of every QA round (`.claude/bin/pipeline.py:713`, `.claude/workflows/agentic-implement.js:1040`); `pending_now` / `pendingNow` join every pending list | `.claude/bin/pipeline.py:65-76`, `.claude/bin/pipeline.py:162-164`, `.claude/workflows/agentic-implement.js:424-429` | The outside-zone item goes in a list of its own (`outside_zone_pending` / `outsideZonePending`), kept across QA rounds and joined in `pending_now` / `pendingNow` | read |
+| `compat.split` replaces `\` with `/` before `shlex.split`, on Windows only | `.claude/bin/compat.py:89-93` | `write_targets` does it on every platform | read |
 | `seq_retry` / `seqRetry` open a stage on its own | `.claude/bin/pipeline.py:106-118`, `.claude/workflows/agentic-implement.js:126-135` | Used to open the fix wave after the failed close | read |
 | `pipeline.py` 779 lines (limit 800); `agentic-implement.js` 1064 lines against its stored 1037 + 30 | `.claude/quality-baseline.json:22-60` | Python helpers go in `pipeline_parts.py` (162 lines); the JS stored size is raised by hand | read |
 | The existing scenario `QA wrote outside its zone` (QA passes, no owned defects) | `.claude/bin/conformance.json:321-327` | Unchanged: it still stops | read |
@@ -92,17 +93,19 @@ pending item (new type):
 
 ### C1 · `shell_writes.write_targets(command)` → list of str (WP-01)
 
-The paths a Bash command writes, as written in the command (unquoted, `\` kept as given), in order, each once. Rules (Annex A holds the cases):
+The paths a Bash command writes, unquoted and with every `\` turned into `/`, in order, each once. Rules, applied in this order (Annex A holds the cases):
 
+- Every `\` in the command becomes `/` first, on every platform (`shlex` in POSIX mode would drop it: `qa\t.ps1` would read `qat.ps1`).
 - Heredoc bodies (from `<<WORD`, `<<-WORD`, `<<'WORD'`, `<<"WORD"` to the line that is `WORD`) are removed before anything else is read.
-- Outside quotes: a redirection `>`, `>>`, `N>`, `N>>`, `&>` gives its target, except `&N` (`2>&1`), `/dev/null`, `$null`, `NUL`/`nul`.
-- The command is split into segments at `&&`, `||`, `;`, `|` and newlines outside quotes. In each segment (tokens from `shlex.split(..., posix=True)`, a segment that cannot be split is skipped):
+- The command is split into segments at `&&`, `||`, `;`, `|` and newlines outside quotes. Each segment is read on its own, in order:
+  - Outside quotes, a redirection `>`, `>>`, `N>`, `N>>`, `&>` gives its target, except `&N` (`2>&1`), `/dev/null`, `$null`, `NUL`/`nul`. The redirection and its target are then removed from the segment, so the rules below never see them (`cp a b 2>/dev/null` gives `b`).
+  - The rest is split into tokens with `shlex.split(..., posix=True)`; a segment that cannot be split is skipped.
   - `tee` [options]: every non-option argument.
   - `touch`: every non-option argument.
   - `cp`/`mv` [options] SRC... DEST: the last argument.
   - `Set-Content`, `Add-Content`, `Out-File`, `New-Item` (case-insensitive): the value of `-Path`, `-FilePath` or `-LiteralPath`, else the first positional argument.
   - `Copy-Item`, `Move-Item`: the value of `-Destination`, else the second positional argument.
-  - `cd D`, `Set-Location D`, `pushd D` with a literal `D`: later relative targets are joined to `D` (`D/target`); a `cd` whose `D` holds `$`, `` ` ``, `*` or `~` ends the collection (returns what was found before it).
+  - `cd D`, `Set-Location D`, `pushd D` with a literal `D`: later relative targets are joined to `D` (`D/target`); successive relative `cd`s add up (`cd a && cd b` → `a/b/`), an absolute one replaces the prefix; a `cd` whose `D` holds `$`, `` ` ``, `*` or `~` ends the collection (returns what was found before it).
 - `powershell`/`pwsh` with `-Command`/`-c` (case-insensitive): its argument is read again with the same rules, as a command of its own.
 - A target holding `$`, `` ` ``, `*`, `~` or `%` is skipped (not resolvable).
 - Never raises: on any internal error it returns what it found so far.
@@ -111,7 +114,8 @@ The paths a Bash command writes, as written in the command (unquoted, `\` kept a
 
 `bash_rules(owner_id, cmd, cwd)`: after today's rules, for each target of `write_targets(cmd)`:
 
-- The path is read with `\` as `/`, joined with `cwd` (or `ROOT`) when relative, normalised (`os.path.normpath`), and made relative to `ROOT`. A target outside the repository is allowed.
+- The path is joined with `cwd` (or `ROOT`) when relative and resolved with `Path.resolve()`, as `write_rules` does (`.claude/bin/guardrail.py:405-407`), then made relative to `ROOT`. A target outside the repository is allowed.
+- Checked first, as in `write_rules`: the protected paths below are refused even when an ignore pattern would match them.
 - Allowed inside the repository: a path the owner owns (`owns(f, rel)` for one of its files, a target ending in `/` matched as a directory), a path `ignored(rel, DEFAULT_IGNORE + manifest ignore)`, or a declared report path (`report_paths(manifest)`).
 - Refused with `block`: `architecture.md`, `.claude/...`, the archive and the code map, with `write_rules`' message; any other path with `"{owner}: this command writes {rel}, which is outside your zone ({files}). Write inside your zone, or put a scratch file (a report, a log) under .agentic-tmp/."`
 - Fails open: an error reading the manifest or the targets lets the command through, with a `[agentic guard]` line on stderr; `close-stage` still checks the stage.
@@ -125,7 +129,7 @@ def only_outside_zone(output)       # -> bool: "OUTSIDE OWNERSHIP" present and n
 ```
 JS mirrors `outsideZoneFiles`, `onlyOutsideZone`. The other failures are the strings `git state changed during the stage`, `GUARDRAIL HOOK SAW NO FLOW AGENT`, `CONTENT NOT ALLOWED`.
 
-In the branch where QA reported owned implementation defects (`eligible` not empty): when `close-stage qa` fails and `only_outside_zone(output)` holds, the engine appends Section 5's item (with `outside_zone_files(output)`) to `qa_pending`/`qaPending`, refreshes `run.pending`, opens the fix wave with `seq_retry`/`seqRetry([open-stage W])` (stopping as today if it cannot be opened), and runs the fix cycle. Any other close failure stops as today. The branch with no owned defects is unchanged.
+In the branch where QA reported owned implementation defects (`eligible` not empty): when `close-stage qa` fails and `only_outside_zone(output)` holds, the engine appends Section 5's item (with `outside_zone_files(output)`) to a new list `outside_zone_pending` / `outsideZonePending` (declared beside `qa_pending` / `qaPending`; not reset between QA rounds, since `qa_pending` is reset to the baseline at each round; an item with the same `files` is not added twice), adds that list to `pending_now` / `pendingNow` right after the QA items, refreshes `run.pending`, opens the fix wave with `seq_retry`/`seqRetry([open-stage W])` (stopping as today if it cannot be opened), and runs the fix cycle. Any other close failure stops as today. The branch with no owned defects is unchanged.
 
 ## 7. Conventions
 
@@ -154,7 +158,7 @@ In the branch where QA reported owned implementation defects (`eligible` not emp
   - WP: WP-01
 
 - AC-003 · `.agentic-tmp/` never counts as a change
-  - Scenario: a temporary repo; `open-stage qa`; QA writes `qa/t.py` and `.agentic-tmp/c11.xml`.
+  - Scenario: a temporary repo; `open-stage qa`; one hook call is recorded for QA (a Bash payload through `agentic.py hook` with `AGENTIC_WP=QA`, as `test_agentic.py:1095-1104` does), so the close does not report `GUARDRAIL HOOK SAW NO FLOW AGENT`; QA writes `qa/t.py` and `.agentic-tmp/c11.xml`.
   - Action: `close-stage qa QA=pass`.
   - Expected: exit 0; the output names `qa/t.py` and not `.agentic-tmp/c11.xml`.
   - Must not: hide a file outside the zone and outside `.agentic-tmp/` (a `c11.xml` at the root still gives `OUTSIDE OWNERSHIP`).
@@ -204,7 +208,7 @@ In the branch where QA reported owned implementation defects (`eligible` not emp
 - Implements C3.
 - ACs: AC-004, AC-005.
 - Patterns to mirror: `.claude/bin/pipeline.py:711-740`; `.claude/workflows/agentic-implement.js:1036-1062`; `.claude/bin/pipeline_parts.py:95-100` (`gate_line`, a parser of close output).
-- Gotchas: the failed close in `close_seq([close_qa, open-stage W])` means `open-stage W` did not run, so open it separately; `agentic-implement.js` has 3 lines of room under its quality allowance: the stored size is raised by hand (section 11).
+- Gotchas: `qa_pending` is reset at the start of every QA round, so an item put there is lost after QA's re-check: use the new list; the failed close in `close_seq([close_qa, open-stage W])` means `open-stage W` did not run, so open it separately; `agentic-implement.js` has 3 lines of room under its quality allowance: the stored size is raised by hand (section 11).
 - Validation: `node .claude/bin/test_workflow.mjs`; `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`; `python3 -m unittest discover -s .claude/bin -p test_outside_zone.py -k ac_004 -k ac_005`.
 
 #### WP-03 · Text, docs and release 2.24.3
@@ -258,7 +262,8 @@ In the branch where QA reported owned implementation defects (`eligible` not emp
 
 - The parser covers common forms only: `bash -c "..."`, `python -c "open(...).write()"`, `xargs`, `find -exec`, `dd of=`, `sed -i`, and writes programs make by themselves are not seen; `close-stage` still catches them.
 - A wrong parse could refuse a harmless command (a path the agent owns under a `cd` the parser misreads). The refusal names the path, and the agent can rewrite the command.
-- `agentic-implement.js` is at 1064 lines against an allowance of 1067: the person executing the plan raises its stored `lines` in `.claude/quality-baseline.json` by the lines WP-02 adds, and says so in the PR.
+- `agentic-implement.js` is at 1064 lines against an allowance of 1067: the person executing the plan raises its stored `lines` in `.claude/quality-baseline.json` by the lines WP-02 adds, right after WP-02 and before WP-03 (whose validation and AC-006 run `quality`), and says so in the PR.
+- `verify` does not run `acceptance/` and `qa/`; WP-03's validation runs them.
 - Rollback: install 2.24.2.
 
 ## Annex A · Write targets
@@ -270,6 +275,8 @@ In the branch where QA reported owned implementation defects (`eligible` not emp
 | `pytest -q 2>&1 \| tail -n 80` | `[]` |
 | `cmd > /dev/null 2>&1` | `[]` |
 | `Get-Date \| Out-File -FilePath c11.xml` | `["c11.xml"]` |
+| `Get-Date \| Out-File -FilePath qa\c11.xml` | `["qa/c11.xml"]` |
+| `cp a.txt b.txt 2>/dev/null` | `["b.txt"]` |
 | `Set-Content src/a.ps1 'x'` | `["src/a.ps1"]` |
 | `Add-Content -Path "qa/b.ps1" -Value x` | `["qa/b.ps1"]` |
 | `New-Item -ItemType File -Path qa/c.ps1` | `["qa/c.ps1"]` |
