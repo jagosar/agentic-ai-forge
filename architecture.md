@@ -1,30 +1,31 @@
-# Architecture: a person can free a stopped agent's claim, and tests stop what they start (issues 161, 162; agentic-flow 2.24.2)
-Type: fix · Size: small
+# Architecture: a shell write outside an agent's zone is refused when it happens, and a misplaced QA file no longer costs the fix cycle (issue 154; agentic-flow 2.24.3)
+Type: fix · Size: standard
 
 ## 1. Goal
 
-Two problems from the xmm-test-tool field runs (agentic-flow 2.23.0, Windows 11, PowerShell 5.1). **#161:** a workflow run was stopped while QA held its claim; on resume the call that opens the stage, the only place that empties `.claude/state/claims.json`, was served from the workflow's cache, so the new QA agent's `claim QA` was refused ("QA was already claimed by another agent in this stage") and the run ended `REVIEW` without QA, twice. The flow cannot tell whether a claim's holder is still alive, so it cannot free the claim by itself; a person can. A new `agentic.py release [ID]` frees a claim, only from the main thread or a terminal, never from an agent, and the refusal and `/implement` name it. **#162:** a QA test started a background server and never stopped it; QA piped the run into `tail`, the server inherited the pipe, and the Bash call never returned, five times. The common test rules, QA and the test-author now say: a process a test starts is stopped in that test or its clean-up, and a command that may leave one is not piped without a timeout.
+In the xmm-test-tool run `wf_13c46d11-608` (Windows, PowerShell), QA wrote its test file outside its zone with a Bash heredoc and reported three real implementation defects of WP-01. The hook checks where the Write and Edit tools write, but not where a shell command writes (`guardrail.bash_rules` only matches forbidden patterns), so nothing refused the write; `close-stage qa` found it afterwards, and both engines stopped the run before the fix cycle, so the three legitimate defects were never fixed. After this change: (a) the hook reads the files a Bash command writes (redirections, heredocs, `tee`, `Set-Content`/`Add-Content`/`Out-File`/`New-Item`, `cp`/`mv`/`Copy-Item`/`Move-Item`, `touch`) and refuses one inside the repository that is outside the agent's zone; (b) with the user's decision, when QA's stage closes with files outside its zone and QA reported owned implementation defects, those files become a pending item for a person and the fix cycle runs anyway; (c) scratch output an agent needs (a test report such as `c11.xml`) goes to `.agentic-tmp/`, which the flow ignores.
 
 ## 2. Scope
 
 ### Included
 
-- `agentic.py release [ID]` and `guardrail.release_claims(ids)`.
-- The hook refuses `agentic.py release` from any agent (with an `agent_id`, or a fallback agent's `AGENTIC_WP`).
-- The `claim` refusal names `release` for a stopped holder.
-- `/implement`: what to do when a resumed run's agent cannot claim.
-- The common rules (`## Tests`, `## Commands`), `qa.md` and `test-author.md`: background processes and pipes.
-- Release 2.24.2.
+- `.claude/bin/shell_writes.py` (new): the write targets of a Bash command.
+- The hook: `bash_rules` refuses a shell write inside the repository and outside the agent's zone.
+- `DEFAULT_IGNORE` gains `.agentic-tmp/`; a shell write there is allowed.
+- Both engines: after QA, a close that failed only because of files outside QA's zone records them as a pending item and the fix cycle runs.
+- The common rules: where scratch output goes.
+- Release 2.24.3.
 
 ### Excluded (non-goals)
 
-- Freeing a claim automatically (a holder silent for a while may be running a long test; two agents would then share a zone).
-- Re-opening the stage on resume (the workflow's cache is not the flow's to control).
-- Issues 157, 158 and 159: fixed in 2.24.1 (`main` `6a82c56`).
+- The branch where QA reported no owned defects: a misplaced file still stops the run there, as today.
+- Writes a program makes by itself (`pytest --junitxml=x`, `Invoke-Pester -OutputFile x`, a script that writes a file): the hook cannot see them; `close-stage` still finds them.
+- Adding `.agentic-tmp/` to the project's `.gitignore`.
+- Issues 165, 166, 169 (cycle B) and 150, 161's follow-up and 118 (cycle C).
 
 ## 3. Stack
 
-Python 3.9+ (standard library only). No new dependency.
+Python 3.9+ (standard library only) and the Node.js the CI uses for `test_workflow.mjs`. No new dependency.
 
 - Unit and acceptance: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`
 - The workflow: `node .claude/bin/test_workflow.mjs`
@@ -33,150 +34,187 @@ Python 3.9+ (standard library only). No new dependency.
 ## 4. Repository structure
 
 ```
-.claude/bin/guardrail.py             WP-01  release_claims; RELEASE_RE refused in universal_checks; the claim message
-.claude/bin/agentic.py               WP-01  cmd_release, COMMANDS, the Subcommands docstring
-.claude/bin/test_definitions.py      WP-01  the pinned number of commands (line 510): 40
-.claude/rules-library/common.md      WP-02  ## Tests and ## Commands
-.claude/agents/qa.md                 WP-02  Execution and Clean-up
-.claude/agents/test-author.md        WP-02  rule 5
-.claude/commands/implement.md        WP-02  the resume procedure
-docs/how-it-works.md                 WP-03
-docs/how-to/README.md                WP-03  release beside stop
-.claude-plugin/plugin.json           WP-03  2.24.2
-.claude/bin/upgrade.py               WP-03  NOTES["2.24.2"]
-.claude/flow-budget.json             WP-03
-.claude/bin/test_acceptance_v222.py  WP-03  its version pin (line 229)
-.claude/bin/test_release_claims.py   AT     the acceptance tests of this design
-.claude/flow-history.json            by hand, last commit
+.claude/bin/shell_writes.py              WP-01  new: write_targets(command)
+.claude/bin/test_shell_writes.py         WP-01  new: unit cases (Annex A)
+.claude/bin/guardrail.py                 WP-01  bash_rules(owner_id, cmd, cwd): the shell-write rule
+.claude/bin/stage.py                     WP-01  DEFAULT_IGNORE gains ".agentic-tmp/"
+.claude/bin/installer.py                 WP-01  INSTALL_BIN gains shell_writes
+.claude/bin/pipeline_parts.py            WP-02  outside_zone_files, only_outside_zone
+.claude/bin/pipeline.py                  WP-02  the QA close in the fix branch
+.claude/workflows/agentic-implement.js   WP-02  the same, with mirrors
+.claude/bin/conformance.json             WP-02  two scenarios (Annex B)
+.claude/rules-library/common.md          WP-03  ## Commands: .agentic-tmp/
+.claude/agents/qa.md                     WP-03  where QA's files go
+docs/how-it-works.md                     WP-03
+.claude-plugin/plugin.json               WP-03  2.24.3
+.claude/bin/upgrade.py                   WP-03  NOTES["2.24.3"]
+.claude/flow-budget.json                 WP-03
+.claude/bin/test_acceptance_v222.py      WP-03  its version pin (line 229)
+.claude/bin/test_outside_zone.py         AT     the acceptance tests of this design
+.claude/quality-baseline.json            by hand: agentic-implement.js's stored lines (section 11)
+.claude/flow-history.json                by hand, last commit
 ```
 
-`.claude/rules/agentic/common.md` is the git-ignored copy `rules-sync` writes from the library; it is not owned and is refreshed with `agentic.py rules-sync`.
+`.claude/rules/agentic/common.md` is the git-ignored copy `rules-sync` writes; run `python3 .claude/bin/agentic.py rules-sync` right after editing the library file.
 
 ## 4b. Existing code context
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| `claim(agent_id, wanted, agent_type)` refuses an id another agent holds, through `with_claims(update)`, and blocks with the conflict message | `.claude/bin/guardrail.py:155-185` | `release_claims` uses `with_claims` the same way; the message gains one sentence | read |
-| `with_claims(fn)` is `locked_json(CLAIMS, fn)`: `fn(claims)` returns the new dict or None | `.claude/bin/core.py:389-390` | | read |
-| `CLAIM_RE` matches the claim command in any spelling (`python3`, `sh`, a path) | `.claude/bin/guardrail.py:27` | `RELEASE_RE` mirrors it for `release` | read |
-| `universal_checks` runs for every Bash call; `agent_id or owner_id` marks an agent | `.claude/bin/guardrail.py:265-274` | The release refusal goes there, so an agent that has not claimed (the stuck one) is refused too | read |
-| `cmd_claim`, `cmd_mark`: a command validates its arguments with `die("Uso: ...")` and checks ids with `entities(require_valid())` | `.claude/bin/agentic.py:149-180` | `cmd_release` mirrors them | read |
-| The `Subcommands:` docstring lists every command; a test pins the list and the count (39) | `.claude/bin/agentic.py:55-59`, `.claude/bin/test_definitions.py:506-510` | `release` is added to both; the count becomes 40 | read |
-| A test checks that the installed `.claude/rules/agentic/common.md`, when present, equals the library's | `.claude/bin/test_short_outputs.py:225-232` | After editing the library, run `agentic.py rules-sync` at once | read |
-| A test checks that every `agentic.py` command a document cites exists | `.claude/bin/test_definitions.py:524-532` | `implement.md` citing `release` is red until WP-01 adds the command | read |
-| A test checks the claim refusal contains `was already claimed` | `.claude/bin/test_guardrail.py:330-338` | The sentence stays; one is appended | read |
-| The common rules' `## Tests` and `## Commands`; a test pins the Commands line with `-q`, `tail -n 80` and `.claude/state/outputs/` | `.claude/rules-library/common.md:39-58`, `.claude/bin/test_short_outputs.py:225-235` | That line stays; a new one follows it | read |
-| QA's process steps 5 (Execution) and 7 (Clean-up) | `.claude/agents/qa.md:37-39` | The rule goes in step 7 and step 5 | read |
-| The test-author's rule 5 | `.claude/agents/test-author.md:23` | The rule follows it as a new rule | read |
-| `/implement` presents the run's status first | `.claude/commands/implement.md:49-53` | The resume procedure goes after the Status bullet | read |
-
-What must not change: `claim`'s behaviour and its existing sentence; the hook's other refusals; the `## Commands` line a test pins.
+| `guard` calls `bash_rules(owner_id, command)` for a Bash call of an agent with a zone; the payload's `cwd` is in `data` | `.claude/bin/guardrail.py:428-450` | `bash_rules` gains `cwd` (`data.get("cwd")`) | read |
+| `bash_rules` matches `FORBIDDEN_BASH` and runs `whole_suite_rule` | `.claude/bin/guardrail.py:393-398` | The shell-write rule runs after them | read |
+| `write_rules`: resolve the path against `cwd` or `ROOT`, refuse outside the repo, refuse the plan, `.claude/`, the archive and the code map, refuse a path the owner does not own | `.claude/bin/guardrail.py:400-426` | The shell rule mirrors it, except that a target outside the repository is allowed (temporary files) | read |
+| `owns(pattern, path)`, `ignored(path, patterns)`, `flow_path_refused(path)` | `.claude/bin/core.py:281-325` | Reused as they are | read |
+| `DEFAULT_IGNORE` and how `check_stage` filters changed paths with it and the manifest's `ignore` | `.claude/bin/stage.py:31-32`, `.claude/bin/stage.py:161-164` | `.agentic-tmp/` added there is ignored by every stage | read |
+| `INSTALL_BIN` lists every shipped module; a test requires every module of `.claude/bin` to be in it | `.claude/bin/installer.py:20-22` | Add `shell_writes` | read |
+| `guardrail.py` has 732 lines (limit 800) | `.claude/bin/guardrail.py:1-732` | The parser lives in its own module | read |
+| `close-stage` prints `OUTSIDE OWNERSHIP (no owner of this stage owns these files):` then one indented line per path | `.claude/bin/stage.py:181-186` | `outside_zone_files` reads those lines | read |
+| Other reasons a close fails: `git state changed during the stage`, `GUARDRAIL HOOK SAW NO FLOW AGENT`, `CONTENT NOT ALLOWED` | `.claude/bin/stage.py:186-208` | With any of them the run stops as today | read |
+| Python engine, QA with owned defects: `close_seq([close_qa, open-stage W])`, stop on a failed close | `.claude/bin/pipeline.py:731-735` | Changed: C3 | read |
+| Native engine, the same | `.claude/workflows/agentic-implement.js:1054-1058` | Changed: C3 | read |
+| `qa_pending` / `qaPending` hold QA's pending items; `pending_now` / `pendingNow` list them | `.claude/bin/pipeline.py:162-164`, `.claude/workflows/agentic-implement.js:427-429` | The outside-zone item is appended to them | read |
+| `seq_retry` / `seqRetry` open a stage on its own | `.claude/bin/pipeline.py:106-118`, `.claude/workflows/agentic-implement.js:126-135` | Used to open the fix wave after the failed close | read |
+| `pipeline.py` 779 lines (limit 800); `agentic-implement.js` 1064 lines against its stored 1037 + 30 | `.claude/quality-baseline.json:22-60` | Python helpers go in `pipeline_parts.py` (162 lines); the JS stored size is raised by hand | read |
+| The existing scenario `QA wrote outside its zone` (QA passes, no owned defects) | `.claude/bin/conformance.json:321-327` | Unchanged: it still stops | read |
+| `.claude/bin/test_agentic.py:1103` expects `close-stage qa` to exit 3 for a write outside the zone | `.claude/bin/test_agentic.py:1095-1104` | Unchanged | read |
 
 ## 5. Data model
 
-No new data. `claims.json` stays `{agent_id: zone}`; `release` removes entries.
+```
+pending item (new type):
+{"type": "outside zone", "severity": "high", "zone": "QA", "files": ["c11.xml", "t.ps1"],
+ "problem": "QA wrote files outside its zone: move or delete them, then rerun QA"}
+```
+
+`SCRATCH_DIR = ".agentic-tmp/"` (in `stage.py`, added to `DEFAULT_IGNORE`).
 
 ## 6. Contracts between modules
 
-### C1 · `guardrail.release_claims(ids)` → list of (agent_id, zone) (WP-01)
+### C1 · `shell_writes.write_targets(command)` → list of str (WP-01)
 
-Removes from `claims.json` every entry whose zone is in `ids`, or every entry when `ids` is empty, under the claims lock; returns the removed pairs in the order the file held them. `with_claims` returns the data from before the change and creates a missing file: the removed pairs are collected inside `fn`, and `fn` returns `None` when nothing matches, so the file is not rewritten. Never raises for a missing or empty file (returns `[]`).
+The paths a Bash command writes, as written in the command (unquoted, `\` kept as given), in order, each once. Rules (Annex A holds the cases):
 
-### C2 · `agentic.py release [ID...]` (WP-01)
+- Heredoc bodies (from `<<WORD`, `<<-WORD`, `<<'WORD'`, `<<"WORD"` to the line that is `WORD`) are removed before anything else is read.
+- Outside quotes: a redirection `>`, `>>`, `N>`, `N>>`, `&>` gives its target, except `&N` (`2>&1`), `/dev/null`, `$null`, `NUL`/`nul`.
+- The command is split into segments at `&&`, `||`, `;`, `|` and newlines outside quotes. In each segment (tokens from `shlex.split(..., posix=True)`, a segment that cannot be split is skipped):
+  - `tee` [options]: every non-option argument.
+  - `touch`: every non-option argument.
+  - `cp`/`mv` [options] SRC... DEST: the last argument.
+  - `Set-Content`, `Add-Content`, `Out-File`, `New-Item` (case-insensitive): the value of `-Path`, `-FilePath` or `-LiteralPath`, else the first positional argument.
+  - `Copy-Item`, `Move-Item`: the value of `-Destination`, else the second positional argument.
+  - `cd D`, `Set-Location D`, `pushd D` with a literal `D`: later relative targets are joined to `D` (`D/target`); a `cd` whose `D` holds `$`, `` ` ``, `*` or `~` ends the collection (returns what was found before it).
+- `powershell`/`pwsh` with `-Command`/`-c` (case-insensitive): its argument is read again with the same rules, as a command of its own.
+- A target holding `$`, `` ` ``, `*`, `~` or `%` is skipped (not resolvable).
+- Never raises: on any internal error it returns what it found so far.
 
-- It always calls `require_valid()` (an invalid or missing manifest stops it, as every command that reads ids). Each `ID` must be a manifest entity (`entities(require_valid())`, which holds the packages, `AT`, `QA`, `REVIEW`, `DOCS`); otherwise `die(f"{ID} does not exist in the manifest.")`.
-- Its `Subcommands:` docstring line, after `stop`: `  release [ID...]     Frees the claims of those ids (all, without one): only for an agent that was stopped.`
-- Prints one line per freed claim, `Released <zone> (agent <agent_id>).`, or `Nothing to release.`; exits 0.
-- Adds a ledger note to each freed zone: `note="claim released by hand"`, state unchanged (`ledger_update(zone, note=...)`).
+### C2 · The hook's shell-write rule (WP-01)
 
-### C3 · The hook (WP-01)
+`bash_rules(owner_id, cmd, cwd)`: after today's rules, for each target of `write_targets(cmd)`:
 
-- `RELEASE_RE = re.compile(r"(?:^|[\s;&|(])(?:(?:python3?|sh)\s+)?[\w./\\-]*agentic(?:\.py)?\s+release(?![\w-])")` (a `\` in the class: Windows paths).
-- It is matched against the command with each quoted string replaced: a quoted string whose content is only a path to the script (`fullmatch` of `[\w./\\-]*agentic(?:\.py)?`) becomes that content without its quotes; any other quoted string becomes `''` (through `QUOTED_RE`, `.claude/bin/guardrail.py`). So `python3 ".claude/bin/agentic.py" release QA` is matched, while `release-notes` and `grep -rn "agentic.py release" .` are not.
-- In `universal_checks`, a Bash command matching it from an agent (`agent_id or owner_id`) is blocked with `"freeing a claim is a person's decision: report BLOCKER and name the claim; only the main thread or a terminal runs agentic.py release."`
-- `claim`'s conflict message becomes `"{wanted} was already claimed by another agent in this stage. If that agent was stopped (a resumed run), the person running the flow frees it with `python3 .claude/bin/agentic.py release {wanted}`: report BLOCKER and say so."`
+- The path is read with `\` as `/`, joined with `cwd` (or `ROOT`) when relative, normalised (`os.path.normpath`), and made relative to `ROOT`. A target outside the repository is allowed.
+- Allowed inside the repository: a path the owner owns (`owns(f, rel)` for one of its files, a target ending in `/` matched as a directory), a path `ignored(rel, DEFAULT_IGNORE + manifest ignore)`, or a declared report path (`report_paths(manifest)`).
+- Refused with `block`: `architecture.md`, `.claude/...`, the archive and the code map, with `write_rules`' message; any other path with `"{owner}: this command writes {rel}, which is outside your zone ({files}). Write inside your zone, or put a scratch file (a report, a log) under .agentic-tmp/."`
+- Fails open: an error reading the manifest or the targets lets the command through, with a `[agentic guard]` line on stderr; `close-stage` still checks the stage.
+
+### C3 · The engines after QA (WP-02)
+
+```python
+# pipeline_parts.py
+def outside_zone_files(output)      # -> list of str: the indented paths after "OUTSIDE OWNERSHIP", in order
+def only_outside_zone(output)       # -> bool: "OUTSIDE OWNERSHIP" present and none of the other close failures
+```
+JS mirrors `outsideZoneFiles`, `onlyOutsideZone`. The other failures are the strings `git state changed during the stage`, `GUARDRAIL HOOK SAW NO FLOW AGENT`, `CONTENT NOT ALLOWED`.
+
+In the branch where QA reported owned implementation defects (`eligible` not empty): when `close-stage qa` fails and `only_outside_zone(output)` holds, the engine appends Section 5's item (with `outside_zone_files(output)`) to `qa_pending`/`qaPending`, refreshes `run.pending`, opens the fix wave with `seq_retry`/`seqRetry([open-stage W])` (stopping as today if it cannot be opened), and runs the fix cycle. Any other close failure stops as today. The branch with no owned defects is unchanged.
 
 ## 7. Conventions
 
-- Mirror `agentic.py`'s command handlers and `guardrail.py`'s refusals: one-line docstrings that state the rule, `die`/`block` with a message the reader can act on.
-- CI runs Python 3.9: no `X | None` in annotations. Functions within 60 lines, lines within 120 characters.
+- Mirror the surrounding code: plain functions with a docstring that states the rule; JS mirrors name their Python twin in a comment.
+- A guardrail that cannot decide lets the call through and says so on stderr.
+- CI runs Python 3.9: no `X | None`. Functions within 60 lines, lines within 120 characters.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · A person frees a stopped agent's claim, and the new agent can claim (#161)
-  - Scenario: a temporary repo (`test_agentic.Repo`); agent `q1` (type `qa`) claims `QA` through the hook.
-  - Action: agent `q2` (type `qa`) claims `QA`; `agentic.py release QA` from the main thread; `q2` claims `QA` again.
-  - Expected: the first `q2` claim exits 2 with `was already claimed` and `agentic.py release QA`; `release` prints `Released QA (agent q1).` and exits 0; the second `q2` claim exits 0 and `claims.json` maps `q2` to `QA` and holds no `q1`.
-  - Must not: free another zone's claim (an implementer's `WP-01` claim made before stays).
-  - Check: `test_release_claims.py`, `test_ac_001_*`; fails on `main` (no `release` command)
+- AC-001 · The hook refuses a shell write outside the agent's zone (#154 a)
+  - Scenario: a temporary repo (`test_agentic.Repo`, QA's zone `qa/`, WP-01 owns `src/a.py`); Bash calls through `agentic.py hook` with `AGENTIC_WP=QA`.
+  - Action: `cat > t.ps1 <<'EOF'\nx\nEOF`; `Get-Date | Out-File -FilePath c11.xml`; `cd src && echo x > a.py`; `powershell -NoProfile -Command "Set-Content -Path 'src/a.py' -Value 1"`.
+  - Expected: each exits 2 with `outside your zone` and the path (`t.ps1`, `c11.xml`, `src/a.py`, `src/a.py`).
+  - Must not: refuse `cat > qa/t.ps1 <<'EOF' ...`, `pytest -q 2>&1 | tail -n 80`, `echo x > .agentic-tmp/c11.xml`, `echo x > /tmp/scratch.txt`, `echo x > $OUT`, or the same refused commands with no owner.
+  - Check: `test_outside_zone.py`, `test_ac_001_*`; fails on `main`
   - WP: WP-01
 
-- AC-002 · `release` without an id frees every claim, and refuses an unknown id
-  - Scenario: claims for `WP-01`, `WP-02` and `QA`.
-  - Action: `agentic.py release`; then `agentic.py release`; then `agentic.py release WP-99`.
-  - Expected: the first prints three `Released` lines and leaves `claims.json` empty; the second prints `Nothing to release.` and exits 0; the third exits 1 with `WP-99 does not exist in the manifest.`
-  - Must not: fail on a missing `claims.json` (the call may create an empty one).
-  - Check: `test_release_claims.py`, `test_ac_002_*`
+- AC-002 · The write targets of a command (Annex A)
+  - Scenario: the cases of Annex A.
+  - Action: `shell_writes.write_targets`.
+  - Expected: each case's list, exactly.
+  - Must not: raise on `"`, `cat <<EOF` without its end, or an empty string.
+  - Check: `test_outside_zone.py`, `test_ac_002_*`
   - WP: WP-01
 
-- AC-003 · No agent can run `release`
-  - Scenario: a temporary repo.
-  - Action: Bash calls through `agentic.py hook`: `python3 .claude/bin/agentic.py release QA` with an `agent_id` and no claim; the same with `AGENTIC_WP=WP-01`; `cd x && agentic.py release` with an `agent_id`; `python3 ".claude/bin/agentic.py" release QA` and `python3 .claude\bin\agentic.py release` with an `agent_id`; `python3 .claude/bin/agentic.py release QA` with no `agent_id` and no `AGENTIC_WP`.
-  - Expected: the first five exit 2 with `freeing a claim is a person's decision`; the last exits 0.
-  - Must not: refuse `agentic.py claim QA`, `agentic.py status`, `agentic.py release-notes`, `echo release` or `grep -rn "agentic.py release" .` from an agent.
-  - Check: `test_release_claims.py`, `test_ac_003_*`
+- AC-003 · `.agentic-tmp/` never counts as a change
+  - Scenario: a temporary repo; `open-stage qa`; QA writes `qa/t.py` and `.agentic-tmp/c11.xml`.
+  - Action: `close-stage qa QA=pass`.
+  - Expected: exit 0; the output names `qa/t.py` and not `.agentic-tmp/c11.xml`.
+  - Must not: hide a file outside the zone and outside `.agentic-tmp/` (a `c11.xml` at the root still gives `OUTSIDE OWNERSHIP`).
+  - Check: `test_outside_zone.py`, `test_ac_003_*`
   - WP: WP-01
 
-- AC-004 · The agents are told to stop what their tests start (#162)
-  - Scenario: the rule and agent files.
-  - Action: read them.
-  - Expected: `.claude/rules-library/common.md`'s `## Tests` has a line containing `background` and `cleanup`; its `## Commands` keeps the pinned line and has a line containing `background` and `timeout`; `qa.md` and `test-author.md` each have a line containing `background` and `stop`; `.claude/commands/implement.md` has a line containing `agentic.py release`.
-  - Must not: drop `## Before saying DONE`, or the Commands line `test_short_outputs.py` pins.
-  - Check: `test_release_claims.py`, `test_ac_004_*` (the `implement.md` part in the flow's own repo only)
+- AC-004 · A misplaced QA file is pending, and the fix cycle runs (#154 b)
+  - Scenario: Annex B, scenario 1.
+  - Action: both engines run it.
+  - Expected: they agree on every compared key; `fix_cycles` is 1; `implementer:WP-02 (fix)` runs; `pending` contains `outside zone`; the result is `REVIEW`; the Python result's item lists `files` `["c11.xml"]`.
+  - Must not: run the fix cycle when the close also says `git state changed during the stage` (Annex B, scenario 2, stops at `qa` with today's detail).
+  - Check: `test_outside_zone.py`, `test_ac_004_*`
   - WP: WP-02
 
-- AC-005 · Release 2.24.2
+- AC-005 · Parsing the close's output
+  - Scenario: outputs: `QA: 1 file(s) changed: qa/t.py\nOUTSIDE OWNERSHIP (no owner of this stage owns these files):\n  c11.xml\n  t.ps1\nRESULT: REVIEW`; the same with `git state changed during the stage: HEAD` added; `RESULT: OK`.
+  - Action: `outside_zone_files`, `only_outside_zone`.
+  - Expected: `["c11.xml", "t.ps1"]` and `True`; the same files and `False`; `[]` and `False`.
+  - Must not: count `RESULT:` or `QA:` lines as paths.
+  - Check: `test_outside_zone.py`, `test_ac_005_*`
+  - WP: WP-02
+
+- AC-006 · Agents are told where scratch output goes, and release 2.24.3
   - Scenario: the repository after the change.
-  - Action: read the release files; run `agentic.py quality`.
-  - Expected: plugin version at least 2.24.2; the key after `"2.24.2"` in `upgrade.NOTES` is `"2.24.1"`, and its text names `agentic.py release` and issues 161 and 162; `docs/how-it-works.md` names `agentic.py release` and not `2.24.2`; `quality` exits 0.
+  - Action: read the rule, agent and release files; run `agentic.py quality`.
+  - Expected: `.claude/rules-library/common.md`'s `## Commands` has a line with `.agentic-tmp/`; `qa.md` has a line with `.agentic-tmp/`; plugin version at least 2.24.3; the key after `"2.24.3"` in `upgrade.NOTES` is `"2.24.2"` and names issue 154; `docs/how-it-works.md` names `.agentic-tmp/` and `outside zone`, and not `2.24.3`; `quality` exits 0.
   - Must not: leave `test_acceptance_v222.py`'s exact pin on the old version.
-  - Check: `test_release_claims.py`, `test_ac_005_*` (the flow's own repo only)
+  - Check: `test_outside_zone.py`, `test_ac_006_*` (the release part in the flow's own repo only)
   - WP: WP-03
 
 ### Work packages
 
-#### WP-01 · `release` and its guard
+#### WP-01 · The shell-write rule
 
 - Wave: 1.
-- Files: `.claude/bin/guardrail.py`, `.claude/bin/agentic.py`, `.claude/bin/test_definitions.py`.
-- Implements C1 to C3.
+- Files: `.claude/bin/shell_writes.py`, `.claude/bin/test_shell_writes.py`, `.claude/bin/guardrail.py`, `.claude/bin/stage.py`, `.claude/bin/installer.py`.
+- Implements C1 and C2.
 - ACs: AC-001, AC-002, AC-003.
-- Patterns to mirror: `.claude/bin/guardrail.py:155-185` (`claim`); `.claude/bin/agentic.py:149-180` (`cmd_claim`, `cmd_mark`); `.claude/bin/guardrail.py:265-274` (`universal_checks`).
-- Gotchas: the stuck agent has an `agent_id` but no owner (its claim failed), so the refusal must use `agent_id or owner_id`, not the zone rules; `release` is not a `seq` step; `agentic.py`'s `Subcommands:` docstring must list it or `test_definitions` fails.
-- Imports: `from core import with_claims, ledger_update` (already imported where needed); `release_claims` is imported by `agentic.py` from `guardrail`.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_release_claims.py -k ac_001 -k ac_002 -k ac_003`; `python3 -m unittest discover -s .claude/bin -p test_guardrail.py`; `python3 -m unittest discover -s .claude/bin -p test_definitions.py`.
+- Patterns to mirror: `.claude/bin/guardrail.py:400-426` (`write_rules`); `.claude/bin/guardrail.py:393-398` (`bash_rules`); `.claude/bin/stage.py:31-32`.
+- Gotchas: heredoc bodies hold text, not commands: strip them first; a `>` inside quotes is not a redirection; `guardrail.py` must stay under 800 lines; `shell_writes` must not import `guardrail` or `core` (it is pure text handling).
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_shell_writes.py`; `python3 -m unittest discover -s .claude/bin -p test_outside_zone.py -k ac_001 -k ac_002 -k ac_003`; `python3 -m unittest discover -s .claude/bin -p test_guardrail.py`.
 
-#### WP-02 · The rules and the agents
+#### WP-02 · Both engines after QA
 
 - Wave: 1.
-- Files: `.claude/rules-library/common.md`, `.claude/agents/qa.md`, `.claude/agents/test-author.md`, `.claude/commands/implement.md`.
-- Consumes C2 by signature (the command and what it prints).
-- ACs: AC-004.
-- Patterns to mirror: `.claude/rules-library/common.md:39-58`; `.claude/agents/qa.md:37-39`; `.claude/commands/implement.md:49-53`.
-- Text to convey: in `## Tests`, a process a test starts (a server, a watcher, a child of the test) is stopped in that test or its cleanup block, and the test waits for it to end. In `## Commands`, after the pinned line: a command that may leave a background process is not piped (`| tail`, `| grep`), because the process keeps the pipe open and the call never returns; write its output to a file and read the end, or give it an explicit timeout. In `qa.md` step 5 and step 7, and as a new test-author rule after rule 5: stop every background process a test starts. In `/implement`, after the Status bullet: when a resumed run's agent reports that its zone `was already claimed`, the agent that held it was stopped; run `python3 .claude/bin/agentic.py release <ID>` from the main thread and resume the run.
-- Gotchas: run `python3 .claude/bin/agentic.py rules-sync` right after editing the library file, or `test_short_outputs.py` finds the installed copy out of date.
-- Validation: `python3 .claude/bin/agentic.py rules-sync`; `python3 -m unittest discover -s .claude/bin -p test_release_claims.py -k ac_004`; `python3 -m unittest discover -s .claude/bin -p test_short_outputs.py`.
+- Files: `.claude/bin/pipeline_parts.py`, `.claude/bin/pipeline.py`, `.claude/workflows/agentic-implement.js`, `.claude/bin/conformance.json`.
+- Implements C3.
+- ACs: AC-004, AC-005.
+- Patterns to mirror: `.claude/bin/pipeline.py:711-740`; `.claude/workflows/agentic-implement.js:1036-1062`; `.claude/bin/pipeline_parts.py:95-100` (`gate_line`, a parser of close output).
+- Gotchas: the failed close in `close_seq([close_qa, open-stage W])` means `open-stage W` did not run, so open it separately; `agentic-implement.js` has 3 lines of room under its quality allowance: the stored size is raised by hand (section 11).
+- Validation: `node .claude/bin/test_workflow.mjs`; `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`; `python3 -m unittest discover -s .claude/bin -p test_outside_zone.py -k ac_004 -k ac_005`.
 
-#### WP-03 · Documentation and release 2.24.2
+#### WP-03 · Text, docs and release 2.24.3
 
 - Wave: 2.
-- Files: `docs/how-it-works.md`, `docs/how-to/README.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`, `.claude/bin/test_acceptance_v222.py`.
-- ACs: AC-005.
-- Text: `docs/how-to/README.md` names `agentic.py release` beside `stop` in its command list (lines 185-190), within its 260 lines; `how-it-works.md` says when a person runs it. `test_acceptance_v222.py:229` becomes `"2.24.2"`; the acceptance file writes the old version as `"2.24." + "1"` (as `.claude/bin/test_fix_cycle4.py:212-214` does).
-- Patterns to mirror: `.claude/bin/upgrade.py:156-163`.
-- Gotchas: the note goes directly above `"2.24.1"`; the budget is measured last and its `why` names 2.24.2, design 0040, `release` and the rules text; `flow-history.json` is regenerated last.
+- Files: `.claude/rules-library/common.md`, `.claude/agents/qa.md`, `docs/how-it-works.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`, `.claude/bin/test_acceptance_v222.py`.
+- ACs: AC-006.
+- Patterns to mirror: `.claude/rules-library/common.md:56-60`; `.claude/bin/upgrade.py:156-163`.
+- Text: in `## Commands`, a file a command writes that is not part of your work (a test report, a log) goes under `.agentic-tmp/`, which the flow ignores; a shell write outside your zone is refused. In `qa.md`'s step 7: QA's test files go in its zone; reports and logs under `.agentic-tmp/`. In `how-it-works.md`: the shell-write rule and the `outside zone` pending item.
+- Gotchas: run `agentic.py rules-sync` after editing the library; `test_acceptance_v222.py:229` becomes `"2.24.3"`; the budget is measured last; `flow-history.json` is regenerated last.
 - Validation: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`, all green; `python3 -m unittest discover -s acceptance`; `python3 -m unittest discover -s qa`; `node .claude/bin/test_workflow.mjs`; `python3 .claude/bin/agentic.py quality`.
 
 ```json wp-manifest
@@ -184,39 +222,70 @@ Removes from `claims.json` every entry whose zone is in `ids`, or every entry wh
   "maintainer": true,
   "stack": ["python", "typescript"],
   "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(node .claude/bin/test_workflow.mjs)", "Bash(python3 .claude/bin/agentic.py quality)"],
-  "acceptance": {"files": [".claude/bin/test_release_claims.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_release_claims.py"},
+  "acceptance": {"files": [".claude/bin/test_outside_zone.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_outside_zone.py"},
   "verify": {"build": "python3 -m unittest discover -s bench -p \"test_*.py\"", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s bench/acceptance", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
   "work_packages": [
-    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/guardrail.py", ".claude/bin/agentic.py", ".claude/bin/test_definitions.py"],
-     "acs": ["AC-001", "AC-002", "AC-003"], "mirror": [".claude/bin/guardrail.py:155-185", ".claude/bin/agentic.py:149-180", ".claude/bin/guardrail.py:265-274"]},
-    {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/rules-library/common.md", ".claude/agents/qa.md", ".claude/agents/test-author.md", ".claude/commands/implement.md"],
-     "acs": ["AC-004"], "mirror": [".claude/rules-library/common.md:39-58", ".claude/agents/qa.md:37-39", ".claude/commands/implement.md:49-53"]},
-    {"id": "WP-03", "wave": 2, "depends_on": ["WP-01", "WP-02"], "files": ["docs/how-it-works.md", "docs/how-to/README.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
-     "acs": ["AC-005"], "mirror": [".claude/bin/upgrade.py:156-163"]}
+    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/shell_writes.py", ".claude/bin/test_shell_writes.py", ".claude/bin/guardrail.py", ".claude/bin/stage.py", ".claude/bin/installer.py"],
+     "acs": ["AC-001", "AC-002", "AC-003"], "mirror": [".claude/bin/guardrail.py:400-426", ".claude/bin/guardrail.py:393-398", ".claude/bin/stage.py:31-32"]},
+    {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/bin/pipeline_parts.py", ".claude/bin/pipeline.py", ".claude/workflows/agentic-implement.js", ".claude/bin/conformance.json"],
+     "acs": ["AC-004", "AC-005"], "mirror": [".claude/bin/pipeline.py:711-740", ".claude/workflows/agentic-implement.js:1036-1062", ".claude/bin/pipeline_parts.py:95-100"]},
+    {"id": "WP-03", "wave": 2, "depends_on": ["WP-01", "WP-02"], "files": [".claude/rules-library/common.md", ".claude/agents/qa.md", "docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
+     "acs": ["AC-006"], "mirror": [".claude/rules-library/common.md:56-60", ".claude/bin/upgrade.py:156-163"]}
   ]
 }
 ```
 
 ## 9. Test strategy
 
-- Acceptance: `test_release_claims.py`, written first; AC-001 fails on `main`.
-- WP-01's own cases sit in the acceptance file's scenarios and in `test_guardrail.py`'s existing claim test, which keeps passing.
-- Expected red until their owners land: `test_definitions`' cited-commands check while `implement.md` names `release` before WP-01; `test_lean`'s budget until WP-03.
+- Unit: `test_shell_writes.py` (WP-01).
+- Acceptance: `test_outside_zone.py`, written first; AC-001 fails on `main`.
+- Expected red until their owners land: `test_lean`'s budget until WP-03.
 - Executed by hand (`"maintainer": true`).
 
 ## 10. Decisions
 
 | Decision | Discarded | Why |
 |---|---|---|
-| A person frees the claim with `agentic.py release` (user's choice) | `claim` taking over a silent holder's claim; re-opening the stage on resume | The flow cannot tell a stopped agent from one in a long test; the cache is not the flow's |
-| `release` without an id frees every claim (recommended default; the question was not answered) | An id always required | A wave of implementers stopped at once needs one call |
-| The refusal for agents uses `agent_id or owner_id` | The zone rules (`bash_rules`) | The stuck agent has no zone: its claim was refused |
-| #161 and #162 in one design and one release (user: "all at once") | Two cycles | Small, disjoint files |
-| #157, #158, #159 left out | Re-doing them | Already fixed in 2.24.1 |
+| The misplaced file becomes a pending item and the fix cycle runs (user's choice) | Sending it back to QA; stopping as today | No legitimate defect is lost; a person moves the file |
+| A shell write outside the repository is allowed | Refusing it as `write_rules` does | Temporary files under `/tmp` are what the rules ask agents to use |
+| A parser of write targets in its own module, matching common forms | A full shell parser; refusing every redirection | The forms of the field case and the usual ones are covered; anything it cannot resolve is left to `close-stage` |
+| `.agentic-tmp/` as the scratch folder, in `DEFAULT_IGNORE` | `.claude/state/` | Claude Code does not let the flow's agents write under `.claude/` |
+| The branch without owned defects is unchanged | Converting it too | The user's decision covered the case with defects; without them the run has nothing to fix and a person decides |
+| Version 2.24.3 | 2.25.0 | A fix |
 
 ## 11. Risks and open questions
 
-- `release` frees a claim a live agent still holds if a person runs it at the wrong time; the agent then writes under a zone another agent may also claim. The refusal text and `/implement` tie it to a stopped run.
-- The rules for #162 only instruct; a test that leaves a process behind is still possible. Detecting a hung agent is #150.
-- Rollback: install 2.24.1.
+- The parser covers common forms only: `bash -c "..."`, `python -c "open(...).write()"`, `xargs`, `find -exec`, `dd of=`, `sed -i`, and writes programs make by themselves are not seen; `close-stage` still catches them.
+- A wrong parse could refuse a harmless command (a path the agent owns under a `cd` the parser misreads). The refusal names the path, and the agent can rewrite the command.
+- `agentic-implement.js` is at 1064 lines against an allowance of 1067: the person executing the plan raises its stored `lines` in `.claude/quality-baseline.json` by the lines WP-02 adds, and says so in the PR.
+- Rollback: install 2.24.2.
+
+## Annex A · Write targets
+
+| Command | `write_targets` |
+|---|---|
+| `cat > qa/x.ps1 <<'EOF'\nline > other.txt\nEOF` | `["qa/x.ps1"]` |
+| `echo hi >> notes.md` | `["notes.md"]` |
+| `pytest -q 2>&1 \| tail -n 80` | `[]` |
+| `cmd > /dev/null 2>&1` | `[]` |
+| `Get-Date \| Out-File -FilePath c11.xml` | `["c11.xml"]` |
+| `Set-Content src/a.ps1 'x'` | `["src/a.ps1"]` |
+| `Add-Content -Path "qa/b.ps1" -Value x` | `["qa/b.ps1"]` |
+| `New-Item -ItemType File -Path qa/c.ps1` | `["qa/c.ps1"]` |
+| `echo x \| tee -a log.txt other.txt` | `["log.txt", "other.txt"]` |
+| `cp src/a.py backup/a.py` | `["backup/a.py"]` |
+| `mv -f a.txt b/` | `["b/"]` |
+| `Copy-Item a.ps1 -Destination qa/a.ps1` | `["qa/a.ps1"]` |
+| `echo x > $OUT` | `[]` |
+| `cd qa && cat > t.ps1 <<EOF\nx\nEOF` | `["qa/t.ps1"]` |
+| `powershell -NoProfile -Command "Set-Content -Path 'qa/d.ps1' -Value 1"` | `["qa/d.ps1"]` |
+| `echo "a > b"` | `[]` |
+| `Get-Process > $null` | `[]` |
+| `touch qa/e.ps1 qa/f.ps1` | `["qa/e.ps1", "qa/f.ps1"]` |
+| `echo x > out.txt; echo y > out.txt` | `["out.txt"]` |
+
+## Annex B · Conformance scenarios
+
+1. `QA wrote outside its zone with owned defects: the fix cycle runs`: QA's first report is `FAIL` with one implementation defect (`id` `D1`, `severity` `high`, `wp` `WP-02`, `kind` `implementation`); the first `close-stage qa` (with `times` 1) exits 3 with `QA: 1 file(s) changed: qa/test_d1.py\nOUTSIDE OWNERSHIP (no owner of this stage owns these files):\n  c11.xml\nRESULT: REVIEW`; QA's re-check is `PASS`.
+2. `QA wrote outside its zone and moved git state: the run stops`: the same, with `git state changed during the stage: HEAD` before `RESULT: REVIEW`.
