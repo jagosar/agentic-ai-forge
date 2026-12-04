@@ -272,7 +272,8 @@ def write_briefs(manifest):
     info = {}
     for ident in [*wps(manifest), *(["AT"] if manifest.get("acceptance") else [])]:
         body, sliced = brief.slice_architecture(text, ident, manifest)
-        (STATE / "briefs" / f"{ident}.md").write_text(body + brief_rules(manifest, ident), encoding="utf-8")
+        commands = brief.commands_block(manifest) if sliced and ident != "AT" else ""  # design 0043
+        (STATE / "briefs" / f"{ident}.md").write_text(body + commands + brief_rules(manifest, ident), encoding="utf-8")
         info[ident] = {"path": f".claude/state/briefs/{ident}.md", "sliced": sliced, "words": len(body.split())}
     return info
 
@@ -601,6 +602,15 @@ def resume_wave(resume):
         return None
     return max(done) + 1 if done else None
 
+def release_on_resume(start_wave):
+    """A resumed run (a start wave) frees every claim of the stopped run, whose agents are gone, so the new agents
+    can claim (design 0043). A fresh run frees nothing: its own stages empty the claims."""
+    if start_wave is None:
+        return
+    for agent_id, jid in sibling("guardrail").release_claims([]):
+        print(f"Released {jid} (agent {agent_id}).")
+        ledger_update(jid, note="claim released on resume")
+
 def run_pipeline(manifest, args):
     """run-pipeline [--start-wave N] [--resume]: the agentic-implement pipeline with one `claude -p` per agent. The
     same stages, prompts, schemas and limits as the native workflow; it only changes who runs the agents."""
@@ -613,6 +623,7 @@ def run_pipeline(manifest, args):
         die("Uso: run-pipeline [--start-wave N] [--resume]")
     resumed = resume_wave("--resume" in flags)
     start_wave = resumed if start_wave is None else start_wave
+    release_on_resume(start_wave)
     pipeline, spec, cfg = pipeline_module(), load_spec(), load_config()
     require_cli(cfg)
     STATE.mkdir(parents=True, exist_ok=True)

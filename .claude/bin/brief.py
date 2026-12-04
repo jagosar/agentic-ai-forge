@@ -81,6 +81,20 @@ def section_eight(body, wanted_acs, wp_id):
     return out if seen_ac and seen_wp else None
 
 
+COMMANDS_TEXT = ("\n### Commands you may run\n\nRun your checks with these commands, `python3 .claude/bin/agentic.py "
+                 "acceptance` and your package's validation commands; do not invent another form of them. A command "
+                 "outside them, such as inline `powershell -Command`, can be refused (auto mode judges it); list a "
+                 "check you could not run in `not_checked`.\n\n")
+
+
+def commands_block(manifest):
+    """The commands a package may run, for the end of its brief (design 0043); "" when the manifest names none."""
+    if not manifest.get("verify") and not manifest.get("allow_bash"):
+        return ""
+    listed = {"verify": manifest.get("verify") or {}, "allow_bash": manifest.get("allow_bash") or []}
+    return COMMANDS_TEXT + "```json\n" + json.dumps(listed, indent=2) + "\n```\n"
+
+
 def slice_architecture(text, ident, manifest):
     """(brief markdown, sliced) for a WP id of the manifest or "AT"; (text, False) when the plan cannot be sliced."""
     wp = next((w for w in manifest.get("work_packages", []) if w.get("id") == ident), None)

@@ -462,6 +462,13 @@ def ledger_render():
         waits = []
     if waits:
         lines += ["## Waiting for you", ""] + [f"- {w}" for w in waits] + [""]
+    try:  # the agents that have made no tool call for a while: a long command, or a hung agent (design 0043)
+        idle = sibling("idle")
+        quiet = [idle.describe(q) for q in idle.quiet_agents(STATE, time.time())]
+    except Exception:  # noqa: BLE001 - a missing or broken idle.py only hides this section
+        quiet = []
+    if quiet:
+        lines += ["## Quiet agents", ""] + [f"- {q}" for q in quiet] + [""]
     lines += ["## Stages", ""]
     pipeline = {"baseline": -1, "acceptance": 0, "acceptance (red)": 1, "acceptance (green)": 3, "verification": 3.5,
                 "review": 4, "qa": 5, "docs": 6, "docs-check": 6.5}

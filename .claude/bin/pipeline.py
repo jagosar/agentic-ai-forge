@@ -23,7 +23,8 @@ from pipeline_parts import (  # noqa: F401 - re-exported: launch.py and the test
     HOOKS_DEAD, LOST, Halted, CALLERS_PROMPT, CALLERS_TRUNCATED, callers_of, CONCERNS_PROMPT, wave_states,
     failing_lines, gate_line, concern_item, untested_items, not_run, missing_context, pending_key, REVIEW_SOURCES,
     AXES, AXIS_NAMES, NO_RE_REVIEW, RE_REVIEW_SCHEMA, POINTED_RULES, rules_of, acceptance_blocked,
-    OUTSIDE_ZONE_PROBLEM, outside_zone_files, only_outside_zone, NO_OWNER, open_defects_note, verification_stop_detail
+    OUTSIDE_ZONE_PROBLEM, outside_zone_files, only_outside_zone, NO_OWNER, open_defects_note, verification_stop_detail,
+    gate_timeout_note
 )
 
 
@@ -69,10 +70,12 @@ class Pipeline:
         self.run = {"result": "REVIEW", "stages": [], "baseline": None, "work_packages": {}, "verification": None,
                     "review": None, "qa": None, "test_audit": None, "docs": None, "fix_cycles": 0, "pending": [],
                     "not_checked": [], "gate_denials": {}, "verification_failures": [], "agent_calls": 0,
-                    "environment_retries": [], "qa_passes": [], "acceptance_repairs": [], "qa_known_failures": []}
+                    "environment_retries": [], "qa_passes": [], "acceptance_repairs": [], "qa_known_failures": [],
+                    "gate_timeouts": []}
 
     # ---------- utilities ----------
     def stop(self, stage, detail, **extra):
+        detail += gate_timeout_note(self.run["gate_timeouts"])
         return {**self.run, "result": "REVIEW", "failed_stage": stage, "detail": detail, **extra}
 
     def seq(self, cmds, label):
@@ -100,6 +103,10 @@ class Pipeline:
         than 0, 1 and 3 with no JSON line): only for prepare and a lone open-stage, which can be repeated safely."""
         res = self.seq(cmds, label)
         last = res["steps"][-1] if res and res["steps"] else None
+        if last is not None and last.get("exit_code") == 124:  # the command may have run: never twice (0043)
+            self.run["gate_timeouts"].append(label)
+            self.log(f"{label}: the gatekeeper timed out (exit 124), not retried")
+            return res
         crashed = last is not None and last.get("exit_code") not in ANSWERED and lines_json(last.get("output")) is None
         if res is not None and not crashed:
             return res
@@ -209,7 +216,7 @@ class Pipeline:
         first = self.seq_retry(["hooks-check", "pipeline-plan", "briefs"], "prepare")
         hook_step = self.step(first, 0)
         if hook_step and not self.ok(hook_step):
-            return self.stop("prepare", HOOKS_DEAD, gate=hook_step)
+            return self.stop("prepare", LOST if hook_step["exit_code"] == 124 else HOOKS_DEAD, gate=hook_step)
         plan_step = self.step(first, 1)
         self.plan = lines_json(plan_step["output"]) if self.ok(plan_step) else None
         # Only a pipeline-plan that ran and refused the manifest says the manifest is invalid; a lost reply does not.
@@ -217,7 +224,7 @@ class Pipeline:
             return self.stop("prepare", LOST)
         if not self.plan:
             return self.stop("prepare", "pipeline-plan failed: the manifest is not valid"
-                             if plan_step and not self.ok(plan_step) else "pipeline-plan produced no readable output",
+                             if plan_step and plan_step["exit_code"] == 1 else "pipeline-plan produced no readable output",
                              gate=plan_step)
         plan = self.plan
         self.rules, self.run["rules"] = rules_of(plan)

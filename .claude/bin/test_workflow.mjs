@@ -57,6 +57,8 @@ async function simulate(scenario = {}, args = {}) {
         if ((scenario.lost || []).some(prefix => cmds.some(c => c.startsWith(prefix))) || (scenario.lostCall && scenario.lostCall(cmds))) throw new Error('gatekeeper returned nothing')
         if (!cmd.startsWith('seq ')) return respond(cmd)
         if (scenario.garble || (scenario.garbleOn && cmd.includes(scenario.garbleOn))) return { exit_code: 0, output: 'sorry, here is a summary instead' }
+        // The gatekeeper's own Bash call timed out: no JSON comes back, only its exit 124 (design 0043).
+        if (scenario.gateTimeoutOn && cmd.includes(scenario.gateTimeoutOn)) return { exit_code: 124, output: 'Command timed out' }
         const steps = []
         for (const sub of cmd.slice(4).split(' + ')) {
           const r = respond(sub)
@@ -387,6 +389,15 @@ test('agents read their brief, the judges the whole document', async () => {
   for (const type of ['reviewer', 'qa', 'verifier', 'doc-updater']) assert.ok(!prompt(type).includes('briefs/'), type)
 })
 
+test('a gatekeeper timeout is not retried', async () => {
+  const { result, gateCalls } = await simulate({ gateTimeoutOn: 'pipeline-plan' })
+  assert.equal(gateCalls, 1, 'the prepare call is not repeated')
+  assert.equal(result.failed_stage, 'prepare')
+  assert.ok(result.detail.startsWith('the gatekeeper returned no usable result'), result.detail)
+  assert.ok(result.detail.includes('timed out (exit 124) at prepare'), result.detail)
+  assert.deepEqual(result.gate_timeouts, ['prepare'])
+})
+
 test('a garbled prepare reply is retried once, then stops the run', async () => {
   const { result, gateCalls } = await simulate({ garble: true })
   assert.equal(result.failed_stage, 'prepare')
@@ -603,6 +614,7 @@ const summarize = ({ result, calls, gates, gateCalls }) => {
     qa_passes: (result.qa_passes || []).map(p => p.mode),
     acceptance_repairs: result.acceptance_repairs || [],
     qa_known_failures: result.qa_known_failures || [],
+    gate_timeouts: result.gate_timeouts || [],
     environment_retries: (result.environment_retries || []).map(r => ({ cmd: r.cmd, exit_code: r.exit_code })),
     untested: (result.pending || []).filter(p => p.kind === 'tests not run').map(p => ({ wp: p.wp, claim: p.claim, fact: p.fact })),
   }

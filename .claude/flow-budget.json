@@ -1,5 +1,5 @@
 {
-  "code_lines": 9957,
-  "prompt_bytes": 108571,
-  "why": "2.24.4 (design 0042, issues 165, 166, 169): +174 code lines for command_timeout_s and the shared Bash budget (command_log, verification), the timed-out stop detail in both engines and the gatekeeper's timeout, references only in validate and the reused criterion warning; +82 prompt bytes for gatekeeper.md's timeout line"
+  "code_lines": 10110,
+  "prompt_bytes": 109243,
+  "why": "2.24.5 (design 0043, issues 150, 161, 118): +153 code lines for idle.py and the per-agent heartbeat, gate timeouts not retried in both engines, release on resume and the commands block of a package's brief; +672 prompt bytes for implement.md's resume step and implementer.md's commands sentence"
 }

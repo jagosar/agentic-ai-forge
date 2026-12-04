@@ -177,6 +177,7 @@ def summarize(result, state):
             "agent_calls": result.get("agent_calls"), "models": sorted(models), "re_review": re_review_counts(result),
             "qa_passes": [p["mode"] for p in result.get("qa_passes") or []],
             "acceptance_repairs": result.get("acceptance_repairs") or [],
+            "gate_timeouts": result.get("gate_timeouts") or [],
             "environment_retries": [{"cmd": r["cmd"], "exit_code": r["exit_code"]}
                                     for r in result.get("environment_retries") or []],
             "untested": [{"wp": p["wp"], "claim": p["claim"], "fact": p["fact"]} for p in result.get("pending", [])

@@ -102,6 +102,15 @@ TIMED_OUT_HINT = ("raise command_timeout_s in .claude/agentic.json, and BASH_MAX
                   "if it does not fit")
 
 
+GATE_TIMEOUT_NOTE = ("; the gatekeeper's Bash call timed out (exit 124) at {labels} and was not retried, since the "
+                     "command may have run: check `agentic.py status` before resuming")
+
+
+def gate_timeout_note(labels):
+    """The stop detail's note for gatekeeper calls that timed out (design 0043); "" when none did."""
+    return GATE_TIMEOUT_NOTE.format(labels=", ".join(labels)) if labels else ""
+
+
 def open_defects_note(open_):
     """"; QA's open defects: D1 (WP-07), ..." for the stop's detail, or "" when QA has none."""
     if not open_:

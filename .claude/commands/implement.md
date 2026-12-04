@@ -28,6 +28,8 @@ Launch the saved workflow with the Workflow tool:
 - **name:** `agentic-implement`;
 - **`args`:** `{}`, or `{ "start_wave": N }` if you were given a wave.
 
+**A resumed run** (you were given a wave): the agents of the stopped run still hold their claims, and the new agents could not claim. First ask the user to confirm in `/workflows` that no `agentic-implement` run is still running (you cannot see it), then run `python3 .claude/bin/agentic.py release` (it frees every claim), then launch. Never free claims while a run is live.
+
 It runs in the background. Tell the user in one line that it has started, that they can follow it with `/workflows` and keep talking to you, and that nobody (they, you or another session) may commit, switch branches or edit files in this folder until it ends: the guard compares the git state at every stage and stops the run if it changed. Then end your turn. Do not wait or poll: the completion notification will wake you.
 
 While it runs:
@@ -49,7 +51,7 @@ Do not write it directly into `.claude/`, which is a protected path, and do not 
 Then present it like this:
 
 - **Status:** `result` (`OK` or `REVIEW`) and, if it failed, `failed_stage` and `detail`. A `detail` without `failed_stage` says QA did not run because the environment refused its commands: list the pending items of kind `qa not run`.
-- **A resumed run whose agent cannot claim:** when an agent of a resumed run reports that its zone `was already claimed`, the agent that held it was stopped and the stage that empties the claims was served from the workflow's cache. Free it from the main thread with `python3 .claude/bin/agentic.py release <ID>` (no id frees every claim) and resume the run.
+- **A resumed run whose agent cannot claim:** when an agent of a resumed run reports that its zone `was already claimed`, the agent that held it was stopped and the stage that empties the claims was served from the workflow's cache. Section 2 frees the claims before a resumed launch; if one is still held, ask the user to confirm no run is live, free it from the main thread with `python3 .claude/bin/agentic.py release <ID>` (no id frees every claim) and resume the run.
 - **Acceptance tests (`test_audit`):** whether the test-auditor found weak tests and the test-author had to revise them.
 - **WPs:** a table with WP, status, files and checks, taken from `work_packages`.
 - **Verification:** each phase of `verification.phases`, with acceptance green. If its `zone_suspects` names `AT` or `QA`, the quality failure is in the acceptance tests or in QA's tests: no package can fix them, so name the files and let the person fix them or relaunch that agent.
