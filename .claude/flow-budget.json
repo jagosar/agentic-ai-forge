@@ -1,5 +1,5 @@
 {
-  "code_lines": 9468,
-  "prompt_bytes": 108025,
-  "why": "2.24.2 (design 0040, issues 161-162): +50 code lines for agentic.py release, release_claims and the hook's refusal; +1322 prompt bytes for the background-process rules in common.md, qa.md and test-author.md and /implement's resume procedure"
+  "code_lines": 9783,
+  "prompt_bytes": 108489,
+  "why": "2.24.3 (design 0041, issue 154): +315 code lines for shell_writes.py (the write targets of a Bash command), the hook's shell-write rule and the outside-zone pending item in both engines; +464 prompt bytes for the .agentic-tmp/ lines in common.md and qa.md"
 }

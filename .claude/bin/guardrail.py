@@ -18,11 +18,16 @@ from core import (  # noqa: E402
     SESSION_SHOWN_CHARS, SESSION_WINDOW_S,
     PROTECTED_CONFIG_RE, READ_ONLY_AGENTS, ROOT, SECRET_RES, SKIP_MARKER_RE, TEST_PATH_RE, WP_ID_RE, at_entity,
     codemap_path, entities, flow_hooks, flow_path_refused, ledger_update, load_manifest, locked_json,
-    now_hm, owns, shortcut_problems, stage_of, with_claims, wps
+    ignored, now_hm, owns, shortcut_problems, stage_of, with_claims, wps
 )
 import command_log  # noqa: E402
-from stage import gate_check, gate_denials, zone_gate_check  # noqa: E402
+from reports import report_paths  # noqa: E402
+from shell_writes import write_targets  # noqa: E402
+from stage import DEFAULT_IGNORE, gate_check, gate_denials, zone_gate_check  # noqa: E402
 
+NOBODY_WRITES = ("is not written by any agent of the flow (plan, configuration, decision archive or generated map). "
+                 "If it has to change, return the blocked status your schema allows (BLOCKED for an implementer, "
+                 "BLOCKER for the others).")
 # A claim is the whole command, never part of one: `claim WP-01 && git push` must still meet the Bash rules.
 CLAIM_RE = re.compile(r"\s*(?:(?:python3?|sh)\s+)?[\w./-]*agentic(?:\.py)?\s+claim\s+(WP-\d+|QA|AT|REVIEW|DOCS)\s*")
 
@@ -390,12 +395,44 @@ def whole_suite_rule(owner_id, cmd):
     if whole(acceptance) or any(whole(c) for c in verify.values()):
         command_log.log_raw(head, owner_id)
 
-def bash_rules(owner_id, cmd):
+def bash_rules(owner_id, cmd, cwd=None):
     """The Bash rules for an agent with a zone."""
     for rx, why in FORBIDDEN_BASH:
         if rx.search(cmd):
             block(f"{owner_id}: command blocked, {why}: {cmd}")
     whole_suite_rule(owner_id, cmd)
+    shell_write_rule(owner_id, cmd, cwd)
+
+def shell_write_rule(owner_id, cmd, cwd):
+    """A file a shell command writes inside the repo is in the owner's zone, ignored, a report or scratch (0041)."""
+    try:
+        manifest = load_manifest()
+        ent = entities(manifest).get(owner_id)
+        targets = write_targets(cmd)
+    except (ManifestError, OSError, ValueError) as e:
+        print(f"[agentic guard] shell writes not checked: {e}", file=sys.stderr)
+        return
+    if not ent:
+        return
+    allowed = DEFAULT_IGNORE + manifest.get("ignore", [])
+    for target in targets:
+        path = Path(target) if os.path.isabs(target) else Path(cwd or ROOT) / target
+        try:
+            rel = path.resolve().relative_to(ROOT.resolve()).as_posix() + ("/" if target.endswith("/") else "")
+        except ValueError:
+            continue  # outside the repository: temporary files
+        if refused_path(manifest, rel.rstrip("/")):
+            block(f"{owner_id}: this command writes {rel}, {NOBODY_WRITES}")
+        if any(owns(f, rel) for f in ent["files"]) or ignored(rel, allowed) or rel in report_paths(manifest):
+            continue
+        block(f"{owner_id}: this command writes {rel}, which is outside your zone ({', '.join(ent['files'])}). "
+              "Write inside your zone, or put a scratch file (a report, a log) under .agentic-tmp/.")
+
+def refused_path(manifest, rel):
+    """The plan, the flow's configuration, the decision archive and the generated code map."""
+    # Compared without case: on macOS and Windows docs/Architecture/ is the archive too.
+    return (rel == "architecture.md" or rel.casefold().startswith(ARCHIVE_DIR) or flow_path_refused(rel)
+            or rel.casefold() == (codemap_path(manifest) or "").casefold())
 
 def write_rules(data, owner_id, tool, tinput):
     """A write: inside the repo, outside the protected paths, inside the owner's zone, and clean."""
@@ -413,12 +450,8 @@ def write_rules(data, owner_id, tool, tinput):
         block(f"{owner_id} does not exist in the manifest of architecture.md.")
     # No agent of the flow writes the plan, the flow's configuration, the decision archive or the generated
     # code map, even if its zone includes them by prefix (for example, "docs/").
-    # Compared without case: on macOS and Windows docs/Architecture/ is the archive too.
-    if (rel == "architecture.md" or rel.casefold().startswith(ARCHIVE_DIR) or flow_path_refused(rel)
-            or rel.casefold() == (codemap_path(manifest) or "").casefold()):
-        block(f"{owner_id}: {rel} is not written by any agent of the flow (plan, configuration, decision archive "
-              "or generated map). If it has to change, return the blocked status your schema allows (BLOCKED for an "
-              "implementer, BLOCKER for the others).")
+    if refused_path(manifest, rel):
+        block(f"{owner_id}: {rel} {NOBODY_WRITES}")
     if not any(owns(f, rel) for f in ent["files"]):
         block(f"{owner_id} does not own {rel}. Allowed files: {', '.join(ent['files'])}. "
               "If you need to touch it, return the blocked status your schema allows (BLOCKED for an implementer, "
@@ -443,7 +476,7 @@ def guard(data):
     if not owner_id:
         return  # hilo principal u otro subagente: sin restricciones
     if tool == "Bash":
-        bash_rules(owner_id, tinput.get("command", ""))
+        bash_rules(owner_id, tinput.get("command", ""), data.get("cwd"))
         return
     write_rules(data, owner_id, tool, tinput)
 

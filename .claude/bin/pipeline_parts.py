@@ -92,6 +92,29 @@ def failing_lines(phase):
     return phase.get("tail") or []
 
 
+OUTSIDE_ZONE = "OUTSIDE OWNERSHIP"
+OTHER_CLOSE_FAILURES = ("git state changed during the stage", "GUARDRAIL HOOK SAW NO FLOW AGENT", "CONTENT NOT ALLOWED")
+OUTSIDE_ZONE_PROBLEM = "QA wrote files outside its zone: move or delete them, then rerun QA"
+
+
+def outside_zone_files(output):
+    """The paths close-stage lists under OUTSIDE OWNERSHIP: the indented lines right after it, in order."""
+    lines = str(output or "").replace("\r", "").split("\n")
+    start = next((i for i, line in enumerate(lines) if OUTSIDE_ZONE in line), None)
+    files = []
+    for line in lines[start + 1:] if start is not None else []:
+        if not line.strip() or not line.startswith((" ", "\t")):
+            break
+        files.append(line.strip())
+    return files
+
+
+def only_outside_zone(output):
+    """A close that failed only for files outside the zone: none of the other close failures is in its output."""
+    text = str(output or "")
+    return OUTSIDE_ZONE in text and not any(other in text for other in OTHER_CLOSE_FAILURES)
+
+
 def gate_line(output):
     """The stop gate's denials in a close-stage output ("GATE: WP-01=1 WP-02=0"), per package; {} if absent."""
     m = re.search(r"^GATE: (.*)$", str(output or ""), re.M)

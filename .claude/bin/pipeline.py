@@ -22,7 +22,8 @@ from pipeline_parts import (  # noqa: F401 - re-exported: launch.py and the test
     lines_json, compact, PLACEHOLDER_RE, render, brief, threaded, WAVE_TAIL, ANSWERED, RETRY_OUTPUT, NOT_RUN_RE,
     HOOKS_DEAD, LOST, Halted, CALLERS_PROMPT, CALLERS_TRUNCATED, callers_of, CONCERNS_PROMPT, wave_states,
     failing_lines, gate_line, concern_item, untested_items, not_run, missing_context, pending_key, REVIEW_SOURCES,
-    AXES, AXIS_NAMES, NO_RE_REVIEW, RE_REVIEW_SCHEMA, POINTED_RULES, rules_of, acceptance_blocked
+    AXES, AXIS_NAMES, NO_RE_REVIEW, RE_REVIEW_SCHEMA, POINTED_RULES, rules_of, acceptance_blocked,
+    OUTSIDE_ZONE_PROBLEM, outside_zone_files, only_outside_zone
 )
 
 
@@ -63,6 +64,7 @@ class Pipeline:
         self.rules = ""
         self.fix_count, self.fix_history, self.limit_pending = {}, {}, []
         self.qa_pending = []  # the last QA's design and no-WP items: they stay listed whatever comes after
+        self.outside_zone_pending = []  # files QA left outside its zone: kept across QA rounds (design 0041)
         self.conflict_pending = []  # Standards findings an acceptance test pins: listed, never fixed in this run
         self.needs_review = []  # the last review's needs-validation items
         self.concern_pending = []  # DONE_WITH_CONCERNS doubts, kept across cycles and handed to every review
@@ -160,7 +162,7 @@ class Pipeline:
         return claims_unseen(report["files"], seen, self.plan.get("root"))
 
     def pending_now(self):
-        return (self.qa_pending + list(self.limit_pending) + self.conflict_pending + list(self.concern_pending)
+        return (self.qa_pending + self.outside_zone_pending + list(self.limit_pending) + self.conflict_pending + list(self.concern_pending)
                 + list(self.new_pending))
 
     def split_by_limit(self, defects):
@@ -730,13 +732,31 @@ class Pipeline:
             first_wave = self.waves_of(self.group_by_wp(eligible))[0]
             fin = self.close_seq([close_qa, f"open-stage {first_wave}"], "close-stage qa")
             if not self.ok(self.step(fin, 0)):
-                return self.stop("qa", "files changed during the QA stage outside its zone")
-            if not self.ok(self.step(fin, 1)):
+                stopped = self.qa_outside_zone(self.step(fin, 0), first_wave)
+                if stopped:
+                    return stopped
+            elif not self.ok(self.step(fin, 1)):
                 return self.stop(f"fix wave {first_wave}", "the stage could not be opened")
             fixed = self.fix_cycle(eligible, True)
             if fixed.get("stopped"):
                 return fixed["stopped"]
             post = fixed["post"]
+
+    def qa_outside_zone(self, closed, first_wave):
+        """QA's close failed while it reported owned defects: when only for files outside its zone, they become a
+        pending item and the fix wave opens (design 0041); any other failure stops. None means go on."""
+        output = (closed or {}).get("output")
+        if not only_outside_zone(output):
+            return self.stop("qa", "files changed during the QA stage outside its zone")
+        files = outside_zone_files(output)
+        if not any(p["files"] == files for p in self.outside_zone_pending):
+            self.outside_zone_pending.append({"type": "outside zone", "severity": "high", "zone": "QA", "files": files,
+                                              "problem": OUTSIDE_ZONE_PROBLEM})
+        self.run["pending"] = self.pending_now()
+        opened = self.seq_retry([f"open-stage {first_wave}"], f"open-stage {first_wave}")
+        if not self.ok(self.step(opened, 0)):
+            return self.stop(f"fix wave {first_wave}", "the stage could not be opened")
+        return None
 
     def document(self, steps):
         """Living documentation. `steps`: the [codemap, open-stage docs] results that came with the call that closed QA."""

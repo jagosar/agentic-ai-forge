@@ -153,6 +153,13 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.24.3": [
+        "A shell write outside an agent's zone is refused when it happens (issue 154): the hook reads where a Bash "
+        "command writes (redirections, heredocs, tee, cp/mv, touch, Set-Content, Out-File, New-Item and the like) and "
+        "refuses a file inside the repository outside the zone. Scratch output (a test report, a log) goes under "
+        "`.agentic-tmp/`, which every stage ignores. When QA reports owned defects and also left files outside its "
+        "zone, they become an `outside zone` pending item and the fix cycle runs anyway.",
+    ],
     "2.24.2": [
         "A resumed run's agent can claim again (issue 161): `python3 .claude/bin/agentic.py release [ID]`, run by a "
         "person from the main thread or a terminal, frees the claim of an agent that was stopped (every claim "
