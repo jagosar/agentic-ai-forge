@@ -9,10 +9,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from core import (  # noqa: E402
-    ARCHIVE_DIR, FILES_TOKEN, FLOW_NAME, ManifestError, RESERVED_IDS, ROOT, RULES_DIR, RULES_LIBRARY, TEMPLATE_MARKER,
+    AC_MENTION_RE, ARCHIVE_DIR, FILES_TOKEN, FLOW_NAME, ManifestError, RESERVED_IDS, ROOT, RULES_DIR, RULES_LIBRARY,
+    TEMPLATE_MARKER,
     VERIFY_PHASES,
     WORKER_MODEL, WP_ID_RE, at_entity, die, docs_entity, entities, is_flow_repo, load_manifest, maintainer_mode,
-    never_owned_problem, owner_conflict, owns, qa_entity, wps
+    never_owned_problem, owner_conflict, owns, qa_entity, source_files, TEST_PATH_RE, wps
 )
 from brief import split  # noqa: E402
 
@@ -113,11 +114,13 @@ def open_ended_command(cmd):
             return True
     return False
 
-def validate(manifest):
-    """Every problem of the manifest, in the order the families below report them; [] when it is valid."""
+def validate(manifest, references=True):
+    """Every problem of the manifest, in the order the families below report them; [] when it is valid.
+    references=False: mirror files and line ranges are not looked up (a run edits them; design 0042)."""
     table = wps(manifest)
     maintainer = maintainer_mode(manifest)
-    errors = maintainer_errors(manifest) + package_errors(manifest, table) + ownership_errors(manifest, maintainer)
+    errors = maintainer_errors(manifest) + package_errors(manifest, table, references)
+    errors += ownership_errors(manifest, maintainer)
     errors += command_errors(manifest) + shape_errors(manifest) + report_errors(manifest)
     errors += stack_errors(manifest) + docs_errors(manifest)
     errors += agent_model_errors(manifest) + waiver_errors(manifest)
@@ -187,7 +190,7 @@ def files_command_errors(at):
                 "(e.g. python3 -m pytest {files})."]
     return []
 
-def package_errors(manifest, table):
+def package_errors(manifest, table, references=True):
     """The work packages: at least one, no reserved or duplicate IDs, the acceptance command, each WP's fields,
     its mirror references and its dependencies."""
     errors = []
@@ -212,7 +215,7 @@ def package_errors(manifest, table):
         for key in ("wave", "files"):
             if key not in wp:
                 errors.append(f"{wp['id']}: missing field '{key}'.")
-        errors += mirror_errors(wp)
+        errors += mirror_errors(wp, references)
         acs = wp.get("acs", [])
         if not isinstance(acs, list) or any(not isinstance(a, str) or not AC_RE.fullmatch(a) for a in acs):
             errors.append(f"{wp['id']}: 'acs' must be a list of criteria such as [\"AC-001\"].")
@@ -387,8 +390,9 @@ def agent_model_errors(manifest):
                           f"not '{frontmatter_model(f)}'.")
     return errors
 
-def mirror_errors(wp):
-    """References to existing code ("mirror") must really exist: catches invented paths or lines."""
+def mirror_errors(wp, references=True):
+    """References to existing code ("mirror") must really exist: catches invented paths or lines. references=False:
+    only the form and the paths that would leave the repo, no file or range (checked by validate alone)."""
     errors = []
     mirror = wp.get("mirror", [])
     if not isinstance(mirror, list):
@@ -400,6 +404,10 @@ def mirror_errors(wp):
             continue
         rel, start, end = m.group(1), m.group(2), m.group(3)
         f = ROOT / rel
+        if not references:
+            if ".." in Path(rel).parts or rel.startswith("/"):
+                errors.append(f"{wp['id']}: mirror points to a file that does not exist: {rel}")
+            continue
         if ".." in Path(rel).parts or rel.startswith("/") or not f.is_file():
             errors.append(f"{wp['id']}: mirror points to a file that does not exist: {rel}")
             continue
@@ -505,7 +513,7 @@ def reference_ok(token):
     n = sum(1 for _ in f.open(encoding="utf-8", errors="replace"))
     return 1 <= int(a) <= int(b or a) <= n
 
-def row_problem(n, cells, column):
+def row_problem(n, cells, column, references=True):
     source = cells[column].replace("`", "").strip().casefold() if column < len(cells) else ""
     if source not in SOURCES:
         return f"section 4b, row {n}: Source must be read or inferred"
@@ -514,11 +522,12 @@ def row_problem(n, cells, column):
     tokens = [t for cell in cells for t in re.findall(r"`([^`]+)`", cell) if reference_candidate(t)]
     if not tokens:
         return f"section 4b, row {n}: read needs a file:line"
-    bad = next((t for t in tokens if not reference_ok(t)), None)
+    bad = next((t for t in tokens if not reference_ok(t)), None) if references else None
     return f"section 4b, row {n}: {bad} does not exist or is out of range" if bad else None
 
-def provenance_problems(text):
-    """(errors, warnings) for section 4b of an architecture.md text: each row read (checked) or inferred."""
+def provenance_problems(text, references=True):
+    """(errors, warnings) for section 4b of an architecture.md text: each row read (checked) or inferred.
+    references=False: a read row still needs a file:line, but it is not looked up (design 0042)."""
     body = next((lines for kind, key, lines in split(text) if kind == "section" and key == "4b"), None)
     rows = [line for line in body or [] if line.lstrip().startswith("|")]
     if len(rows) < 2:
@@ -528,20 +537,68 @@ def provenance_problems(text):
         return [], ["section 4b has no Source column: mark each row read or inferred"]
     column, errors = header.index("source"), []
     for n, row in enumerate(rows[2:], 1):
-        problem = row_problem(n, table_cells(row), column)
+        problem = row_problem(n, table_cells(row), column, references)
         if problem:
             errors.append(problem)
     return errors, []
 
-def require_valid():
+def require_valid(references=False):
+    """The valid manifest, or exit 1. Only `validate` checks references (mirror files and ranges)."""
     try:
         manifest = load_manifest()
     except ManifestError as e:
         die(str(e))
     try:
-        errors = validate(manifest)
+        errors = validate(manifest, references)
     except (TypeError, AttributeError) as e:  # a field of the wrong JSON type, past what the checks name
         errors = [f"a field has the wrong type ({e})"]
     if errors:
         die("Invalid manifest:\n  " + "\n  ".join(errors))
     return manifest
+
+
+# ---------- criterion numbers the existing tests already carry (design 0042) ----------
+
+REUSED_FILES_SHOWN = 3
+PLAN_CRITERION_RE = re.compile(r"^- (AC-\d+) ·", re.M)
+
+
+def plan_criteria(manifest, text):
+    """The plan's criteria as AC-NNN: its `- AC-NNN ·` lines and every package's acs."""
+    found = set(PLAN_CRITERION_RE.findall(text))
+    for wp in wps(manifest).values():
+        found |= {a for a in wp.get("acs", []) if isinstance(a, str) and AC_RE.fullmatch(a)}
+    return {f"AC-{int(a[3:]):03d}" for a in found}
+
+
+def test_numbers(manifest, text):
+    """{AC-NNN: [files]} for the repository's test files, minus those the plan names (its own)."""
+    zones = list(at_entity(manifest)["files"]) + list(qa_entity(manifest)["files"])
+    numbers = {}
+    for rel in source_files():
+        if rel in text or not (TEST_PATH_RE.search(rel) or any(owns(z, rel) for z in zones)):
+            continue
+        try:
+            content = (ROOT / rel).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for n in {int(x) for x in AC_MENTION_RE.findall(content)}:
+            numbers.setdefault(f"AC-{n:03d}", []).append(rel)
+    return numbers
+
+
+def reused_criteria(manifest, text):
+    """[] or one warning: the plan's criterion numbers that the existing tests already carry, and the first free one.
+    A failing old test with the same number would be attributed to this plan's package."""
+    if not text:
+        return []
+    numbers = test_numbers(manifest, text)
+    reused = sorted(plan_criteria(manifest, text) & set(numbers))
+    if not reused:
+        return []
+    files = sorted({f for a in reused for f in numbers[a]})
+    shown = ", ".join(files[:REUSED_FILES_SHOWN]) + (f" and {len(files) - REUSED_FILES_SHOWN} more"
+                                                      if len(files) > REUSED_FILES_SHOWN else "")
+    free = max(int(a[3:]) for a in numbers) + 1
+    return [f"{', '.join(reused)} already appear in the tests ({shown}): a failure there is attributed to this plan's "
+            f"package with the same number; number this plan's criteria from AC-{free:03d}"]

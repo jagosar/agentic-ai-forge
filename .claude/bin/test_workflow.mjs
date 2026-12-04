@@ -342,6 +342,13 @@ test('language rules: the judges get them in the prompt, the writers at the end 
 })
 
 
+test("the gatekeeper is told the plan's Bash timeout", async () => {
+  const { calls } = await simulate({ plan: { bash_timeout_ms: 3600000 } })
+  const [first, ...rest] = calls.filter(c => c.type === 'gatekeeper').map(c => c.prompt)
+  assert.ok(first.includes('timeout: 1800000'), 'before the plan is read: 30 minutes')
+  assert.ok(rest.length && rest.every(p => p.includes('timeout: 3600000')), 'after it: the plan\'s limit')
+})
+
 test('gatekeeper calls are batched: close-stage travels with the next open-stage', async () => {
   const { gates, gateCalls } = await simulate()
   assert.equal(gateCalls, 10, `a run with two waves needs 10 gatekeeper calls, not one per command (${gates.length} commands)`)

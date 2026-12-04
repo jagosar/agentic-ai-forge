@@ -55,7 +55,7 @@ ORPHAN_NOTE = "the command ended, but a process it started kept its output open;
 last_seconds = 0.0  # how long the last run_command took
 
 
-def run_command(cmd, timeout=900, scan=None):
+def run_command(cmd, timeout=None, scan=None):
     """Runs a manifest command (a string, or a list of arguments) without a shell. Returns (code, last lines of
     output). With a list in `scan`, the last 200 lines are appended to it, for attributing a failure to the packages
     that own what it mentions. A command that ended while a process it started keeps its output open is not waited
@@ -63,7 +63,7 @@ def run_command(cmd, timeout=900, scan=None):
     global last_seconds
     start = time.monotonic()
     try:
-        return _run(cmd, timeout, scan)
+        return _run(cmd, command_log.timeout_for(0) if timeout is None else timeout, scan)
     finally:
         last_seconds = time.monotonic() - start
 
@@ -87,7 +87,7 @@ def _run(cmd, timeout, scan):
         proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         _end_tree(proc, readers)
-        return 124, [f"the command exceeded {max(timeout // 60, 1)} minute(s)"]
+        return 124, [f"timed out after {timeout} s"]
     note = [] if _joined(readers) else [_end_leftovers(proc, readers)]
     lines = "".join(out + err).strip().splitlines()
     if scan is not None:
@@ -147,13 +147,13 @@ def acceptance_argv(manifest, files):
         argv += list(files) if token == FILES_TOKEN else [token]
     return argv
 
-def acceptance_result(manifest, expect, argv=None, by="acceptance"):
+def acceptance_result(manifest, expect, argv=None, by="acceptance", timeout=None):
     """Runs the acceptance command (argv: the scoped one). red: it must fail (wave 0); green: it must pass. Returns
     run_logged's result plus "ok", "verdict" and "display" (the command as run)."""
     cmd = at_entity(manifest)["command"]
     if not cmd:
         die("The manifest has no 'acceptance' section.")
-    result = command_log.run_logged(manifest, "acceptance", argv or cmd, by)
+    result = command_log.run_logged(manifest, "acceptance", argv or cmd, by, timeout)
     code = result["code"]
     if code in (124, 126, 127):
         ok, verdict = False, "ERROR: the command could not be run; that counts as neither red nor green"
@@ -342,21 +342,38 @@ def console_lines(console):
             kept.append(line)
     return kept
 
-def run_phases(manifest, by):
+def run_phases(manifest, by, started):
+    """The verify phases, in order, sharing one Bash call's time from `started` (design 0042)."""
     cfg = manifest.get("verify", {})
     phases = []
     for name in VERIFY_PHASES:
         if name not in cfg:
             phases.append({"name": name, "skipped": True})
             continue
-        r = command_log.run_logged(manifest, name, cfg[name], by)
+        timeout = command_log.timeout_for(time.monotonic() - started)
+        r = command_log.run_logged(manifest, name, cfg[name], by, timeout)
         phase = {"name": name, "command": cfg[name], "exit": r["code"], "passed": r["code"] == 0, "tail": r["tail"],
                  "_scan": r["scan"], "seconds": r["seconds"], "cached": r["cached"]}
+        phase = timed(phase, r["code"], timeout)
         phases.append(dict(phase, report=r["report"]) if r["report"] else phase)
     extra = quality_phase()
     if extra:
         phases.append(extra)
     return phases
+
+def timed(phase, code, timeout):
+    """A phase cut by time says so: timed_out and the timeout it was given."""
+    return dict(phase, timed_out=True, timeout_s=max(timeout, 0)) if code == 124 else phase
+
+def acceptance_phase(manifest, started):
+    """verify's green acceptance: the whole command, always, within the same Bash call."""
+    timeout = command_log.timeout_for(time.monotonic() - started)
+    r = acceptance_result(manifest, "green", by="verify", timeout=timeout)
+    phase = {"name": "acceptance", "command": at_entity(manifest)["command"], "passed": r["ok"],
+             "verdict": r["verdict"], "status": "ok" if r["ok"] else "fails", "_scan": r["scan"],
+             "seconds": r["seconds"], "cached": r["cached"]}
+    phase = timed(phase, r["code"], timeout)
+    return dict(phase, report=r["report"]) if r["report"] else phase
 
 def attribute(manifest, lines, by_criteria=True):
     """Maps the output of a failure to the work packages that own what it mentions: a file of theirs (by path) or one
@@ -438,7 +455,7 @@ def baseline(manifest):
         BASELINE.unlink(missing_ok=True)
         print(json.dumps({"phases": [], "preexisting_failures": [], "skipped": True}))
         sys.exit(0)
-    phases = run_phases(manifest, "baseline")
+    phases = run_phases(manifest, "baseline", time.monotonic())
     saved = []
     for ph in phases:
         scan = ph.pop("_scan", None)
@@ -454,9 +471,10 @@ def baseline(manifest):
 def verify(manifest):
     """The verify phases and green acceptance. With a baseline, a phase that already failed is a 'pre-existing failure'
     (reported, does not block) and one that passed and now fails is a 'regression' (blocks). JSON output."""
+    started = time.monotonic()
     saved = json.loads(BASELINE.read_text(encoding="utf-8")).get("phases", []) if BASELINE.exists() else []
     base = {p["name"]: p for p in saved}
-    phases = run_phases(manifest, "verify")
+    phases = run_phases(manifest, "verify", started)
     for ph in phases:
         if ph.get("skipped"):
             continue
@@ -478,11 +496,7 @@ def verify(manifest):
         else:
             ph["status"] = "regression" if was else "fails"
     if at_entity(manifest)["command"]:
-        r = acceptance_result(manifest, "green", by="verify")  # the whole command, always
-        phase = {"name": "acceptance", "command": at_entity(manifest)["command"], "passed": r["ok"],
-                 "verdict": r["verdict"], "status": "ok" if r["ok"] else "fails", "_scan": r["scan"],
-                 "seconds": r["seconds"], "cached": r["cached"]}
-        phases.append(dict(phase, report=r["report"]) if r["report"] else phase)
+        phases.append(acceptance_phase(manifest, started))
     blocking = [p["name"] for p in phases if p.get("status") in ("regression", "fails")]
     suspects, zone_suspects = {}, {}
     for ph in phases:
@@ -502,5 +516,6 @@ def verify(manifest):
     ok = not blocking
     ledger_stage("verification", "OK" if ok else "REVIEW: " + ", ".join(blocking))
     print(json.dumps({"ok": ok, "blocking": blocking, "preexisting_failures": preexisting, "suspects": suspects,
-                      "zone_suspects": zone_suspects, "phases": phases}, ensure_ascii=False))
+                      "zone_suspects": zone_suspects, "timed_out": [p["name"] for p in phases if p.get("timed_out")],
+                      "phases": phases}, ensure_ascii=False))
     sys.exit(0 if ok else 3)

@@ -671,6 +671,7 @@ def checked_config():
         die(CALLS_ERROR)
     if not isinstance(cfg.get("escalation", True), bool):
         die(ESCALATION_ERROR)
+    command_log.command_timeout_s()  # dies on a bad command_timeout_s, before the run starts
     return cfg
 
 def pipeline_plan(manifest):
@@ -689,5 +690,6 @@ def pipeline_plan(manifest):
             "max_agent_calls": cfg.get("max_agent_calls"),
             "wave_of": {wp["id"]: wp["wave"] for wp in wps(manifest).values()},
             "owners": {wp["id"]: list(wp["files"]) for wp in wps(manifest).values()}, "root": ROOT.as_posix(),
+            "bash_timeout_ms": command_log.bash_limit_ms(),
             "work_packages": {str(w): sorted(wp["id"] for wp in stage_owners(manifest, str(w))) for w in waves}}
     print(json.dumps(plan))

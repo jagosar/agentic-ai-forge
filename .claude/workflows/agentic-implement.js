@@ -103,8 +103,10 @@ const DOCS_SCHEMA = obj(['status', 'files', 'changes', 'unverified', 'blocker'],
 
 // ---------- utilities ----------
 const safe = (p, label) => p.catch(err => { log(`${label} failed: ${String((err && err.message) || err)}`); return null })
+// The gatekeeper's Bash timeout: the plan's bash_timeout_ms once it is read (design 0042), 30 minutes before.
+let gateTimeoutMs = 1800000
 const gate = (cmd, label) =>
-  safe(agent(`Run exactly this command from the repo root and return its exit code and its full output:\n\n${AGENTIC} ${cmd}`,
+  safe(agent(`Run exactly this command from the repo root, calling Bash with timeout: ${gateTimeoutMs}, and return its exit code and its full output:\n\n${AGENTIC} ${cmd}`,
     { agentType: 'gatekeeper', label, schema: GATE_SCHEMA }), label)
 const lastJson = out => {
   const lines = String(out || '').trim().split('\n').filter(l => l.trim().startsWith('{'))
@@ -747,6 +749,7 @@ const hookStep = step(first, 0)
 if (hookStep && !ok(hookStep)) return stop('prepare', HOOKS_DEAD, { gate: hookStep })
 const planStep = step(first, 1)
 const plan = ok(planStep) ? lastJson(planStep.output) : null
+if (plan && Number.isInteger(plan.bash_timeout_ms)) gateTimeoutMs = plan.bash_timeout_ms
 // Only a pipeline-plan that ran and refused the manifest says the manifest is invalid; a lost or empty reply does not.
 if (!first) return stop('prepare', LOST)
 if (!plan) return stop('prepare', planStep && !ok(planStep) ? 'pipeline-plan failed: the manifest is not valid'
@@ -932,6 +935,12 @@ const reviewStage = post => (reviewed ? reReviewStage(post) : fullReview(post))
 // follows; { again, post } after a fix cycle; { end } when the run stops or ends. The packages that own what a failing
 // phase mentions, or the package of an open QA defect a failing line names, get it as a defect; else a person decides.
 const NO_OWNER = 'a verification phase fails and no work package owns the failure (see verification)'
+// pipeline_parts.verification_stop_detail: the phases cut by time, by name, else NO_OWNER.
+const verificationStopDetail = (v, note) => {
+  const timed = ((v && v.phases) || []).filter(p => p && p.timed_out).map(p => `${p.name} after ${p.timeout_s} s`)
+  return (timed.length ? `verification timed out (${timed.join(', ')}): raise command_timeout_s in .claude/agentic.json, ` +
+    'and BASH_MAX_TIMEOUT_MS in .claude/settings.json if it does not fit' : NO_OWNER) + note
+}
 const withoutCleared = (v, cleared) => {
   if (!cleared.length || !v || typeof v !== 'object') return v
   const suspects = {}
@@ -964,7 +973,7 @@ async function failedVerification(v) {
   defects.push(...t.defects.filter(d => isWp(d.wp) && !owned.has(d.wp)))
   const named = t.open.map(d => `${d.id} (${typeof d.wp === 'string' ? d.wp : 'no WP'})`).join(', ')
   const note = t.open.length ? `; QA's open defects: ${named}` : ''
-  if (!defects.length) return { end: stop('verification', NO_OWNER + note) }
+  if (!defects.length) return { end: stop('verification', verificationStopDetail(run.verification, note)) }
   const eligible = splitByLimit(defects)
   run.pending = pendingNow()
   if (!eligible.length) return { end: run }

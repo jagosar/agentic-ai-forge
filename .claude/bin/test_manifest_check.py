@@ -220,11 +220,10 @@ class ValidateCommandTests(unittest.TestCase):
                     self.assertIn(message, r.stdout + r.stderr)
                 elif code == 0:
                     self.assertNotIn("section 4b", r.stdout)
-                if "1-9" in arch:
+                if "1-9" in arch:  # design 0042: a run edits the cited files, so only validate looks them up
                     plan = repo.run("pipeline-plan")
-                    self.assertEqual(plan.returncode, 1)
-                    self.assertIn(message, plan.stderr)
-                    self.assertEqual(repo.run("briefs").returncode, 0, "only validate and pipeline-plan check it")
+                    self.assertEqual(plan.returncode, 0, plan.stdout + plan.stderr)
+                    self.assertEqual(repo.run("briefs").returncode, 0, "only validate checks it")
         for arch in ("", "## 4b. Existing code context\nNo table here.\n\n## 5. Data model\n"):
             self.assertEqual(self.project(arch=arch).run("validate").returncode, 0)
 

@@ -97,6 +97,28 @@ OTHER_CLOSE_FAILURES = ("git state changed during the stage", "GUARDRAIL HOOK SA
 OUTSIDE_ZONE_PROBLEM = "QA wrote files outside its zone: move or delete them, then rerun QA"
 
 
+NO_OWNER = "a verification phase fails and no work package owns the failure (see verification)"
+TIMED_OUT_HINT = ("raise command_timeout_s in .claude/agentic.json, and BASH_MAX_TIMEOUT_MS in .claude/settings.json "
+                  "if it does not fit")
+
+
+def open_defects_note(open_):
+    """"; QA's open defects: D1 (WP-07), ..." for the stop's detail, or "" when QA has none."""
+    if not open_:
+        return ""
+    return "; QA's open defects: " + ", ".join(
+        "{} ({})".format(d["id"], d["wp"] if isinstance(d["wp"], str) else "no WP") for d in open_)
+
+
+def verification_stop_detail(v, open_):
+    """Why a failed verification with no owner stops: the phases cut by time, by name, or NO_OWNER (design 0042)."""
+    phases = (v.get("phases") if isinstance(v, dict) else None) or []
+    timed = [f"{p.get('name')} after {p.get('timeout_s')} s"
+             for p in phases if isinstance(p, dict) and p.get("timed_out")]
+    head = f"verification timed out ({', '.join(timed)}): {TIMED_OUT_HINT}" if timed else NO_OWNER
+    return head + open_defects_note(open_)
+
+
 def outside_zone_files(output):
     """The paths close-stage lists under OUTSIDE OWNERSHIP: the indented lines right after it, in order."""
     lines = str(output or "").replace("\r", "").split("\n")

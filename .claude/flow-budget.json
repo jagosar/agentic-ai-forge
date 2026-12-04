@@ -1,5 +1,5 @@
 {
-  "code_lines": 9783,
-  "prompt_bytes": 108489,
-  "why": "2.24.3 (design 0041, issue 154): +315 code lines for shell_writes.py (the write targets of a Bash command), the hook's shell-write rule and the outside-zone pending item in both engines; +464 prompt bytes for the .agentic-tmp/ lines in common.md and qa.md"
+  "code_lines": 9957,
+  "prompt_bytes": 108571,
+  "why": "2.24.4 (design 0042, issues 165, 166, 169): +174 code lines for command_timeout_s and the shared Bash budget (command_log, verification), the timed-out stop detail in both engines and the gatekeeper's timeout, references only in validate and the reused criterion warning; +82 prompt bytes for gatekeeper.md's timeout line"
 }
