@@ -111,7 +111,8 @@ def command_timeout_s() -> int
     # "command_timeout_s in .claude/agentic.json must be a whole number of seconds above 0"
 def bash_limit_ms() -> int
     # BASH_MAX_TIMEOUT_MS from os.environ, else the "env" of .claude/settings.local.json, else of
-    # .claude/settings.json, else DEFAULT_BASH_LIMIT_MS; a value that is not a whole number is skipped
+    # .claude/settings.json, else DEFAULT_BASH_LIMIT_MS; an int or a string of digits above 0 is accepted
+    # (settings.json stores "1800000" as a string); anything else (empty, "abc", 0, a bool) is skipped
 def budget_s() -> int          # bash_limit_ms() // 1000 - BASH_MARGIN_S, at least 1
 def timeout_for(spent_s) -> int    # min(command_timeout_s(), budget_s() - int(spent_s)); may be 0 or less
 def timeout_warnings() -> list[str]
@@ -150,7 +151,10 @@ Native gatekeeper: `let gateTimeoutMs = 1800000` declared before `gate`; after t
 
 ```python
 def validate(manifest, references=True)
-def mirror_errors(wp, references=True)        # references=False: only the reference's form (MIRROR_RE)
+def mirror_errors(wp, references=True)        # references=False: the form (MIRROR_RE) and the path checks that need no
+                                              # disk (no `..`, no leading `/`); no file or range check
+def package_errors(manifest, table, references=True)
+def plan_provenance(references)               # agentic.py: provenance_problems(text, references); [] when no architecture.md
 def provenance_problems(text, references=True)  # references=False: a read row still needs a file:line token
 def require_valid(references=False)
 ```
@@ -164,7 +168,7 @@ AC_MENTION_RE = re.compile(r"(?<![A-Za-z0-9])AC[-_ ]?(\d+)", re.I)
 # manifest_check.py
 def reused_criteria(manifest, text) -> list[str]
 ```
-The plan's criteria: the `AC-NNN` of `- AC-NNN ·` lines in `text` and of every package's `acs`, as `AC-%03d`. The tests: `core.source_files()` whose path matches `TEST_PATH_RE` or starts with the acceptance or QA zone, minus every file whose path appears in `text`. Numbers found with `AC_MENTION_RE` in their content (UTF-8, errors replaced). Returns `[]` when no plan number is found there, else one warning: `"AC-001, AC-002 already appear in the tests (a.py, b.py, c.py and N more): a failure there is attributed to this plan's package with the same number; number this plan's criteria from AC-0MM"`, numbers sorted, at most 3 files named, `MM` = highest number found in the tests + 1, zero-padded to 3 digits.
+The plan's criteria: the `AC-NNN` of `- AC-NNN ·` lines in `text` and of every package's `acs`, as `AC-%03d`. `text` is architecture.md's text (`cmd_validate` reads it; `""` when the file is missing, giving `[]`). The tests: `core.source_files()` whose path matches `TEST_PATH_RE` or is owned (`core.owns`) by an entry of `at_entity(manifest)["files"]` or `qa_entity(manifest)["files"]`, minus every file whose path appears in `text`. Numbers found with `AC_MENTION_RE` in their content (UTF-8, errors replaced). Returns `[]` when no plan number is found there, else one warning: `"AC-001, AC-002 already appear in the tests (a.py, b.py, c.py and N more): a failure there is attributed to this plan's package with the same number; number this plan's criteria from AC-0MM"`, numbers sorted, at most 3 files named, `MM` = highest number found in the tests + 1, zero-padded to 3 digits.
 
 ## 7. Conventions
 
@@ -177,7 +181,7 @@ The plan's criteria: the `AC-NNN` of `- AC-NNN ·` lines in `text` and of every 
 ### Acceptance criteria
 
 - AC-001 · A slow command times out by name, under the configured limit (#165)
-  - Scenario: a temporary repo (`test_agentic.Repo`) with `verify.tests` a script that sleeps 5 s; `.claude/agentic.json` `{"command_timeout_s": 1}`; `AGENTIC_NO_CACHE=1`.
+  - Scenario: a temporary repo (`test_agentic.Repo`) with `verify.tests` a script that sleeps 5 s; `.claude/agentic.json` `{"command_timeout_s": 1}`; `AGENTIC_NO_CACHE=1`, `BASH_MAX_TIMEOUT_MS=1800000`.
   - Action: `agentic.py verify`.
   - Expected: exit 3; the JSON's `timed_out` is `["tests"]`; the `tests` phase has `timed_out` `true`, `timeout_s` `1`, and its tail ends with `timed out after 1 s`; it took under 20 s.
   - Must not: time out with `command_timeout_s` 30 (exit 0, `timed_out` `[]`); accept `{"command_timeout_s": 0}` or `"x"` (exit 1 naming `command_timeout_s`).
@@ -188,7 +192,7 @@ The plan's criteria: the `AC-NNN` of `- AC-NNN ·` lines in `text` and of every 
   - Scenario: a temporary repo; `verify.build` sleeps 2 s and `verify.tests` sleeps 10 s; environment `BASH_MAX_TIMEOUT_MS=66000` (a 6 s budget); `command_timeout_s` 900.
   - Action: `agentic.py verify`.
   - Expected: `build` passes; `tests` is `timed_out` with a `timeout_s` of at most 4.
-  - Must not: give `tests` more than the time left; read a non-number `BASH_MAX_TIMEOUT_MS` (it falls back to the settings files or 600000).
+  - Must not: give `tests` more than the time left; read a non-number `BASH_MAX_TIMEOUT_MS` (it falls back to the settings files or 600000); skip the string `"1800000"` in `.claude/settings.json`'s `env` when the variable is not set (`bash_limit_ms()` gives 1800000).
   - Check: `test_cycle_b.py`, `test_ac_002_*`; `command_log.bash_limit_ms`, `budget_s`, `timeout_for`, `timeout_warnings` directly
   - WP: WP-01
 
@@ -211,7 +215,7 @@ The plan's criteria: the `AC-NNN` of `- AC-NNN ·` lines in `text` and of every 
 - AC-005 · validate warns of reused criterion numbers (#169)
   - Scenario: a temporary repo with `acceptance/test_old.py` holding `def test_ac_002_x` and `AC-007`, and a plan whose criteria are `AC-001`, `AC-002` and whose acceptance file `acceptance/test_new.py` (named in the plan) holds `AC-001`.
   - Action: `agentic.py validate`.
-  - Expected: exit 0; one `warning:` line naming `AC-002`, `acceptance/test_old.py` and `AC-008`, and not `AC-001`.
+  - Expected: exit 0; a `warning:` line naming `AC-002`, `acceptance/test_old.py` and `AC-008`, and not `AC-001` (the test sets `BASH_MAX_TIMEOUT_MS=1800000` so no timeout warning appears).
   - Must not: warn when no plan number is in the tests.
   - Check: `test_cycle_b.py`, `test_ac_005_*`
   - WP: WP-03
@@ -233,8 +237,8 @@ The plan's criteria: the `AC-NNN` of `- AC-NNN ·` lines in `text` and of every 
 - Implements C1, C2, C3.
 - ACs: AC-001, AC-002.
 - Patterns to mirror: `.claude/bin/command_log.py:86-105`; `.claude/bin/verification.py:345-358`; `.claude/bin/launch.py:666-674` (`checked_config`).
-- Gotchas: `verify` is long: put the `timed_out` marking in `run_phases` and keep `verify` within 60 lines; the stop gate's `GATE_TIMEOUT_S` call keeps its explicit timeout; update `test_faster_runs.py:169` to `timed out after 1 s`; `run_logged`'s early 124 is not logged or cached.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_command_timeout.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_b.py -k ac_001 -k ac_002`; `python3 -m unittest discover -s .claude/bin -p test_faster_runs.py`; `python3 .claude/bin/agentic.py quality`.
+- Gotchas: `verify` has 53 lines: put the `timed_out` marking in `run_phases`, and verify's acceptance phase in a helper (`acceptance_phase(manifest, started)`), to keep `verify` within 60 lines; the stop gate's `GATE_TIMEOUT_S` call keeps its explicit timeout; update `test_faster_runs.py:169` to `timed out after 1 s`; `run_logged`'s early 124 is not logged or cached.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_command_timeout.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_b.py -k ac_001 -k ac_002`; `python3 -m unittest discover -s .claude/bin -p test_faster_runs.py`.
 
 #### WP-02 · The engines and the gatekeeper
 
@@ -302,7 +306,7 @@ The plan's criteria: the `AC-NNN` of `- AC-NNN ·` lines in `text` and of every 
 | The budget also applies under the fallback engine | Only in the native engine | Both engines send the same gate commands (conformance); the limit is read where verify runs |
 | A timed-out phase keeps its status and gains `timed_out` | A new status | Every engine filter on `regression`/`fails` keeps working; only the stop detail changes |
 | References (mirror and 4b) checked only by `validate` (user's choice) | Also at a fresh run's start | pipeline-plan cannot tell a fresh run from a resumed one; the ranges describe the code before the cycle. This reverses the earlier rule that pipeline-plan checks 4b too (`.claude/bin/test_manifest_check.py:223-227`) |
-| WP-03 in wave 2 after WP-01, WP-04 in wave 3 | All of WP-01..03 in wave 1 | `cmd_validate` imports `command_log.timeout_warnings`: an import cannot be simulated by signature; WP-02 still runs beside WP-01 |
+| WP-03 in wave 2 after WP-01, WP-04 in wave 3 | All of WP-01..03 in wave 1 | `cmd_validate` calls `command_log.timeout_warnings`, which does not exist before WP-01, so AC-004 and AC-005 would crash in `validate`; WP-02 still runs beside WP-01 |
 | A warning with the first free number (user's choice) | Attribution by acceptance file | Attribution stays as it is; the architect renumbers |
 | Version 2.24.4 | 2.25.0 | Fixes |
 
@@ -311,8 +315,9 @@ The plan's criteria: the `AC-NNN` of `- AC-NNN ·` lines in `text` and of every 
 - `DEFAULT_BASH_LIMIT_MS` (600000) is Claude Code's documented default, not measured here; the flow installs 1800000 in `.claude/settings.json`.
 - Whether Claude Code honours a gatekeeper timeout above `BASH_MAX_TIMEOUT_MS`: not measured; the plan sends exactly that limit.
 - Under the fallback engine a verify that today takes more than the Bash budget would now time out; the message names the setting to raise.
-- `reused_criteria` does not scan `.claude/` (`SKIP_DIRS`), so this repository's own `.claude/bin/test_*.py` never trigger it; projects whose tests carry `AC-NNN` will see it on most new plans until they renumber.
-- `agentic-implement.js` is at 1091 lines against an allowance of 1094: the person executing the plan raises its stored `lines` (and `long_lines`, 64, if WP-02 adds a line over 120 characters) in `.claude/quality-baseline.json` by what WP-02 adds, after WP-02 and before WP-04, and says so in the PR.
+- `reused_criteria` does not scan `.claude/` (`SKIP_DIRS`), but this repository's `acceptance/`, `qa/` and `bench/` hold `test_ac_NNN` tests, so `validate` will warn on most plans here, as in any project whose tests carry `AC-NNN` (accepted by the user).
+- `agentic-implement.js` is at 1091 lines against an allowance of 1094: the person executing the plan raises its stored `lines` (and `long_lines`, 64, if WP-02 adds a line over 120 characters) in `.claude/quality-baseline.json` by what WP-02 adds, before wave 1 (the stop gate holds WP-02 to its files' quality limits), and says so in the PR.
+- The 60 s margin also covers what runs after verify in the same Bash call: `quality_phase()` (no timeout) and, in the native engine's `WAVE_TAIL`, `open-stage review` and `callers`. Not measured.
 - Rollback: install 2.24.3.
 
 ## Annex B · Conformance scenario
