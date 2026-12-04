@@ -396,6 +396,18 @@ const DONE_STATUSES = new Set(['DONE', 'DONE_WITH_CONCERNS'])
 // In a fix wave (counts given) each mark carries the attempt in this run, @N: it names the diff the next attempt reads.
 const waveStates = (wpIds, reports, counts) => wpIds.map((wp, i) => `${wp}=${!reports[i] ? 'error' : DONE_STATUSES.has(reports[i].status) ? 'done' : 'blocker'}${counts ? `@${(counts[wp] || 0) + 1}` : ''}`)
 // The stop gate's denials in a close-stage output ("GATE: WP-01=1 WP-02=0"), per package; {} if absent.
+// pipeline_parts.outside_zone_files / only_outside_zone / OUTSIDE_ZONE_PROBLEM: the same rules.
+const OTHER_CLOSE_FAILURES = [
+  'git state changed during the stage', 'GUARDRAIL HOOK SAW NO FLOW AGENT', 'CONTENT NOT ALLOWED']
+const outsideZoneFiles = out => {
+  const lines = String(out || '').replace(/\r/g, '').split('\n')
+  const start = lines.findIndex(l => l.includes('OUTSIDE OWNERSHIP'))
+  const after = start < 0 ? [] : lines.slice(start + 1)
+  const end = after.findIndex(l => !l.trim() || !/^[ \t]/.test(l))
+  return (end < 0 ? after : after.slice(0, end)).map(l => l.trim())
+}
+const onlyOutsideZone = out => String(out || '').includes('OUTSIDE OWNERSHIP')
+  && !OTHER_CLOSE_FAILURES.some(o => String(out || '').includes(o))
 const gateLine = out => {
   const m = String(out || '').match(/^GATE: (.*)$/m)
   const found = {}
@@ -425,8 +437,22 @@ const fixHistory = {}
 const limitPending = []
 const conflictPending = []  // Standards findings an acceptance test pins: listed, never fixed in this run
 let qaPending = []  // the last QA's design and no-WP items: they stay listed whatever comes after
+const outsideZonePending = []  // files QA left outside its zone: kept across QA rounds (design 0041)
 const newPending = []  // what a re-review found that was not open: listed, never fixed in this run
-const pendingNow = () => [...qaPending, ...limitPending, ...conflictPending, ...concernPending, ...newPending]
+const pendingNow = () => [
+  ...qaPending, ...outsideZonePending, ...limitPending, ...conflictPending, ...concernPending, ...newPending]
+// Pipeline.qa_outside_zone: a close that failed only for files outside QA's zone leaves them pending (design 0041).
+const qaOutsideZone = async (closed, wave) => {
+  const out = closed ? closed.output : null
+  if (!onlyOutsideZone(out)) return stop('qa', 'files changed during the QA stage outside its zone')
+  const files = outsideZoneFiles(out)
+  if (!outsideZonePending.some(p => JSON.stringify(p.files) === JSON.stringify(files))) outsideZonePending.push(
+    { type: 'outside zone', severity: 'high', zone: 'QA', files,
+      problem: 'QA wrote files outside its zone: move or delete them, then rerun QA' })
+  run.pending = pendingNow()
+  const opened = await seqRetry([`open-stage ${wave}`], `open-stage ${wave}`)
+  return ok(step(opened, 0)) ? null : stop(`fix wave ${wave}`, 'the stage could not be opened')
+}
 // The review after the first full one is scoped: the confirmed findings of the packages fixed since then.
 const AXES = ['spec', 'standards']
 let reviewed = false
@@ -1054,8 +1080,9 @@ while (true) {
 
   const firstFixWave = wavesOf(groupByWp(eligible))[0]
   const fin = await closeSeq([closeQa, `open-stage ${firstFixWave}`], 'close-stage qa')
-  if (!ok(step(fin, 0))) return stop('qa', 'files changed during the QA stage outside its zone')
-  if (!ok(step(fin, 1))) return stop(`fix wave ${firstFixWave}`, 'the stage could not be opened')
+  const stopped = !ok(step(fin, 0)) ? await qaOutsideZone(step(fin, 0), firstFixWave)
+    : !ok(step(fin, 1)) ? stop(`fix wave ${firstFixWave}`, 'the stage could not be opened') : null
+  if (stopped) return stopped
   const fixed = await fixCycle(eligible, true)
   if (fixed.stopped) return fixed.stopped
   post = fixed.post

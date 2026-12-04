@@ -328,6 +328,74 @@
       ]
     },
     {
+      "name": "QA wrote outside its zone with owned defects: the fix cycle runs",
+      "qa": [
+        {
+          "status": "FAIL",
+          "plan": [],
+          "defects": [
+            {
+              "id": "D1",
+              "severity": "high",
+              "wp": "WP-02",
+              "kind": "implementation",
+              "section": "6",
+              "repro": "x"
+            }
+          ],
+          "gaps": []
+        },
+        {
+          "status": "PASS",
+          "plan": [],
+          "defects": [],
+          "gaps": []
+        }
+      ],
+      "gate_fail": [
+        {
+          "prefix": "close-stage qa",
+          "exit_code": 3,
+          "output": "QA: 1 file(s) changed: qa/test_d1.py\nOUTSIDE OWNERSHIP (no owner of this stage owns these files):\n  c11.xml\nRESULT: REVIEW",
+          "times": 1
+        }
+      ]
+    },
+    {
+      "name": "QA wrote outside its zone and moved git state: the run stops",
+      "qa": [
+        {
+          "status": "FAIL",
+          "plan": [],
+          "defects": [
+            {
+              "id": "D1",
+              "severity": "high",
+              "wp": "WP-02",
+              "kind": "implementation",
+              "section": "6",
+              "repro": "x"
+            }
+          ],
+          "gaps": []
+        },
+        {
+          "status": "PASS",
+          "plan": [],
+          "defects": [],
+          "gaps": []
+        }
+      ],
+      "gate_fail": [
+        {
+          "prefix": "close-stage qa",
+          "exit_code": 3,
+          "output": "QA: 1 file(s) changed: qa/test_d1.py\nOUTSIDE OWNERSHIP (no owner of this stage owns these files):\n  c11.xml\ngit state changed during the stage: HEAD\nRESULT: REVIEW",
+          "times": 1
+        }
+      ]
+    },
+    {
       "name": "the test-auditor sends the test-author back once",
       "audit": [
         {

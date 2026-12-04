@@ -27,9 +27,11 @@ from verification import (  # noqa: E402
     acceptance_argv, acceptance_result, attribute, normal_failure, zone_quality_lines
 )
 
+# Where agents put scratch output (a test report, a log): ignored by every stage (design 0041).
+SCRATCH_DIR = ".agentic-tmp/"
 # Caches and artefacts that test and build tools generate: they do not count as changes.
 DEFAULT_IGNORE = ["__pycache__/", "*.pyc", ".pytest_cache/", ".mypy_cache/", ".ruff_cache/",
-                  "node_modules/", ".coverage", "coverage/", ".nyc_output/", ".DS_Store", ".tsbuildinfo"]
+                  "node_modules/", ".coverage", "coverage/", ".nyc_output/", ".DS_Store", ".tsbuildinfo", SCRATCH_DIR]
 
 STAGE_LABELS = {"qa": qa_entity, "acceptance": at_entity, "review": review_entity, "docs": docs_entity}
 
