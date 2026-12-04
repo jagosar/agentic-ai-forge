@@ -3105,6 +3105,17 @@
           }
         }
       ]
+    },
+    {
+      "name": "a gatekeeper timeout at a stage open is not retried",
+      "gate_fail": [
+        {
+          "prefix": "open-stage acceptance",
+          "exit_code": 124,
+          "output": "Command timed out",
+          "times": 1
+        }
+      ]
     }
   ]
 }

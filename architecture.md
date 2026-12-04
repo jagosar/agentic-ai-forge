@@ -1,25 +1,29 @@
-# Architecture: a slow suite times out by name within one Bash call, mirror ranges are checked once, and validate warns of reused criterion numbers (issues 165, 166, 169; agentic-flow 2.24.4)
+# Architecture: a timed-out gatekeeper call stops with its reason, status names quiet agents, a resumed run frees the stopped agents' claims, and the implementer is told the commands it may run (issues 150, 161, 118; agentic-flow 2.24.5)
 Type: fix · Size: standard
 
 ## 1. Goal
 
-Three faults from the xmm-test-tool nightly (cycles 7-15). (165) Every verify command is cut at a fixed 900 s, and the gatekeeper runs all of verify in one Bash call capped at 30 minutes: a slower suite ends the run in `REVIEW` with no failure named. After this change the per-command limit is `command_timeout_s` in `.claude/agentic.json` (900 by default), verify and baseline share the time one Bash call allows (`BASH_MAX_TIMEOUT_MS` minus a margin), the gatekeeper is given that same limit, and a phase cut by time says `timed out after N s` and stops the run with that reason. (166) `mirror` line ranges and the `read` rows of section 4b are checked at every stage command and at every run start, so a cycle that edits a mirrored file breaks `open-stage` mid-run; after this change they are checked only by `validate`, before approval. (169) A criterion number the plan reuses from the existing tests sends an old test's failure to this plan's package; `validate` now warns and names the first free number.
+Cycle C of issue 170. (150) A host that suspended mid-run left agents hung, and nothing in the result said so. After this change, a gatekeeper Bash call that timed out (exit 124) is never retried, because the command may have run. The run closes `REVIEW` with that reason. `agentic.py status` also lists the agents of a run that have made no tool call for 15 minutes, and the guide explains how to keep the computer awake. There is no watchdog. (161 follow-up) A resumed run no longer needs a person to free the stopped agents' claims. `/implement` runs `agentic.py release` before relaunching, and `run-pipeline` does the same when it resumes; agents still cannot run it. (118) An implementer in auto mode invented an inline `powershell -Command` test run, which the classifier blocked. Its brief now ends with the exact commands it may run, and the docs say which rule forms auto mode keeps.
 
 ## 2. Scope
 
 ### Included
 
-- `command_timeout_s` in `.claude/agentic.json`; the Bash limit read from `BASH_MAX_TIMEOUT_MS`; one shared time budget for verify and baseline; `timed_out` phases and a stop detail that names them, in both engines; the gatekeeper's Bash timeout from the plan; a `validate` warning when the command limit does not fit the Bash limit.
-- `mirror` file and range checks and section 4b range checks only in `validate`.
-- A `validate` warning for criterion numbers already present in the repository's tests, with the first free number.
-- Release 2.24.4.
+- Both engines: a step that exited 124 in `seq_retry`/`seqRetry` is not retried. It is recorded in the result's `gate_timeouts`, and every later stop's detail names it. In the native engine, a multi-command gatekeeper reply with exit 124 and no readable JSON becomes a step with exit 124.
+- The hook records each flow agent's last tool call, and `status` shows the quiet ones.
+- A keep-awake note in the guide.
+- `/implement` and `run-pipeline` free every claim when they resume. The texts that said only a person frees a claim are updated.
+- The brief of each package ends with the manifest's `verify` commands and `allow_bash` rules. `implementer.md` tells the implementer to run only those.
+- How-it-works covers auto mode and `sync-permissions`.
+- Release 2.24.5.
 
 ### Excluded (non-goals)
 
-- The stop gate's own limit (`GATE_TIMEOUT_S`, 840 s, below the hook's 900 s): unchanged.
-- Changing `.claude/settings.json` from the flow (the person raises `BASH_MAX_TIMEOUT_MS`).
-- Attributing failures by acceptance file instead of criterion number (the user chose a warning only).
-- Retrying a timed-out phase.
+- A watchdog, or any automatic restart of a quiet agent (the user's choice).
+- Retrying a gatekeeper call that timed out (the user's choice).
+- Keeping the computer awake from the flow itself.
+- Changing what `sync-permissions` writes. Auto mode keeps narrow rules like the ones it writes, and the classifier still judges an inline `-Command` (section 10).
+- Rewriting the archived design 0040. This design records that its "a person's decision" rule now includes `/implement` when it resumes.
 
 ## 3. Stack
 
@@ -32,29 +36,31 @@ Python 3.9+ (standard library only) and the Node.js the CI uses for `test_workfl
 ## 4. Repository structure
 
 ```
-.claude/bin/command_log.py               WP-01  command_timeout_s, bash_limit_ms, budget_s, timeout_for, timeout_warnings; run_logged's default
-.claude/bin/verification.py              WP-01  run_command's message, the shared budget in run_phases/verify, timed_out phases
-.claude/bin/launch.py                    WP-01  checked_config checks command_timeout_s; pipeline-plan gives bash_timeout_ms
-.claude/bin/test_faster_runs.py          WP-01  its timeout message pin (line 169)
-.claude/bin/test_command_timeout.py      WP-01  new: unit tests
-.claude/bin/pipeline_parts.py            WP-02  open_defects_note (moved), verification_stop_detail
-.claude/bin/pipeline.py                  WP-02  the NO_OWNER stop uses verification_stop_detail
-.claude/workflows/agentic-implement.js   WP-02  verificationStopDetail; the gatekeeper's timeout from the plan
-.claude/agents/gatekeeper.md             WP-02  the timeout the prompt names
-.claude/bin/conformance.json             WP-02  one scenario (Annex B)
-.claude/bin/test_workflow.mjs            WP-02  a test: the gatekeeper is told the plan's Bash timeout
-.claude/bin/core.py                      WP-03  AC_MENTION_RE
-.claude/bin/manifest_check.py            WP-03  validate(references), require_valid(references), provenance_problems(references), reused_criteria
-.claude/bin/agentic.py                   WP-03  cmd_validate and cmd_pipeline_plan
-.claude/bin/test_validate_checks.py      WP-03  new: unit tests
-.claude/bin/test_manifest_check.py       WP-03  its pipeline-plan pin (lines 223-227)
-docs/how-it-works.md                     WP-04
-.claude-plugin/plugin.json               WP-04  2.24.4
-.claude/bin/upgrade.py                   WP-04  NOTES["2.24.4"]
-.claude/flow-budget.json                 WP-04
-.claude/bin/test_acceptance_v222.py      WP-04  its version pin (line 229)
-.claude/bin/test_cycle_b.py              AT     the acceptance tests of this design
-.claude/quality-baseline.json            by hand: agentic-implement.js's stored lines (section 11)
+.claude/bin/pipeline_parts.py            WP-01  gate_timeout_note
+.claude/bin/pipeline.py                  WP-01  seq_retry: no retry on 124; gate_timeouts; stop() appends the note
+.claude/workflows/agentic-implement.js   WP-01  the same; seq turns an unreadable 124 reply into a step
+.claude/bin/conformance.json             WP-01  one scenario (Annex B)
+.claude/bin/test_workflow.mjs            WP-01  harness option gateTimeoutOn, a test, gate_timeouts in the --dump summary
+.claude/bin/test_pipeline.py             WP-01  gate_timeouts in summarize
+.claude/bin/idle.py                      WP-02  new: quiet_agents, describe
+.claude/bin/test_idle.py                 WP-02  new: unit tests
+.claude/bin/guardrail.py                 WP-02  record_hook_seen keeps each flow agent's last call; the release texts
+.claude/bin/core.py                      WP-02  ledger_render: the "Quiet agents" section
+.claude/bin/installer.py                 WP-02  INSTALL_BIN gains idle
+.claude/bin/test_release_claims.py       WP-02  its refusal text pin (line 21)
+.claude/bin/launch.py                    WP-03  run_pipeline frees every claim when it resumes
+.claude/commands/implement.md            WP-03  release before a resumed launch
+.claude/bin/brief.py                     WP-04  the commands block at the end of a package's brief
+.claude/agents/implementer.md            WP-04  run only the brief's commands
+.claude/bin/test_brief_commands.py       WP-04  new: unit tests
+docs/how-it-works.md                     WP-05
+docs/how-to/README.md                    WP-05  keep-awake and quiet agents (same line count)
+.claude-plugin/plugin.json               WP-05  2.24.5
+.claude/bin/upgrade.py                   WP-05  NOTES["2.24.5"]
+.claude/flow-budget.json                 WP-05
+.claude/bin/test_acceptance_v222.py      WP-05  its version pin (line 229)
+.claude/bin/test_cycle_c.py              AT     the acceptance tests of this design
+.claude/quality-baseline.json            by hand: agentic-implement.js's stored lines, before wave 1 (section 11)
 .claude/flow-history.json                by hand, last commit
 ```
 
@@ -62,264 +68,270 @@ docs/how-it-works.md                     WP-04
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| `run_command(cmd, timeout=900, scan=None)` ends the process tree on timeout and returns `124, ["the command exceeded N minute(s)"]` | `.claude/bin/verification.py:58-92` | Default becomes `None` (resolved by `command_log.timeout_for(0)`); the message becomes `timed out after {timeout} s` | read |
-| `run_logged(manifest, key, cmd, by, timeout=900)` caches results by tree; 124, 126, 127 are never stored | `.claude/bin/command_log.py:86-105`, `.claude/bin/command_log.py:21` | Default becomes `None`; a timeout of 0 or less returns 124 without running | read |
-| `run_phases` runs `build`, `types`, `lint`, `tests` in order with run_logged and no timeout | `.claude/bin/verification.py:345-358` | Gets the budget start and marks `timed_out` | read |
-| `verify` adds the acceptance phase through `acceptance_result(manifest, "green", by="verify")`; blocking statuses are `regression`, `fails` | `.claude/bin/verification.py:454-505` | Statuses unchanged; a timed-out phase keeps its status and gains `timed_out`, `timeout_s` | read |
-| `acceptance_result(manifest, expect, argv=None, by="acceptance")` treats 124, 126, 127 as neither red nor green | `.claude/bin/verification.py:150-165` | Gains `timeout=None`, passed to run_logged | read |
-| `attribute` reads criterion numbers with an inline regex | `.claude/bin/verification.py:368` | Unchanged; `core.AC_MENTION_RE` (WP-03) holds the same pattern for `reused_criteria` | read |
-| `baseline` exits 1 when a phase exited 124, 126 or 127; both engines then stop at `baseline` | `.claude/bin/verification.py:440-452` | Unchanged | read |
-| `load_config` merges `.claude/agentic.json` over `DEFAULT_CONFIG` | `.claude/bin/core.py:101-108`, `.claude/bin/core.py:217-224` | `command_timeout_s` is read from it | read |
-| `checked_config` checks the config keys the engines follow; `pipeline_plan` prints the plan JSON | `.claude/bin/launch.py:666-693` | Adds the `command_timeout_s` check and `bash_timeout_ms` | read |
-| The stop gate passes `GATE_TIMEOUT_S` (840) to run_logged; agents' `acceptance` and `suite` pass none | `.claude/bin/stage.py:293`, `.claude/bin/stage.py:307`, `.claude/bin/stage.py:447`, `.claude/bin/core.py:58` | The gate keeps 840; the others take the new default | read |
-| The native gatekeeper prompt is built in `gate`; `plan` is a `const` assigned only after the first gatekeeper call | `.claude/workflows/agentic-implement.js:106-108`, `.claude/workflows/agentic-implement.js:748-749` | A `let` set after the plan is read, never `plan` inside `gate` (temporal dead zone) | read |
-| The test harness reads the gatekeeper's command as the text after `agentic.py ` | `.claude/bin/test_workflow.mjs:52-55` | The timeout sentence goes before the command | read |
-| gatekeeper.md: `timeout: 1800000`, pinned by a test | `.claude/agents/gatekeeper.md:24-31`, `.claude/bin/test_definitions.py:241-246` | Keep the literal `timeout: 1800000` as the default | read |
-| The verification stop with no owner, in both engines; `open_defects_note` lives in pipeline.py | `.claude/bin/pipeline.py:30`, `.claude/bin/pipeline.py:45-50`, `.claude/bin/pipeline.py:647-667`, `.claude/workflows/agentic-implement.js:934`, `.claude/workflows/agentic-implement.js:960-967` | Replaced by `verification_stop_detail` / `verificationStopDetail` | read |
-| `validate` runs every family; `package_errors` calls `mirror_errors(wp)` per package | `.claude/bin/manifest_check.py:116-124`, `.claude/bin/manifest_check.py:190-218`, `.claude/bin/manifest_check.py:390-411` | `references` flag threads down | read |
-| `row_problem` checks each `read` row's `file:lines` with `reference_ok`; `provenance_problems` collects them | `.claude/bin/manifest_check.py:499-535` | `references=False` keeps the token requirement, skips `reference_ok` | read |
-| `require_valid()` is called by every run command; `cmd_validate` and `cmd_pipeline_plan` also call `plan_provenance()` | `.claude/bin/manifest_check.py:536-547`, `.claude/bin/agentic.py:202-228` | Only `cmd_validate` checks references | read |
-| `core.source_files()` lists git's files (tracked and untracked, not ignored), skipping `SKIP_DIRS`, which includes `.claude`; `TEST_PATH_RE` recognises test files | `.claude/bin/core.py:348-358`, `.claude/bin/core.py:80-81`, `.claude/bin/core.py:130-131` | Used by `reused_criteria` as it is: this repository's own `.claude/bin/test_*.py` are not scanned, and that is intended | read |
-| Tests that pin the old timeout message, the version and the 4b checks | `.claude/bin/test_faster_runs.py:166-170`, `.claude/bin/test_acceptance_v222.py:229`, `.claude/bin/test_manifest_check.py:218-227`, `.claude/bin/test_manifest_check.py:140-146`, `.claude/bin/test_field_fixes.py:125-131` | the `test_faster_runs.py` pin (WP-01) and the version pin (WP-04) are updated; the `test_manifest_check.py` case expects `pipeline-plan` to exit 1 on an out-of-range 4b row: WP-03 changes it to exit 0 (validate still exits 1); the others call `provenance_problems` with its default and stay green | read |
-| `pipeline.py` re-exports `pipeline_parts` names for launch.py and the tests (`test_qa_triage.py` imports `open_defects_note` from `pipeline`) | `.claude/bin/pipeline.py:21-27`, `.claude/bin/test_qa_triage.py:12` | Moved names are added to that re-export list | read |
-| `test_workflow.mjs --dump` leaves gatekeeper calls out of its summary; its own `test(...)` cases see them | `.claude/bin/test_workflow.mjs:575-584`, `.claude/bin/test_workflow.mjs:136-146` | The gatekeeper-timeout check is a node test | read |
-| File sizes: `pipeline.py` 799 lines (limit 800); `agentic-implement.js` 1091 against an allowance of 1094 | `.claude/quality-baseline.json:54-57` | pipeline.py must not grow; the JS stored size is raised by hand | read |
+| `seq_retry` retries once when the reply was lost or the last step exited outside 0, 1, 3 with no JSON (which includes 124), recording `environment_retries` | `.claude/bin/pipeline.py:98-110` | A last step with exit 124 returns at once, with no retry and no `environment_retries` entry | read |
+| The native `seq` returns `null` for an unreadable multi-command reply; `seqRetry` mirrors `seq_retry` | `.claude/workflows/agentic-implement.js:117-138` | `seq` keeps a 124 reply as a step | read |
+| The `stop` helpers in both engines | `.claude/bin/pipeline.py:75-76`, `.claude/workflows/agentic-implement.js:434` | They append `gate_timeout_note` | read |
+| The run's initial keys in both engines | `.claude/bin/pipeline.py:69-74`, `.claude/workflows/agentic-implement.js:372` | Both gain `gate_timeouts: []` | read |
+| How `prepare` reads its `seq_retry` result (a failed first step means `HOOKS_DEAD`; a failed `pipeline-plan` means an invalid manifest) | `.claude/bin/pipeline.py:207-222`, `.claude/workflows/agentic-implement.js:747-758` | `pipeline-plan failed: the manifest is not valid` only when that step exited 1 (agentic.py's refusal); any other failure says `pipeline-plan produced no readable output`; the note added by `stop` names a timeout | read |
+| Where `open-stage acceptance` goes through `seq_retry` and its stop detail (wave 0); the acceptance-repair reopen also uses it | `.claude/bin/pipeline.py:260-262`, `.claude/workflows/agentic-implement.js:1004-1005`, `.claude/workflows/agentic-implement.js:669-670` | The conformance scenario uses wave 0's; every stop gets the note, the repair's included | read |
+| The cross-engine summaries compared by conformance | `.claude/bin/test_pipeline.py:158-182`, `.claude/bin/test_workflow.mjs:575-610` | Both gain `gate_timeouts` | read |
+| The sentence on who frees a claim in the docs | `docs/how-it-works.md:159` | WP-05 rewrites it (resuming frees them) | read |
+| The harness answers gatekeeper calls; `garble` and `lost` simulate broken replies | `.claude/bin/test_workflow.mjs:30-36`, `.claude/bin/test_workflow.mjs:52-68`, `.claude/bin/test_workflow.mjs:390-393` | `gateTimeoutOn` mirrors `garbleOn` | read |
+| gatekeeper.md: on a timeout, return exit 124 and do not run the command again | `.claude/agents/gatekeeper.md:24-31` | Unchanged | read |
+| `record_hook_seen` writes the heartbeat (`ts`, `guarded_ts` for flow agents, `sessions`) under a lock | `.claude/bin/guardrail.py:493-512` | Gains `agents` | read |
+| `is_flow_agent(data)` tells a flow agent's call apart | `.claude/bin/guardrail.py:485-491` | Reused | read |
+| `ledger_render` lists the waiting agents first, from `waiting.py`, and hides the section if that module fails | `.claude/bin/core.py:452-470` | The quiet agents follow the same pattern | read |
+| `waiting.py`: an observer module, standard library and `compat` only (`compat.locked` to read under the lock), `describe(w, now)` for a line | `.claude/bin/waiting.py:1-30` | `idle.py` mirrors it, with the same imports | read |
+| Claims are `{agent_id: zone}` in `.claude/state/claims.json`; `release_claims(ids)` frees them (all when `ids` is empty) | `.claude/bin/core.py:44`, `.claude/bin/core.py:392-393`, `.claude/bin/guardrail.py:197-206` | Reused by `run_pipeline` | read |
+| The refusal texts that say only a person frees a claim | `.claude/bin/guardrail.py:178-183`, `.claude/bin/guardrail.py:304-306` | Replaced by C4's texts | read |
+| `cmd_release` prints `Released {id} (agent {a}).` and notes the ledger | `.claude/bin/agentic.py:188-199` | `run_pipeline` prints the same line | read |
+| `run_pipeline` reads `--resume`/`--start-wave` | `.claude/bin/launch.py:604-617` | It frees the claims right after that | read |
+| `/implement` passes `start_wave` to the workflow; its resume note tells a person to run release | `.claude/commands/implement.md:25-30`, `.claude/commands/implement.md:52` | Changed: C5 | read |
+| A package brief ends with its manifest entry as JSON, then the rules | `.claude/bin/brief.py:84-107`, `.claude/bin/launch.py:268-284` | The commands block goes between them | read |
+| `test_brief.py` pins the WP's JSON block with `assertIn`; `test_brief_rules.py` pins the end of the brief | `.claude/bin/test_brief.py:165-170`, `.claude/bin/test_brief_rules.py:36-38` | Both stay green: the block is added before the rules | read |
+| implementer.md step 6: a check that cannot run goes to `not_checked`, not `BLOCKED` | `.claude/agents/implementer.md:65` | The new sentence goes in this step | read |
+| `sync-permissions` writes each verify command exactly and as a `:*` prefix, and only exactly for inline PowerShell code | `.claude/bin/installer.py:117-137` | Unchanged | read |
+| `INSTALL_BIN` lists the shipped modules | `.claude/bin/installer.py:18-21` | Add `idle` | read |
+| Tests that pin texts this plan changes | `.claude/bin/test_release_claims.py:21`, `.claude/bin/test_release_claims.py:40-50`, `.claude/bin/test_acceptance_v222.py:229`, `acceptance/test_docs.py:155-160` | `PERSON` becomes C4's refusal start (WP-02); the claim refusal keeps `was already claimed` and `agentic.py release QA`; the README keeps ≤ 260 lines and no versions or counts | read |
+| File sizes: `pipeline.py` 789 lines (limit 800); `agentic-implement.js` 1100 against 1073 + 30 | `.claude/quality-baseline.json:54-57` | Python helpers go in `pipeline_parts.py`; the JS stored size is raised by hand before wave 1 | read |
 
 ## 5. Data model
 
 ```
-.claude/agentic.json (optional key):
-  "command_timeout_s": 900            # a whole number > 0; seconds each verify, baseline, acceptance or suite command may take
+result (both engines): "gate_timeouts": ["prepare", "open-stage 2"]   # labels whose gatekeeper call timed out
 
-verify phase (added keys, only when the command was cut by time):
-  {"name": "tests", ..., "timed_out": true, "timeout_s": 900, "tail": ["timed out after 900 s"]}
+.claude/state/hook-seen.json gains:
+  "agents": {"<agent_id or AGENTIC_WP>": {"ts": 1796379450.6, "tool": "Bash", "command": "pytest -q"}}
+  # written for flow agents only; entries older than 24 h are dropped on each write
 
-verify JSON (added key): "timed_out": ["tests"]          # names of the timed-out phases, [] when none
-
-pipeline-plan JSON (added key): "bash_timeout_ms": 1800000
+quiet agent (idle.quiet_agents item):
+  {"id": "WP-01", "agent": "a1b2", "idle_s": 3720, "tool": "Bash", "command": "pytest -q"}
 ```
 
-Constants (command_log.py): `DEFAULT_COMMAND_TIMEOUT_S = 900`, `DEFAULT_BASH_LIMIT_MS = 600000` (Claude Code's documented default for `BASH_MAX_TIMEOUT_MS`; not measured here), `BASH_MARGIN_S = 60`.
+Constants: `idle.IDLE_AFTER_S = 900`, `guardrail.AGENT_SEEN_KEEP_S = 86400`.
 
 ## 6. Contracts between modules
 
-### C1 · Time limits (WP-01, `command_log.py`)
-
-```python
-def command_timeout_s() -> int
-    # load_config()["command_timeout_s"], default 900; a bool, a non-int or a value < 1 dies (exit 1) with
-    # "command_timeout_s in .claude/agentic.json must be a whole number of seconds above 0"
-def bash_limit_ms() -> int
-    # BASH_MAX_TIMEOUT_MS from os.environ, else the "env" of .claude/settings.local.json, else of
-    # .claude/settings.json, else DEFAULT_BASH_LIMIT_MS; an int or a string of digits above 0 is accepted
-    # (settings.json stores "1800000" as a string); anything else (empty, "abc", 0, a bool) is skipped
-def budget_s() -> int          # bash_limit_ms() // 1000 - BASH_MARGIN_S, at least 1
-def timeout_for(spent_s) -> int    # min(command_timeout_s(), budget_s() - int(spent_s)); may be 0 or less
-def timeout_warnings() -> list[str]
-    # [] or one warning when command_timeout_s() > budget_s():
-    # "command_timeout_s is {T} s but one Bash call of the flow has {B} s (BASH_MAX_TIMEOUT_MS {M} ms minus 60 s):
-    #  commands are cut at {B} s; raise BASH_MAX_TIMEOUT_MS in .claude/settings.json"
-```
-
-`run_logged(manifest, key, cmd, by, timeout=None)`: `None` means `timeout_for(0)`. A timeout of 0 or less returns `{"code": 124, "tail": ["timed out after 0 s: no time left in this Bash call"], "lines": [], "scan": [], "report": None, "seconds": 0.0, "cached": False}` without running or logging.
-
-### C2 · Verification (WP-01, `verification.py`)
-
-- `run_command(cmd, timeout=None, scan=None)`: `None` means `command_log.timeout_for(0)`; on timeout returns `124, [f"timed out after {timeout} s"]`.
-- `acceptance_result(manifest, expect, argv=None, by="acceptance", timeout=None)`: passes `timeout` to run_logged.
-- `run_phases(manifest, by, started)`: `verify` and `baseline` pass `started = time.monotonic()`, taken first; each phase runs with `timeout_for(time.monotonic() - started)`, and a phase whose result code is 124 gets `timed_out: True` and `timeout_s` (the timeout it was given).
-- verify's acceptance phase runs `acceptance_result(..., timeout=timeout_for(time.monotonic() - started))` and gets the same two keys when the returned `code` is 124 (it has no `exit` key).
-- verify's JSON gains `"timed_out"`: the names of the phases with `timed_out`, in phase order.
-- `attribute` is unchanged.
-
-### C3 · pipeline-plan (WP-01, `launch.py`)
-
-`checked_config()` calls `command_timeout_s()` (so a bad value fails at the run's start); `pipeline_plan` adds `"bash_timeout_ms": bash_limit_ms()`.
-
-### C4 · The engines (WP-02)
+### C1 · Timed-out gatekeeper calls (WP-01)
 
 ```python
 # pipeline_parts.py
-def open_defects_note(open_)                  # moved from pipeline.py unchanged
-def verification_stop_detail(v, open_)        # str
+GATE_TIMEOUT_NOTE = ("; the gatekeeper's Bash call timed out (exit 124) at {labels} and was not retried, since the "
+                     "command may have run: check `agentic.py status` before resuming")
+def gate_timeout_note(labels)     # "" when labels is empty, else GATE_TIMEOUT_NOTE with ", ".join(labels)
 ```
-JS mirror `verificationStopDetail(v, open)`. When some phase of `v["phases"]` has `timed_out`, the detail is `"verification timed out ({parts}): raise command_timeout_s in .claude/agentic.json, and BASH_MAX_TIMEOUT_MS in .claude/settings.json if it does not fit"`; otherwise `NO_OWNER`. `{parts}` is `", ".join(f"{name} after {timeout_s} s")` over the timed-out phases in the order of `v["phases"]`. Either way followed by `open_defects_note(open_)`. Both engines use it where they stop with `NO_OWNER` today. `NO_OWNER` and `open_defects_note` move to `pipeline_parts.py` and are added to pipeline.py's re-export list (`.claude/bin/pipeline.py:21-27`), since tests import them from `pipeline`.
+- `seq_retry` / `seqRetry`: when the last step's `exit_code` is 124, append `label` to `run["gate_timeouts"]`, log `"{label}: the gatekeeper timed out (exit 124), not retried"`, and return the result unchanged.
+- `stop` in both engines: `detail + gate_timeout_note(run["gate_timeouts"])`. The JS mirror is `gateTimeoutNote(labels)` with the same text.
+- `prepare` in both engines: the hook step's `HOOKS_DEAD` stop applies only when its `exit_code` is not 124; a step with exit 124 at index 0 (the whole prepare call timed out) stops `prepare` with `LOST` (plus the note). The invalid-manifest detail only when the `pipeline-plan` step's `exit_code` is 1.
+- `test_pipeline.summarize` and `test_workflow.mjs`'s `--dump` summary gain `gate_timeouts` (as the result has it).
+- Native `seq`, multi-command: when the gatekeeper answered `exit_code` 124 and its output holds no readable `steps`, return `{ steps: [{ cmd: 'seq ' + cmds.join(' + '), exit_code: 124, output: String(g.output || '') }] }`.
 
-Native gatekeeper: `let gateTimeoutMs = 1800000` declared before `gate`; after the plan is read, `if (plan && Number.isInteger(plan.bash_timeout_ms)) gateTimeoutMs = plan.bash_timeout_ms`. The prompt becomes `Run exactly this command from the repo root, calling Bash with timeout: ${gateTimeoutMs}, and return its exit code and its full output:\n\n${AGENTIC} ${cmd}`. gatekeeper.md: call Bash with the timeout the prompt names (`timeout: 1800000` when it names none).
+### C2 · Last call per agent (WP-02, `guardrail.py`)
 
-### C5 · Checks only in validate (WP-03, `manifest_check.py`, `agentic.py`)
+`record_hook_seen`: for a flow agent's call (`is_flow_agent(data)`), the key is `data["agent_id"]` if it is a non-empty string, else `os.environ["AGENTIC_WP"]` if set. It writes `new["agents"][key] = {"ts": now, "tool": tool name, "command": command[:HOOK_SEEN_COMMAND_CHARS]}` and drops entries whose `ts` is older than `AGENT_SEEN_KEEP_S`. Other calls keep `agents` as it was.
+
+### C3 · Quiet agents (WP-02, `idle.py`)
 
 ```python
-def validate(manifest, references=True)
-def mirror_errors(wp, references=True)        # references=False: the form (MIRROR_RE) and the path checks that need no
-                                              # disk (no `..`, no leading `/`); no file or range check
-def package_errors(manifest, table, references=True)
-def plan_provenance(references)               # agentic.py: provenance_problems(text, references); [] when no architecture.md
-def provenance_problems(text, references=True)  # references=False: a read row still needs a file:line token
-def require_valid(references=False)
+IDLE_AFTER_S = 900
+def quiet_agents(state_dir, now) -> list   # items as in section 5, oldest first
+def describe(item) -> str
 ```
-`cmd_validate`: `require_valid(references=True)`, `plan_provenance(references=True)`, then prints `complexity_warnings(manifest) + provenance warnings + reused_criteria(manifest, text) + command_log.timeout_warnings()`. `cmd_pipeline_plan` and every other command: `references=False`.
+- Candidates: every `{agent_id: zone}` in `state_dir/claims.json`, and every ledger entry (`state_dir/ledger.json`) with `state` `running` (key = the entry's id, as the fallback's `AGENTIC_WP`; its `agent` is that same key, so `(agent …)` is left out).
+- A candidate is quiet when `hook-seen.json`'s `agents[key]` exists and `now - ts >= IDLE_AFTER_S`.
+- Malformed or missing files give `[]`. It imports only the standard library and `compat`, like `waiting.py`.
+- `describe`: `"WP-01 (agent a1b2): no tool call for 1 h 02 min; last: Bash `pytest -q`; a long command, or a hung agent (a suspended computer stops agents)"`. The duration is `{m} min` under an hour, else `{h} h {mm} min`. The `last:` part names the tool alone when there is no command. `(agent …)` is left out when the key equals the zone.
+- `core.ledger_render`: after `## Waiting for you`, a `## Quiet agents` section with one `- {describe(item)}` line per item, shown only when there are items. It loads `sibling("idle")` inside the same `try` pattern as `waiting`.
 
-### C6 · Reused criterion numbers (WP-03)
+### C4 · Who frees a claim (WP-02, `guardrail.py` texts)
 
-```python
-# core.py
-AC_MENTION_RE = re.compile(r"(?<![A-Za-z0-9])AC[-_ ]?(\d+)", re.I)
-# manifest_check.py
-def reused_criteria(manifest, text) -> list[str]
+- The hook refusal text becomes `"freeing a claim is for the main thread (a person, or /implement when it resumes a run): report BLOCKER and name the claim; agents never run agentic.py release."`
+- The claim conflict text becomes `"{wanted} was already claimed by another agent in this stage. If that agent was stopped (a resumed run), /implement frees it when it resumes, or a person runs `python3 .claude/bin/agentic.py release {wanted}`: report BLOCKER and say so."`
+
+### C5 · Resuming frees the claims (WP-03)
+
+- `launch.release_on_resume(start_wave)`: when `start_wave` is not `None`, it calls `sibling("guardrail").release_claims([])`. `run_pipeline` calls it right after `start_wave` is settled (`.claude/bin/launch.py:615`), before `pipeline_module()`. It prints `Released {id} (agent {a}).` for each pair and notes the ledger with `ledger_update(id, note="claim released on resume")`.
+- `implement.md`, section 2: when a wave was given (a resumed run), first ask the user to confirm in `/workflows` that no `agentic-implement` run is still running (the main thread cannot see it). Then run `python3 .claude/bin/agentic.py release` (every claim of the stopped run), then launch. The resume note of section 3 (line 52) says the same.
+
+### C6 · The commands in a package's brief (WP-04)
+
+`brief.commands_block(manifest) -> str`. It returns `""` when the manifest has neither `verify` nor `allow_bash`. Otherwise:
+
 ```
-The plan's criteria: the `AC-NNN` of `- AC-NNN ·` lines in `text` and of every package's `acs`, as `AC-%03d`. `text` is architecture.md's text (`cmd_validate` reads it; `""` when the file is missing, giving `[]`). The tests: `core.source_files()` whose path matches `TEST_PATH_RE` or is owned (`core.owns`) by an entry of `at_entity(manifest)["files"]` or `qa_entity(manifest)["files"]`, minus every file whose path appears in `text`. Numbers found with `AC_MENTION_RE` in their content (UTF-8, errors replaced). Returns `[]` when no plan number is found there, else one warning: `"AC-001, AC-002 already appear in the tests (a.py, b.py, c.py and N more): a failure there is attributed to this plan's package with the same number; number this plan's criteria from AC-0MM"`, numbers sorted, at most 3 files named, `MM` = highest number found in the tests + 1, zero-padded to 3 digits.
+\n### Commands you may run\n\nRun your checks with these commands, `python3 .claude/bin/agentic.py acceptance` and your package's
+validation commands; do not invent another form of them. A command outside them, such as inline
+`powershell -Command`, can be refused (auto mode judges it); list a check you could not run in `not_checked`.\n\n
+```json\n{"verify": {...}, "allow_bash": [...]}\n```\n
+```
+The JSON is `json.dumps({"verify": manifest.get("verify", {}), "allow_bash": manifest.get("allow_bash", [])}, indent=2)`: a missing key is written empty, never `null`.
+
+`slice_architecture` appends it after the package's JSON tail, for WP ids only, not `AT`. A plan that cannot be sliced (it returns the whole text) gets no block. `implementer.md` step 6 gains: `Run your checks with the commands your brief lists under "Commands you may run", `agentic.py acceptance` and your package's validation commands; do not invent another form of them.`
 
 ## 7. Conventions
 
-- Mirror the surrounding code: plain functions with a docstring that states the rule; JS mirrors name their Python twin in a comment.
-- CI runs Python 3.9: no `X | None`. Functions within 60 lines, lines within 120 characters.
-- Messages name the setting and the file to change.
+- Mirror the surrounding code: plain functions with a docstring that states the rule. JS mirrors name their Python twin in a comment.
+- CI runs Python 3.9, so no `X | None`. Functions stay within 60 lines and lines within 120 characters.
+- An observer that cannot read its files shows nothing and never fails `status`.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · A slow command times out by name, under the configured limit (#165)
-  - Scenario: a temporary repo (`test_agentic.Repo`) with `verify.tests` a script that sleeps 5 s; `.claude/agentic.json` `{"command_timeout_s": 1}`; `AGENTIC_NO_CACHE=1`, `BASH_MAX_TIMEOUT_MS=1800000`.
-  - Action: `agentic.py verify`.
-  - Expected: exit 3; the JSON's `timed_out` is `["tests"]`; the `tests` phase has `timed_out` `true`, `timeout_s` `1`, and its tail ends with `timed out after 1 s`; it took under 20 s.
-  - Must not: time out with `command_timeout_s` 30 (exit 0, `timed_out` `[]`); accept `{"command_timeout_s": 0}` or `"x"` (exit 1 naming `command_timeout_s`).
-  - Check: `test_cycle_b.py`, `test_ac_001_*`; fails on `main`
+- AC-001 · A gatekeeper call that timed out is not retried and the stop names it (#150)
+  - Scenario: Annex B's scenario.
+  - Action: both engines run it.
+  - Expected: both engines stop at `wave 0` with `result` `REVIEW`; the detail starts with `the acceptance stage could not be opened` and contains `timed out (exit 124) at open-stage acceptance and was not retried`; `gate_timeouts` is `["open-stage acceptance"]`; `open-stage acceptance` is called once; `environment_retries` is `[]`.
+  - Must not: stop retrying a reply that was lost or garbled (the existing `garble` test still retries once); add a note when nothing timed out.
+  - Check: `test_cycle_c.py`, `test_ac_001_*`, running the scenario in both engines as `.claude/bin/test_acceptance_v222.py:79-102` does, and `node .claude/bin/test_workflow.mjs` (skipped without Node); fails on `main`
   - WP: WP-01
 
-- AC-002 · Verify's phases share one Bash call's time
-  - Scenario: a temporary repo; `verify.build` sleeps 2 s and `verify.tests` sleeps 10 s; environment `BASH_MAX_TIMEOUT_MS=66000` (a 6 s budget); `command_timeout_s` 900.
-  - Action: `agentic.py verify`.
-  - Expected: `build` passes; `tests` is `timed_out` with a `timeout_s` of at most 4.
-  - Must not: give `tests` more than the time left; read a non-number `BASH_MAX_TIMEOUT_MS` (it falls back to the settings files or 600000); skip the string `"1800000"` in `.claude/settings.json`'s `env` when the variable is not set (`bash_limit_ms()` gives 1800000).
-  - Check: `test_cycle_b.py`, `test_ac_002_*`; `command_log.bash_limit_ms`, `budget_s`, `timeout_for`, `timeout_warnings` directly
-  - WP: WP-01
-
-- AC-003 · The gatekeeper gets the Bash limit, and a timed-out verification says so (#165)
-  - Scenario: Annex B's scenario; a plan with `bash_timeout_ms` 3600000.
-  - Action: both engines run the scenario; `pipeline-plan` in a temporary repo with `BASH_MAX_TIMEOUT_MS=3600000`.
-  - Expected: both engines stop at `verification` with a detail starting `verification timed out (tests after 900 s)` and naming `command_timeout_s`; `pipeline-plan`'s JSON has `bash_timeout_ms` 3600000; in the native engine every gatekeeper prompt after the plan contains `timeout: 3600000`, and the first contains `timeout: 1800000` (a node test in `test_workflow.mjs`, which `test_cycle_b.py` runs and requires to pass).
-  - Must not: change the detail of a verification that fails without owners and without a timeout (still `a verification phase fails and no work package owns the failure`).
-  - Check: `test_cycle_b.py`, `test_ac_003_*`, running the scenario in both engines as `.claude/bin/test_acceptance_v222.py:79-102` does, and `node .claude/bin/test_workflow.mjs` (skipped without Node)
+- AC-002 · status lists the quiet agents of a run (#150)
+  - Scenario: a temporary repo (`test_agentic.Repo`); a hook call as agent `a1` (`agent_type` `qa`) runs `python3 .claude/bin/agentic.py claim QA`, then `hook-seen.json`'s `agents.a1.ts` is set to 20 minutes ago.
+  - Action: `agentic.py status`.
+  - Expected: a `## Quiet agents` section with a line naming `QA`, `a1`, `20 min` and `claim QA`.
+  - Must not: list an agent whose last call is 5 minutes old, or an agent with no claim; fail when `hook-seen.json` is missing or malformed.
+  - Check: `test_cycle_c.py`, `test_ac_002_*`
   - WP: WP-02
 
-- AC-004 · Mirror ranges are checked only by validate (#166)
-  - Scenario: a temporary repo whose WP-01 has `"mirror": ["src/a.py:1-3"]` and `src/a.py` with 3 lines; then `src/a.py` cut to 1 line.
-  - Action: `open-stage 1`, `close-stage 1 WP-01=done`, `briefs`, `pipeline-plan`, `validate`.
-  - Expected: after the cut, every stage command and `pipeline-plan` exit 0; `validate` exits 1 naming `src/a.py:1-3`.
-  - Must not: accept a malformed reference (`"mirror": ["src/a.py:x"]`) in a stage command.
-  - Check: `test_cycle_b.py`, `test_ac_004_*`; fails on `main`
+- AC-003 · Resuming frees the stopped agents' claims (#161)
+  - Scenario: a temporary repo with claims `{"i1": "WP-01", "q1": "QA"}`.
+  - Action: the hook refusal for an agent running `agentic.py release`; `implement.md`'s text; `python3 -c "import launch; launch.release_on_resume(2)"` and `launch.release_on_resume(None)` run as subprocesses in the temporary repo, with `.claude/bin` on `PYTHONPATH` and `CLAUDE_PROJECT_DIR` set to it (so `core.ROOT` is the temporary repo).
+  - Expected: the refusal names `/implement when it resumes`; `implement.md`'s section 2 tells it to run `python3 .claude/bin/agentic.py release` before a resumed launch; after `release_on_resume(2)`, `claims.json` is `{}` and the output has `Released WP-01 (agent i1).`.
+  - Must not: let an agent run release; free claims with `release_on_resume(None)` (a fresh run).
+  - Check: `test_cycle_c.py`, `test_ac_003_*`
   - WP: WP-03
 
-- AC-005 · validate warns of reused criterion numbers (#169)
-  - Scenario: a temporary repo with `acceptance/test_old.py` holding `def test_ac_002_x` and `AC-007`, and a plan whose criteria are `AC-001`, `AC-002` and whose acceptance file `acceptance/test_new.py` (named in the plan) holds `AC-001`.
-  - Action: `agentic.py validate`.
-  - Expected: exit 0; a `warning:` line naming `AC-002`, `acceptance/test_old.py` and `AC-008`, and not `AC-001` (the test sets `BASH_MAX_TIMEOUT_MS=1800000` so no timeout warning appears).
-  - Must not: warn when no plan number is in the tests.
-  - Check: `test_cycle_b.py`, `test_ac_005_*`
-  - WP: WP-03
+- AC-004 · A package's brief lists the commands it may run (#118)
+  - Scenario: a temporary repo whose manifest has `verify` `{"tests": "python3 -m pytest -q"}` and `allow_bash` `["Bash(python3 -m pytest:*)"]`, and a plan that can be sliced.
+  - Action: `agentic.py briefs`.
+  - Expected: `.claude/state/briefs/WP-01.md` contains `### Commands you may run` and both commands, before the rules; `AT.md` does not; `implementer.md` names `Commands you may run`.
+  - Must not: add the block when the manifest has neither `verify` nor `allow_bash`.
+  - Check: `test_cycle_c.py`, `test_ac_004_*`
+  - WP: WP-04
 
-- AC-006 · Docs and release 2.24.4
+- AC-005 · Docs and release 2.24.5
   - Scenario: the repository after the change.
   - Action: read the release files and docs; run `agentic.py quality`.
-  - Expected: plugin version at least 2.24.4; the key after `"2.24.4"` in `upgrade.NOTES` is `"2.24.3"` and its text names 165, 166 and 169; `docs/how-it-works.md` names `command_timeout_s` and `BASH_MAX_TIMEOUT_MS`, and not `2.24.4`; `quality` exits 0.
+  - Expected: plugin version at least 2.24.5; the key after `"2.24.5"` in `upgrade.NOTES` is `"2.24.4"` and names 150, 161 and 118; `docs/how-it-works.md` names `gate_timeouts`, `Quiet agents` and `auto mode`; `docs/how-to/README.md` names `Quiet agents` and a keep-awake command (`caffeinate`), and has at most 260 lines; neither names `2.24.5`; `quality` exits 0.
   - Must not: leave `test_acceptance_v222.py`'s exact pin on the old version.
-  - Check: `test_cycle_b.py`, `test_ac_006_*` (the flow's own repo only)
-  - WP: WP-04
+  - Check: `test_cycle_c.py`, `test_ac_005_*` (the flow's own repo only)
+  - WP: WP-05
 
 ### Work packages
 
-#### WP-01 · Configurable timeouts within one Bash call
+#### WP-01 · Timed-out gatekeeper calls
 
 - Wave: 1.
-- Files: `.claude/bin/command_log.py`, `.claude/bin/verification.py`, `.claude/bin/launch.py`, `.claude/bin/test_faster_runs.py`, `.claude/bin/test_command_timeout.py`.
-- Implements C1, C2, C3.
-- ACs: AC-001, AC-002.
-- Patterns to mirror: `.claude/bin/command_log.py:86-105`; `.claude/bin/verification.py:345-358`; `.claude/bin/launch.py:666-674` (`checked_config`).
-- Gotchas: `verify` has 53 lines: put the `timed_out` marking in `run_phases`, and verify's acceptance phase in a helper (`acceptance_phase(manifest, started)`), to keep `verify` within 60 lines; the stop gate's `GATE_TIMEOUT_S` call keeps its explicit timeout; update `test_faster_runs.py:169` to `timed out after 1 s`; `run_logged`'s early 124 is not logged or cached.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_command_timeout.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_b.py -k ac_001 -k ac_002`; `python3 -m unittest discover -s .claude/bin -p test_faster_runs.py`.
+- Files: `.claude/bin/pipeline_parts.py`, `.claude/bin/pipeline.py`, `.claude/workflows/agentic-implement.js`, `.claude/bin/conformance.json`, `.claude/bin/test_workflow.mjs`, `.claude/bin/test_pipeline.py`.
+- Implements C1.
+- ACs: AC-001.
+- Patterns to mirror: `.claude/bin/pipeline.py:98-110`; `.claude/workflows/agentic-implement.js:117-138`; `.claude/bin/test_workflow.mjs:390-393`.
+- Gotchas:
+  - `agentic-implement.js` is at its 64 allowed lines over 120 characters: every new JS line, the note text and the 124 step included, stays within 120.
+  - `pipeline.py` has 789 lines against 800, so about 10 lines for every change there: the note and any helper live in `pipeline_parts.py` and are re-exported in pipeline.py's list.
+  - `gate_timeouts` goes in both engines' initial run.
+  - The harness option `gateTimeoutOn: '<text>'` returns `{ exit_code: 124, output: 'Command timed out' }` for a gatekeeper command containing that text. Add a node test `a gatekeeper timeout is not retried` with `gateTimeoutOn: 'pipeline-plan'`: one gatekeeper call for prepare, `failed_stage` `prepare`, a detail starting with `LOST`'s text and containing `timed out (exit 124) at prepare`.
+  - conformance.json is written with `json.dumps(indent=2, ensure_ascii=False)` plus a newline.
+- Validation: `node .claude/bin/test_workflow.mjs`; `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_c.py -k ac_001`.
 
-#### WP-02 · The engines and the gatekeeper
+#### WP-02 · Quiet agents and who frees a claim
 
 - Wave: 1.
-- Files: `.claude/bin/pipeline_parts.py`, `.claude/bin/pipeline.py`, `.claude/workflows/agentic-implement.js`, `.claude/agents/gatekeeper.md`, `.claude/bin/conformance.json`, `.claude/bin/test_workflow.mjs`.
-- Implements C4. Consumes the phase keys of C2 and `bash_timeout_ms` of C3 by signature.
+- Files: `.claude/bin/idle.py`, `.claude/bin/test_idle.py`, `.claude/bin/guardrail.py`, `.claude/bin/core.py`, `.claude/bin/installer.py`, `.claude/bin/test_release_claims.py`.
+- Implements C2, C3, C4.
+- ACs: AC-002.
+- Patterns to mirror: `.claude/bin/waiting.py:1-30`; `.claude/bin/guardrail.py:493-512`; `.claude/bin/core.py:452-470`; `.claude/bin/guardrail.py:215-222` (the hook already loads the manifest per call: the `agents` write adds no second load).
+- Gotchas:
+  - The hook runs on every tool call: keep the heartbeat write a dict update, with no new file reads.
+  - Change `test_release_claims.py:21` to `"freeing a claim is for the main thread"`.
+  - `guardrail.py` has 765 lines (limit 800).
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_idle.py`; `python3 -m unittest discover -s .claude/bin -p test_release_claims.py`; `python3 -m unittest discover -s .claude/bin -p test_agentic.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_c.py -k ac_002`.
+
+#### WP-03 · Resuming frees the claims
+
+- Wave: 1.
+- Files: `.claude/bin/launch.py`, `.claude/commands/implement.md`.
+- Implements C5. Consumes `guardrail.release_claims` (existing) by implementation.
 - ACs: AC-003.
-- Patterns to mirror: `.claude/bin/pipeline.py:45-50`; `.claude/workflows/agentic-implement.js:960-967`; `.claude/workflows/agentic-implement.js:106-108`.
-- Gotchas: `pipeline.py` has 799 lines against 800: moving `NO_OWNER` and `open_defects_note` out pays for the change; `plan` is a `const` declared after the first gatekeeper call, so `gate` must read a `let` set later; keep `timeout: 1800000` in gatekeeper.md (`test_definitions.py:244`); the timeout sentence goes before `agentic.py ` in the prompt; conformance.json is written with `json.dumps(indent=2, ensure_ascii=False)` plus a newline.
-- Validation: `node .claude/bin/test_workflow.mjs`; `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`; `python3 -m unittest discover -s .claude/bin -p test_qa_triage.py`; `python3 -m unittest discover -s .claude/bin -p test_definitions.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_b.py -k ac_003`.
+- Patterns to mirror: `.claude/bin/agentic.py:188-199`; `.claude/bin/launch.py:604-617`.
+- Gotchas: release only when `start_wave` is not `None`. A fresh run's claims are emptied by its own stages.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_launcher.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_c.py -k ac_003`.
 
-#### WP-03 · validate: references once, reused criterion numbers
+#### WP-04 · The commands in a package's brief
+
+- Wave: 1.
+- Files: `.claude/bin/brief.py`, `.claude/agents/implementer.md`, `.claude/bin/test_brief_commands.py`.
+- Implements C6.
+- ACs: AC-004.
+- Patterns to mirror: `.claude/bin/brief.py:84-107`.
+- Gotchas: `test_brief.py:169` pins the WP's JSON block with `assertIn`, so keep that block as it is and add the commands after it; `test_definitions.py` checks agent definitions, so run it.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_brief_commands.py`; `python3 -m unittest discover -s .claude/bin -p test_brief.py`; `python3 -m unittest discover -s .claude/bin -p test_definitions.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_c.py -k ac_004`.
+
+#### WP-05 · Docs and release 2.24.5
 
 - Wave: 2.
-- Files: `.claude/bin/core.py`, `.claude/bin/manifest_check.py`, `.claude/bin/agentic.py`, `.claude/bin/test_validate_checks.py`, `.claude/bin/test_manifest_check.py`.
-- Implements C5, C6. Consumes `command_log.timeout_warnings` (C1) by implementation: `cmd_validate` imports it, so WP-01 must have landed (until then `agentic.py` would not import).
-- ACs: AC-004, AC-005.
-- Patterns to mirror: `.claude/bin/manifest_check.py:390-411`; `.claude/bin/manifest_check.py:132-155` (warnings as strings); `.claude/bin/agentic.py:202-228`.
-- Gotchas: change `.claude/bin/test_manifest_check.py:224-226` to expect `pipeline-plan` to exit 0 on the out-of-range row (the message check goes with it); `provenance_problems` and `validate` keep `references=True` as their default (existing tests call them directly); `require_valid`'s default becomes `False`; a test file the plan names is its own and is skipped.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_validate_checks.py`; `python3 -m unittest discover -s .claude/bin -p test_manifest_check.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_b.py -k ac_004 -k ac_005`.
-
-#### WP-04 · Docs and release 2.24.4
-
-- Wave: 3.
-- Files: `docs/how-it-works.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`, `.claude/bin/test_acceptance_v222.py`.
-- ACs: AC-006.
+- Files: `docs/how-it-works.md`, `docs/how-to/README.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`, `.claude/bin/test_acceptance_v222.py`.
+- ACs: AC-005.
 - Patterns to mirror: `.claude/bin/upgrade.py:156-163`.
-- Text: `how-it-works.md`'s `agentic.json` line (371) gains `command_timeout_s`; a paragraph on the shared Bash budget and `timed out`; `validate` checking mirror ranges and 4b rows only before approval; the reused-number warning.
-- Gotchas: `NOTES["2.24.4"]` goes directly above `"2.24.3"`; acceptance files write old versions split (`"2.24." + "3"`); the budget is measured last; `flow-history.json` last.
-- Validation: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`; `python3 -m unittest discover -s acceptance`; `python3 -m unittest discover -s qa`; `node .claude/bin/test_workflow.mjs`; `python3 .claude/bin/agentic.py quality`.
+- Text:
+  - README, "Is it stuck?" bullet (same line): the `Quiet agents` section of `status`. Keep the computer awake for a long run: macOS `caffeinate -i`, Linux `systemd-inhibit`, Windows `powercfg /change standby-timeout-ac 0`.
+  - how-it-works: `idle.py` in the module tree (`docs/how-it-works.md:364`); `gate_timeouts` and why there is no retry; the quiet-agents check; resuming frees claims (rewrite the sentence at `docs/how-it-works.md:159`, which says the flow never frees a claim by itself).
+  - how-it-works, auto mode, from Claude Code's permission-modes page: allow rules resolve before the classifier, except protected paths and critical removals. Broad rules such as `Bash(python*)` are dropped in auto mode, while narrow ones stay. Inline `powershell -Command` is allowed only as the exact command, so the brief lists the commands.
+- Gotchas:
+  - README stays at 260 lines or fewer and names no version or count (`acceptance/test_docs.py:155-160`).
+  - `NOTES["2.24.5"]` goes directly above `"2.24.4"`.
+  - Acceptance files write old versions split (`"2.24." + "4"`).
+  - The budget is measured last, and `flow-history.json` after it. `test_lean.py` is red from wave 1 until this package raises the budget.
+- Validation: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`; `python3 -m unittest discover -s acceptance`; `python3 -m unittest discover -s qa`; `python3 -m unittest discover -s bench -p "test_*.py"`; `node .claude/bin/test_workflow.mjs`; `python3 .claude/bin/agentic.py quality`.
 
 ```json wp-manifest
 {
   "maintainer": true,
   "stack": ["python", "typescript"],
   "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(node .claude/bin/test_workflow.mjs)", "Bash(python3 .claude/bin/agentic.py quality)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_b.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_b.py"},
-  "verify": {"build": "python3 -m unittest discover -s bench -p \"test_*.py\"", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s bench/acceptance", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
+  "acceptance": {"files": [".claude/bin/test_cycle_c.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_c.py"},
+  "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
   "work_packages": [
-    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/command_log.py", ".claude/bin/verification.py", ".claude/bin/launch.py", ".claude/bin/test_faster_runs.py", ".claude/bin/test_command_timeout.py"],
-     "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/command_log.py:86-105", ".claude/bin/verification.py:345-358", ".claude/bin/launch.py:666-674"]},
-    {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/bin/pipeline_parts.py", ".claude/bin/pipeline.py", ".claude/workflows/agentic-implement.js", ".claude/agents/gatekeeper.md", ".claude/bin/conformance.json", ".claude/bin/test_workflow.mjs"],
-     "acs": ["AC-003"], "mirror": [".claude/bin/pipeline.py:45-50", ".claude/workflows/agentic-implement.js:960-967", ".claude/workflows/agentic-implement.js:106-108"]},
-    {"id": "WP-03", "wave": 2, "depends_on": ["WP-01"], "files": [".claude/bin/core.py", ".claude/bin/manifest_check.py", ".claude/bin/agentic.py", ".claude/bin/test_validate_checks.py", ".claude/bin/test_manifest_check.py"],
-     "acs": ["AC-004", "AC-005"], "mirror": [".claude/bin/manifest_check.py:390-411", ".claude/bin/manifest_check.py:132-155", ".claude/bin/agentic.py:202-228"]},
-    {"id": "WP-04", "wave": 3, "depends_on": ["WP-01", "WP-02", "WP-03"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
-     "acs": ["AC-006"], "mirror": [".claude/bin/upgrade.py:156-163"]}
+    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/pipeline_parts.py", ".claude/bin/pipeline.py", ".claude/workflows/agentic-implement.js", ".claude/bin/conformance.json", ".claude/bin/test_workflow.mjs", ".claude/bin/test_pipeline.py"],
+     "acs": ["AC-001"], "mirror": [".claude/bin/pipeline.py:98-110", ".claude/workflows/agentic-implement.js:117-138", ".claude/bin/test_workflow.mjs:390-393"]},
+    {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/bin/idle.py", ".claude/bin/test_idle.py", ".claude/bin/guardrail.py", ".claude/bin/core.py", ".claude/bin/installer.py", ".claude/bin/test_release_claims.py"],
+     "acs": ["AC-002"], "mirror": [".claude/bin/waiting.py:1-30", ".claude/bin/guardrail.py:493-512", ".claude/bin/core.py:452-470", ".claude/bin/guardrail.py:215-222"]},
+    {"id": "WP-03", "wave": 1, "depends_on": [], "files": [".claude/bin/launch.py", ".claude/commands/implement.md"],
+     "acs": ["AC-003"], "mirror": [".claude/bin/agentic.py:188-199", ".claude/bin/launch.py:604-617"]},
+    {"id": "WP-04", "wave": 1, "depends_on": [], "files": [".claude/bin/brief.py", ".claude/agents/implementer.md", ".claude/bin/test_brief_commands.py"],
+     "acs": ["AC-004"], "mirror": [".claude/bin/brief.py:84-107"]},
+    {"id": "WP-05", "wave": 2, "depends_on": ["WP-01", "WP-02", "WP-03", "WP-04"], "files": ["docs/how-it-works.md", "docs/how-to/README.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
+     "acs": ["AC-005"], "mirror": [".claude/bin/upgrade.py:156-163"]}
   ]
 }
 ```
 
 ## 9. Test strategy
 
-- Unit: `test_command_timeout.py` (WP-01), `test_validate_checks.py` (WP-03).
-- Acceptance: `test_cycle_b.py`, written first; AC-001 and AC-004 fail on `main`.
-- Executed by hand (`"maintainer": true`); the new tests also run with `.claude/rules` moved away, as in a CI clone.
+- Unit: `test_idle.py` (WP-02), `test_brief_commands.py` (WP-04), the node test (WP-01).
+- Acceptance: `test_cycle_c.py`, written first. AC-001 fails on `main`.
+- Executed by hand (`"maintainer": true`). The new tests also run with `.claude/rules` moved away, as in a CI clone.
 
 ## 10. Decisions
 
 | Decision | Discarded | Why |
 |---|---|---|
-| `command_timeout_s` in `.claude/agentic.json` (user's choice) | A manifest field | The same name xmm-test-tool patched in locally; one setting per project, not per plan |
-| One budget per Bash call (`BASH_MAX_TIMEOUT_MS` − 60 s), the gatekeeper told the same limit (user's choice) | The flow raising the settings itself; a warning only | A slow phase ends by name inside agentic.py instead of the gatekeeper's call being lost; settings stay the person's |
-| The budget also applies under the fallback engine | Only in the native engine | Both engines send the same gate commands (conformance); the limit is read where verify runs |
-| A timed-out phase keeps its status and gains `timed_out` | A new status | Every engine filter on `regression`/`fails` keeps working; only the stop detail changes |
-| References (mirror and 4b) checked only by `validate` (user's choice) | Also at a fresh run's start | pipeline-plan cannot tell a fresh run from a resumed one; the ranges describe the code before the cycle. This reverses the earlier rule that pipeline-plan checks 4b too (`.claude/bin/test_manifest_check.py:223-227`) |
-| WP-03 in wave 2 after WP-01, WP-04 in wave 3 | All of WP-01..03 in wave 1 | `cmd_validate` calls `command_log.timeout_warnings`, which does not exist before WP-01, so AC-004 and AC-005 would crash in `validate`; WP-02 still runs beside WP-01 |
-| A warning with the first free number (user's choice) | Attribution by acceptance file | Attribution stays as it is; the architect renumbers |
-| Version 2.24.4 | 2.25.0 | Fixes |
+| A gatekeeper exit 124 is not retried and stops with its reason (user's choice) | Retrying it as an environment error | The command may have run (an `open-stage` or `close-stage` changes state); repeating it can corrupt the stage record |
+| `status` shows agents quiet for 15 minutes (user's choice) | A watchdog that restarts them; a configurable threshold | The flow cannot tell a long test from a hang; a person decides with the last command in view |
+| Resuming frees every claim, in both engines (user's choice) | Only the native engine | The same failure exists in both. Agents still cannot run release. This widens design 0040's "a person's decision" to `/implement` when it resumes |
+| The brief carries the exact commands; `sync-permissions` is unchanged | New permission forms for auto mode | Claude Code's permission-modes page: matching allow rules resolve before the classifier, narrow rules stay in auto mode, and broad ones (`Bash(python*)`) are dropped. The field failure was an invented inline `-Command`, not a missing rule |
+| Keep-awake is documented, not done by the flow | Starting `caffeinate`/`powercfg` from `/implement` | Platform-specific and outside the repo; the person decides |
+| Version 2.24.5 | 2.25.0 | Fixes |
 
 ## 11. Risks and open questions
 
-- `DEFAULT_BASH_LIMIT_MS` (600000) is Claude Code's documented default, not measured here; the flow installs 1800000 in `.claude/settings.json`.
-- Whether Claude Code honours a gatekeeper timeout above `BASH_MAX_TIMEOUT_MS`: not measured; the plan sends exactly that limit.
-- Under the fallback engine a verify that today takes more than the Bash budget would now time out; the message names the setting to raise.
-- `reused_criteria` does not scan `.claude/` (`SKIP_DIRS`), but this repository's `acceptance/`, `qa/` and `bench/` hold `test_ac_NNN` tests, so `validate` will warn on most plans here, as in any project whose tests carry `AC-NNN` (accepted by the user).
-- `agentic-implement.js` is at 1091 lines against an allowance of 1094: the person executing the plan raises its stored `lines` (and `long_lines`, 64, if WP-02 adds a line over 120 characters) in `.claude/quality-baseline.json` by what WP-02 adds, before wave 1 (the stop gate holds WP-02 to its files' quality limits), and says so in the PR.
-- The 60 s margin also covers what runs after verify in the same Bash call: `quality_phase()` (no timeout) and, in the native engine's `WAVE_TAIL`, `open-stage review` and `callers`. Not measured.
-- Rollback: install 2.24.3.
+- The suspend case of issue 150 has not been reproduced. What a hung Workflow subagent returns after a resume is not known. This design names the timeout and shows the quiet agents, but it does not fix the hang itself.
+- Whether the auto-mode classifier blocks an ordinary command that an allow rule matches: the docs imply it does not, but do not say so directly. Not measured.
+- A quiet agent may be running a long command, and the line says so.
+- `agentic-implement.js` has 1100 lines against an allowance of 1103. The person executing the plan raises its stored `lines` in `.claude/quality-baseline.json` from 1073 to 1100 before wave 1 (an allowance of 1130), and says so in the PR.
+- Rollback: install 2.24.4.
 
 ## Annex B · Conformance scenario
 
-`a verification that timed out stops with its reason`: the first `verify` answers exit 3 with `{"ok": false, "blocking": ["tests"], "preexisting_failures": [], "suspects": {}, "timed_out": ["tests"], "phases": [{"name": "tests", "passed": false, "status": "fails", "timed_out": true, "timeout_s": 900, "tail": ["timed out after 900 s"], "failing_lines": ["timed out after 900 s"]}]}`.
+`a gatekeeper timeout at a stage open is not retried`: the first `open-stage acceptance` call answers exit 124 with output `Command timed out` (`gate_fail` with prefix `open-stage acceptance`, `exit_code` 124, `output` `Command timed out`, `times` 1). Both engines stop at `wave 0` with today's detail (`.claude/bin/pipeline.py:260-262`), followed by the gate-timeout note.

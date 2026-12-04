@@ -121,13 +121,21 @@ const seq = async (cmds, label) => {
   }
   const g = await gate(`seq ${cmds.join(' + ')}`, label)
   const parsed = g ? lastJson(g.output) : null
-  return parsed && Array.isArray(parsed.steps) ? parsed : null
+  if (parsed && Array.isArray(parsed.steps)) return parsed
+  // A whole call that timed out is a step with exit 124, so it is never retried (design 0043).
+  if (!g || g.exit_code !== 124) return null
+  return { steps: [{ cmd: `seq ${cmds.join(' + ')}`, exit_code: 124, output: String(g.output || '') }] }
 }
 // Once more if lost, or crashed before agentic.py answered (exit not 0/1/3, no JSON): prepare and lone open-stages.
 const ANSWERED = [0, 1, 3]
 const seqRetry = async (cmds, label) => {
   const res = await seq(cmds, label)
   const last = res && res.steps.length ? res.steps[res.steps.length - 1] : null
+  if (last && last.exit_code === 124) {  // the command may have run: never twice (design 0043)
+    run.gate_timeouts.push(label)
+    log(`${label}: the gatekeeper timed out (exit 124), not retried`)
+    return res
+  }
   const crashed = !!last && !ANSWERED.includes(last.exit_code) && !lastJson(last.output)
   if (res && !crashed) return res
   const output = String(last ? last.output : '').slice(0, 300)
@@ -369,7 +377,7 @@ const unchangedClaims = (report, out, id) => {
   const seen = changedBy(out, id)
   return report && Array.isArray(report.files) && seen ? claimsUnseen(report.files, seen, str(plan.root)) : []
 }
-const run = { result: 'REVIEW', stages: [], baseline: null, work_packages: {}, verification: null, review: null, qa: null, test_audit: null, docs: null, fix_cycles: 0, pending: [], not_checked: [], gate_denials: {}, verification_failures: [], agent_calls: 0, environment_retries: [], qa_passes: [], acceptance_repairs: [], qa_known_failures: [] }
+const run = { result: 'REVIEW', stages: [], baseline: null, work_packages: {}, verification: null, review: null, qa: null, test_audit: null, docs: null, fix_cycles: 0, pending: [], not_checked: [], gate_denials: {}, verification_failures: [], agent_calls: 0, environment_retries: [], qa_passes: [], acceptance_repairs: [], qa_known_failures: [], gate_timeouts: [] }
 // Keeps each report's not_checked per call; passes `model` only when set (escalation); counts every call, failed too.
 const report = async (prompt, opts) => {
   const { model, ...rest } = opts
@@ -431,7 +439,14 @@ const missingContext = rep => {
   if (!mc || typeof mc !== 'object' || typeof mc.what !== 'string') return null
   return mc.what + (typeof mc.section === 'string' && mc.section ? ` (section ${mc.section})` : '')
 }
-const stop = (stage, detail, extra) => ({ ...run, result: 'REVIEW', failed_stage: stage, detail, ...(extra || {}) })
+// pipeline_parts.gate_timeout_note: the same text.
+const gateTimeoutNote = labels => (labels.length
+  ? `; the gatekeeper's Bash call timed out (exit 124) at ${labels.join(', ')} and was not retried, ` +
+    'since the command may have run: check `agentic.py status` before resuming'
+  : '')
+const stop = (stage, detail, extra) =>
+  ({ ...run, result: 'REVIEW', failed_stage: stage, detail: detail + gateTimeoutNote(run.gate_timeouts),
+    ...(extra || {}) })
 
 // Fix attempts are counted per work package: a package that used up its attempts is left pending, the others go on.
 const fixCount = {}
@@ -746,13 +761,16 @@ phase('Prepare')
 // hooks-check goes first: a session whose guardrail hook does not fire must not pay for a single agent.
 const first = await seqRetry(['hooks-check', 'pipeline-plan', 'briefs'], 'prepare')
 const hookStep = step(first, 0)
-if (hookStep && !ok(hookStep)) return stop('prepare', HOOKS_DEAD, { gate: hookStep })
+if (hookStep && !ok(hookStep)) {
+  return stop('prepare', hookStep.exit_code === 124 ? LOST : HOOKS_DEAD, { gate: hookStep })
+}
 const planStep = step(first, 1)
 const plan = ok(planStep) ? lastJson(planStep.output) : null
 if (plan && Number.isInteger(plan.bash_timeout_ms)) gateTimeoutMs = plan.bash_timeout_ms
 // Only a pipeline-plan that ran and refused the manifest says the manifest is invalid; a lost or empty reply does not.
 if (!first) return stop('prepare', LOST)
-if (!plan) return stop('prepare', planStep && !ok(planStep) ? 'pipeline-plan failed: the manifest is not valid'
+const refused = planStep && planStep.exit_code === 1
+if (!plan) return stop('prepare', refused ? 'pipeline-plan failed: the manifest is not valid'
   : 'pipeline-plan produced no readable output', { gate: planStep })
 // The rules reach every agent that writes or judges code: printed when the checksum holds, else as their paths.
 const rulesIntact = typeof plan.rules_text === 'string' && plan.rules_text !== '' &&

@@ -214,6 +214,7 @@ class BriefsCommandTests(unittest.TestCase):
         text = (self.repo.dir / "architecture.md").read_text(encoding="utf-8")
         for ident in ("WP-01", "WP-02", "AT"):
             expected, sliced = brief.slice_architecture(text, ident, plan_manifest())
+            expected += brief.commands_block(plan_manifest()) if ident != "AT" else ""  # design 0043
             written = (self.repo.dir / ".claude/state/briefs" / f"{ident}.md").read_text(encoding="utf-8")
             self.assertEqual((written, info["briefs"][ident]["sliced"]), (expected, sliced))
         self.assertLess(info["briefs"]["WP-01"]["words"], info["full_words"])

@@ -18,7 +18,7 @@ from test_agentic import MANIFEST, Repo, bash_payload  # noqa: E402
 FLOW_REPO_ONLY = unittest.skipUnless(core.is_flow_repo(ROOT), "the flow's own repo")
 CLAIM = "python3 .claude/bin/agentic.py claim "
 RELEASE = "python3 .claude/bin/agentic.py release"
-PERSON = "freeing a claim is a person's decision"
+PERSON = "freeing a claim is for the main thread"
 
 
 class Case(unittest.TestCase):

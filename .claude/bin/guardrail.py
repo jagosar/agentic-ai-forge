@@ -28,6 +28,7 @@ from stage import DEFAULT_IGNORE, gate_check, gate_denials, zone_gate_check  # n
 NOBODY_WRITES = ("is not written by any agent of the flow (plan, configuration, decision archive or generated map). "
                  "If it has to change, return the blocked status your schema allows (BLOCKED for an implementer, "
                  "BLOCKER for the others).")
+AGENT_SEEN_KEEP_S = 86400  # an agent's last call older than a day belongs to an old run (design 0043)
 # A claim is the whole command, never part of one: `claim WP-01 && git push` must still meet the Bash rules.
 CLAIM_RE = re.compile(r"\s*(?:(?:python3?|sh)\s+)?[\w./-]*agentic(?:\.py)?\s+claim\s+(WP-\d+|QA|AT|REVIEW|DOCS)\s*")
 
@@ -179,8 +180,8 @@ def claim(agent_id, wanted, agent_type=None):
             conflict["msg"] = f"this agent already claimed {current}; it cannot also claim {wanted}."
         elif holder:
             conflict["msg"] = (f"{wanted} was already claimed by another agent in this stage. If that agent was "
-                               "stopped (a resumed run), the person running the flow frees it with `python3 "
-                               f".claude/bin/agentic.py release {wanted}`: report BLOCKER and say so.")
+                               "stopped (a resumed run), /implement frees it when it resumes, or a person runs "
+                               f"`python3 .claude/bin/agentic.py release {wanted}`: report BLOCKER and say so.")
         else:
             return dict(claims, **{agent_id: wanted})
         return None
@@ -302,8 +303,8 @@ def universal_checks(tool, tinput, agent_id, owner_id):
         block("bypassing git hooks (--no-verify, commit -n, core.hooksPath) is not allowed for any agent. "
               "If a hook fails, fix the cause or ask the user to decide.")
     if bash_cmd and (agent_id or owner_id) and runs_release(bash_cmd):
-        block("freeing a claim is a person's decision: report BLOCKER and name the claim; only the main thread or a "
-              "terminal runs agentic.py release.")
+        block("freeing a claim is for the main thread (a person, or /implement when it resumes a run): report "
+              "BLOCKER and name the claim; agents never run agentic.py release.")
 
 def resolve_owner(data, tool, tinput, agent_id, owner_id):
     """(claimed, owner_id): a claim command claims and ends the call; otherwise the owner from the environment or
@@ -498,6 +499,8 @@ def record_hook_seen(data):
     guarded = is_flow_agent(data)
     session = data.get("session_id") if isinstance(data.get("session_id"), str) else ""
     main_thread = not data.get("agent_type") and not os.environ.get("AGENTIC_WP")
+    agent_key = data.get("agent_id") if isinstance(data.get("agent_id"), str) and data.get("agent_id") \
+        else os.environ.get("AGENTIC_WP")
 
     def update(seen):
         new = dict(seen, ts=now, tool=data.get("tool_name", ""), command=str(command)[:HOOK_SEEN_COMMAND_CHARS],
@@ -508,8 +511,18 @@ def record_hook_seen(data):
         new["sessions"] = recent_sessions(seen, now)
         if session and main_thread:  # agents' sessions would look like other sessions right after a run
             new["sessions"][session] = now
+        new["agents"] = agent_calls(seen, now, agent_key if guarded else None, new["tool"], new["command"])
         return new
     locked_json(HOOK_SEEN, update)
+
+def agent_calls(seen, now, key, tool, command):
+    """The heartbeat's {agent: last call} (design 0043): this call's agent updated, entries older than a day dropped."""
+    agents = seen.get("agents") if isinstance(seen.get("agents"), dict) else {}
+    kept = {k: v for k, v in agents.items()
+            if isinstance(v, dict) and isinstance(v.get("ts"), (int, float)) and now - v["ts"] <= AGENT_SEEN_KEEP_S}
+    if key:
+        kept[key] = {"ts": now, "tool": tool, "command": command}
+    return kept
 
 def recent_sessions(seen, now):
     """The heartbeat's {session id: time} of main-thread hook calls within SESSION_WINDOW_S; {} when malformed."""

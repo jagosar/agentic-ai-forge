@@ -153,6 +153,15 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.24.5": [
+        "A gatekeeper Bash call that timed out (exit 124) is no longer retried, since the command may have run: the "
+        "run records it in `gate_timeouts` and its stop says where (issue 150). `agentic.py status` lists under Quiet "
+        "agents the agents of a run with no tool call for 15 minutes, with their last command, and the guide says how "
+        "to keep the computer awake. A resumed run frees the stopped agents' claims: /implement runs `agentic.py "
+        "release` after the person confirms no run is live, and `run-pipeline --resume` does it by itself (issue 161). "
+        "Each package's brief ends with the commands it may run, so an implementer in auto mode does not invent a form "
+        "the classifier refuses (issue 118).",
+    ],
     "2.24.4": [
         "A slow suite times out by name (issue 165): `command_timeout_s` in .claude/agentic.json (900 s by default) "
         "limits each verify, baseline, acceptance and suite command, verify and baseline share one Bash call's time "
