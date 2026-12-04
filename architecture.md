@@ -40,7 +40,8 @@ Python 3.9+ (standard library only) and the Node.js the CI uses for `test_workfl
 .claude/bin/pipeline.py                  WP-01  seq_retry: no retry on 124; gate_timeouts; stop() appends the note
 .claude/workflows/agentic-implement.js   WP-01  the same; seq turns an unreadable 124 reply into a step
 .claude/bin/conformance.json             WP-01  one scenario (Annex B)
-.claude/bin/test_workflow.mjs            WP-01  harness option gateTimeoutOn and a test
+.claude/bin/test_workflow.mjs            WP-01  harness option gateTimeoutOn, a test, gate_timeouts in the --dump summary
+.claude/bin/test_pipeline.py             WP-01  gate_timeouts in summarize
 .claude/bin/idle.py                      WP-02  new: quiet_agents, describe
 .claude/bin/test_idle.py                 WP-02  new: unit tests
 .claude/bin/guardrail.py                 WP-02  record_hook_seen keeps each flow agent's last call; the release texts
@@ -72,13 +73,15 @@ docs/how-to/README.md                    WP-05  keep-awake and quiet agents (sam
 | The `stop` helpers in both engines | `.claude/bin/pipeline.py:75-76`, `.claude/workflows/agentic-implement.js:434` | They append `gate_timeout_note` | read |
 | The run's initial keys in both engines | `.claude/bin/pipeline.py:69-74`, `.claude/workflows/agentic-implement.js:372` | Both gain `gate_timeouts: []` | read |
 | How `prepare` reads its `seq_retry` result (a failed first step means `HOOKS_DEAD`; a failed `pipeline-plan` means an invalid manifest) | `.claude/bin/pipeline.py:207-222`, `.claude/workflows/agentic-implement.js:747-758` | `pipeline-plan failed: the manifest is not valid` only when that step exited 1 (agentic.py's refusal); any other failure says `pipeline-plan produced no readable output`; the note added by `stop` names a timeout | read |
-| Where `open-stage acceptance` goes through `seq_retry` and its stop detail | `.claude/bin/pipeline.py:260-262`, `.claude/workflows/agentic-implement.js:669-670` | The conformance scenario uses it | read |
+| Where `open-stage acceptance` goes through `seq_retry` and its stop detail (wave 0); the acceptance-repair reopen also uses it | `.claude/bin/pipeline.py:260-262`, `.claude/workflows/agentic-implement.js:1004-1005`, `.claude/workflows/agentic-implement.js:669-670` | The conformance scenario uses wave 0's; every stop gets the note, the repair's included | read |
+| The cross-engine summaries compared by conformance | `.claude/bin/test_pipeline.py:158-182`, `.claude/bin/test_workflow.mjs:575-610` | Both gain `gate_timeouts` | read |
+| The sentence on who frees a claim in the docs | `docs/how-it-works.md:159` | WP-05 rewrites it (resuming frees them) | read |
 | The harness answers gatekeeper calls; `garble` and `lost` simulate broken replies | `.claude/bin/test_workflow.mjs:30-36`, `.claude/bin/test_workflow.mjs:52-68`, `.claude/bin/test_workflow.mjs:390-393` | `gateTimeoutOn` mirrors `garbleOn` | read |
 | gatekeeper.md: on a timeout, return exit 124 and do not run the command again | `.claude/agents/gatekeeper.md:24-31` | Unchanged | read |
 | `record_hook_seen` writes the heartbeat (`ts`, `guarded_ts` for flow agents, `sessions`) under a lock | `.claude/bin/guardrail.py:493-512` | Gains `agents` | read |
 | `is_flow_agent(data)` tells a flow agent's call apart | `.claude/bin/guardrail.py:485-491` | Reused | read |
 | `ledger_render` lists the waiting agents first, from `waiting.py`, and hides the section if that module fails | `.claude/bin/core.py:452-470` | The quiet agents follow the same pattern | read |
-| `waiting.py`: an observer module, standard library and `compat` only, `describe(w, now)` for a line | `.claude/bin/waiting.py:1-30` | `idle.py` mirrors it | read |
+| `waiting.py`: an observer module, standard library and `compat` only (`compat.locked` to read under the lock), `describe(w, now)` for a line | `.claude/bin/waiting.py:1-30` | `idle.py` mirrors it, with the same imports | read |
 | Claims are `{agent_id: zone}` in `.claude/state/claims.json`; `release_claims(ids)` frees them (all when `ids` is empty) | `.claude/bin/core.py:44`, `.claude/bin/core.py:392-393`, `.claude/bin/guardrail.py:197-206` | Reused by `run_pipeline` | read |
 | The refusal texts that say only a person frees a claim | `.claude/bin/guardrail.py:178-183`, `.claude/bin/guardrail.py:304-306` | Replaced by C4's texts | read |
 | `cmd_release` prints `Released {id} (agent {a}).` and notes the ledger | `.claude/bin/agentic.py:188-199` | `run_pipeline` prints the same line | read |
@@ -119,7 +122,8 @@ def gate_timeout_note(labels)     # "" when labels is empty, else GATE_TIMEOUT_N
 ```
 - `seq_retry` / `seqRetry`: when the last step's `exit_code` is 124, append `label` to `run["gate_timeouts"]`, log `"{label}: the gatekeeper timed out (exit 124), not retried"`, and return the result unchanged.
 - `stop` in both engines: `detail + gate_timeout_note(run["gate_timeouts"])`. The JS mirror is `gateTimeoutNote(labels)` with the same text.
-- `prepare` in both engines: the invalid-manifest detail only when the `pipeline-plan` step's `exit_code` is 1.
+- `prepare` in both engines: the hook step's `HOOKS_DEAD` stop applies only when its `exit_code` is not 124; a step with exit 124 at index 0 (the whole prepare call timed out) stops `prepare` with `LOST` (plus the note). The invalid-manifest detail only when the `pipeline-plan` step's `exit_code` is 1.
+- `test_pipeline.summarize` and `test_workflow.mjs`'s `--dump` summary gain `gate_timeouts` (as the result has it).
 - Native `seq`, multi-command: when the gatekeeper answered `exit_code` 124 and its output holds no readable `steps`, return `{ steps: [{ cmd: 'seq ' + cmds.join(' + '), exit_code: 124, output: String(g.output || '') }] }`.
 
 ### C2 · Last call per agent (WP-02, `guardrail.py`)
@@ -135,7 +139,7 @@ def describe(item) -> str
 ```
 - Candidates: every `{agent_id: zone}` in `state_dir/claims.json`, and every ledger entry (`state_dir/ledger.json`) with `state` `running` (key = the entry's id, as the fallback's `AGENTIC_WP`).
 - A candidate is quiet when `hook-seen.json`'s `agents[key]` exists and `now - ts >= IDLE_AFTER_S`.
-- Malformed or missing files give `[]`. It imports only the standard library (it is read by `status`).
+- Malformed or missing files give `[]`. It imports only the standard library and `compat`, like `waiting.py`.
 - `describe`: `"WP-01 (agent a1b2): no tool call for 1 h 02 min; last: Bash `pytest -q`; a long command, or a hung agent (a suspended computer stops agents)"`. The duration is `{m} min` under an hour, else `{h} h {mm} min`. The `last:` part names the tool alone when there is no command. `(agent …)` is left out when the key equals the zone.
 - `core.ledger_render`: after `## Waiting for you`, a `## Quiet agents` section with one `- {describe(item)}` line per item, shown only when there are items. It loads `sibling("idle")` inside the same `try` pattern as `waiting`.
 
@@ -146,7 +150,7 @@ def describe(item) -> str
 
 ### C5 · Resuming frees the claims (WP-03)
 
-- `launch.run_pipeline`: when `start_wave` is not `None` after reading the flags (`--resume` that found a wave, or `--start-wave`), it calls `sibling("guardrail").release_claims([])` before any agent. It prints `Released {id} (agent {a}).` for each pair and notes the ledger with `ledger_update(id, note="claim released on resume")`.
+- `launch.release_on_resume(start_wave)`: when `start_wave` is not `None`, it calls `sibling("guardrail").release_claims([])`. `run_pipeline` calls it right after `start_wave` is settled (`.claude/bin/launch.py:615`), before `pipeline_module()`. It prints `Released {id} (agent {a}).` for each pair and notes the ledger with `ledger_update(id, note="claim released on resume")`.
 - `implement.md`, section 2: when a wave was given (a resumed run), first check in `/workflows` that no `agentic-implement` run is still running. Then run `python3 .claude/bin/agentic.py release` (every claim of the stopped run), then launch. The resume note of section 3 (line 52) says the same.
 
 ### C6 · The commands in a package's brief (WP-04)
@@ -154,12 +158,13 @@ def describe(item) -> str
 `brief.commands_block(manifest) -> str`. It returns `""` when the manifest has neither `verify` nor `allow_bash`. Otherwise:
 
 ```
-\n### Commands you may run\n\nRun your checks with these commands only. A command outside them, such as inline
+\n### Commands you may run\n\nRun your checks with these commands, `python3 .claude/bin/agentic.py acceptance` and your package's
+validation commands; do not invent another form of them. A command outside them, such as inline
 `powershell -Command`, can be refused (auto mode judges it); list a check you could not run in `not_checked`.\n\n
 ```json\n{"verify": {...}, "allow_bash": [...]}\n```\n
 ```
 
-`slice_architecture` appends it after the package's JSON tail, for WP ids only, not `AT`. A plan that cannot be sliced (it returns the whole text) gets no block. `implementer.md` step 6 gains: `Run your checks with the commands your brief lists under "Commands you may run"; do not invent another form of them.`
+`slice_architecture` appends it after the package's JSON tail, for WP ids only, not `AT`. A plan that cannot be sliced (it returns the whole text) gets no block. `implementer.md` step 6 gains: `Run your checks with the commands your brief lists under "Commands you may run", `agentic.py acceptance` and your package's validation commands; do not invent another form of them.`
 
 ## 7. Conventions
 
@@ -189,9 +194,9 @@ def describe(item) -> str
 
 - AC-003 · Resuming frees the stopped agents' claims (#161)
   - Scenario: a temporary repo with claims `{"i1": "WP-01", "q1": "QA"}`.
-  - Action: the hook refusal for an agent running `agentic.py release`; `implement.md`'s text; `launch.run_pipeline`'s release, called with `--start-wave 2` and the CLI check and the engine patched out (`require_cli`, `pipeline_module`).
-  - Expected: the refusal names `/implement when it resumes`; `implement.md`'s section 2 tells it to run `python3 .claude/bin/agentic.py release` before a resumed launch; after `run_pipeline`, `claims.json` is `{}` and the output has `Released WP-01 (agent i1).`.
-  - Must not: let an agent run release; free claims on a fresh (not resumed) `run-pipeline`.
+  - Action: the hook refusal for an agent running `agentic.py release`; `implement.md`'s text; `python3 -c "import launch; launch.release_on_resume(2)"` and `launch.release_on_resume(None)` run as subprocesses in the temporary repo, with `.claude/bin` on `PYTHONPATH` and `CLAUDE_PROJECT_DIR` set to it (so `core.ROOT` is the temporary repo).
+  - Expected: the refusal names `/implement when it resumes`; `implement.md`'s section 2 tells it to run `python3 .claude/bin/agentic.py release` before a resumed launch; after `release_on_resume(2)`, `claims.json` is `{}` and the output has `Released WP-01 (agent i1).`.
+  - Must not: let an agent run release; free claims with `release_on_resume(None)` (a fresh run).
   - Check: `test_cycle_c.py`, `test_ac_003_*`
   - WP: WP-03
 
@@ -216,14 +221,14 @@ def describe(item) -> str
 #### WP-01 · Timed-out gatekeeper calls
 
 - Wave: 1.
-- Files: `.claude/bin/pipeline_parts.py`, `.claude/bin/pipeline.py`, `.claude/workflows/agentic-implement.js`, `.claude/bin/conformance.json`, `.claude/bin/test_workflow.mjs`.
+- Files: `.claude/bin/pipeline_parts.py`, `.claude/bin/pipeline.py`, `.claude/workflows/agentic-implement.js`, `.claude/bin/conformance.json`, `.claude/bin/test_workflow.mjs`, `.claude/bin/test_pipeline.py`.
 - Implements C1.
 - ACs: AC-001.
 - Patterns to mirror: `.claude/bin/pipeline.py:98-110`; `.claude/workflows/agentic-implement.js:117-138`; `.claude/bin/test_workflow.mjs:390-393`.
 - Gotchas:
-  - `pipeline.py` has 789 lines against 800: the note lives in `pipeline_parts.py` and is re-exported in pipeline.py's list.
+  - `pipeline.py` has 789 lines against 800, so about 10 lines for every change there: the note and any helper live in `pipeline_parts.py` and are re-exported in pipeline.py's list.
   - `gate_timeouts` goes in both engines' initial run.
-  - The harness option `gateTimeoutOn: '<text>'` returns `{ exit_code: 124, output: 'Command timed out' }` for a gatekeeper command containing that text. Add a node test `a gatekeeper timeout is not retried` with `gateTimeoutOn: 'pipeline-plan'`.
+  - The harness option `gateTimeoutOn: '<text>'` returns `{ exit_code: 124, output: 'Command timed out' }` for a gatekeeper command containing that text. Add a node test `a gatekeeper timeout is not retried` with `gateTimeoutOn: 'pipeline-plan'`: one gatekeeper call for prepare, `failed_stage` `prepare`, a detail starting with `LOST`'s text and containing `timed out (exit 124) at prepare`.
   - conformance.json is written with `json.dumps(indent=2, ensure_ascii=False)` plus a newline.
 - Validation: `node .claude/bin/test_workflow.mjs`; `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_c.py -k ac_001`.
 
@@ -268,14 +273,14 @@ def describe(item) -> str
 - Patterns to mirror: `.claude/bin/upgrade.py:156-163`.
 - Text:
   - README, "Is it stuck?" bullet (same line): the `Quiet agents` section of `status`. Keep the computer awake for a long run: macOS `caffeinate -i`, Linux `systemd-inhibit`, Windows `powercfg /change standby-timeout-ac 0`.
-  - how-it-works: `gate_timeouts` and why there is no retry; the quiet-agents check; resuming frees claims.
+  - how-it-works: `gate_timeouts` and why there is no retry; the quiet-agents check; resuming frees claims (rewrite the sentence at `docs/how-it-works.md:159`, which says the flow never frees a claim by itself).
   - how-it-works, auto mode, from Claude Code's permission-modes page: allow rules resolve before the classifier, except protected paths and critical removals. Broad rules such as `Bash(python*)` are dropped in auto mode, while narrow ones stay. Inline `powershell -Command` is allowed only as the exact command, so the brief lists the commands.
 - Gotchas:
   - README stays at 260 lines or fewer and names no version or count (`acceptance/test_docs.py:155-160`).
   - `NOTES["2.24.5"]` goes directly above `"2.24.4"`.
   - Acceptance files write old versions split (`"2.24." + "4"`).
-  - The budget is measured last, and `flow-history.json` after it.
-- Validation: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`; `python3 -m unittest discover -s acceptance`; `python3 -m unittest discover -s qa`; `node .claude/bin/test_workflow.mjs`; `python3 .claude/bin/agentic.py quality`.
+  - The budget is measured last, and `flow-history.json` after it. `test_lean.py` is red from wave 1 until this package raises the budget.
+- Validation: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`; `python3 -m unittest discover -s acceptance`; `python3 -m unittest discover -s qa`; `python3 -m unittest discover -s bench -p "test_*.py"`; `node .claude/bin/test_workflow.mjs`; `python3 .claude/bin/agentic.py quality`.
 
 ```json wp-manifest
 {
@@ -283,10 +288,10 @@ def describe(item) -> str
   "stack": ["python", "typescript"],
   "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(node .claude/bin/test_workflow.mjs)", "Bash(python3 .claude/bin/agentic.py quality)"],
   "acceptance": {"files": [".claude/bin/test_cycle_c.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_c.py"},
-  "verify": {"build": "python3 -m unittest discover -s bench -p \"test_*.py\"", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s bench/acceptance", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
+  "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
   "work_packages": [
-    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/pipeline_parts.py", ".claude/bin/pipeline.py", ".claude/workflows/agentic-implement.js", ".claude/bin/conformance.json", ".claude/bin/test_workflow.mjs"],
+    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/pipeline_parts.py", ".claude/bin/pipeline.py", ".claude/workflows/agentic-implement.js", ".claude/bin/conformance.json", ".claude/bin/test_workflow.mjs", ".claude/bin/test_pipeline.py"],
      "acs": ["AC-001"], "mirror": [".claude/bin/pipeline.py:98-110", ".claude/workflows/agentic-implement.js:117-138", ".claude/bin/test_workflow.mjs:390-393"]},
     {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/bin/idle.py", ".claude/bin/test_idle.py", ".claude/bin/guardrail.py", ".claude/bin/core.py", ".claude/bin/installer.py", ".claude/bin/test_release_claims.py"],
      "acs": ["AC-002"], "mirror": [".claude/bin/waiting.py:1-30", ".claude/bin/guardrail.py:493-512", ".claude/bin/core.py:452-470"]},
@@ -322,7 +327,7 @@ def describe(item) -> str
 - The suspend case of issue 150 has not been reproduced. What a hung Workflow subagent returns after a resume is not known. This design names the timeout and shows the quiet agents, but it does not fix the hang itself.
 - Whether the auto-mode classifier blocks an ordinary command that an allow rule matches: the docs imply it does not, but do not say so directly. Not measured.
 - A quiet agent may be running a long command, and the line says so.
-- `agentic-implement.js` has 1100 lines against an allowance of 1103. The person executing the plan raises its stored `lines` in `.claude/quality-baseline.json` before wave 1 by what WP-01 adds, and says so in the PR.
+- `agentic-implement.js` has 1100 lines against an allowance of 1103. The person executing the plan raises its stored `lines` in `.claude/quality-baseline.json` from 1073 to 1100 before wave 1 (an allowance of 1130), and says so in the PR.
 - Rollback: install 2.24.4.
 
 ## Annex B · Conformance scenario
