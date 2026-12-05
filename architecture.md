@@ -65,12 +65,12 @@ docs/how-to/README.md                    WP-03  the stop line (same line count)
 | `baseline` runs the phases, saves them and exits 1 only when one exited 124, 126 or 127 | `.claude/bin/verification.py:451-469` | The retry goes in a helper called before saving | read |
 | `run_phases(manifest, by, started)` and `timeout_for` share one Bash call's time | `.claude/bin/verification.py:345-360`, `.claude/bin/command_log.py:60-95` | The retry uses `timeout_for(time.monotonic() - started)` | read |
 | Since design 0044, `run_logged` with `by="baseline"` never replays a failure | `.claude/bin/command_log.py:143-175` | The retry really runs again | read |
-| `_append` writes one JSON line per command or step; `timings()` reads them | `.claude/bin/command_log.py:136-145`, `.claude/bin/command_log.py:229-253` | Lines gain `at`; `timings` gains `gaps` | read |
+| `_append` writes one JSON line per command or step; `timings()` reads them | `.claude/bin/command_log.py:136-142`, `.claude/bin/command_log.py:229-253` | Lines gain `at`; `timings` gains `gaps` | read |
 | Steps are logged at the end of an `agentic.py` command, with its seconds | `.claude/bin/agentic.py:498-508` | `at` is the end; a line's start is `at - seconds` | read |
 | The baseline stop in both engines | `.claude/bin/pipeline.py:238-243`, `.claude/workflows/agentic-implement.js:1006-1010` | Uses the `BASELINE_ERROR` constant | read |
 | `LOST`, `GATE_TIMEOUT_NOTE` / `gate_timeout_note` and their JS twins; `LOST` is also the stop at `prepare` and `baseline` | `.claude/bin/pipeline_parts.py:41-53`, `.claude/bin/pipeline_parts.py:105-111`, `.claude/workflows/agentic-implement.js:369`, `.claude/workflows/agentic-implement.js:442-446`, `.claude/bin/pipeline.py:219-240` | Both gain the relaunch advice, which covers the early stages | read |
 | A run with a `start_wave` skips the baseline and wave 0 | `.claude/bin/pipeline.py:236-246` | Why the advice has two cases | read |
-| `SKIP_DIRS` is read by `source_files` (quality, codemap, stack detection) and by repo_scan | `.claude/bin/core.py:80-81`, `.claude/bin/core.py:348-358`, `.claude/bin/repo_scan.py:220` | Add `.agentic-tmp` | read |
+| `SKIP_DIRS` is read by `source_files` (quality, codemap, stack detection) and by repo_scan | `.claude/bin/core.py:80-81`, `.claude/bin/core.py:351-361`, `.claude/bin/repo_scan.py:220` | Add `.agentic-tmp` | read |
 | `install` appends the missing `INSTALL_GITIGNORE` lines | `.claude/bin/installer.py:38`, `.claude/bin/installer.py:229-239` | Add `.agentic-tmp/` | read |
 | implement.md's resume paragraph | `.claude/commands/implement.md:31` | Gains the lost-answer case | read |
 | `test_definitions.py` pins `SKIP_DIRS` as a public name of core | `.claude/bin/test_definitions.py:481` | Stays a set | read |
@@ -79,7 +79,7 @@ docs/how-to/README.md                    WP-03  the stop line (same line count)
 
 ```
 command log line (both kinds) gains: "at": 1796379450.6        # time.time() when the line is written
-timings()["gaps"]: [{"minutes": 394, "from": "01:55", "to": "08:29", "after": "close-stage 2", "before": "verify"}]
+timings()["gaps"]: [{"minutes": 394, "from": "01:55", "to": "08:29", "after": "close-stage", "before": "verify"}]  # steps are logged as their subcommand alone
   # gaps of GAP_REPORT_S (1800 s) or more between one line's end and the next line's start; at most 5, largest first;
   # the key is left out when there is none
 baseline JSON gains: "environment_failures": ["tests"]          # phases that failed twice with an environment sign
@@ -99,7 +99,7 @@ Constants:
 
 `retry_environment(manifest, phases, started) -> list`: each phase of `VERIFY_PHASES` with a command in `manifest["verify"]` (never the extra `quality` phase) that `environment_failed` runs once more, through a `run_phase(manifest, name, cmd, by, started)` helper pulled out of `run_phases` (so `timed()` and `report` are reused). A phase that timed out with `NO_TIME_LEFT` (no time left in the Bash call) is not retried. The retry runs before the loop that pops `_scan`. The new result replaces the phase, with `retried: True`. If it still fails that way, it also gets `environment: True`. Other phases are unchanged.
 
-`baseline` calls `retry_environment` before saving. Its JSON gains `environment_failures` (the names of the phases with `environment`); those phases also stay in `preexisting_failures` and in the ledger line, as failed phases do today. It exits 1 when a phase errored (124, 126 or 127) or `environment_failures` is not empty.
+`baseline` calls `retry_environment` before saving. Its JSON gains `environment_failures` (the names of the phases with `environment`); those phases also stay in `preexisting_failures` and in the ledger line, as failed phases do today. The saved `baseline.json` keeps the phases with their `retried`/`environment` keys; `environment_failures` is only in the printed JSON. It exits 1 when a phase errored (124, 126 or 127) or `environment_failures` is not empty.
 
 ### C2 · Gaps (WP-01)
 
@@ -121,18 +121,20 @@ RELAUNCH = ("relaunch the run, not a resume (which would replay this answer): wi
 # defined above LOST (pipeline_parts.py:51); no braces, since GATE_TIMEOUT_NOTE goes through .format
 LOST = ("the gatekeeper returned no usable result (a timeout or garbled output); the command may have run anyway: "
         "check `agentic.py status`, then " + RELAUNCH)
-GATE_TIMEOUT_NOTE = "...; the command may have run: check `agentic.py status`, then " + RELAUNCH   # same head as today
+GATE_TIMEOUT_NOTE = ("; the gatekeeper's Bash call timed out (exit 124) at {labels} and was not retried, since the "
+                     "command may have run: check `agentic.py status`, then " + RELAUNCH)  # the head is today's, unchanged
 BASELINE_ERROR = ("the baseline could not be measured: a verify command did not run, timed out or failed for the "
                   "environment (see `environment_failures` in the baseline)")
 ```
 The JS mirrors use the same texts. `pipeline.py` and the JS use `BASELINE_ERROR` where they stop at `baseline` today.
 
-`implement.md`, after the resume paragraph: when the result's `detail` names a lost or timed-out gatekeeper answer, do not resume the run from `/workflows`. Relaunch the workflow instead, after the release step above: with `args` `{}` when `failed_stage` is `prepare`, `baseline` or `wave 0` (a `start_wave` would skip the baseline and wave 0), else with `start_wave` set to the wave after the last one the ledger shows as closed.
+`implement.md`, after the resume paragraph: when the result's `detail` names a lost or timed-out gatekeeper answer, do not resume the run from `/workflows`. Relaunch the workflow instead, after running `python3 .claude/bin/agentic.py release` (for either kind of relaunch: a stop in wave 0 leaves the test-author's claim): with `args` `{}` when `failed_stage` is `prepare`, `baseline` or `wave 0` (a `start_wave` would skip the baseline and wave 0), else with `start_wave` set to the wave after the last one the ledger shows as closed.
 
 ## 7. Conventions
 
 - Mirror the surrounding code: plain functions with a docstring that states the rule. JS mirrors name their Python twin in a comment.
 - CI runs Python 3.9. Functions stay within 60 lines, lines within 120 characters.
+- New functions follow the surrounding code, which has no type annotations (an exception to the Python rules' annotations line).
 
 ## 8. Work packages and acceptance criteria
 
@@ -162,7 +164,7 @@ The JS mirrors use the same texts. `pipeline.py` and the JS use `BASELINE_ERROR`
 - AC-003 · Scanners skip the scratch folder, and install ignores it (#178)
   - Scenario: a temporary repo whose `quality --init` baseline is taken first; then `.agentic-tmp/x.py` is created with a 200-character line (the repo's `.gitignore` does not ignore that folder, since `source_files` follows `--exclude-standard`).
   - Action: `agentic.py quality`, `core.source_files`, and `install` into an empty git repo.
-  - Expected: `quality` exits 0 and does not name `.agentic-tmp`; `source_files()` lists no `.agentic-tmp/` path; the target's `.gitignore` holds `.agentic-tmp/` once after two installs.
+  - Expected: `quality` exits 0 and does not name `.agentic-tmp`; `source_files()` and repo_scan's changed-files listing (`repo_scan.py:214-222`) list no `.agentic-tmp/` path; the target's `.gitignore` holds `.agentic-tmp/` once after two installs.
   - Must not: skip a folder that only starts with the same letters (`.agentic-tmpx/y.py` is listed).
   - Check: `test_cycle_e.py`, `test_ac_003_*`; fails on `main`
   - WP: WP-02
@@ -217,7 +219,7 @@ The JS mirrors use the same texts. `pipeline.py` and the JS use `BASELINE_ERROR`
   - `pipeline.py` has 796 lines (limit 800).
   - `agentic-implement.js` has 1118 lines against 1130, with its 64 long lines at their limit: new JS lines stay within 120 characters.
   - Existing tests check that `LOST` starts with `the gatekeeper returned no usable result`: keep that start.
-- Validation: `node .claude/bin/test_workflow.mjs`; `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`; `python3 -m unittest discover -s .claude/bin -p test_installer.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_e.py -k ac_003 -k ac_004`.
+- Validation: `node .claude/bin/test_workflow.mjs`; `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`; `python3 -m unittest discover -s .claude/bin -p test_install.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_e.py -k ac_003 -k ac_004`.
 
 #### WP-03 · Docs and release 2.24.7
 
@@ -273,4 +275,5 @@ The JS mirrors use the same texts. `pipeline.py` and the JS use `BASELINE_ERROR`
 - A gap of 30 minutes or more can be a long agent turn rather than a suspend. The result does not decide which, and the clock times show when each gap happened.
 - A phase that timed out is retried with the time left in the Bash call; when none is left it is not retried.
 - An environment sign printed by a real test (a test about file locks) would be retried once. If the real failure repeats, the run stops for a person, which is safe.
+- `test_lean`'s budget check is red between wave 1 and WP-03, which measures the budget last.
 - Rollback: install 2.24.6.
