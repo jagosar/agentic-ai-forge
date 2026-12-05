@@ -1,32 +1,30 @@
-# Architecture: an environmental baseline failure stops the run, scanners skip the scratch folder, a lost answer is relaunched instead of resumed, and the result shows long gaps (issues 177, 178, 179, 150; agentic-flow 2.24.7)
+# Architecture: the test-author fixes the confirmed findings on its own files (issue 176; agentic-flow 2.24.8)
 Type: fix · Size: standard
 
 ## 1. Goal
 
-Cycle E of issue 170, from the xmm-test-tool nightly:
+In cycles 21 and 26 of the xmm-test-tool nightly, a confirmed review finding on a test-author file had no package owner. The file was in the acceptance zone. The finding became a `no WP` pending item and the run ended in `REVIEW`.
 
-- **#177.** In cycle 26 the baseline failed with `EBUSY`, and that phase then counted as a "pre-existing failure" that hid later regressions. After this change, a baseline phase that fails with an environment sign runs once more. If it fails that way again, the baseline exits 1 and the run stops before the waves, naming the phase.
-- **#178.** `quality` and `rules-sync` read `.agentic-tmp/`, the scratch folder the stages ignore. After this change every scanner skips it, and `install` adds it to `.gitignore`.
-- **#179.** Resuming a run with `resumeFromRunId` replays a lost gatekeeper answer from Claude Code's cache, and the script cannot force that step to run again. After this change, a stop on a lost or timed-out answer says to relaunch with `start_wave`, and `/implement` does so.
-- **#150.** Each line of the command log carries its clock time, and `timings` lists the gaps of 30 minutes or more between flow steps. A computer that slept leaves evidence in the result.
+After this change, both engines check right after the review and before QA. When a confirmed Standards or Spec finding names a file of the acceptance zone and no package, the engine reopens the acceptance stage, once per run. The test-author fixes those findings and the stage closes with the whole acceptance suite green (`--expect green`). QA then judges the repaired tests, and the findings no longer stop the run.
+
+If the test-author cannot fix them, they stay `no WP` pending items, as today. If its fix leaves the acceptance tests red, the run stops with that reason.
 
 ## 2. Scope
 
 ### Included
 
-- `verification.baseline`: one retry of an environmental failure; exit 1 and `environment_failures` when it persists.
-- Both engines: the baseline stop detail names the environment.
-- `core.SKIP_DIRS` gains `.agentic-tmp`; `installer.INSTALL_GITIGNORE` gains `.agentic-tmp/`.
-- `LOST` and the gate-timeout note say to relaunch with `start_wave`; `implement.md` does it.
-- `command_log`: an `at` timestamp on every line; `timings()["gaps"]`.
-- Release 2.24.7.
+- Both engines: the test-file repair after the review, once per run, within the budget.
+- `pipeline-plan` gives the acceptance zone (`at_files`).
+- A new prompt `test_author_findings` in the spec, and its JS twin.
+- The result's `test_file_repairs`.
+- `pipeline.py` sits at 796 of its 800 allowed lines, so the existing acceptance repair moves to a new module `pipeline_repair.py` (a mixin class), next to the new one. Its behaviour does not change.
+- Release 2.24.8.
 
 ### Excluded (non-goals)
 
-- Making `resumeFromRunId` rerun a cached answer: the cache belongs to Claude Code, outside the flow.
-- Classifying the environment in `verify`: #177 is about the baseline.
-- Deciding why a gap happened: the result only reports it.
-- Issue 176 (cycle F).
+- A re-review of the repaired findings, by the user's choice: acceptance green plus QA is the check.
+- Findings on files that belong to no zone at all, such as a root README: they stay `no WP`.
+- Issue 180 and the enhancements, which need a design decision with the user.
 
 ## 3. Stack
 
@@ -39,22 +37,22 @@ Python 3.9+ (standard library only) and the Node.js the CI uses for `test_workfl
 ## 4. Repository structure
 
 ```
-.claude/bin/verification.py              WP-01  baseline: environment retry
-.claude/bin/command_log.py               WP-01  `at` on every line; timings()["gaps"]
-.claude/bin/test_baseline_env.py         WP-01  new: unit tests
-.claude/bin/core.py                      WP-02  SKIP_DIRS gains ".agentic-tmp"
-.claude/bin/installer.py                 WP-02  INSTALL_GITIGNORE gains ".agentic-tmp/"
-.claude/bin/pipeline_parts.py            WP-02  LOST, GATE_TIMEOUT_NOTE, BASELINE_ERROR
-.claude/bin/pipeline.py                  WP-02  the baseline stop uses BASELINE_ERROR
-.claude/workflows/agentic-implement.js   WP-02  the same texts
-.claude/commands/implement.md            WP-02  relaunch with start_wave after a lost answer
-docs/how-it-works.md                     WP-03
-docs/how-to/README.md                    WP-03  the stop line (same line count)
-.claude-plugin/plugin.json               WP-03  2.24.7
-.claude/bin/upgrade.py                   WP-03  NOTES["2.24.7"]
-.claude/flow-budget.json                 WP-03
-.claude/bin/test_acceptance_v222.py      WP-03  its version pin (line 229)
-.claude/bin/test_cycle_e.py              AT     the acceptance tests of this design
+.claude/bin/pipeline_repair.py           WP-01  new: RepairMixin (repair_acceptance, fits_repair moved; repair_test_files)
+.claude/bin/pipeline.py                  WP-01  Pipeline(RepairMixin); the call after the review; the run's test_file_repairs
+.claude/bin/launch.py                    WP-01  pipeline-plan gives at_files
+.claude/bin/installer.py                 WP-01  INSTALL_BIN gains pipeline_repair
+.claude/workflows/pipeline-spec.json     WP-01  the prompt test_author_findings
+.claude/workflows/agentic-implement.js   WP-01  repairTestFiles, the same rules
+.claude/bin/conformance.json             WP-01  plan.at_files; three scenarios (Annex B)
+.claude/bin/test_pipeline.py             WP-01  test_file_repairs in summarize
+.claude/bin/test_workflow.mjs            WP-01  test_file_repairs in the --dump summary
+docs/how-it-works.md                     WP-02
+.claude-plugin/plugin.json               WP-02  2.24.8
+.claude/bin/upgrade.py                   WP-02  NOTES["2.24.8"]
+.claude/flow-budget.json                 WP-02
+.claude/bin/test_acceptance_v222.py      WP-02  its version pin (line 229)
+.claude/bin/test_cycle_f.py              AT     the acceptance tests of this design
+.claude/quality-baseline.json            by hand: agentic-implement.js's stored lines, before wave 1 (section 11)
 .claude/flow-history.json                by hand, last commit
 ```
 
@@ -62,175 +60,146 @@ docs/how-to/README.md                    WP-03  the stop line (same line count)
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| `baseline` runs the phases, saves them and exits 1 only when one exited 124, 126 or 127 | `.claude/bin/verification.py:451-469` | The retry goes in a helper called before saving | read |
-| `run_phases(manifest, by, started)` and `timeout_for` share one Bash call's time | `.claude/bin/verification.py:345-360`, `.claude/bin/command_log.py:60-95` | The retry uses `timeout_for(time.monotonic() - started)` | read |
-| Since design 0044, `run_logged` with `by="baseline"` never replays a failure | `.claude/bin/command_log.py:143-175` | The retry really runs again | read |
-| `_append` writes one JSON line per command or step; `timings()` reads them | `.claude/bin/command_log.py:136-142`, `.claude/bin/command_log.py:229-253` | Lines gain `at`; `timings` gains `gaps` | read |
-| Steps are logged at the end of an `agentic.py` command, with its seconds | `.claude/bin/agentic.py:498-508` | `at` is the end; a line's start is `at - seconds` | read |
-| The baseline stop in both engines | `.claude/bin/pipeline.py:238-243`, `.claude/workflows/agentic-implement.js:1006-1010` | Uses the `BASELINE_ERROR` constant | read |
-| `LOST`, `GATE_TIMEOUT_NOTE` / `gate_timeout_note` and their JS twins; `LOST` is also the stop at `prepare` and `baseline` | `.claude/bin/pipeline_parts.py:41-53`, `.claude/bin/pipeline_parts.py:105-111`, `.claude/workflows/agentic-implement.js:369`, `.claude/workflows/agentic-implement.js:442-446`, `.claude/bin/pipeline.py:219-240` | Both gain the relaunch advice, which covers the early stages | read |
-| A run with a `start_wave` skips the baseline and wave 0 | `.claude/bin/pipeline.py:236-246` | Why the advice has two cases | read |
-| `SKIP_DIRS` is read by `source_files` (quality, codemap, stack detection) and by repo_scan | `.claude/bin/core.py:80-81`, `.claude/bin/core.py:351-361`, `.claude/bin/repo_scan.py:220` | Add `.agentic-tmp` | read |
-| `install` appends the missing `INSTALL_GITIGNORE` lines | `.claude/bin/installer.py:38`, `.claude/bin/installer.py:229-239` | Add `.agentic-tmp/` | read |
-| implement.md's resume paragraph | `.claude/commands/implement.md:31` | Gains the lost-answer case | read |
-| `test_definitions.py` pins `SKIP_DIRS` as a public name of core | `.claude/bin/test_definitions.py:481` | Stays a set | read |
+| The acceptance repair, once per run (`self.repaired`), and its budget check | `.claude/bin/pipeline.py:409-449`, `.claude/workflows/agentic-implement.js:673-712` | Moved unchanged into `RepairMixin`; the new repair mirrors it | read |
+| `judge` takes the review's confirmed findings, then QA; a finding whose `wp` is not a package becomes `no WP` | `.claude/bin/pipeline.py:684-710`, `.claude/workflows/agentic-implement.js:1080-1095` | The repair runs between `review_stage` and `qa_stage` | read |
+| `owned(findings, owners, root)` names a finding by the zone that owns its first path; JS `ownedBy` and `ownerOf` | `.claude/bin/findings.py:267-290`, `.claude/workflows/agentic-implement.js:210-222` | Called with `{"AT": at_files}` to pick the acceptance files | read |
+| `pipeline_plan` builds the plan JSON (`owners`, `root`) | `.claude/bin/launch.py:689-706` | Gains `at_files: at_entity(manifest)["files"]` | read |
+| `close-stage ... --expect green` runs the whole acceptance command and fails unless it passes | `.claude/bin/stage.py:325-365` | The repair's close when the test-author reports `DONE` | read |
+| Prompts live in `pipeline-spec.json` for the Python engine; the JS writes the same text inline | `.claude/workflows/pipeline-spec.json`, `.claude/workflows/agentic-implement.js:690-695` | `test_author_findings` goes in both, word for word | read |
+| The run's initial keys and the conformance summaries | `.claude/bin/pipeline.py:69-74`, `.claude/workflows/agentic-implement.js:381`, `.claude/bin/test_pipeline.py:170-182`, `.claude/bin/test_workflow.mjs:600-620` | Gain `test_file_repairs` | read |
+| `INSTALL_BIN` lists the shipped modules | `.claude/bin/installer.py:18-21` | Add `pipeline_repair` | read |
+| `pipeline.py` at 796 lines (limit 800); `agentic-implement.js` at 1118 against 1130 | `.claude/quality-baseline.json:54-57` | The mixin frees room; the JS stored size is raised by hand | read |
 
 ## 5. Data model
 
 ```
-command log line (both kinds) gains: "at": 1796379450.6        # time.time() when the line is written
-timings()["gaps"]: [{"minutes": 394, "from": "01:55", "to": "08:29", "after": "close-stage", "before": "verify"}]  # steps are logged as their subcommand alone
-  # gaps of GAP_REPORT_S (1800 s) or more between one line's end and the next line's start; at most 5, largest first;
-  # the key is left out when there is none
-baseline JSON gains: "environment_failures": ["tests"]          # phases that failed twice with an environment sign
-baseline phase gains (when retried): "retried": true, and "environment": true if it still failed that way
+plan (pipeline-plan JSON) gains: "at_files": ["acceptance/"]
+result gains: "test_file_repairs": [{"findings": 1, "test_author": "DONE"}]   # [] when none ran
 ```
 
-Constants:
-- `verification.ENVIRONMENT_RE = re.compile(r"\b(EBUSY|EACCES|EPERM)\b|being used by another process|resource busy", re.I)`
-- `command_log.GAP_REPORT_S = 1800`
-- `command_log.MAX_GAPS = 5`
+The prompt `test_author_findings` (spec and JS, the same text):
+
+```
+Fix these confirmed review findings on your acceptance files (your brief is {brief}), as JSON:
+{findings}
+Fix only what each finding names, in your zone. Do not weaken what a criterion checks and do not touch production
+code. Run the acceptance command before you report: it must pass.
+```
 
 ## 6. Contracts between modules
 
-### C1 · Baseline (WP-01)
-
-`environment_failed(phase) -> bool`: true when the phase failed (`passed` is False) and either its exit is 124 or `ENVIRONMENT_RE` matches its `tail` or `_scan` lines.
-
-`retry_environment(manifest, phases, started) -> list`: each phase of `VERIFY_PHASES` with a command in `manifest["verify"]` (never the extra `quality` phase) that `environment_failed` runs once more, through a `run_phase(manifest, name, cmd, by, started)` helper pulled out of `run_phases` (so `timed()` and `report` are reused). A phase that timed out with `NO_TIME_LEFT` (no time left in the Bash call) is not retried. The retry runs before the loop that pops `_scan`. The new result replaces the phase, with `retried: True`. If it still fails that way, it also gets `environment: True`. Other phases are unchanged.
-
-`baseline` calls `retry_environment` before saving. Its JSON gains `environment_failures` (the names of the phases with `environment`); those phases also stay in `preexisting_failures` and in the ledger line, as failed phases do today. The saved `baseline.json` keeps the phases with their `retried`/`environment` keys; `environment_failures` is only in the printed JSON. It exits 1 when a phase errored (124, 126 or 127) or `environment_failures` is not empty.
-
-### C2 · Gaps (WP-01)
-
-- `_append(line)` adds `"at": time.time()` to every line unless the line already has one (tests build lines with their own `at`). `log_output` lines do not go through `_append` and carry no `at`: `_gaps` skips them.
-- `timings()` adds `gaps`:
-  - Read the lines in order, skipping those without a numeric `at`.
-  - For each line after the first, its start is `at - (seconds or 0)`, and its gap is that start minus the previous line's `at`.
-  - Report the gaps of `GAP_REPORT_S` or more: at most `MAX_GAPS`, largest first.
-  - Each gap gives:
-    - `minutes` (`int(gap // 60)`, floored);
-    - `from` and `to` (`%H:%M`, local time);
-    - `after` and `before`: the `step` or `command` of the two lines, the command cut to 60 characters.
-
-### C3 · Texts (WP-02)
+### C1 · RepairMixin (WP-01, `pipeline_repair.py`)
 
 ```python
-RELAUNCH = ("relaunch the run, not a resume (which would replay this answer): with no `start_wave` if it stopped at "
-            "prepare, baseline or wave 0, else with `start_wave` set to the wave after the last one that closed")
-# defined above LOST (pipeline_parts.py:51); no braces, since GATE_TIMEOUT_NOTE goes through .format
-LOST = ("the gatekeeper returned no usable result (a timeout or garbled output); the command may have run anyway: "
-        "check `agentic.py status`, then " + RELAUNCH)
-GATE_TIMEOUT_NOTE = ("; the gatekeeper's Bash call timed out (exit 124) at {labels} and was not retried, since the "
-                     "command may have run: check `agentic.py status`, then " + RELAUNCH)  # the head is today's, unchanged
-BASELINE_ERROR = ("the baseline could not be measured: a verify command did not run, timed out or failed for the "
-                  "environment (see `environment_failures` in the baseline)")
+class RepairMixin:
+    def repair_acceptance(self, wave, wp_ids, output)   # moved from Pipeline, unchanged
+    def fits_repair(self, wave, blocked)                # moved, unchanged
+    def repair_test_files(self, confirmed)              # -> {"confirmed": [...]} or {"stopped": result}
 ```
-The JS mirrors use the same texts. `pipeline.py` and the JS use `BASELINE_ERROR` where they stop at `baseline` today.
 
-`implement.md`, after the resume paragraph: when the result's `detail` names a lost or timed-out gatekeeper answer, do not resume the run from `/workflows`. Relaunch the workflow instead, after running `python3 .claude/bin/agentic.py release` (for either kind of relaunch: a stop in wave 0 leaves the test-author's claim): with `args` `{}` when `failed_stage` is `prepare`, `baseline` or `wave 0` (a `start_wave` would skip the baseline and wave 0), else with `start_wave` set to the wave after the last one the ledger shows as closed.
+`repair_test_files(confirmed)`:
+1. Return `{"confirmed": confirmed}` unchanged when any of these holds:
+   - the plan has no `at_files`;
+   - the repair already ran in this run (`self.test_files_repaired`);
+   - no candidate is found: the candidates are the confirmed findings whose `wp` is not a package, `owned(candidates, {"AT": at_files}, root)` names `AT`;
+   - the budget does not pay for 1 test-author call plus QA and the docs call (counted like `fits_repair` when `max_agent_calls` is set).
+2. Otherwise set `self.test_files_repaired = True` and run `seq_retry(["open-stage acceptance"])`. If it fails: stop at `review` with `the acceptance stage could not be reopened to fix its findings`.
+3. Call `test-author` with the label `test-author (findings)` and the prompt `test_author_findings` (`brief("AT")`, the AT findings compacted).
+4. Close the stage:
+   - `close-stage acceptance AT=done --expect green` when the status is `DONE`;
+   - `close-stage acceptance AT=blocker` otherwise.
+5. Append `{"findings": n, "test_author": status}` to `run["test_file_repairs"]`.
+6. Return:
+   - `DONE` and the close passed: `{"confirmed": the other findings}`;
+   - `DONE` and the close failed: `{"stopped": stop("review", "the test-author's fix left the acceptance tests failing")}`;
+   - any other status: `{"confirmed": confirmed}` unchanged (they become `no WP` pending items, as today).
+
+`Pipeline` inherits `RepairMixin`. `__init__` sets `self.test_files_repaired = False`, and `run` gains `"test_file_repairs": []`. `judge` calls the method right after a review that did not stop.
+
+### C2 · Native engine (WP-01)
+
+`repairTestFiles(confirmed)` follows the same rules, texts, labels and gate commands. A `let testFilesRepaired = false` sits beside `repaired`. The JS picks the AT findings with `ownerOf` over `pathsOf(f.file, plan.root)` against `{ AT: plan.at_files }`.
 
 ## 7. Conventions
 
-- Mirror the surrounding code: plain functions with a docstring that states the rule. JS mirrors name their Python twin in a comment.
-- CI runs Python 3.9. Functions stay within 60 lines, lines within 120 characters.
-- New functions follow the surrounding code, which has no type annotations (an exception to the Python rules' annotations line).
+- Mirror the surrounding code. JS mirrors name their Python twin in a comment.
+- CI runs Python 3.9. Functions stay within 60 lines and lines within 120 characters. New functions have no type annotations, as the surrounding code (an exception to the Python rules' annotations line).
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · An environmental baseline failure is retried, then stops the run (#177)
-  - Scenario: a temporary repo (`test_agentic.Repo`) whose `verify.tests` script prints `Error: EBUSY: resource busy or locked`, exits 1 and counts its runs.
-  - Action: `agentic.py baseline`.
-  - Expected: exit 1; the script ran twice; the JSON's `environment_failures` is `["tests"]`; the phase has `retried` and `environment` true.
-  - Must not:
-    - stop on an ordinary failure: a script that prints `FAILED test_a` and exits 1 runs once, the baseline exits 0 and the phase is a pre-existing failure, as today;
-    - fail the second time without a sign: a script that fails with EBUSY only on its first run exits 0 on the retry, and the baseline exits 0 with `retried` true.
-  - Check: `test_cycle_e.py`, `test_ac_001_*`; fails on `main`
-  - WP: WP-01
-
-- AC-002 · The result shows long gaps (#150)
-  - Scenario: a command log, in a temporary state folder, with three lines:
-    - a step ending at `T`;
-    - a command of 10 s ending at `T + 3610` (a 60-minute gap);
-    - a step of 5 s ending at `T + 3700`.
-  - Action: `command_log.timings()`.
-  - Expected: `gaps` has one item, with `minutes` 60, and `after`/`before` name the step and the command.
-  - Must not: report a gap under 30 minutes; fail on lines without `at` (older logs).
-  - Check: `test_cycle_e.py`, `test_ac_002_*`
-  - WP: WP-01
-
-- AC-003 · Scanners skip the scratch folder, and install ignores it (#178)
-  - Scenario: a temporary repo whose `quality --init` baseline is taken first; then `.agentic-tmp/x.py` is created with a 200-character line (the repo's `.gitignore` does not ignore that folder, since `source_files` follows `--exclude-standard`).
-  - Action: `agentic.py quality`, `core.source_files`, and `install` into an empty git repo.
-  - Expected: `quality` exits 0 and does not name `.agentic-tmp`; `source_files()` and repo_scan's changed-files listing (`repo_scan.py:214-222`) list no `.agentic-tmp/` path; the target's `.gitignore` holds `.agentic-tmp/` once after two installs.
-  - Must not: skip a folder that only starts with the same letters (`.agentic-tmpx/y.py` is listed).
-  - Check: `test_cycle_e.py`, `test_ac_003_*`; fails on `main`
-  - WP: WP-02
-
-- AC-004 · A lost answer is relaunched, not resumed (#179)
-  - Scenario: the engines' texts and implement.md.
-  - Action: read `pipeline_parts.LOST`, `gate_timeout_note(["x"])`, `BASELINE_ERROR`, the same in the native dump of the scenario `a gatekeeper timeout at a stage open is not retried`, and implement.md.
+- AC-001 · A confirmed finding on an acceptance file is fixed by the test-author (#176)
+  - Scenario: Annex B, scenario 1.
+  - Action: both engines run it.
   - Expected:
-    - `LOST` and the note contain `not a resume` and `no \`start_wave\` if it stopped at prepare, baseline or wave 0`, and so does both engines' detail for that scenario;
-    - `BASELINE_ERROR` names `environment`;
-    - implement.md says not to resume from `/workflows` after a lost answer.
-  - Must not: drop `check \`agentic.py status\`` from either text; tell implement.md to use a `start_wave` for a stop at `prepare`, `baseline` or `wave 0`.
-  - Check: `test_cycle_e.py`, `test_ac_004_*`
-  - WP: WP-02
+    - both engines agree on `result`, `failed_stage`, `detail`, `gates`, `gate_calls`, `agents` and `test_file_repairs`;
+    - the agents include `test-author:test-author (findings)`;
+    - the gates include `open-stage acceptance` and `close-stage acceptance AT=done --expect green`;
+    - `pending` has no `no WP` item;
+    - `test_file_repairs` is `[{"findings": 1, "test_author": "DONE"}]`;
+    - the result is `OK`.
+  - Must not: repair when the plan has no `at_files`, or a second time in a run (Annex B, scenario 4); repair a finding on a file of a package.
+  - Check: `test_cycle_f.py`, `test_ac_001_*`; fails on `main`
+  - WP: WP-01
 
-- AC-005 · Docs and release 2.24.7
+- AC-002 · A test-author that cannot fix them leaves them pending, and a fix that breaks the tests stops the run
+  - Scenario: Annex B, scenarios 2 and 3.
+  - Action: both engines run them.
+  - Expected:
+    - scenario 2 closes with `close-stage acceptance AT=blocker`, its `pending` holds `no WP`, and the result is `REVIEW`;
+    - scenario 3 stops at `review` with `the test-author's fix left the acceptance tests failing`.
+  - Must not: drop the findings when the test-author reports `BLOCKER`.
+  - Check: `test_cycle_f.py`, `test_ac_002_*`
+  - WP: WP-01
+
+- AC-003 · The acceptance repair still works after its move
+  - Scenario: the existing conformance scenarios on the acceptance repair (`a wave blocked by the acceptance tests is repaired and resumed` and the four that follow it).
+  - Action: both engines run them.
+  - Expected: they agree with each other and pass as before; `pipeline.Pipeline` is a `pipeline_repair.RepairMixin`; `pipeline-plan` gives `at_files`.
+  - Must not: change any existing scenario's result.
+  - Check: `test_cycle_f.py`, `test_ac_003_*`
+  - WP: WP-01
+
+- AC-004 · Docs and release 2.24.8
   - Scenario: the repository after the change.
   - Action: read the release files and docs; run `agentic.py quality`.
   - Expected:
-    - the plugin version is at least 2.24.7;
-    - the key after `"2.24.7"` in `upgrade.NOTES` is `"2.24.6"`, and its note names 177, 178, 179 and 150;
-    - `docs/how-it-works.md` names `environment_failures`, `gaps` and `start_wave`, and not `2.24.7`;
-    - `docs/how-to/README.md` names `start_wave` and has at most 260 lines;
+    - the plugin version is at least 2.24.8;
+    - the key after `"2.24.8"` in `upgrade.NOTES` is `"2.24.7"`, and that note names 176;
+    - `docs/how-it-works.md` names `test_file_repairs` and does not name `2.24.8`;
     - `quality` exits 0.
   - Must not: leave `test_acceptance_v222.py`'s exact pin on the old version.
-  - Check: `test_cycle_e.py`, `test_ac_005_*` (the flow's own repo only)
-  - WP: WP-03
+  - Check: `test_cycle_f.py`, `test_ac_004_*` (the flow's own repo only)
+  - WP: WP-02
 
 ### Work packages
 
-#### WP-01 · Baseline retry and gaps
+#### WP-01 · The test-file repair in both engines
 
 - Wave: 1.
-- Files: `.claude/bin/verification.py`, `.claude/bin/command_log.py`, `.claude/bin/test_baseline_env.py`.
+- Files: `.claude/bin/pipeline_repair.py`, `.claude/bin/pipeline.py`, `.claude/bin/launch.py`, `.claude/bin/installer.py`, `.claude/workflows/pipeline-spec.json`, `.claude/workflows/agentic-implement.js`, `.claude/bin/conformance.json`, `.claude/bin/test_pipeline.py`, `.claude/bin/test_workflow.mjs`.
 - Implements C1, C2.
-- ACs: AC-001, AC-002.
-- Patterns to mirror: `.claude/bin/verification.py:345-360`; `.claude/bin/command_log.py:229-253`.
+- ACs: AC-001, AC-002, AC-003.
+- Patterns to mirror: `.claude/bin/pipeline.py:409-449`; `.claude/workflows/agentic-implement.js:673-712`; `.claude/bin/findings.py:267-290`.
 - Gotchas:
-  - `baseline` must stay within 60 lines: the retry is a helper.
-  - `timings()` is near 25 lines: the gaps go in `_gaps(lines)`.
-  - `test_command_log.py` builds lines without `at`: they must still work.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_baseline_env.py`; `python3 -m unittest discover -s .claude/bin -p test_command_log.py`; `python3 -m unittest discover -s .claude/bin -p test_faster_runs.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_e.py -k ac_001 -k ac_002`.
+  - The mixin imports what the moved methods use (`render`, `brief`, `compact`, `acceptance_blocked`, `LOST`, `AXES` from `pipeline_parts`; `owned` from `findings`).
+  - `pipeline.py` keeps re-exporting everything it re-exports today.
+  - Every new JS line stays within 120 characters: the file has 64 long lines, the maximum.
+  - The conformance plan gains `"at_files": ["acceptance/"]`.
+  - `test_pipeline.py`'s check that the spec carries every prompt the engines use must see `test_author_findings`.
+  - conformance.json is written with `json.dumps(indent=2, ensure_ascii=False)` plus a newline.
+- Validation: `node .claude/bin/test_workflow.mjs`; `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`; `python3 -m unittest discover -s .claude/bin -p test_acceptance_v222.py`; `python3 -m unittest discover -s .claude/bin -p test_install.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_f.py -k ac_001 -k ac_002 -k ac_003`.
 
-#### WP-02 · Scanners and texts
-
-- Wave: 1.
-- Files: `.claude/bin/core.py`, `.claude/bin/installer.py`, `.claude/bin/pipeline_parts.py`, `.claude/bin/pipeline.py`, `.claude/workflows/agentic-implement.js`, `.claude/commands/implement.md`.
-- Implements C3, plus `SKIP_DIRS` and `INSTALL_GITIGNORE`.
-- ACs: AC-003, AC-004.
-- Patterns to mirror: `.claude/bin/pipeline_parts.py:41-53`; `.claude/bin/installer.py:229-239`.
-- Gotchas:
-  - `pipeline.py` has 796 lines (limit 800).
-  - `agentic-implement.js` has 1118 lines against 1130, with its 64 long lines at their limit: new JS lines stay within 120 characters.
-  - Existing tests check that `LOST` starts with `the gatekeeper returned no usable result`: keep that start.
-- Validation: `node .claude/bin/test_workflow.mjs`; `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`; `python3 -m unittest discover -s .claude/bin -p test_install.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_e.py -k ac_003 -k ac_004`.
-
-#### WP-03 · Docs and release 2.24.7
+#### WP-02 · Docs and release 2.24.8
 
 - Wave: 2.
-- Files: `docs/how-it-works.md`, `docs/how-to/README.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`, `.claude/bin/test_acceptance_v222.py`.
-- ACs: AC-005.
+- Files: `docs/how-it-works.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`, `.claude/bin/test_acceptance_v222.py`.
+- ACs: AC-004.
 - Patterns to mirror: `.claude/bin/upgrade.py:156-164`.
 - Gotchas:
-  - `NOTES["2.24.7"]` goes directly above `"2.24.6"`.
-  - Old versions in acceptance files are written split (`"2.24." + "6"`).
-  - The README is at exactly 260 lines: the `start_wave` text replaces words on an existing line, never a new line; it names no version or count.
+  - `NOTES["2.24.8"]` goes directly above `"2.24.7"`.
+  - Old versions in acceptance files are written split (`"2.24." + "7"`).
   - Measure the budget last with `test_lean.code_lines(root)` and `prompt_bytes(root)`, then run `agentic.py flow-history` in the last commit.
 - Validation (by hand; no agent runs this plan): `python3 -m unittest discover -s .claude/bin -p "test_*.py"`; `python3 -m unittest discover -s acceptance`; `python3 -m unittest discover -s qa`; `node .claude/bin/test_workflow.mjs`; `python3 .claude/bin/agentic.py quality`.
 
@@ -239,41 +208,49 @@ The JS mirrors use the same texts. `pipeline.py` and the JS use `BASELINE_ERROR`
   "maintainer": true,
   "stack": ["python", "typescript"],
   "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(node .claude/bin/test_workflow.mjs)", "Bash(python3 .claude/bin/agentic.py quality)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_e.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_e.py"},
+  "acceptance": {"files": [".claude/bin/test_cycle_f.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_f.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
   "work_packages": [
-    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/verification.py", ".claude/bin/command_log.py", ".claude/bin/test_baseline_env.py"],
-     "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/verification.py:345-360", ".claude/bin/command_log.py:229-253"]},
-    {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/bin/core.py", ".claude/bin/installer.py", ".claude/bin/pipeline_parts.py", ".claude/bin/pipeline.py", ".claude/workflows/agentic-implement.js", ".claude/commands/implement.md"],
-     "acs": ["AC-003", "AC-004"], "mirror": [".claude/bin/pipeline_parts.py:41-53", ".claude/bin/installer.py:229-239"]},
-    {"id": "WP-03", "wave": 2, "depends_on": ["WP-01", "WP-02"], "files": ["docs/how-it-works.md", "docs/how-to/README.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
-     "acs": ["AC-005"], "mirror": [".claude/bin/upgrade.py:156-164"]}
+    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/pipeline_repair.py", ".claude/bin/pipeline.py", ".claude/bin/launch.py", ".claude/bin/installer.py", ".claude/workflows/pipeline-spec.json", ".claude/workflows/agentic-implement.js", ".claude/bin/conformance.json", ".claude/bin/test_pipeline.py", ".claude/bin/test_workflow.mjs"],
+     "acs": ["AC-001", "AC-002", "AC-003"], "mirror": [".claude/bin/pipeline.py:409-449", ".claude/workflows/agentic-implement.js:673-712", ".claude/bin/findings.py:267-290"]},
+    {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
+     "acs": ["AC-004"], "mirror": [".claude/bin/upgrade.py:156-164"]}
   ]
 }
 ```
 
 ## 9. Test strategy
 
-- Unit: `test_baseline_env.py` (WP-01).
-- Acceptance: `test_cycle_e.py`, written first. AC-001 and AC-003 fail on `main`.
-- Executed by hand (`"maintainer": true`). The new tests also run with `.claude/rules` moved away, as in a CI clone.
+- Unit: the conformance scenarios (WP-01).
+- Acceptance: `test_cycle_f.py`, written first; AC-001 fails on `main`.
+- The plan is executed by hand (`"maintainer": true`). The new tests also run with `.claude/rules` moved away, as in a CI clone.
 
 ## 10. Decisions
 
 | Decision | Discarded | Why |
 |---|---|---|
-| Retry an environmental baseline failure once, then stop (user's choice) | Stop on any baseline failure | Projects with real pre-existing failures must still start; only an environment sign is suspicious |
-| Environment signs: exit 124, EBUSY, EACCES, EPERM, "being used by another process", "resource busy" | No test names in the failing lines | A sign is explicit; "no test names" also fits a build that fails for a real reason |
-| `.agentic-tmp` in `SKIP_DIRS`, and in `.gitignore` on install (user's choice) | Only the scanners | Agents write reports there since 2.24.3; without the ignore line they show as untracked files |
-| Relaunch with `start_wave` after a lost answer (user's choice) | Make a resume rerun the step | Claude Code's workflow cache replays any call that returned; the script cannot mark it failed afterwards |
-| Gaps of 30 minutes or more, listed with clock times (the user chose 30 over 15) | 15 minutes; deciding the cause | A wave often goes 15 minutes without a flow step; the result reports, and a person reads it |
-| Version 2.24.7 | 2.25.0 | Fixes |
+| The test-author fixes the confirmed findings on its files, once per run (user's choice) | A non-blocking pending item | The findings are real and the test-author owns the files; a person had to fix them by hand |
+| Standards and Spec findings (user's choice) | Standards only | A Spec finding on a test file is also the test-author's, and ends the same way today |
+| Checked by the acceptance suite green and by QA, no re-review (user's choice) | A re-review of those findings | One agent call less and much less engine code; QA judges the repaired tests next |
+| Run between the review and QA | Inside the fix cycle | The fix cycle launches packages by wave; the test-author is a stage of its own, as in the acceptance repair |
+| The acceptance repair moves to a mixin module | Squeezing pipeline.py | `pipeline.py` is at 796 of 800 lines; moving both repairs keeps them together |
+| Version 2.24.8 | 2.25.0 | A fix |
 
 ## 11. Risks and open questions
 
-- A gap of 30 minutes or more can be a long agent turn rather than a suspend. The result does not decide which, and the clock times show when each gap happened.
-- A phase that timed out is retried with the time left in the Bash call; when none is left it is not retried.
-- An environment sign printed by a real test (a test about file locks) would be retried once. If the real failure repeats, the run stops for a person, which is safe.
-- `test_lean`'s budget check is red between wave 1 and WP-03, which measures the budget last.
-- Rollback: install 2.24.6.
+- The reviewer does not re-check a repaired finding. A test-author that reports `DONE` without fixing it passes, provided the tests stay green, and only QA would notice.
+- `agentic-implement.js` will exceed its allowance of 1130 lines. Before wave 1, the person executing the plan raises its stored `lines` in `.claude/quality-baseline.json` to 1130, which gives an allowance of 1160, and says so in the PR.
+- `test_lean`'s budget check is red between wave 1 and WP-02.
+- Rollback: install 2.24.7.
+
+## Annex B · Conformance scenarios
+
+All use the conformance plan with `at_files` `["acceptance/"]`. The finding is
+`{"wp": null, "file": "acceptance/test_x.py", "line": 3, "problem": "AT-PROBLEM", "evidence": "e", "provenance": "read", "tier": "reflex", "rule": "No magic numbers"}`
+in the first Standards report. The second Standards report, if any, is `PASS`.
+
+1. `a confirmed finding on an acceptance file is fixed by the test-author`: the test-author's answers are the wave-0 answer, then `{"status": "DONE", "coverage": [], "blocker": null}`.
+2. `a test-author that cannot fix its findings leaves them pending`: the same, with the second answer `{"status": "BLOCKER", "coverage": [], "blocker": "x"}`.
+3. `a test-author fix that breaks the tests stops the run`: scenario 1, with `gate_fail` `[{"prefix": "close-stage acceptance AT=done --expect green", "exit_code": 3, "output": "ACCEPTANCE (green): STILL FAILING"}]`.
+4. `no test-file repair without an acceptance zone`: scenario 1, with the plan's `at_files` `[]`. The finding stays `no WP` and the result is `REVIEW`.
