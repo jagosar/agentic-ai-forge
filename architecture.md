@@ -68,7 +68,8 @@ docs/how-to/README.md                    WP-03  the stop line (same line count)
 | `_append` writes one JSON line per command or step; `timings()` reads them | `.claude/bin/command_log.py:136-145`, `.claude/bin/command_log.py:229-253` | Lines gain `at`; `timings` gains `gaps` | read |
 | Steps are logged at the end of an `agentic.py` command, with its seconds | `.claude/bin/agentic.py:498-508` | `at` is the end; a line's start is `at - seconds` | read |
 | The baseline stop in both engines | `.claude/bin/pipeline.py:238-243`, `.claude/workflows/agentic-implement.js:1006-1010` | Uses the `BASELINE_ERROR` constant | read |
-| `LOST` and the gate-timeout note | `.claude/bin/pipeline_parts.py:41-53`, `.claude/workflows/agentic-implement.js:369` | Both gain the relaunch advice | read |
+| `LOST`, `GATE_TIMEOUT_NOTE` / `gate_timeout_note` and their JS twins; `LOST` is also the stop at `prepare` and `baseline` | `.claude/bin/pipeline_parts.py:41-53`, `.claude/bin/pipeline_parts.py:105-111`, `.claude/workflows/agentic-implement.js:369`, `.claude/workflows/agentic-implement.js:442-446`, `.claude/bin/pipeline.py:219-240` | Both gain the relaunch advice, which covers the early stages | read |
+| A run with a `start_wave` skips the baseline and wave 0 | `.claude/bin/pipeline.py:236-246` | Why the advice has two cases | read |
 | `SKIP_DIRS` is read by `source_files` (quality, codemap, stack detection) and by repo_scan | `.claude/bin/core.py:80-81`, `.claude/bin/core.py:348-358`, `.claude/bin/repo_scan.py:220` | Add `.agentic-tmp` | read |
 | `install` appends the missing `INSTALL_GITIGNORE` lines | `.claude/bin/installer.py:38`, `.claude/bin/installer.py:229-239` | Add `.agentic-tmp/` | read |
 | implement.md's resume paragraph | `.claude/commands/implement.md:31` | Gains the lost-answer case | read |
@@ -96,27 +97,28 @@ Constants:
 
 `environment_failed(phase) -> bool`: true when the phase failed (`passed` is False) and either its exit is 124 or `ENVIRONMENT_RE` matches its `tail` or `_scan` lines.
 
-`retry_environment(manifest, phases, started) -> list`: each phase that `environment_failed` runs once more, through the same path as `run_phases` (`run_logged(manifest, name, cmd, "baseline", timeout_for(...))`). The new result replaces the phase, with `retried: True`. If it still fails that way, it also gets `environment: True`. Other phases are unchanged.
+`retry_environment(manifest, phases, started) -> list`: each phase of `VERIFY_PHASES` with a command in `manifest["verify"]` (never the extra `quality` phase) that `environment_failed` runs once more, through a `run_phase(manifest, name, cmd, by, started)` helper pulled out of `run_phases` (so `timed()` and `report` are reused). A phase that timed out with `NO_TIME_LEFT` (no time left in the Bash call) is not retried. The retry runs before the loop that pops `_scan`. The new result replaces the phase, with `retried: True`. If it still fails that way, it also gets `environment: True`. Other phases are unchanged.
 
-`baseline` calls `retry_environment` before saving. Its JSON gains `environment_failures` (the names of the phases with `environment`). It exits 1 when a phase errored (124, 126 or 127) or `environment_failures` is not empty.
+`baseline` calls `retry_environment` before saving. Its JSON gains `environment_failures` (the names of the phases with `environment`); those phases also stay in `preexisting_failures` and in the ledger line, as failed phases do today. It exits 1 when a phase errored (124, 126 or 127) or `environment_failures` is not empty.
 
 ### C2 · Gaps (WP-01)
 
-- `_append(line)` adds `"at": time.time()` to every line.
+- `_append(line)` adds `"at": time.time()` to every line unless the line already has one (tests build lines with their own `at`). `log_output` lines do not go through `_append` and carry no `at`: `_gaps` skips them.
 - `timings()` adds `gaps`:
   - Read the lines in order, skipping those without a numeric `at`.
   - For each line after the first, its start is `at - (seconds or 0)`, and its gap is that start minus the previous line's `at`.
   - Report the gaps of `GAP_REPORT_S` or more: at most `MAX_GAPS`, largest first.
   - Each gap gives:
-    - `minutes` (int);
+    - `minutes` (`int(gap // 60)`, floored);
     - `from` and `to` (`%H:%M`, local time);
     - `after` and `before`: the `step` or `command` of the two lines, the command cut to 60 characters.
 
 ### C3 · Texts (WP-02)
 
 ```python
-RELAUNCH = ("relaunch with `start_wave` set to the wave after the last one that closed, not a resume, which would "
-            "replay this answer")
+RELAUNCH = ("relaunch the run, not a resume (which would replay this answer): with no `start_wave` if it stopped at "
+            "prepare, baseline or wave 0, else with `start_wave` set to the wave after the last one that closed")
+# defined above LOST (pipeline_parts.py:51); no braces, since GATE_TIMEOUT_NOTE goes through .format
 LOST = ("the gatekeeper returned no usable result (a timeout or garbled output); the command may have run anyway: "
         "check `agentic.py status`, then " + RELAUNCH)
 GATE_TIMEOUT_NOTE = "...; the command may have run: check `agentic.py status`, then " + RELAUNCH   # same head as today
@@ -125,7 +127,7 @@ BASELINE_ERROR = ("the baseline could not be measured: a verify command did not 
 ```
 The JS mirrors use the same texts. `pipeline.py` and the JS use `BASELINE_ERROR` where they stop at `baseline` today.
 
-`implement.md`, after the resume paragraph: when the result's `detail` names a lost or timed-out gatekeeper answer, do not resume the run from `/workflows`. Relaunch the workflow with `start_wave` set to the wave after the last one the ledger shows as closed, after the release step above.
+`implement.md`, after the resume paragraph: when the result's `detail` names a lost or timed-out gatekeeper answer, do not resume the run from `/workflows`. Relaunch the workflow instead, after the release step above: with `args` `{}` when `failed_stage` is `prepare`, `baseline` or `wave 0` (a `start_wave` would skip the baseline and wave 0), else with `start_wave` set to the wave after the last one the ledger shows as closed.
 
 ## 7. Conventions
 
@@ -158,7 +160,7 @@ The JS mirrors use the same texts. `pipeline.py` and the JS use `BASELINE_ERROR`
   - WP: WP-01
 
 - AC-003 · Scanners skip the scratch folder, and install ignores it (#178)
-  - Scenario: a temporary repo with `.agentic-tmp/x.py` holding a 200-character line, and a `quality --init` baseline.
+  - Scenario: a temporary repo whose `quality --init` baseline is taken first; then `.agentic-tmp/x.py` is created with a 200-character line (the repo's `.gitignore` does not ignore that folder, since `source_files` follows `--exclude-standard`).
   - Action: `agentic.py quality`, `core.source_files`, and `install` into an empty git repo.
   - Expected: `quality` exits 0 and does not name `.agentic-tmp`; `source_files()` lists no `.agentic-tmp/` path; the target's `.gitignore` holds `.agentic-tmp/` once after two installs.
   - Must not: skip a folder that only starts with the same letters (`.agentic-tmpx/y.py` is listed).
@@ -169,10 +171,10 @@ The JS mirrors use the same texts. `pipeline.py` and the JS use `BASELINE_ERROR`
   - Scenario: the engines' texts and implement.md.
   - Action: read `pipeline_parts.LOST`, `gate_timeout_note(["x"])`, `BASELINE_ERROR`, the same in the native dump of the scenario `a gatekeeper timeout at a stage open is not retried`, and implement.md.
   - Expected:
-    - `LOST` and the note contain `relaunch with \`start_wave\``, and so does both engines' detail for that scenario;
+    - `LOST` and the note contain `not a resume` and `no \`start_wave\` if it stopped at prepare, baseline or wave 0`, and so does both engines' detail for that scenario;
     - `BASELINE_ERROR` names `environment`;
     - implement.md says not to resume from `/workflows` after a lost answer.
-  - Must not: drop `check \`agentic.py status\`` from either text.
+  - Must not: drop `check \`agentic.py status\`` from either text; tell implement.md to use a `start_wave` for a stop at `prepare`, `baseline` or `wave 0`.
   - Check: `test_cycle_e.py`, `test_ac_004_*`
   - WP: WP-02
 
@@ -226,7 +228,7 @@ The JS mirrors use the same texts. `pipeline.py` and the JS use `BASELINE_ERROR`
 - Gotchas:
   - `NOTES["2.24.7"]` goes directly above `"2.24.6"`.
   - Old versions in acceptance files are written split (`"2.24." + "6"`).
-  - The README keeps 260 lines or fewer and names no version or count.
+  - The README is at exactly 260 lines: the `start_wave` text replaces words on an existing line, never a new line; it names no version or count.
   - Measure the budget last with `test_lean.code_lines(root)` and `prompt_bytes(root)`, then run `agentic.py flow-history` in the last commit.
 - Validation (by hand; no agent runs this plan): `python3 -m unittest discover -s .claude/bin -p "test_*.py"`; `python3 -m unittest discover -s acceptance`; `python3 -m unittest discover -s qa`; `node .claude/bin/test_workflow.mjs`; `python3 .claude/bin/agentic.py quality`.
 
@@ -269,5 +271,6 @@ The JS mirrors use the same texts. `pipeline.py` and the JS use `BASELINE_ERROR`
 ## 11. Risks and open questions
 
 - A gap of 30 minutes or more can be a long agent turn rather than a suspend. The result does not decide which, and the clock times show when each gap happened.
+- A phase that timed out is retried with the time left in the Bash call; when none is left it is not retried.
 - An environment sign printed by a real test (a test about file locks) would be retried once. If the real failure repeats, the run stops for a person, which is safe.
 - Rollback: install 2.24.6.
