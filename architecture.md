@@ -65,7 +65,7 @@ docs/how-it-works.md                     WP-03
 | implementer.md step 6 names the block | `.claude/agents/implementer.md:65` | The sentence changes | read |
 | architect.md's "WP validation" line | `.claude/commands/architect.md:175` | Gains: never a whole `verify` command | read |
 | Tests that pin the old behaviour | `.claude/bin/test_faster_runs.py:103-114`, `.claude/bin/test_faster_runs.py:264-272`, `.claude/bin/test_faster_runs.py:281-300`, `.claude/bin/test_cycle_c.py:153-164`, `.claude/bin/test_brief_commands.py:14-20` | Updated by WP-02 (section 6, C3) | read |
-| The docs paragraph on auto mode and the brief's block, and the one on the command cache and the hook's whole-command refusals | `docs/how-it-works.md:163`, `docs/how-it-works.md:177` | WP-03 updates both; pins to keep: `auto mode` (`test_cycle_c.py:187`), `end of their brief` (`test_acceptance_v222.py:238`), `agentic.py suite`, `files_command`, `timings` (`test_faster_runs.py:447`) | read |
+| The docs paragraph on auto mode and the brief's block, and the one on the command cache and the hook's whole-command refusals | `docs/how-it-works.md:163`, `docs/how-it-works.md:177` | WP-03 updates both; pins to keep: `auto mode` (`.claude/bin/test_cycle_c.py:186-188`), `end of their brief` (`.claude/bin/test_acceptance_v222.py:238`), `agentic.py suite`, `files_command`, `timings` (`.claude/bin/test_faster_runs.py:447`) | read |
 
 ## 5. Data model
 
