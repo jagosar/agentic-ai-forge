@@ -60,15 +60,16 @@ docs/how-it-works.md                     WP-02
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| The acceptance repair, once per run (`self.repaired`), and its budget check | `.claude/bin/pipeline.py:409-449`, `.claude/workflows/agentic-implement.js:673-712` | Moved unchanged into `RepairMixin`; the new repair mirrors it | read |
+| The acceptance repair, once per run (`self.repaired`), and its budget check | `.claude/bin/pipeline.py:409-449`, `.claude/workflows/agentic-implement.js:673-712` | Moved into `RepairMixin` with the same behaviour; its three lines over 120 characters (414, 436, 439) are rewrapped, since a new file has no long-line allowance | read |
+| `close_review` closes the review and opens QA's stage in one call, before `judge` sees the findings | `.claude/bin/pipeline.py:605-615`, `.claude/workflows/agentic-implement.js:905-915` | The repair reopens QA afterwards | read |
 | `judge` takes the review's confirmed findings, then QA; a finding whose `wp` is not a package becomes `no WP` | `.claude/bin/pipeline.py:684-710`, `.claude/workflows/agentic-implement.js:1080-1095` | The repair runs between `review_stage` and `qa_stage` | read |
 | `owned(findings, owners, root)` names a finding by the zone that owns its first path; JS `ownedBy` and `ownerOf` | `.claude/bin/findings.py:267-290`, `.claude/workflows/agentic-implement.js:210-222` | Called with `{"AT": at_files}` to pick the acceptance files | read |
 | `pipeline_plan` builds the plan JSON (`owners`, `root`) | `.claude/bin/launch.py:689-706` | Gains `at_files: at_entity(manifest)["files"]` | read |
 | `close-stage ... --expect green` runs the whole acceptance command and fails unless it passes | `.claude/bin/stage.py:325-365` | The repair's close when the test-author reports `DONE` | read |
 | Prompts live in `pipeline-spec.json` for the Python engine; the JS writes the same text inline | `.claude/workflows/pipeline-spec.json`, `.claude/workflows/agentic-implement.js:690-695` | `test_author_findings` goes in both, word for word | read |
-| The run's initial keys and the conformance summaries | `.claude/bin/pipeline.py:69-74`, `.claude/workflows/agentic-implement.js:381`, `.claude/bin/test_pipeline.py:170-182`, `.claude/bin/test_workflow.mjs:600-620` | Gain `test_file_repairs` | read |
+| The run's initial keys, the conformance summaries and the keys both engines must agree on | `.claude/bin/pipeline.py:69-74`, `.claude/workflows/agentic-implement.js:386`, `.claude/bin/test_pipeline.py:170-182`, `.claude/bin/test_pipeline.py:238-242`, `.claude/bin/test_workflow.mjs:600-620` | Gain `test_file_repairs` | read |
 | `INSTALL_BIN` lists the shipped modules | `.claude/bin/installer.py:18-21` | Add `pipeline_repair` | read |
-| `pipeline.py` at 796 lines (limit 800); `agentic-implement.js` at 1118 against 1130 | `.claude/quality-baseline.json:54-57` | The mixin frees room; the JS stored size is raised by hand | read |
+| `pipeline.py` at 796 lines (limit 800), `Pipeline.judge` at about 67 lines against a stored 73; `agentic-implement.js` at 1124 lines against 1130 (stored 1100) | `.claude/quality-baseline.json:54-57` | The mixin frees room; the call in `judge` stays within 6 lines; the JS stored size is raised by hand | read |
 
 ## 5. Data model
 
@@ -108,7 +109,8 @@ class RepairMixin:
 4. Close the stage:
    - `close-stage acceptance AT=done --expect green` when the status is `DONE`;
    - `close-stage acceptance AT=blocker` otherwise.
-5. Append `{"findings": n, "test_author": status}` to `run["test_file_repairs"]`.
+5. Append `{"findings": n, "test_author": status}` to `run["test_file_repairs"]`, and `{"stage": "acceptance findings", "ok": <close passed>, "check": <close output>}` to `run["stages"]`, on every path, as `repair_acceptance` does.
+5b. Reopen QA: `seq_retry(["open-stage qa"], "open-stage qa")` on every path. `close_review` already opened QA's stage (`.claude/bin/pipeline.py:613`), so its snapshot predates the test-author's edits, and `close-stage qa` would see them as writes outside QA's zone. If it fails: stop at `review` with `the stage could not be opened`.
 6. Return:
    - `DONE` and the close passed: `{"confirmed": the other findings}`;
    - `DONE` and the close failed: `{"stopped": stop("review", "the test-author's fix left the acceptance tests failing")}`;
@@ -135,7 +137,7 @@ class RepairMixin:
   - Expected:
     - both engines agree on `result`, `failed_stage`, `detail`, `gates`, `gate_calls`, `agents` and `test_file_repairs`;
     - the agents include `test-author:test-author (findings)`;
-    - the gates include `open-stage acceptance` and `close-stage acceptance AT=done --expect green`;
+    - the gates include `open-stage acceptance`, `close-stage acceptance AT=done --expect green` and, after them, `open-stage qa` again;
     - `pending` has no `no WP` item;
     - `test_file_repairs` is `[{"findings": 1, "test_author": "DONE"}]`;
     - the result is `OK`.
@@ -147,7 +149,7 @@ class RepairMixin:
   - Scenario: Annex B, scenarios 2 and 3.
   - Action: both engines run them.
   - Expected:
-    - scenario 2 closes with `close-stage acceptance AT=blocker`, its `pending` holds `no WP`, and the result is `REVIEW`;
+    - scenario 2 closes with `close-stage acceptance AT=blocker`, then `open-stage qa` again, its `pending` holds `no WP`, and the result is `REVIEW`;
     - scenario 3 stops at `review` with `the test-author's fix left the acceptance tests failing`.
   - Must not: drop the findings when the test-author reports `BLOCKER`.
   - Check: `test_cycle_f.py`, `test_ac_002_*`
@@ -187,7 +189,8 @@ class RepairMixin:
   - `pipeline.py` keeps re-exporting everything it re-exports today.
   - Every new JS line stays within 120 characters: the file has 64 long lines, the maximum.
   - The conformance plan gains `"at_files": ["acceptance/"]`.
-  - `test_pipeline.py`'s check that the spec carries every prompt the engines use must see `test_author_findings`.
+  - `test_pipeline.py`'s check that the spec carries every prompt the engines use must see `test_author_findings`, and its key list at lines 238-242 gains `test_file_repairs`.
+  - The call in `judge` stays within 6 lines (its stored allowance).
   - conformance.json is written with `json.dumps(indent=2, ensure_ascii=False)` plus a newline.
 - Validation: `node .claude/bin/test_workflow.mjs`; `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`; `python3 -m unittest discover -s .claude/bin -p test_acceptance_v222.py`; `python3 -m unittest discover -s .claude/bin -p test_install.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_f.py -k ac_001 -k ac_002 -k ac_003`.
 
@@ -240,7 +243,7 @@ class RepairMixin:
 ## 11. Risks and open questions
 
 - The reviewer does not re-check a repaired finding. A test-author that reports `DONE` without fixing it passes, provided the tests stay green, and only QA would notice.
-- `agentic-implement.js` will exceed its allowance of 1130 lines. Before wave 1, the person executing the plan raises its stored `lines` in `.claude/quality-baseline.json` to 1130, which gives an allowance of 1160, and says so in the PR.
+- `agentic-implement.js` will exceed its allowance of 1130 lines. Before wave 1, the person executing the plan raises its stored `lines` in `.claude/quality-baseline.json` from 1100 to 1130, which gives an allowance of 1160, and says so in the PR.
 - `test_lean`'s budget check is red between wave 1 and WP-02.
 - Rollback: install 2.24.7.
 
