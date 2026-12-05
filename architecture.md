@@ -64,7 +64,7 @@ docs/how-it-works.md                     WP-03
 | `commands_block` lists `verify` and `allow_bash`; `write_briefs` adds it to a package's brief | `.claude/bin/brief.py:84-95`, `.claude/bin/launch.py:268-278` | `verify` leaves the JSON; the text changes | read |
 | implementer.md step 6 names the block | `.claude/agents/implementer.md:65` | The sentence changes | read |
 | architect.md's "WP validation" line | `.claude/commands/architect.md:175` | Gains: never a whole `verify` command | read |
-| Tests that pin the old behaviour | `.claude/bin/test_faster_runs.py:103-114`, `.claude/bin/test_faster_runs.py:281-297`, `.claude/bin/test_cycle_c.py:153-164`, `.claude/bin/test_brief_commands.py:14-20` | Updated by WP-02 (section 6, C3) | read |
+| Tests that pin the old behaviour | `.claude/bin/test_faster_runs.py:103-114`, `.claude/bin/test_faster_runs.py:264-272`, `.claude/bin/test_faster_runs.py:281-300`, `.claude/bin/test_cycle_c.py:153-164`, `.claude/bin/test_brief_commands.py:14-20` | Updated by WP-02 (section 6, C3) | read |
 | The docs paragraph on auto mode and the brief's block | `docs/how-it-works.md:163` | WP-03 updates it | read |
 
 ## 5. Data model
@@ -97,7 +97,8 @@ No new data. `REPLAY_FRESH_CALLERS = ("verify", "baseline")` in `command_log.py`
 
 - `test_faster_runs.py`:
   - **Lines 103-114:** the replay is shown with a passing command (`counter("t", 0)`). A new assertion checks that a failing command (`counter("t", 1, ...)`) run twice by `verify` runs twice.
-  - **Lines 293-294:** a writer's whole `verify.tests` (`T`) exits 2 with `the whole suite runs at verification`. A raw line is counted only for a non-writer, so the line `self.assertEqual(...("raw:WP-01", True)...)` becomes `[]` for WP-01.
+  - **Line 269:** `acceptance --all` on a red tree, then `verify`: verify now runs the failing acceptance command again, so `counts` becomes `(3, 1)`. Lines 270-272 stay: `suite` (`by="agent"`) reuses verify's fresh results.
+  - **Lines 295-300:** a writer's whole `verify.tests` (`T`) exits 2 with `the whole suite runs at verification`. A refused command is not logged, so the raw-line assertion becomes `[]`, and line 300's count becomes 0.
 - `test_cycle_c.py:153-160`: the block holds `Bash(python3 -m pytest:*)` and `agentic.py acceptance`, and does not hold `python3 -m pytest -q`.
 - `test_brief_commands.py:16-20`: the JSON is `{"allow_bash": [...]}`. A manifest with `verify` and no `allow_bash` gives `""`.
 
@@ -148,12 +149,12 @@ No new data. `REPLAY_FRESH_CALLERS = ("verify", "baseline")` in `command_log.py`
 - Implements C1.
 - ACs: AC-001.
 - Patterns to mirror: `.claude/bin/command_log.py:143-170`.
-- Gotchas: the pin at `test_faster_runs.py:103-114` is changed by WP-02 (C3), since one package owns that file.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_command_log.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_d.py -k ac_001`.
+- Gotchas: the pins in `test_faster_runs.py` (lines 103-114 and 269) are changed by WP-02 (C3), which runs after this package, so that file is red between the two.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_command_log.py`; `python3 -m unittest discover -s .claude/bin -p test_agentic.py`; `python3 -m unittest discover -s .claude/bin -p test_quality.py`; `python3 -m unittest discover -s .claude/bin -p test_runner_reports.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_d.py -k ac_001`.
 
 #### WP-02 · Brief and hook
 
-- Wave: 1.
+- Wave: 2 (its pins in `test_faster_runs.py` need WP-01's cache change).
 - Files: `.claude/bin/brief.py`, `.claude/bin/guardrail.py`, `.claude/agents/implementer.md`, `.claude/commands/architect.md`, `.claude/bin/test_brief_commands.py`, `.claude/bin/test_cycle_c.py`, `.claude/bin/test_faster_runs.py`.
 - Implements C2, C3.
 - ACs: AC-002.
@@ -163,15 +164,15 @@ No new data. `REPLAY_FRESH_CALLERS = ("verify", "baseline")` in `command_log.py`
 
 #### WP-03 · Docs and release 2.24.6
 
-- Wave: 2.
+- Wave: 3.
 - Files: `docs/how-it-works.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`, `.claude/bin/test_acceptance_v222.py`.
 - ACs: AC-003.
 - Patterns to mirror: `.claude/bin/upgrade.py:156-164`.
 - Gotchas:
   - `NOTES["2.24.6"]` goes directly above `"2.24.5"`.
   - Old versions in acceptance files are written split (`"2.24." + "5"`).
-  - Measure the budget last, and regenerate `flow-history.json` last.
-- Validation: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`; `python3 -m unittest discover -s acceptance`; `python3 -m unittest discover -s qa`; `python3 .claude/bin/agentic.py quality`.
+  - Measure the budget last with `test_lean.code_lines(root)` and `test_lean.prompt_bytes(root)` (implementer.md and architect.md move `prompt_bytes`), write it with its why, then `python3 .claude/bin/agentic.py flow-history` in the last commit.
+- Validation (the maintainer runs it by hand; the whole suites are allowed there, since no agent runs this plan): `python3 -m unittest discover -s .claude/bin -p "test_*.py"`; `python3 -m unittest discover -s acceptance`; `python3 -m unittest discover -s qa`; `python3 .claude/bin/agentic.py quality`.
 
 ```json wp-manifest
 {
@@ -184,9 +185,9 @@ No new data. `REPLAY_FRESH_CALLERS = ("verify", "baseline")` in `command_log.py`
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/command_log.py", ".claude/bin/test_command_log.py"],
      "acs": ["AC-001"], "mirror": [".claude/bin/command_log.py:143-170"]},
-    {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/bin/brief.py", ".claude/bin/guardrail.py", ".claude/agents/implementer.md", ".claude/commands/architect.md", ".claude/bin/test_brief_commands.py", ".claude/bin/test_cycle_c.py", ".claude/bin/test_faster_runs.py"],
+    {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"], "files": [".claude/bin/brief.py", ".claude/bin/guardrail.py", ".claude/agents/implementer.md", ".claude/commands/architect.md", ".claude/bin/test_brief_commands.py", ".claude/bin/test_cycle_c.py", ".claude/bin/test_faster_runs.py"],
      "acs": ["AC-002"], "mirror": [".claude/bin/guardrail.py:375-397", ".claude/bin/brief.py:84-95"]},
-    {"id": "WP-03", "wave": 2, "depends_on": ["WP-01", "WP-02"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
+    {"id": "WP-03", "wave": 3, "depends_on": ["WP-01", "WP-02"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
      "acs": ["AC-003"], "mirror": [".claude/bin/upgrade.py:156-164"]}
   ]
 }
@@ -204,6 +205,7 @@ No new data. `REPLAY_FRESH_CALLERS = ("verify", "baseline")` in `command_log.py`
 |---|---|---|
 | verify and baseline never replay a failure; other callers do (user's choice) | Never store a failure | The wave-0 red check and the stop gate reuse a red result by design (0037); only the verdict that attributes defects must be fresh |
 | The block lists `allow_bash` and `agentic.py acceptance`; the hook refuses a writer's whole `verify` command (user's choice) | Only the brief | The brief alone told agents nothing they could not override; design 0037 already refuses the whole acceptance command the same way |
+| WP-02 after WP-01 | Both in wave 1 | WP-02 owns `test_faster_runs.py`, whose cache pins only hold with WP-01's change |
 | This narrows design 0043's block | Keep `verify` in it | 0043 listed `verify` so agents would not invent command forms (#118); the `allow_bash` prefix rules still give the exact forms, and the whole suite is the verification's job |
 | Version 2.24.6 | 2.25.0 | Fixes |
 
