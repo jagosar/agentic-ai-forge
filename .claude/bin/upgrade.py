@@ -153,6 +153,14 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.24.7": [
+        "A baseline phase that fails for the environment (exit 124, EBUSY, EACCES, EPERM, a file in use) runs once "
+        "more and, failing that way again, stops the run before the waves instead of hiding regressions as a "
+        "pre-existing failure (issue 177). Every scanner skips `.agentic-tmp/`, and install adds it to .gitignore "
+        "(issue 178). A stop on a lost or timed-out gatekeeper answer says to relaunch the run rather than resume it, "
+        "since the workflow cache would replay the answer (issue 179). The result's timings list gaps of 30 minutes "
+        "or more between flow steps, with their times (issue 150).",
+    ],
     "2.24.6": [
         "Verification never replays a failure (issue 174): `verify` and `baseline` run again a command whose cached "
         "result is not 0, while the wave-0 red check, the stop gate and the agents' runs keep reusing results. "

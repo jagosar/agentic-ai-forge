@@ -366,7 +366,13 @@ const REFUTE_CONFIDENCE = 0.7
 // verify and baseline run the whole suite: each goes in a gatekeeper call of its own, so it fits in one Bash timeout.
 const WAVE_TAIL = ['verify', 'open-stage review', 'callers']
 const HOOKS_DEAD = 'the guardrail hook is not running in this session: run `agentic.py hooks-check` for the cause, or use /implement fallback'
-const LOST = 'the gatekeeper returned no usable result (a timeout or garbled output); the command may have run anyway: check `agentic.py status` before resuming'
+// pipeline_parts.RELAUNCH, LOST and BASELINE_ERROR: the same texts (design 0045).
+const RELAUNCH = 'relaunch the run, not a resume (which would replay this answer): with no `start_wave` if it ' +
+  'stopped at prepare, baseline or wave 0, else with `start_wave` set to the wave after the last one that closed'
+const LOST = 'the gatekeeper returned no usable result (a timeout or garbled output); the command may have run ' +
+  `anyway: check \`agentic.py status\`, then ${RELAUNCH}`
+const BASELINE_ERROR = 'the baseline could not be measured: a verify command did not run, timed out or failed for ' +
+  'the environment (see `environment_failures` in the baseline)'
 // Files close-stage saw change for an ID ("WP-01: 2 file(s) changed: a, b"), to compare an agent's claims with disk.
 const changedBy = (out, id) => {
   const m = String(out || '').match(new RegExp(`^${id}: \\d+ file\\(s\\) changed(?:: (.*))?$`, 'm'))
@@ -442,7 +448,7 @@ const missingContext = rep => {
 // pipeline_parts.gate_timeout_note: the same text.
 const gateTimeoutNote = labels => (labels.length
   ? `; the gatekeeper's Bash call timed out (exit 124) at ${labels.join(', ')} and was not retried, ` +
-    'since the command may have run: check `agentic.py status` before resuming'
+    `since the command may have run: check \`agentic.py status\`, then ${RELAUNCH}`
   : '')
 const stop = (stage, detail, extra) =>
   ({ ...run, result: 'REVIEW', failed_stage: stage, detail: detail + gateTimeoutNote(run.gate_timeouts),
@@ -1007,7 +1013,7 @@ if (startWave === null) {
   const base = step(await seq(['baseline'], 'baseline'), 0)
   if (!base) return stop('baseline', LOST)
   run.baseline = lastJson(base.output)
-  if (!ok(base)) return stop('baseline', 'a verify command could not be run (it does not exist or timed out)', { gate: base })
+  if (!ok(base)) return stop('baseline', BASELINE_ERROR, { gate: base })
 }
 
 // ---------- Wave 0 ----------

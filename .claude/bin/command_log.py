@@ -8,6 +8,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -20,6 +21,9 @@ CACHE_DIR = STATE / "cache"
 CACHE_MAX_ENTRIES = 40  # results kept; a run's commands times its trees rarely pass it, and the oldest go first
 NOT_STORED = (124, 126, 127)  # a timeout or a command that could not start says nothing about the tree
 STORED_KEYS = ("code", "tail", "lines", "scan", "report")
+GAP_REPORT_S = 1800  # a gap this long between flow steps is listed in timings (design 0045)
+MAX_GAPS = 5
+GAP_LABEL_CHARS = 60
 REPLAY_FRESH_CALLERS = ("verify", "baseline")  # their verdict attributes defects: a failure is never replayed (0044)
 DEFAULT_COMMAND_TIMEOUT_S = 900
 DEFAULT_BASH_LIMIT_MS = 600000  # Claude Code's documented default for BASH_MAX_TIMEOUT_MS (not measured here)
@@ -137,7 +141,7 @@ def _append(line):
     try:
         STATE.mkdir(parents=True, exist_ok=True)
         with open(COMMAND_LOG, "a", encoding="utf-8") as fh, compat.locked(fh):
-            fh.write(json.dumps(line, ensure_ascii=False) + "\n")
+            fh.write(json.dumps(dict({"at": time.time()}, **line), ensure_ascii=False) + "\n")  # 0045: its time
     except OSError:
         pass
 
@@ -249,8 +253,30 @@ def timings():
         row["seconds"] = round(row["seconds"] + seconds, 2)
     total = round(float(sum(s["seconds"] for s in steps.values())), 2)
     result = {"seconds": total, "steps": _by_seconds(steps.values()), "commands": _by_seconds(commands.values())}
+    gaps = _gaps(lines)
+    result = dict(result, gaps=gaps) if gaps else result
     cuts = _outputs(lines)
     return dict(result, outputs=cuts) if cuts else result
+
+
+def _label(line):
+    return line.get("step") or str(line.get("command") or "")[:GAP_LABEL_CHARS]
+
+
+def _gaps(lines):
+    """Design 0045: the gaps of GAP_REPORT_S or more between one logged line's end and the next one's start, largest
+    first, with their clock times. A long agent turn and a sleeping computer both leave one; the result does not say
+    which."""
+    timed = [x for x in lines if isinstance(x.get("at"), (int, float)) and (x.get("step") or x.get("command"))]
+    found = []
+    for before, after in zip(timed, timed[1:]):
+        seconds = after.get("seconds") if isinstance(after.get("seconds"), (int, float)) else 0.0
+        gap = after["at"] - seconds - before["at"]
+        if gap >= GAP_REPORT_S:
+            found.append({"minutes": int(gap // 60), "from": time.strftime("%H:%M", time.localtime(before["at"])),
+                          "to": time.strftime("%H:%M", time.localtime(after["at"] - seconds)),
+                          "after": _label(before), "before": _label(after)})
+    return sorted(found, key=lambda g: -g["minutes"])[:MAX_GAPS]
 
 
 def _outputs(lines):

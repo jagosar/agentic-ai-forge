@@ -77,7 +77,8 @@ TEMPLATE_MARKER = "<!-- agentic-flow-template -->"  # README.md's first line in 
 RULES_LIBRARY = ROOT / ".claude" / "rules-library"
 RULES_DIR = ROOT / ".claude" / "rules" / "agentic"  # Claude Code carga .claude/rules/; agentic/ lo gestiona rules-sync
 # Repo scanning, shared by the stack detection, the code map, the callers and the ratchet.
-SKIP_DIRS = {".git", ".claude", "node_modules", "vendor", ".venv", "venv", "env", "dist", "build", "target", "out",
+SKIP_DIRS = {".git", ".claude", ".agentic-tmp", "node_modules", "vendor", ".venv", "venv", "env", "dist", "build",
+             "target", "out",
              "__pycache__", ".tox", ".mypy_cache", ".pytest_cache", ".next", "coverage"}
 # Top-level public symbols, by extension, for the code map. One regex per line; private ones are skipped.
 SYMBOL_RES = {
