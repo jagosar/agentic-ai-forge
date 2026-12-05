@@ -65,7 +65,7 @@ docs/how-it-works.md                     WP-03
 | implementer.md step 6 names the block | `.claude/agents/implementer.md:65` | The sentence changes | read |
 | architect.md's "WP validation" line | `.claude/commands/architect.md:175` | Gains: never a whole `verify` command | read |
 | Tests that pin the old behaviour | `.claude/bin/test_faster_runs.py:103-114`, `.claude/bin/test_faster_runs.py:264-272`, `.claude/bin/test_faster_runs.py:281-300`, `.claude/bin/test_cycle_c.py:153-164`, `.claude/bin/test_brief_commands.py:14-20` | Updated by WP-02 (section 6, C3) | read |
-| The docs paragraph on auto mode and the brief's block | `docs/how-it-works.md:163` | WP-03 updates it | read |
+| The docs paragraph on auto mode and the brief's block, and the one on the command cache and the hook's whole-command refusals | `docs/how-it-works.md:163`, `docs/how-it-works.md:177` | WP-03 updates both; pins to keep: `auto mode` (`test_cycle_c.py:187`), `end of their brief` (`test_acceptance_v222.py:238`), `agentic.py suite`, `files_command`, `timings` (`test_faster_runs.py:447`) | read |
 
 ## 5. Data model
 
@@ -79,19 +79,20 @@ No new data. `REPLAY_FRESH_CALLERS = ("verify", "baseline")` in `command_log.py`
 
 ### C2 · Brief and hook (WP-02)
 
-- `commands_block(manifest)`: `""` when `allow_bash` is empty or missing. Otherwise the text below, then a fenced JSON block holding `json.dumps({"allow_bash": [...]}, indent=2)`:
+- `commands_block(manifest)`: `""` when `allow_bash` is empty and `verify` has no phase other than `tests`. Otherwise the text below (a Python string: its line breaks are spaces except the `\n` shown), then a fenced JSON block holding `json.dumps({"verify": <verify without "tests">, "allow_bash": [...]}, indent=2)` (a missing key written empty):
 
   ```
   \n### Commands you may run\n\nRun your package's own tests (a file or a selection, within these rules) and
-  `python3 .claude/bin/agentic.py acceptance`, the acceptance tests of this run; do not invent another form of them.
-  The whole suite (a `verify` command as it is) runs at verification after the wave: the hook refuses it here.
+  `python3 .claude/bin/agentic.py acceptance`, the acceptance tests of this run, and the build, type and lint commands below;
+  do not invent another form of them. The whole test suite (`verify.tests` as it is) runs at verification after the wave:
+  the hook refuses it here.
   A command outside these rules, such as inline `powershell -Command`, can be refused (auto mode judges it); list a
   check you could not run in `not_checked`.\n\n
   ```
 
-- `whole_suite_rule`: a writer whose `head` equals any `verify` command (`any(whole(c) for c in verify.values())`) is refused with: `"{owner}: command blocked, the whole suite runs at verification after the wave: run your own tests (a file or a selection) or `{AGENT_ACCEPTANCE}`: {cmd}"`. QA's rule and the counting of other whole runs stay as they are.
-- implementer.md step 6: replace the sentence added in 0043 with: `Run your checks with the commands your brief lists under "Commands you may run": your own tests and `agentic.py acceptance`; never a whole `verify` command, which the hook refuses.`
-- architect.md line 175: `- **WP validation:** the commands it must pass before saying `DONE`: its own tests (a file or a selection) and `agentic.py acceptance`, never a whole `verify` command (the hook refuses it in a wave).`
+- `whole_suite_rule`: a writer whose `head` equals `verify.tests` (`whole(verify.get("tests"))`, as QA's rule reads it) is refused with: `"{owner}: command blocked, the whole suite runs at verification after the wave: run your own tests (a file or a selection) or `{AGENT_ACCEPTANCE}`: {cmd}"`. The `build`, `types` and `lint` commands stay allowed: some have no smaller form, and a package must leave no new warnings. QA's rule and the counting of other whole runs stay as they are.
+- implementer.md step 6: replace the sentence added in 0043 with: `Run your checks with the commands your brief lists under "Commands you may run": your own tests and `agentic.py acceptance`; never the whole `verify.tests` suite, which the hook refuses; the build, type and lint commands are allowed.`
+- architect.md line 175: `- **WP validation:** the commands it must pass before saying `DONE`: its own tests (a file or a selection), `agentic.py acceptance` and, if needed, the build, type or lint commands; never the whole `verify.tests` suite (the hook refuses it in a wave).`
 
 ### C3 · Pinned tests (WP-02)
 
@@ -100,7 +101,7 @@ No new data. `REPLAY_FRESH_CALLERS = ("verify", "baseline")` in `command_log.py`
   - **Line 269:** `acceptance --all` on a red tree, then `verify`: verify now runs the failing acceptance command again, so `counts` becomes `(3, 1)`. Lines 270-272 stay: `suite` (`by="agent"`) reuses verify's fresh results.
   - **Lines 295-300:** a writer's whole `verify.tests` (`T`) exits 2 with `the whole suite runs at verification`. A refused command is not logged, so the raw-line assertion becomes `[]`, and line 300's count becomes 0.
 - `test_cycle_c.py:153-160`: the block holds `Bash(python3 -m pytest:*)` and `agentic.py acceptance`, and does not hold `python3 -m pytest -q`.
-- `test_brief_commands.py:16-20`: the JSON is `{"allow_bash": [...]}`. A manifest with `verify` and no `allow_bash` gives `""`.
+- `test_brief_commands.py:16-20`: the JSON is `{"verify": {<phases other than tests>}, "allow_bash": [...]}`. A manifest whose `verify` holds only `tests`, with no `allow_bash`, gives `""`. In `test_the_slice_itself_carries_no_block` (lines 22-26), add `allow_bash` to the manifest so the test still proves something.
 
 ## 7. Conventions
 
@@ -123,7 +124,7 @@ No new data. `REPLAY_FRESH_CALLERS = ("verify", "baseline")` in `command_log.py`
   - Scenario: a temporary repo whose manifest has `verify` `{"tests": "<PY> t.py"}` and `allow_bash` `["Bash(python3 -m unittest:*)"]`.
   - Action: `agentic.py briefs`; the hook for `<PY> t.py` as `WP-01`, as `AT` and as `QA`.
   - Expected: WP-01's brief block holds `Bash(python3 -m unittest:*)` and `agentic.py acceptance` and not `t.py`. The hook exits 2 for `WP-01` and `AT` with `the whole suite runs at verification`, and for `QA` with `agentic.py suite`.
-  - Must not: refuse a subset (`<PY> t.py -k one`), a command with no owner, or `agentic.py acceptance`.
+  - Must not: refuse a subset (`<PY> t.py -k one`), a command with no owner, `agentic.py acceptance`, or a writer's whole `verify.lint` (a manifest with `lint` `<PY> lint.py`: the hook exits 0 and the block lists it).
   - Check: `test_cycle_d.py`, `test_ac_002_*`; fails on `main`
   - WP: WP-02
 
@@ -204,13 +205,14 @@ No new data. `REPLAY_FRESH_CALLERS = ("verify", "baseline")` in `command_log.py`
 | Decision | Discarded | Why |
 |---|---|---|
 | verify and baseline never replay a failure; other callers do (user's choice) | Never store a failure | The wave-0 red check and the stop gate reuse a red result by design (0037); only the verdict that attributes defects must be fresh |
-| The block lists `allow_bash` and `agentic.py acceptance`; the hook refuses a writer's whole `verify` command (user's choice) | Only the brief | The brief alone told agents nothing they could not override; design 0037 already refuses the whole acceptance command the same way |
+| The block lists `allow_bash`, the non-test `verify` commands and `agentic.py acceptance`; the hook refuses a writer's whole `verify.tests` (user's choice) | Only the brief | The brief alone told agents nothing they could not override; design 0037 already refuses the whole acceptance command the same way |
 | WP-02 after WP-01 | Both in wave 1 | WP-02 owns `test_faster_runs.py`, whose cache pins only hold with WP-01's change |
-| This narrows design 0043's block | Keep `verify` in it | 0043 listed `verify` so agents would not invent command forms (#118); the `allow_bash` prefix rules still give the exact forms, and the whole suite is the verification's job |
+| Only `verify.tests` is refused and left out of the block | Every `verify` phase | Build, type and lint commands often have no smaller form, and a package must leave no new warnings; the issue is the test suite under load |
+| This narrows design 0043's block | Keep `verify.tests` in it | 0043 listed `verify` so agents would not invent command forms (#118); the `allow_bash` prefix rules still give the exact forms, and the whole suite is the verification's job |
 | Version 2.24.6 | 2.25.0 | Fixes |
 
 ## 11. Risks and open questions
 
-- A project whose package validation was a whole `verify` command (allowed until now) now has it refused in a wave. The refusal names what to run instead, and architect.md stops writing such validations.
+- A project whose package validation was the whole `verify.tests` command (allowed until now) now has it refused in a wave. The refusal names what to run instead, and architect.md stops writing such validations.
 - The cause of the empty replays in #174 is not known (section 2).
 - Rollback: install 2.24.5.
