@@ -30,6 +30,8 @@ Launch the saved workflow with the Workflow tool:
 
 **A resumed run** (you were given a wave): the agents of the stopped run still hold their claims, and the new agents could not claim. First ask the user to confirm in `/workflows` that no `agentic-implement` run is still running (you cannot see it), then run `python3 .claude/bin/agentic.py release` (it frees every claim), then launch. Never free claims while a run is live.
 
+**A run stopped on a lost or timed-out gatekeeper answer** (its `detail` says so): do not resume it from `/workflows`, which would replay that answer from the workflow's cache. Run `python3 .claude/bin/agentic.py release`, then relaunch: with `args` `{}` when `failed_stage` is `prepare`, `baseline` or `wave 0` (a `start_wave` would skip the baseline and wave 0), else with `start_wave` set to the wave after the last one the ledger shows as closed.
+
 It runs in the background. Tell the user in one line that it has started, that they can follow it with `/workflows` and keep talking to you, and that nobody (they, you or another session) may commit, switch branches or edit files in this folder until it ends: the guard compares the git state at every stage and stops the run if it changed. Then end your turn. Do not wait or poll: the completion notification will wake you.
 
 While it runs:

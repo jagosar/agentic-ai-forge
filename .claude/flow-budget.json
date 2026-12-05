@@ -1,5 +1,5 @@
 {
-  "code_lines": 10128,
-  "prompt_bytes": 109479,
-  "why": "2.24.6 (design 0044, issues 174, 175): +18 code lines for verification's fresh run of a cached failure, the hook's refusal of a writer's whole test suite and the commands block without it; +236 prompt bytes for implementer.md's and architect.md's commands sentences"
+  "code_lines": 10205,
+  "prompt_bytes": 109931,
+  "why": "2.24.7 (design 0045, issues 177, 178, 179, 150): +77 code lines for the baseline's environment retry, the command log's times and gaps, and the relaunch texts in both engines; +452 prompt bytes for implement.md's relaunch paragraph"
 }

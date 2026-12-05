@@ -342,6 +342,15 @@ def console_lines(console):
             kept.append(line)
     return kept
 
+def run_phase(manifest, name, cmd, by, started):
+    """One verify phase, with the time left in the Bash call that started at `started`."""
+    timeout = command_log.timeout_for(time.monotonic() - started)
+    r = command_log.run_logged(manifest, name, cmd, by, timeout)
+    phase = {"name": name, "command": cmd, "exit": r["code"], "passed": r["code"] == 0, "tail": r["tail"],
+             "_scan": r["scan"], "seconds": r["seconds"], "cached": r["cached"]}
+    phase = timed(phase, r["code"], timeout)
+    return dict(phase, report=r["report"]) if r["report"] else phase
+
 def run_phases(manifest, by, started):
     """The verify phases, in order, sharing one Bash call's time from `started` (design 0042)."""
     cfg = manifest.get("verify", {})
@@ -350,12 +359,7 @@ def run_phases(manifest, by, started):
         if name not in cfg:
             phases.append({"name": name, "skipped": True})
             continue
-        timeout = command_log.timeout_for(time.monotonic() - started)
-        r = command_log.run_logged(manifest, name, cfg[name], by, timeout)
-        phase = {"name": name, "command": cfg[name], "exit": r["code"], "passed": r["code"] == 0, "tail": r["tail"],
-                 "_scan": r["scan"], "seconds": r["seconds"], "cached": r["cached"]}
-        phase = timed(phase, r["code"], timeout)
-        phases.append(dict(phase, report=r["report"]) if r["report"] else phase)
+        phases.append(run_phase(manifest, name, cfg[name], by, started))
     extra = quality_phase()
     if extra:
         phases.append(extra)
@@ -408,6 +412,8 @@ def own_lines(manifest, suspects, phase, scan, by_criteria):
             if text not in mine and len(mine) < SUSPECT_MAX_LINES:
                 mine.append(text)
 
+# A failure the environment caused, not the code (design 0045): a busy or locked file, no permission.
+ENVIRONMENT_RE = re.compile(r"\b(EBUSY|EACCES|EPERM)\b|being used by another process|resource busy", re.I)
 QUALITY_FAIL_RE = re.compile(r"^FAIL (?:file|function) (.+?) exceeds ")
 ZONES = (("AT", at_entity), ("QA", qa_entity))  # the zones no work package may edit, and whose files quality measures
 
@@ -448,6 +454,28 @@ def quality_limits_text():
             "in a test) or nested deeper than {nesting}. What is already over a limit has its own allowance in "
             f"{QUALITY_BASELINE}.\n").format(**limits)
 
+def environment_failed(phase):
+    """A failed phase whose output shows the environment at fault (a timeout, a busy or locked file), not the code."""
+    if phase.get("passed") is not False:
+        return False
+    if phase.get("exit") == 124:
+        return command_log.NO_TIME_LEFT not in (phase.get("tail") or [])
+    return any(ENVIRONMENT_RE.search(str(line)) for line in (phase.get("tail") or []) + (phase.get("_scan") or []))
+
+def retry_environment(manifest, phases, started):
+    """Design 0045: a baseline phase that failed for the environment runs once more; still failing that way, it is
+    marked `environment`, which stops the run before the waves instead of hiding regressions as pre-existing."""
+    cfg = manifest.get("verify", {})
+    out = []
+    for phase in phases:
+        name = phase.get("name")
+        if name not in VERIFY_PHASES or name not in cfg or not environment_failed(phase):
+            out.append(phase)
+            continue
+        again = dict(run_phase(manifest, name, cfg[name], "baseline", started), retried=True)
+        out.append(dict(again, environment=True) if environment_failed(again) else again)
+    return out
+
 def baseline(manifest):
     """Baseline: the state of the verify phases BEFORE touching anything. Separates regressions from existing failures.
     Without verify commands there is nothing to measure: it does nothing (the workflow always asks for it)."""
@@ -455,7 +483,8 @@ def baseline(manifest):
         BASELINE.unlink(missing_ok=True)
         print(json.dumps({"phases": [], "preexisting_failures": [], "skipped": True}))
         sys.exit(0)
-    phases = run_phases(manifest, "baseline", time.monotonic())
+    started = time.monotonic()
+    phases = retry_environment(manifest, run_phases(manifest, "baseline", started), started)
     saved = []
     for ph in phases:
         scan = ph.pop("_scan", None)
@@ -464,9 +493,11 @@ def baseline(manifest):
     BASELINE.write_text(json.dumps({"phases": saved}, ensure_ascii=False, indent=2), encoding="utf-8")
     failing = [p["name"] for p in phases if p.get("passed") is False]
     ledger_stage("baseline", "OK" if not failing else "with existing failures: " + ", ".join(failing))
-    print(json.dumps({"phases": phases, "preexisting_failures": failing}, ensure_ascii=False))
+    environment = [p["name"] for p in phases if p.get("environment")]
+    print(json.dumps({"phases": phases, "preexisting_failures": failing, "environment_failures": environment},
+                     ensure_ascii=False))
     errored = [p["name"] for p in phases if p.get("exit") in (124, 126, 127)]
-    sys.exit(1 if errored else 0)
+    sys.exit(1 if errored or environment else 0)
 
 def verify(manifest):
     """The verify phases and green acceptance. With a baseline, a phase that already failed is a 'pre-existing failure'

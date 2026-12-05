@@ -147,7 +147,7 @@ If a stage stops (a blocked package, a broken acceptance test), fix the cause an
   <p align="center"><img src="../assets/screens/ledger.png" width="760" alt="The ledger after a real run: every stage OK and six agents done or passed."></p>
 
 - **"Is it stuck?"** When an agent of the run is waiting for your permission or an answer, `agentic.py status` lists it first, under **Waiting for you**: which package it is, what it asks for and since when. Approve or answer the prompt in Claude Code and the line goes away. Under **Quiet agents** it lists the agents with no tool call for 15 minutes: a long test, or a hung agent. A computer that sleeps stops the agents, so keep it awake for a long run: `caffeinate -i` on macOS, `systemd-inhibit` on Linux, `powercfg /change standby-timeout-ac 0` on Windows.
-- **"Stop."** With the native workflow, from `/workflows`: select the run and press `x`; `p` pauses and resumes, and a stopped run can be relaunched, reusing what already finished. In the fallback mode, `agentic.py stop` kills the processes and the stage ends in `REVISAR` with `STOPPED`.
+- **"Stop."** With the native workflow, from `/workflows`: select the run and press `x`; `p` pauses and resumes, and a stopped run can be relaunched, reusing what already finished (after a lost gatekeeper answer, relaunch it instead, with `start_wave` past wave 0, as the stop's detail says). In the fallback mode, `agentic.py stop` kills the processes and the stage ends in `REVISAR` with `STOPPED`.
 
 ## Configuration
 

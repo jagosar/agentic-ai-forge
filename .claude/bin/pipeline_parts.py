@@ -48,8 +48,13 @@ RETRY_OUTPUT = 300  # characters of a crashed step's output kept in environment_
 NOT_RUN_RE = re.compile(r"^\s*not run:", re.I)  # an implementer check it could not run
 HOOKS_DEAD = ("the guardrail hook is not running in this session: run `agentic.py hooks-check` for the cause, "
               "or use /implement fallback")
+# Claude Code's workflow cache replays a call that returned, so a lost answer is relaunched, never resumed (0045).
+RELAUNCH = ("relaunch the run, not a resume (which would replay this answer): with no `start_wave` if it stopped at "
+            "prepare, baseline or wave 0, else with `start_wave` set to the wave after the last one that closed")
 LOST = ("the gatekeeper returned no usable result (a timeout or garbled output); the command may have run anyway: "
-        "check `agentic.py status` before resuming")
+        "check `agentic.py status`, then " + RELAUNCH)
+BASELINE_ERROR = ("the baseline could not be measured: a verify command did not run, timed out or failed for the "
+                  "environment (see `environment_failures` in the baseline)")
 
 
 class Halted(BaseException):
@@ -103,7 +108,7 @@ TIMED_OUT_HINT = ("raise command_timeout_s in .claude/agentic.json, and BASH_MAX
 
 
 GATE_TIMEOUT_NOTE = ("; the gatekeeper's Bash call timed out (exit 124) at {labels} and was not retried, since the "
-                     "command may have run: check `agentic.py status` before resuming")
+                     "command may have run: check `agentic.py status`, then " + RELAUNCH)
 
 
 def gate_timeout_note(labels):

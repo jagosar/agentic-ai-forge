@@ -35,7 +35,7 @@ UPGRADE_KEPT = ".claude/state/upgrade"  # new versions of files the user edited,
 RESULT_FILE = ".agentic-result.json"  # where the workflow leaves its result for save-result
 
 # settings.local.json holds one machine's permissions and Git Bash path (sync-permissions, doctor --fix).
-INSTALL_GITIGNORE = [".claude/state/", RESULT_FILE, ".claude/settings.local.json"]
+INSTALL_GITIGNORE = [".claude/state/", RESULT_FILE, ".claude/settings.local.json", ".agentic-tmp/"]  # 0045: scratch
 
 WORKFLOW_NAME = "agentic-implement"
 
