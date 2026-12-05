@@ -81,17 +81,22 @@ def section_eight(body, wanted_acs, wp_id):
     return out if seen_ac and seen_wp else None
 
 
-COMMANDS_TEXT = ("\n### Commands you may run\n\nRun your checks with these commands, `python3 .claude/bin/agentic.py "
-                 "acceptance` and your package's validation commands; do not invent another form of them. A command "
-                 "outside them, such as inline `powershell -Command`, can be refused (auto mode judges it); list a "
-                 "check you could not run in `not_checked`.\n\n")
+COMMANDS_TEXT = (
+    "\n### Commands you may run\n\nRun your package's own tests (a file or a selection, within these rules) and "
+    "`python3 .claude/bin/agentic.py acceptance`, the acceptance tests of this run, and the build, type and lint "
+    "commands below; do not invent another form of them. The whole test suite (`verify.tests` as it is) runs at "
+    "verification after the wave: the hook refuses it here. A command outside these rules, such as inline "
+    "`powershell -Command`, can be refused (auto mode judges it); list a check you could not run in "
+    "`not_checked`.\n\n")
 
 
 def commands_block(manifest):
-    """The commands a package may run, for the end of its brief (design 0043); "" when the manifest names none."""
-    if not manifest.get("verify") and not manifest.get("allow_bash"):
+    """The commands a package may run, for the end of its brief (designs 0043, 0044): the allow rules and the verify
+    commands other than the test suite, which runs at verification; "" when there are none."""
+    verify = {k: v for k, v in (manifest.get("verify") or {}).items() if k != "tests"}
+    if not verify and not manifest.get("allow_bash"):
         return ""
-    listed = {"verify": manifest.get("verify") or {}, "allow_bash": manifest.get("allow_bash") or []}
+    listed = {"verify": verify, "allow_bash": manifest.get("allow_bash") or []}
     return COMMANDS_TEXT + "```json\n" + json.dumps(listed, indent=2) + "\n```\n"
 
 

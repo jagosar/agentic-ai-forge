@@ -20,6 +20,7 @@ CACHE_DIR = STATE / "cache"
 CACHE_MAX_ENTRIES = 40  # results kept; a run's commands times its trees rarely pass it, and the oldest go first
 NOT_STORED = (124, 126, 127)  # a timeout or a command that could not start says nothing about the tree
 STORED_KEYS = ("code", "tail", "lines", "scan", "report")
+REPLAY_FRESH_CALLERS = ("verify", "baseline")  # their verdict attributes defects: a failure is never replayed (0044)
 DEFAULT_COMMAND_TIMEOUT_S = 900
 DEFAULT_BASH_LIMIT_MS = 600000  # Claude Code's documented default for BASH_MAX_TIMEOUT_MS (not measured here)
 BASH_MARGIN_S = 60  # what one Bash call keeps for the steps after verify (quality, open-stage review, callers)
@@ -156,6 +157,8 @@ def run_logged(manifest, key, cmd, by, timeout=None):
     cached = argv is not None and tree is not None and os.environ.get("AGENTIC_NO_CACHE") != "1"
     entry = _entry(key, argv, tree) if cached else None
     hit = _stored(entry) if entry else None
+    if hit is not None and hit["code"] != 0 and by in REPLAY_FRESH_CALLERS:
+        hit = None  # a failure may come from load or the environment: verification runs it again
     if hit is not None:
         _append({"command": shown, "tree": tree, "seconds": 0.0, "exit": hit["code"], "cached": True, "by": by})
         return dict(hit, seconds=0.0, cached=True)

@@ -100,7 +100,7 @@ class CacheTests(Case):
         return next(p for p in out["phases"] if p["name"] == "tests")
 
     def test_ac_001_a_command_is_not_run_twice_on_the_same_tree(self):
-        self.repo.write("t.py", counter("t", 1, "FAILED test_a"))
+        self.repo.write("t.py", counter("t", 0, "ok test_a"))
         first, second = self.verify_tests(), self.verify_tests()
         self.assertEqual(len(self.calls("t")), 1)
         self.assertEqual((second["cached"], second["seconds"]), (True, 0.0))
@@ -111,6 +111,10 @@ class CacheTests(Case):
         mine = [x for x in self.commands() if x["command"].endswith("t.py")]
         self.assertEqual([x["cached"] for x in mine], [False, True, False])
         self.assertTrue(all(x["by"] == "verify" for x in mine), mine)
+        self.repo.write("t.py", counter("t", 1, "FAILED test_a"))  # design 0044: verify never replays a failure
+        self.verify_tests()
+        self.assertFalse(self.verify_tests()["cached"])
+        self.assertEqual(len(self.calls("t")), 4)
 
     def test_ac_001_a_command_that_could_not_run_is_not_stored(self):
         repo = Repo(dict(SCOPED, verify={"tests": "no-such-program-xyz"}))
@@ -266,7 +270,7 @@ class AgentCommandTests(Case):
         self.assertNotIn("Scope:", whole.stdout)
         self.repo.run("verify")
         counts = (len(self.calls("acc")), len(self.calls("t")))
-        self.assertEqual(counts, (2, 1))
+        self.assertEqual(counts, (3, 1), "verify runs the failing acceptance command again (design 0044)")
         suite = self.repo.run("suite")
         self.assertEqual((len(self.calls("acc")), len(self.calls("t"))), counts)
         self.assertEqual((suite.stdout.count("(reused)"), suite.returncode), (2, 1), suite.stdout)
@@ -292,12 +296,14 @@ class RedirectTests(Case):
             self.assertEqual(r.returncode, 2, r.stderr)
             self.assertIn(f"`{SUITE_CMD}`", r.stderr)
         self.assertEqual(self.log(), [], "a refused command is not logged")
-        self.assertEqual(self.bash(T, "WP-01").returncode, 0)
-        self.assertEqual([(x["by"], x["command"].endswith("t.py")) for x in self.commands()], [("raw:WP-01", True)])
+        refused = self.bash(T, "WP-01")  # design 0044: a writer never runs the whole test suite
+        self.assertEqual(refused.returncode, 2, refused.stderr)
+        self.assertIn("the whole suite runs at verification", refused.stderr)
+        self.assertEqual(self.commands(), [])
         for command, owner in ((A + " -k one", "WP-01"), (A, None), (AGENT_CMD, "WP-01"), (SUITE_CMD, "QA")):
             with self.subTest(command=command, owner=owner):
                 self.assertEqual(self.bash(command, owner).returncode, 0)
-        self.assertEqual(len(self.commands()), 1)
+        self.assertEqual(len(self.commands()), 0)
 
     def test_ac_007_an_unreadable_manifest_refuses_nothing(self):
         repo = Repo(raw_manifest="{")

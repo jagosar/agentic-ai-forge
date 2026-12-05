@@ -172,7 +172,7 @@ For each WP, a heading `#### WP-NN · <goal>` (what lets `agentic.py briefs` giv
 - **Patterns to mirror:** `file:lines` of existing code the WP must copy in style and structure, and what to take from each. They also go in the manifest's `mirror`.
 - **Gotchas:** what goes wrong if it is not known (initialisation order, side effects, compatibility, odd data).
 - **Exact imports and APIs:** what the WP must use, with its import path.
-- **WP validation:** the commands it must pass before saying `DONE`.
+- **WP validation:** the commands it must pass before saying `DONE`: its own tests (a file or a selection), `agentic.py acceptance` and, if needed, the build, type or lint commands; never the whole `verify.tests` suite (the hook refuses it in a wave).
 
 (manifest, see below)
 

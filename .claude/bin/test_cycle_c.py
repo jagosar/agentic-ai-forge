@@ -155,7 +155,7 @@ class BriefTests(unittest.TestCase):
         out = self.briefs(m)
         wp = out["WP-01"]
         self.assertIn("### Commands you may run", wp)
-        self.assertIn("python3 -m pytest -q", wp)
+        self.assertNotIn("python3 -m pytest -q", wp.split("### Commands you may run", 1)[1], "design 0044")
         self.assertIn("Bash(python3 -m pytest:*)", wp)
         self.assertIn("agentic.py acceptance", wp.split("### Commands you may run", 1)[1])
         rules = wp.find("Rules")
