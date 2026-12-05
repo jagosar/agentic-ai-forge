@@ -153,6 +153,13 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.24.6": [
+        "Verification never replays a failure (issue 174): `verify` and `baseline` run again a command whose cached "
+        "result is not 0, while the wave-0 red check, the stop gate and the agents' runs keep reusing results. "
+        "Packages no longer run the whole suite during their wave (issue 175): the hook refuses a package's or the "
+        "test-author's whole `verify.tests` command, and the brief's Commands you may run block lists the allow "
+        "rules, the build, type and lint commands and `agentic.py acceptance`, not the test suite.",
+    ],
     "2.24.5": [
         "A gatekeeper Bash call that timed out (exit 124) is no longer retried, since the command may have run: the "
         "run records it in `gate_timeouts` and its stop says where (issue 150). `agentic.py status` lists under Quiet "

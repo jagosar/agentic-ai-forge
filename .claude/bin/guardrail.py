@@ -373,9 +373,9 @@ def whole_commands(cmd):
         return None
 
 def whole_suite_rule(owner_id, cmd):
-    """A whole manifest command typed by an agent (design 0037): the writers are sent to the run's acceptance tests
-    and QA to the suite, both reused on unchanged code; any other whole run is let through and counted. A subset of
-    a command is never judged."""
+    """A whole manifest command typed by an agent (designs 0037, 0044): the writers are sent to the run's acceptance
+    tests (the whole test suite is refused too) and QA to the suite, both reused on unchanged code; any other whole
+    run is let through and counted. A subset of a command is never judged."""
     found = whole_commands(cmd)
     if not found:
         return
@@ -387,6 +387,9 @@ def whole_suite_rule(owner_id, cmd):
         except ValueError:
             return False
     writer = owner_id == "AT" or bool(WP_ID_RE.fullmatch(owner_id))
+    if writer and whole(verify.get("tests")):  # design 0044: never the whole suite in a wave
+        block(f"{owner_id}: command blocked, the whole suite runs at verification after the wave: run your own tests "
+              f"(a file or a selection) or `{AGENT_ACCEPTANCE}`: {cmd}")
     if writer and (whole(acceptance) or head == compat.split(AGENT_ACCEPTANCE) + ["--all"]):
         block(f"{owner_id}: command blocked, run the acceptance tests of this run with `{AGENT_ACCEPTANCE}` (it "
               f"reuses a result on unchanged code; the whole suite runs at verification): {cmd}")

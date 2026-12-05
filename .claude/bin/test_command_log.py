@@ -60,5 +60,35 @@ class ScopedCommandTests(unittest.TestCase):
         self.assertIsNone(verification.acceptance_argv({}, ["a.py"]))
 
 
+class FreshReplayTests(unittest.TestCase):
+    """Design 0044: verify and baseline never replay a stored failure; other callers do."""
+    STORED = {"code": 1, "tail": ["FAILED t"], "lines": ["FAILED t"], "scan": ["FAILED t"], "report": None}
+
+    def run_as(self, by, stored):
+        from unittest import mock
+        import verification
+        with mock.patch.object(command_log, "tree_key", return_value="tree"), \
+                mock.patch.object(command_log, "_stored", return_value=stored), \
+                mock.patch.object(command_log, "_store"), mock.patch.object(command_log, "_append"), \
+                mock.patch.object(command_log, "clear_report"), \
+                mock.patch.object(verification, "run_command", return_value=(0, ["ok"])) as run, \
+                mock.patch.object(verification, "scan_lines", return_value=([], None)):
+            result = command_log.run_logged({}, "tests", ["python3", "t.py"], by, timeout=60)
+        return result, run.call_count
+
+    def test_verify_and_baseline_run_a_stored_failure_again(self):
+        for by in command_log.REPLAY_FRESH_CALLERS:
+            with self.subTest(by=by):
+                result, runs = self.run_as(by, dict(self.STORED))
+                self.assertEqual((runs, result["cached"], result["code"]), (1, False, 0))
+
+    def test_other_callers_and_passing_results_are_replayed(self):
+        for by, stored in (("agent", dict(self.STORED)), ("gate:WP-01", dict(self.STORED)),
+                           ("verify", dict(self.STORED, code=0))):
+            with self.subTest(by=by, code=stored["code"]):
+                result, runs = self.run_as(by, stored)
+                self.assertEqual((runs, result["cached"]), (0, True))
+
+
 if __name__ == "__main__":
     unittest.main()

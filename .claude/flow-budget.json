@@ -1,5 +1,5 @@
 {
-  "code_lines": 10110,
-  "prompt_bytes": 109243,
-  "why": "2.24.5 (design 0043, issues 150, 161, 118): +153 code lines for idle.py and the per-agent heartbeat, gate timeouts not retried in both engines, release on resume and the commands block of a package's brief; +672 prompt bytes for implement.md's resume step and implementer.md's commands sentence"
+  "code_lines": 10128,
+  "prompt_bytes": 109479,
+  "why": "2.24.6 (design 0044, issues 174, 175): +18 code lines for verification's fresh run of a cached failure, the hook's refusal of a writer's whole test suite and the commands block without it; +236 prompt bytes for implementer.md's and architect.md's commands sentences"
 }
