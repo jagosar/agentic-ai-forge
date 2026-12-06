@@ -1,29 +1,30 @@
-# Architecture: the test-author fixes the confirmed findings on its own files (issue 176; agentic-flow 2.24.8)
+# Architecture: the hook refuses inline interpreters and in-place edits to agents with a zone (issue 180; agentic-flow 2.24.9)
 Type: fix · Size: standard
 
 ## 1. Goal
 
-In cycles 21 and 26 of the xmm-test-tool nightly, a confirmed review finding on a test-author file had no package owner. The file was in the acceptance zone. The finding became a `no WP` pending item and the run ended in `REVIEW`.
+In cycle 24 of the xmm-test-tool nightly, the doc-updater edited the README through a Python script launched from Bash. Its rules forbid that (`.claude/agents/doc-updater.md:23`), but nothing enforced them. The hook's shell-write rule (design 0041) reads redirections, heredocs and the PowerShell cmdlets. It cannot see a file that `python3 -c`, `node -e` or `sed -i` writes.
 
-After this change, both engines check right after the review and before QA (a clean-context re-review then checks the fix against its diff). When a confirmed Standards or Spec finding names a file of the acceptance zone and no package, the engine reopens the acceptance stage, once per run. The test-author fixes those findings and the stage closes with the whole acceptance suite green (`--expect green`). QA then judges the repaired tests, and the findings no longer stop the run.
+After this change, the PreToolUse hook refuses a Bash command when one of its commands runs code written inline or edits a file in place, for every agent with a zone. Inline code means `python -c`, a program read from stdin, `node -e`, `deno eval`, `ruby -e`, `perl -e`, `php -r`, or `pwsh -Command`. In-place edits are `sed -i` and `perl -i`. The refusal tells the agent to write with Write or Edit, read with Read or Grep, or put the code in a script file inside its zone.
 
-If the test-author cannot fix them, they stay `no WP` pending items, as today. If its fix leaves the acceptance tests red, the run stops with that reason.
+One exception: a command that is exactly one of the manifest's commands still runs. These are `acceptance.command`, a `verify` command, or an `allow_bash` rule without `:*`.
 
 ## 2. Scope
 
 ### Included
 
-- Both engines: the test-file repair after the review, once per run, within the budget.
-- `pipeline-plan` gives the acceptance zone (`at_files`).
-- A new prompt `test_author_findings` in the spec, and its JS twin.
-- The result's `test_file_repairs`.
-- `pipeline.py` sits at 796 of its 800 allowed lines, so the existing acceptance repair moves to a new module `pipeline_repair.py` (a mixin class), next to the new one. Its behaviour does not change.
-- Release 2.24.8.
+- A new module `inline_code.py`: the detection (Annex A) and the refusal message.
+- `bash_rules` in `guardrail.py` calls it, after the existing rules.
+- `INSTALL_BIN` ships the module.
+- Unit tests of the detection.
+- Docs (`how-it-works.md`) and release 2.24.9.
 
 ### Excluded (non-goals)
 
-- Findings on files that belong to no zone at all, such as a root README: they stay `no WP`.
-- Issue 180 and the enhancements, which need a design decision with the user.
+- A script file run by name (`python3 tools/x.py`) that writes outside the zone. The hook cannot read what a script does; `close-stage` still catches the write.
+- Wrappers other than those of Annex A (`xargs`, `find -exec`, `make`). They are not followed; `close-stage` remains the second line.
+- Both engines, the conformance scenarios and the agents' prompts: unchanged.
+- The main thread and agents without a zone: unchanged (no owner, no Bash rules).
 
 ## 3. Stack
 
@@ -36,23 +37,16 @@ Python 3.9+ (standard library only) and the Node.js the CI uses for `test_workfl
 ## 4. Repository structure
 
 ```
-.claude/bin/pipeline_repair.py           WP-01  new: RepairMixin (repair_acceptance, fits_repair moved; repair_test_files)
-.claude/bin/pipeline.py                  WP-01  Pipeline(RepairMixin); the call after the review; the run's test_file_repairs
-.claude/bin/launch.py                    WP-01  pipeline-plan gives at_files
-.claude/bin/installer.py                 WP-01  INSTALL_BIN gains pipeline_repair
-.claude/workflows/pipeline-spec.json     WP-01  the prompt test_author_findings
-.claude/workflows/agentic-implement.js   WP-01  repairTestFiles, the same rules
-.claude/bin/conformance.json             WP-01  plan.at_files; three scenarios (Annex B)
-.claude/bin/test_pipeline.py             WP-01  test_file_repairs in summarize
-.claude/bin/test_workflow.mjs            WP-01  test_file_repairs in the --dump summary
-.claude/bin/stage.py                     WP-01  write_fix_diffs reads entities, so AT's diff is written
-docs/how-it-works.md                     WP-02
-.claude-plugin/plugin.json               WP-02  2.24.8
-.claude/bin/upgrade.py                   WP-02  NOTES["2.24.8"]
+.claude/bin/inline_code.py               WP-01  new: inline_program, exact_commands, inline_refusal
+.claude/bin/guardrail.py                 WP-01  bash_rules calls inline_refusal last
+.claude/bin/installer.py                 WP-01  INSTALL_BIN gains inline_code
+.claude/bin/test_inline_code.py          WP-01  new: unit tests (every row of Annex A at function level)
+docs/how-it-works.md                     WP-02  one sentence after the shell-write paragraph
+.claude-plugin/plugin.json               WP-02  2.24.9
+.claude/bin/upgrade.py                   WP-02  NOTES["2.24.9"]
 .claude/flow-budget.json                 WP-02
 .claude/bin/test_acceptance_v222.py      WP-02  its version pin (line 229)
-.claude/bin/test_cycle_f.py              AT     the acceptance tests of this design
-.claude/quality-baseline.json            by hand: agentic-implement.js's stored lines, before wave 1 (section 11)
+.claude/bin/test_cycle_g.py              AT     the acceptance tests of this design
 .claude/flow-history.json                by hand, last commit
 ```
 
@@ -60,211 +54,253 @@ docs/how-it-works.md                     WP-02
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| The acceptance repair, once per run (`self.repaired`), and its budget check | `.claude/bin/pipeline.py:409-449`, `.claude/workflows/agentic-implement.js:673-714` | Moved into `RepairMixin` with the same behaviour; its three lines over 120 characters (414, 436, 439) are rewrapped, since a new file has no long-line allowance | read |
-| `close_review` closes the review and opens QA's stage in one call, before `judge` sees the findings | `.claude/bin/pipeline.py:609-616`, `.claude/workflows/agentic-implement.js:905-915` | The repair reopens QA afterwards | read |
-| `judge` takes the review's confirmed findings, then QA; a finding whose `wp` is not a package becomes `no WP` | `.claude/bin/pipeline.py:684-710`, `.claude/workflows/agentic-implement.js:1080-1095` | The repair runs between `review_stage` and `qa_stage` | read |
-| `owned(findings, owners, root)` names a finding by the zone that owns its first path; JS `ownedBy` and `ownerOf` | `.claude/bin/findings.py:267-290`, `.claude/workflows/agentic-implement.js:210-222` | Called with `{"AT": at_files}` to pick the acceptance files | read |
-| `pipeline_plan` builds the plan JSON (`owners`, `root`); `at_entity` falls back to `["acceptance/"]` even with no `acceptance` section | `.claude/bin/launch.py:689-706`, `.claude/bin/core.py:254-257` | Gains `at_files`: `at_entity(manifest)["files"]` when `at_entity(manifest)["command"]` is set, else `[]` | read |
-| `close-stage ... --expect green` runs the whole acceptance command and fails unless it passes; `--fix` with `ID=state@N` writes `runs/<ID>.fix-<N>.diff`, but `write_fix_diffs` only reads packages' files (`wps`) | `.claude/bin/stage.py:325-372`, `.claude/bin/stage.py:384-405` | `write_fix_diffs` reads `entities(manifest)` so the test-author's diff is written too | read |
-| `re_review` calls each axis with the `re_review` prompt, the fingerprints and the fix diffs, by `RE_REVIEW_SCHEMA` | `.claude/bin/pipeline.py:556-595` | The test-file re-review reuses that call form | read |
-| Prompts live in `pipeline-spec.json` for the Python engine; the JS writes the same text inline | `.claude/workflows/pipeline-spec.json`, `.claude/workflows/agentic-implement.js:693-697` | `test_author_findings` goes in both, word for word | read |
-| The run's initial keys, the conformance summaries and the keys both engines must agree on | `.claude/bin/pipeline.py:69-74`, `.claude/workflows/agentic-implement.js:386`, `.claude/bin/test_pipeline.py:170-182`, `.claude/bin/test_pipeline.py:238-242`, `.claude/bin/test_workflow.mjs:600-620` | Gain `test_file_repairs` | read |
-| `INSTALL_BIN` lists the shipped modules | `.claude/bin/installer.py:18-21` | Add `pipeline_repair` | read |
-| `pipeline.py` at 796 lines (limit 800), `Pipeline.judge` at about 67 lines against a stored 73; `agentic-implement.js` at 1124 lines against 1130 (stored 1100) | `.claude/quality-baseline.json:54-57` | The mixin frees room; the call in `judge` stays within 6 lines; the JS stored size is raised by hand | read |
+| `bash_rules` runs the forbidden patterns, the whole-suite rule and the shell-write rule, in that order; `block(msg)` prints the message to stderr and exits 2 | `.claude/bin/guardrail.py:402-408`, `.claude/bin/guardrail.py:154-156` | `inline_refusal` goes last, so a write outside the zone keeps its "outside your zone" message (`.claude/bin/test_outside_zone.py:50-58` asserts it for a `powershell -Command` that writes `src/a.py`) | read |
+| `shell_write_rule` loads the manifest and catches `(ManifestError, OSError, ValueError)`; a missing entity returns | `.claude/bin/guardrail.py:410-433` | `inline_refusal` catches the same errors when it loads the manifest, and then has no exemptions | read |
+| `guard` calls `bash_rules` only for an agent with an owner (`AGENTIC_WP` or a claim); the main thread and unclaimed agents return earlier | `.claude/bin/guardrail.py:465-485` | Nothing to change there | read |
+| `shell_writes` is pure text: `_strip_heredocs` drops heredoc bodies and the `<<WORD` operator; `_segments` splits at `&&`, `||`, `;`, `|` and newlines outside quotes | `.claude/bin/shell_writes.py:58-91` | `inline_code` imports the private `_strip_heredocs` and `_segments` as they are (`shell_writes.py` is not in WP-01's files; section 10) | read |
+| `words(text)` splits a command as a shell does, keeping Windows separators; `runs_code(tokens)` says whether a PowerShell line runs inline code (`-Command`, `-c`, `-EncodedCommand` and their abbreviations; false after `-File`) | `.claude/bin/manifest_check.py:60-88` | Reused for the PowerShell rows; `words` also gives the comparison form of the exempt commands | read |
+| `whole_suite_rule` compares a typed command with a manifest command as word lists (`compat.split(command) == head`) | `.claude/bin/guardrail.py:375-400` | The exemption compares `words(segment)` with `words(manifest command)` the same way | read |
+| The hook test pattern: a temporary `Repo(MANIFEST)`, a Bash payload on stdin, `AGENTIC_WP` in the environment, exit 2 and the message in stderr | `.claude/bin/test_outside_zone.py:39-71` | The acceptance tests and the AT mirror it | read |
+| `MANIFEST` of the tests: `allow_bash` `Bash(python3 -m unittest:*)`, acceptance `{PY} acc.py`, packages WP-01..03; QA's zone is `qa/` by default | `.claude/bin/test_agentic.py:34-42` | `dict(MANIFEST, verify={...})` adds an exempt command | read |
+| Unit test style for a pure module | `.claude/bin/test_shell_writes.py:1-12` | Mirrored by `test_inline_code.py` | read |
+| `INSTALL_BIN` lists the shipped modules | `.claude/bin/installer.py:18-21` | Add `inline_code` | read |
+| No test in `.claude/bin` sends an inline interpreter or `sed -i` through the hook with an owner (grep of `python3 -c`, `python -c`, `node -e`, `sed -i`, `perl`, `-Command` in `test_*.py`); the PowerShell hits are pure-function tests or the outside-zone case above | `.claude/bin/test_code_runner_rules.py:19-50`, `.claude/bin/test_outside_zone.py:50-58` | No existing test to update | read |
+| `guardrail.py` has 781 lines and no stored size (limit 800) | `.claude/bin/guardrail.py:770-781`, `.claude/quality-baseline.json:1-5` | The call adds at most 4 lines; no entry for guardrail.py in the baseline (grep) | read |
+| The release notes: a dict not in version order; `"2.24.8"` sits after the `"2.11.0"` block | `.claude/bin/upgrade.py:156-162` | `"2.24.9"` goes directly above `"2.24.8"` | read |
+| The shell-write paragraph of the docs | `docs/how-it-works.md:253` | One sentence about inline code goes right after its first sentence | read |
 
 ## 5. Data model
 
-```
-plan (pipeline-plan JSON) gains: "at_files": ["acceptance/"]   # [] when the manifest has no acceptance command
-result gains: "test_file_repairs": [{"findings": 1, "test_author": "DONE", "addressed": 1}]   # [] when none ran
+No persistent data. Two module constants in `inline_code.py`:
+
+```python
+INLINE_REFUSAL = ("{owner}: command blocked, `{program}` runs code written inline or edits a file in place, which "
+                  "the hook cannot check: write files with Write or Edit, read them with Read or Grep, or put the "
+                  "code in a script file inside your zone and run it: {command}")
 ```
 
-The prompt `test_author_findings` (spec and JS, the same text):
-
-```
-"Fix these confirmed review findings on your acceptance files (your brief is {brief}), as JSON:\n{findings}\nFix only what each finding names, in your zone. Do not weaken what a criterion checks and do not touch production code. Run the acceptance command before you report: it must pass."
-```
-(one string: the only line breaks are the two `\n`). `{findings}` is the compacted list of the original findings, as the reviewer confirmed them (not the copies `owned()` relabels).
+and the program tables of Annex A (names in the module are free).
 
 ## 6. Contracts between modules
 
-### C1 · RepairMixin (WP-01, `pipeline_repair.py`)
-
 ```python
-class RepairMixin:
-    def repair_acceptance(self, wave, wp_ids, output)   # moved from Pipeline, unchanged
-    def fits_repair(self, wave, blocked)                # moved, unchanged
-    def repair_test_files(self, confirmed)              # -> {"confirmed": [...]} or {"stopped": result}
+# .claude/bin/inline_code.py
+def inline_program(command):
+    """The first program of `command` (str) that runs inline code or edits a file in place, as the label of Annex A
+    ("python3 -c", "python3 (stdin)", "node -e", "deno eval", "pwsh -Command", "sed -i", "perl -i", ...), or None.
+    `exempt` is not read here. Never raises: an unparsable segment is skipped."""
+
+def exact_commands(manifest):
+    """The manifest's exact commands as word lists (manifest_check.words): acceptance.command, every verify value,
+    and every allow_bash rule `Bash(<x>)` that does not end in `:*` (as words(<x>)). Skips non-strings. [] for a
+    manifest that is not a dict."""
+
+def inline_refusal(owner_id, command):
+    """The refusal message (INLINE_REFUSAL formatted with owner, program, command) when a segment of `command`
+    is an inline program whose words are not one of exact_commands(load_manifest()); None otherwise. A manifest
+    that cannot be loaded (ManifestError, OSError, ValueError) gives no exemptions. Never raises otherwise."""
 ```
 
-`repair_test_files(confirmed)`:
-1. Return `{"confirmed": confirmed}` unchanged when any of these holds:
-   - the plan has no `at_files`;
-   - the repair already ran in this run (`self.test_files_repaired`);
-   - no candidate is found: the candidates are the confirmed findings whose `wp` is not a package, `owned(candidates, {"AT": at_files}, root)` names `AT`;
-   - the budget does not pay for 1 test-author call, one re-review call per axis with AT findings, QA and the docs call (counted like `fits_repair` when `max_agent_calls` is set).
-2. Otherwise set `self.test_files_repaired = True` and run `seq_retry(["open-stage acceptance"], "open-stage acceptance")`. If it fails: stop at `review` with `the acceptance stage could not be reopened to fix its findings`.
-3. Call `test-author` with the label `test-author (findings)` and the prompt `test_author_findings` (`brief("AT")`, the AT findings compacted).
-4. Close the stage:
-   - `close-stage acceptance AT=done@1 --expect green --fix` when the status is `DONE` (`--fix` writes the test-author's diff, `runs/AT.fix-1.diff`);
-   - `close-stage acceptance AT=blocker` otherwise.
-5. Append `{"stage": "acceptance findings", "ok": ok(close), "check": close and close["output"]}` to `run["stages"]`, on every path, as `repair_acceptance` does. When the status is `DONE` and the close failed, stop at `review` with `the test-author's fix did not pass the close of the acceptance stage (see stages)` (the close fails on red acceptance tests or on writes outside the zone).
-6. Re-review (only when the status is `DONE` and the close passed), with a clean context, following the issue-176 decision as revised by the user:
-   - run `seq(["open-stage review"], "open-stage review")`; if it fails, stop at `review` with `the review stage could not be opened`;
-   - for each axis (`spec`, `standards`) with AT findings, call `REVIEW_SOURCES[axis]` with label `"<source> (test files)"`, the prompt `re_review`, `findings` = that axis's AT findings compacted, `diffs` = `.claude/state/runs/AT.fix-1.diff`, `rules` as in `re_review`, entity `REVIEW`, schema `RE_REVIEW_SCHEMA`; the calls run in parallel;
-   - a finding whose fingerprint gets `ADDRESSED` leaves `confirmed`; any other verdict, or a missing report, keeps it (it becomes a `no WP` pending item); a report's `new_findings` go to `new_pending`, as in `re_review`;
-   - close with `seq(["close-stage review REVIEW=<fail if any AT finding kept, else pass>", "open-stage qa"], "close-stage review")`; if the close fails, stop at `review` with `files changed during the review stage (the reviewer must not write)`.
-7. When there was no re-review (status not `DONE`), reopen QA alone: `seq_retry(["open-stage qa"], "open-stage qa")`; if it fails, stop at `review` with `the stage could not be opened`. `close_review` already opened QA's stage (`.claude/bin/pipeline.py:613`), so its snapshot predates the test-author's edits; reopening takes a fresh one either way.
-8. Take the addressed findings out of `self.last_confirmed[axis]`, `run["review"][axis]["confirmed"]` and `run["review"]["confirmed"]` (so a later `re_review` does not bring them back). Append `{"findings": n, "test_author": status, "addressed": k}` to `run["test_file_repairs"]` (`k` = findings the re-review marked `ADDRESSED`, 0 without one), and return `{"confirmed": confirmed minus the addressed findings}`.
+```python
+# .claude/bin/guardrail.py, at the end of bash_rules (owner_id, cmd)
+why = inline_refusal(owner_id, cmd)
+if why:
+    block(why)
+```
 
-Split it into helpers so no function passes 60 lines: `repair_test_files` (steps 1-5, 7, 8), `re_review_test_files(at_findings)` (step 6, returning the addressed findings or a stop) and `forget_addressed(addressed)` (step 8's removals); JS: `repairTestFiles`, `reReviewTestFiles`, `forgetAddressed`.
-
-`Pipeline` inherits `RepairMixin`. `__init__` sets `self.test_files_repaired = False`, and `run` gains `"test_file_repairs": []`. `judge` calls the method right after a review that did not stop.
-
-### C2 · Native engine (WP-01)
-
-`repairTestFiles(confirmed)` follows the same rules, texts, labels (stage `'acceptance findings'`) and gate commands, and removes the addressed findings from `lastConfirmed` and `run.review` the same way; its stop texts are the Python ones. A `let testFilesRepaired = false` sits beside `repaired`. The JS picks the AT findings with `ownerOf` over `pathsOf(f.file, str(plan.root))` against `{ AT: plan.at_files }`.
+Exit code and channel are `block`'s: exit 2, the message on stderr.
 
 ## 7. Conventions
 
-- Mirror the surrounding code. JS mirrors name their Python twin in a comment.
-- CI runs Python 3.9. Functions stay within 60 lines and lines within 120 characters. New functions have no type annotations, as the surrounding code (an exception to the Python rules' annotations line).
+- Mirror the existing modules: no type annotations (none of `shell_writes.py`, `manifest_check.py` or `guardrail.py` use them; section 4b's style beats the generic Python rule), a module docstring that names the design (0047) and the issue (180), short functions, early returns.
+- Lines of at most 120 characters; a new file has no long-line allowance. Functions of at most 60 lines.
+- No new dependency.
+- The label of a program is its basename as typed, lower-cased, without `.exe` (`/usr/bin/python3.12` gives `python3.12 -c`). The flag part is the form Annex A names.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · A confirmed finding on an acceptance file is fixed by the test-author (#176)
-  - Scenario: Annex B, scenario 1.
-  - Action: both engines run it.
-  - Expected:
-    - both engines agree on `result`, `failed_stage`, `detail`, `gates`, `gate_calls`, `agents` and `test_file_repairs`;
-    - the agents include `test-author:test-author (findings)` and `standards-reviewer:standards-reviewer (test files)`;
-    - the gates include, in order, `open-stage acceptance`, `close-stage acceptance AT=done@1 --expect green --fix`, `open-stage review`, `close-stage review REVIEW=pass` and `open-stage qa`;
-    - `pending` has no `no WP` item;
-    - `test_file_repairs` is `[{"findings": 1, "test_author": "DONE", "addressed": 1}]`;
-    - the result is `OK`.
-  - Must not: repair when the plan has no `at_files` (scenario 4) or no acceptance command (scenario 5); repair a second time in a run (scenario 6); repair a finding on a file of a package (scenario 7).
-  - Check: `test_cycle_f.py`, `test_ac_001_*`; fails on `main`
+- AC-001 · An inline interpreter or an in-place edit is refused to an agent with a zone (#180)
+  - Scenario: a temporary repository with the tests' `MANIFEST`; the agent is QA (`AGENTIC_WP=QA`).
+  - Action: the hook receives each command of Annex A's "Refused" table as a Bash call.
+  - Expected: exit 2; stderr holds `command blocked`, `Write or Edit` and the program's basename (`python3`, `node`, `sed`...). The same command with no owner exits 0.
+  - Must not: pass because the text of a heredoc body or a quoted argument mentions an interpreter (those are the "Allowed" rows of AC-002); refuse only the three forms named in the issue.
+  - Check: `test_cycle_g.py`, through `agentic.py hook` as in `test_outside_zone.py`. Fails on `main` (exit 0).
   - WP: WP-01
 
-- AC-002 · A test-author that cannot fix them leaves them pending, and a fix that breaks the tests stops the run
-  - Scenario: Annex B, scenarios 2 and 3.
-  - Action: both engines run them.
-  - Expected:
-    - scenario 2 closes with `close-stage acceptance AT=blocker`, then `open-stage qa` again, its `pending` holds `no WP`, and the result is `REVIEW`;
-    - scenario 3 stops at `review` with `the test-author's fix did not pass the close of the acceptance stage`;
-    - scenario 8 (the re-review says `NOT_ADDRESSED`) keeps the finding as `no WP`, closes the review with `REVIEW=fail`, and ends `REVIEW`.
-  - Must not: drop the findings when the test-author reports `BLOCKER`.
-  - Check: `test_cycle_f.py`, `test_ac_002_*`
+- AC-002 · Ordinary commands still pass
+  - Scenario: as in AC-001.
+  - Action: the hook receives each command of Annex A's "Allowed" table.
+  - Expected: exit 0 for every one.
+  - Must not: refuse a script run by name, a module run with `-m`, a version query, `sed` without `-i`, `pwsh -File`, a heredoc body or an echoed string that mentions an interpreter.
+  - Check: `test_cycle_g.py`.
   - WP: WP-01
 
-- AC-003 · The acceptance repair still works after its move
-  - Scenario: the existing conformance scenarios on the acceptance repair (`a wave blocked by the acceptance tests is repaired and resumed` and the four that follow it).
-  - Action: both engines run them.
-  - Expected: they agree with each other and pass as before; `pipeline.Pipeline` is a `pipeline_repair.RepairMixin`; `pipeline-plan` gives `at_files`.
-  - Must not: change any existing scenario's result.
-  - Check: `test_cycle_f.py`, `test_ac_003_*`
+- AC-003 · A command that is exactly a manifest command still runs
+  - Scenario: `dict(MANIFEST, verify={"lint": "pwsh -Command Invoke-ScriptAnalyzer -Path src"}, allow_bash=["Bash(python3 -m unittest:*)", "Bash(node -e 1)"])`; the agent is QA.
+  - Action: the hook receives (a) `pwsh -Command Invoke-ScriptAnalyzer -Path src`, (b) the same followed by ` 2>&1 | tail -n 80`, (c) `node -e 1`, (d) `pwsh -Command Invoke-ScriptAnalyzer -Path qa`, (e) `pwsh -Command Invoke-ScriptAnalyzer -Path src; python3 -c 1`, (f) `node -e 2`.
+  - Expected: exit 0 for (a), (b), (c); exit 2 with `command blocked` for (d), (e), (f).
+  - Must not: exempt a prefix of a manifest command, or a line that only starts with one.
+  - Check: `test_cycle_g.py`.
   - WP: WP-01
 
-- AC-004 · Docs and release 2.24.8
-  - Scenario: the repository after the change.
-  - Action: read the release files and docs; run `agentic.py quality`.
-  - Expected:
-    - the plugin version is at least 2.24.8;
-    - the key after `"2.24.8"` in `upgrade.NOTES` is `"2.24.7"`, and that note names 176;
-    - `docs/how-it-works.md` names `test_file_repairs` and does not name `2.24.8`;
-    - `quality` exits 0.
-  - Must not: leave `test_acceptance_v222.py`'s exact pin on the old version.
-  - Check: `test_cycle_f.py`, `test_ac_004_*` (the flow's own repo only)
+- AC-004 · Docs and release 2.24.9
+  - Scenario: the flow's own repository.
+  - Action: read the release files; run `agentic.py quality`.
+  - Expected: `plugin.json` version ≥ 2.24.9; `upgrade.NOTES` has `"2.24.9"` directly before `"2.24.8"` and its text names `180`; `docs/how-it-works.md` holds `inline` and `sed -i` and does not hold `2.24.9`; `test_acceptance_v222.py` pins no `"2.24.8"` beside `plugin[`; `installer.INSTALL_BIN` names `inline_code`; `agentic.py quality` exits 0.
+  - Must not: leave the docs describing only redirections and heredocs.
+  - Check: `test_cycle_g.py`, skipped outside the flow's repo.
   - WP: WP-02
 
 ### Work packages
 
-#### WP-01 · The test-file repair in both engines
+#### WP-01 · The detection and the hook rule
 
 - Wave: 1.
-- Files: `.claude/bin/pipeline_repair.py`, `.claude/bin/stage.py`, `.claude/bin/pipeline.py`, `.claude/bin/launch.py`, `.claude/bin/installer.py`, `.claude/workflows/pipeline-spec.json`, `.claude/workflows/agentic-implement.js`, `.claude/bin/conformance.json`, `.claude/bin/test_pipeline.py`, `.claude/bin/test_workflow.mjs`.
-- Implements C1, C2.
+- Files: `.claude/bin/inline_code.py`, `.claude/bin/guardrail.py`, `.claude/bin/installer.py`, `.claude/bin/test_inline_code.py`.
+- Contracts: implements `inline_program`, `exact_commands`, `inline_refusal` and the call in `bash_rules`. Consumes `shell_writes._strip_heredocs`, `shell_writes._segments`, `manifest_check.words`, `manifest_check.runs_code`, `core.load_manifest`, `core.ManifestError` (all existing).
 - ACs: AC-001, AC-002, AC-003.
-- Patterns to mirror: `.claude/bin/pipeline.py:409-449`; `.claude/workflows/agentic-implement.js:673-712`; `.claude/bin/findings.py:267-290`.
+- Patterns to mirror:
+  - `.claude/bin/shell_writes.py:22-55`: a pure entry point that never raises, walking segments, with a recursion into a shell's inner command (there `_ps_command`; here `bash -c` / `sh -c`).
+  - `.claude/bin/manifest_check.py:60-88`: the program's basename without `.exe`, case-folded, and the flag scan.
+  - `.claude/bin/guardrail.py:402-433`: how a rule loads the manifest and calls `block`.
+  - `.claude/bin/test_shell_writes.py:1-12`: the unit-test layout.
 - Gotchas:
-  - `pipeline_repair.py` must not import `pipeline` (circular). The mixin relies on `self.call`, `self.step`, `self.ok`, `self.seq_retry`, `self.close_seq`, `self.stop` and `self.launch_wave`.
-  - The mixin imports what the moved methods use (`render`, `brief`, `compact`, `acceptance_blocked`, `LOST`, `AXES` from `pipeline_parts`; `owned` from `findings`).
-  - `pipeline.py` keeps re-exporting everything it re-exports today.
-  - Every new JS line stays within 120 characters: the file has 64 long lines, the maximum.
-  - The conformance plan gains `"at_files": ["acceptance/"]`.
-  - `test_pipeline.py`'s check that the spec carries every prompt the engines use must see `test_author_findings`, its key list at lines 238-242 gains `test_file_repairs`, and the `{brief}` check and list at lines 250-252 gain `test_author_findings`.
-  - The call in `judge` stays within 6 lines (its stored allowance).
-  - conformance.json is written with `json.dumps(indent=2, ensure_ascii=False)` plus a newline.
-- Validation: `node .claude/bin/test_workflow.mjs`; `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`; `python3 -m unittest discover -s .claude/bin -p test_acceptance_v222.py`; `python3 -m unittest discover -s .claude/bin -p test_install.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_f.py -k ac_001 -k ac_002 -k ac_003`.
+  - Strip heredoc bodies first (`_strip_heredocs`), then split (`_segments`). The heredoc operator is gone after stripping, so `python3 - <<EOF` becomes `python3 -` and `python3 <<EOF` becomes `python3`: both are the stdin form.
+  - `shlex.split` of a segment can raise `ValueError` (an unclosed quote): skip that segment. Use `manifest_check.words`, which already falls back to `split()`.
+  - Input redirection `<` and output redirections are words of the segment after `words()`: drop every word from the first one that is or starts with `<`, `>`, `1>`, `2>` or `&>` before reading the flags, so `python3 x.py > out.txt` and `python3 < x.py` are read as `python3 x.py` and `python3` (the stdin form).
+  - Leading `NAME=value` words and the wrappers of Annex A are skipped before the program.
+  - `bash -c "<inner>"` (and `sh`, `zsh`, `dash`): run the same detection on `<inner>`; the inner segments are also compared with the exempt commands.
+  - PowerShell: `runs_code(words)` already returns true for a bare `pwsh` and for `pwsh -NoProfile Invoke-Pester` (a positional runs code). Keep its answer; the label is `<program> -Command`.
+  - The exemption compares each segment's words, so `<exact> 2>&1 | tail -n 80` passes (the pipe ends the segment; the redirection words are dropped as above) and `<exact>; python3 -c 1` does not.
+  - `guardrail.py` must stay under 800 lines.
+- Exact imports and APIs: in `inline_code.py`, `from shell_writes import _segments, _strip_heredocs`, `from manifest_check import runs_code, words`, `from core import ManifestError, load_manifest`, `import re`. In `guardrail.py`, `from inline_code import inline_refusal  # noqa: E402`, next to the `shell_writes` import.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_inline_code.py`; `python3 -m unittest discover -s .claude/bin -p test_outside_zone.py`; `python3 -m unittest discover -s .claude/bin -p test_install.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_g.py -k ac_001 -k ac_002 -k ac_003`; `python3 .claude/bin/agentic.py quality`.
 
-#### WP-02 · Docs and release 2.24.8
+#### WP-02 · Docs and release 2.24.9
 
 - Wave: 2.
 - Files: `docs/how-it-works.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`, `.claude/bin/test_acceptance_v222.py`.
 - ACs: AC-004.
-- Patterns to mirror: `.claude/bin/upgrade.py:156-164`.
+- Patterns to mirror: `.claude/bin/upgrade.py:156-162`.
 - Gotchas:
-  - `NOTES["2.24.8"]` goes directly above `"2.24.7"`, after the `"2.11.0"` block (the dict is not in version order).
-  - Old versions in acceptance files are written split (`"2.24." + "7"`).
+  - `NOTES["2.24.9"]` goes directly above `"2.24.8"`.
+  - Old versions in acceptance files are written split (`"2.24." + "8"`).
   - Measure the budget last with `test_lean.code_lines(root)` and `prompt_bytes(root)`, then run `agentic.py flow-history` in the last commit.
+  - The docs sentence: after the shell-write paragraph's first sentence at `docs/how-it-works.md:253`. It says the hook also refuses inline code (`python -c`, a program on stdin, `node -e`, `deno eval`, `ruby`/`perl -e`, `php -r`, `pwsh -Command`) and in-place edits (`sed -i`, `perl -i`), unless the line is exactly a manifest command.
 - Validation (by hand; no agent runs this plan): `python3 -m unittest discover -s .claude/bin -p "test_*.py"`; `python3 -m unittest discover -s acceptance`; `python3 -m unittest discover -s qa`; `node .claude/bin/test_workflow.mjs`; `python3 .claude/bin/agentic.py quality`.
 
 ```json wp-manifest
 {
   "maintainer": true,
-  "stack": ["python", "typescript"],
+  "stack": ["python"],
   "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(node .claude/bin/test_workflow.mjs)", "Bash(python3 .claude/bin/agentic.py quality)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_f.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_f.py"},
+  "acceptance": {"files": [".claude/bin/test_cycle_g.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_g.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
   "work_packages": [
-    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/pipeline_repair.py", ".claude/bin/stage.py", ".claude/bin/pipeline.py", ".claude/bin/launch.py", ".claude/bin/installer.py", ".claude/workflows/pipeline-spec.json", ".claude/workflows/agentic-implement.js", ".claude/bin/conformance.json", ".claude/bin/test_pipeline.py", ".claude/bin/test_workflow.mjs"],
-     "acs": ["AC-001", "AC-002", "AC-003"], "mirror": [".claude/bin/pipeline.py:409-449", ".claude/workflows/agentic-implement.js:673-712", ".claude/bin/findings.py:267-290"]},
+    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/inline_code.py", ".claude/bin/guardrail.py", ".claude/bin/installer.py", ".claude/bin/test_inline_code.py"],
+     "acs": ["AC-001", "AC-002", "AC-003"], "mirror": [".claude/bin/shell_writes.py:22-55", ".claude/bin/manifest_check.py:60-88", ".claude/bin/guardrail.py:402-433", ".claude/bin/test_shell_writes.py:1-12"]},
     {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
-     "acs": ["AC-004"], "mirror": [".claude/bin/upgrade.py:156-164"]}
+     "acs": ["AC-004"], "mirror": [".claude/bin/upgrade.py:156-162"]}
   ]
 }
 ```
 
 ## 9. Test strategy
 
-- Unit: the conformance scenarios (WP-01).
-- Acceptance: `test_cycle_f.py`, written first; AC-001 fails on `main`.
+- Unit: `test_inline_code.py` (WP-01), every row of Annex A against `inline_program`, plus `exact_commands` on a manifest with each kind of command.
+- Acceptance: `test_cycle_g.py`, written first, through the hook; AC-001 and AC-003 (d)-(f) fail on `main`.
 - The plan is executed by hand (`"maintainer": true`). The new tests also run with `.claude/rules` moved away, as in a CI clone.
 
 ## 10. Decisions
 
 | Decision | Discarded | Why |
 |---|---|---|
-| The test-author fixes the confirmed findings on its files, once per run (user's choice) | A non-blocking pending item | The findings are real and the test-author owns the files; a person had to fix them by hand |
-| Standards and Spec findings (user's choice) | Standards only | A Spec finding on a test file is also the test-author's, and ends the same way today |
-| Checked by the acceptance suite green, a clean-context re-review of those findings against the test-author's diff, and QA (the user first chose no re-review, then took it on the recommendation drawn from the multi-agent harness article: "verification is a seat") | Acceptance green and QA only | Without the re-review, a test-author reporting DONE without fixing a finding would pass while the tests stay green; the re-review reuses the existing prompt and schema |
-| Run between the review and QA | Inside the fix cycle | The fix cycle launches packages by wave; the test-author is a stage of its own, as in the acceptance repair |
-| The acceptance repair moves to a mixin module | Squeezing pipeline.py | `pipeline.py` is at 796 of 800 lines; moving both repairs keeps them together |
-| Version 2.24.8 | 2.25.0 | A fix |
+| Refuse inline interpreters for agents with a zone (user's choice) | Drop the rule against scripted edits | The doc-updater's rule already forbids it; the article on harness engineering argues for moving written rules into checks |
+| The wide list: Python, Node, Deno, Bun, Ruby, Perl, PHP, PowerShell, followed inside `bash -c` (user's choice) | Only the three forms of the issue | Any of them edits a file the same way; `bash -c` would otherwise wrap them |
+| `sed -i` and `perl -i` refused with the same message (user's choice) | Treat them as writes checked against the zone | The doc-updater's rule already names `sed -i`; Edit leaves a reviewable call |
+| An exact manifest command is exempt (user's choice) | No exception | PowerShell projects may declare `-Command` lines exactly (`powershell.md:51`); the person chose them |
+| Read-only inline use is refused too | Allow `python3 -c "print(...)"` | Whether inline code writes cannot be read from its text; Read, Grep or a script file serve the same need |
+| A new module `inline_code.py` | Inside `guardrail.py` or `shell_writes.py` | `guardrail.py` is at 781 of 800 lines; `shell_writes.py` is documented as importing nothing of the flow, and this needs `manifest_check` |
+| Import the private `_segments` and `_strip_heredocs` | Copy them, or make them public | `shell_writes.py` is not in a package's files; a copy would drift. Noted for a later rename |
+| No change to the agents' prompts | A line in each agent | The refusal message itself names Write, Edit, Read and Grep; prompt bytes stay unchanged |
+| Version 2.24.9 | 2.25.0 | A fix |
 
 ## 11. Risks and open questions
 
-- The re-review sees only the test-author's diff of its zone; a finding whose fix needed production code stays pending, as it should.
-- `agentic-implement.js` will exceed its allowance of 1130 lines. Before wave 1, the person executing the plan raises its stored `lines` in `.claude/quality-baseline.json` from 1100 to 1130, which gives an allowance of 1160, and says so in the PR.
+- The rule is text matching, like the rest of the hook's Bash rules: a determined agent can still hide code (an unknown wrapper, a script written then run). `close-stage` stays the second line of defence for writes outside the zone.
+- QA and the reviewers lose `python3 -c` for quick probes; they keep Read, Grep and script files (QA in `qa/`). Not measured how often they used it.
 - `test_lean`'s budget check is red between wave 1 and WP-02.
-- Rollback: install 2.24.7.
+- Rollback: install 2.24.8.
 
-## Annex B · Conformance scenarios
+## Annex A · Detection table
 
-All use the conformance plan with `at_files` `["acceptance/"]`. The finding is
-`{"wp": null, "file": "acceptance/test_x.py", "line": 3, "problem": "AT-PROBLEM", "evidence": "e", "provenance": "read", "tier": "reflex", "rule": "No magic numbers"}`
-in the first Standards report. The second Standards report, if any, is `PASS`.
+Program families (basename, lower-cased, `.exe` removed):
 
-1. `a confirmed finding on an acceptance file is fixed by the test-author`: the test-author's answers are the wave-0 answer, then `{"status": "DONE", "coverage": [], "blocker": null}`; the Standards re-review answers `ADDRESSED` for the finding's fingerprint.
-2. `a test-author that cannot fix its findings leaves them pending`: the same, with the second answer `{"status": "BLOCKER", "coverage": [], "blocker": "x"}`.
-3. `a test-author fix that breaks the tests stops the run`: scenario 1, with `gate_fail` `[{"prefix": "close-stage acceptance AT=done@1", "exit_code": 3, "output": "ACCEPTANCE (green): STILL FAILING"}]` (the harness matches by prefix; `AT=done` alone would also hit wave 0's close).
-4. `no test-file repair without an acceptance zone`: scenario 1, with the plan's `at_files` `[]`. The finding stays `no WP` and the result is `REVIEW`.
-5. `no test-file repair without an acceptance command`: scenario 4 with the plan's `acceptance` `false` too (pipeline-plan gives `at_files` `[]` then). The same outcome.
-6. `the test-file repair runs once per run`: scenario 1 plus a confirmed WP-02 finding that starts a fix cycle, with the test-file re-review answering `NOT_ADDRESSED`, so the acceptance-file finding is still open at the next review. The test-author's findings call happens once; the finding stays `no WP`.
-7. `a finding on a package's file is not the test-author's`: scenario 1 with the finding's `wp` `WP-01` and file `src/a.py`. No test-author call; WP-01's fix cycle runs.
-8. `a re-review that keeps a test-file finding`: scenario 1 with the re-review answering `NOT_ADDRESSED`.
+| Family | Names | Inline when (label) |
+|---|---|---|
+| Python | `python`, `python3`, `python3.N`, `py`, `pypy`, `pypy3` | a short-option word before the first positional or `-m` that ends in `c` (`-c`, `-Sc`) → `<name> -c`; the first positional is `-`, or there is no positional, no `-m`, no `-c` and no `-V`/`--version`/`-h`/`--help` → `<name> (stdin)` |
+| Node | `node`, `bun` | `-e`, `--eval`, `-p`, `--print`, `-pe` → `<name> -e`; for `node`, the stdin form as for Python (info flags `-v`, `--version`, `-h`, `--help`) → `<name> (stdin)` |
+| Deno | `deno` | the first positional is `eval` → `deno eval` |
+| Ruby | `ruby` | `-e` → `ruby -e` |
+| Perl | `perl` | a short-option word holding `e` or `E` → `perl -e`; holding `i` → `perl -i` (checked first) |
+| PHP | `php` | `-r` → `php -r` |
+| PowerShell | `powershell`, `pwsh` | `manifest_check.runs_code(words)` → `<name> -Command` |
+| sed | `sed` | a word `--in-place` or `--in-place=...`, or a word matching `^-[A-Za-z]*i` → `sed -i` |
+| Shells | `bash`, `sh`, `zsh`, `dash` | `-c <inner>`: the detection runs on `<inner>` |
 
-Scenario 1's finding has a line, so `check_pins` sends a `pinned acceptance/test_x.py:3` gate call before the repair: the ACs check the gates' order, not an exact list.
+Skipped before the program: words `NAME=value`, and the wrappers `env` (with its `NAME=value` words and options), `command`, `exec`, `time`, `nohup`, `timeout` (with its first positional, the duration).
+
+Refused (AC-001; agent QA):
+
+| Command | Label |
+|---|---|
+| `python3 -c "open('README.md','w').write('x')"` | `python3 -c` |
+| `python -c 'print(1)'` | `python -c` |
+| `/usr/bin/python3.12 -c 1` | `python3.12 -c` |
+| `python3 -Sc 1` | `python3 -c` |
+| `py -3 -c 1` | `py -c` |
+| `python3 - <<'EOF'`↵`print(1)`↵`EOF` | `python3 (stdin)` |
+| `python3 <<EOF`↵`print(1)`↵`EOF` | `python3 (stdin)` |
+| `cat t.py \| python3` | `python3 (stdin)` |
+| `node -e "require('fs').writeFileSync('README.md','x')"` | `node -e` |
+| `node --eval 1` | `node -e` |
+| `node -p 1` | `node -e` |
+| `deno eval 1` | `deno eval` |
+| `ruby -e 1` | `ruby -e` |
+| `perl -e 1` | `perl -e` |
+| `perl -pi -e 's/a/b/' README.md` | `perl -i` |
+| `php -r 1` | `php -r` |
+| `pwsh -Command "Get-Date"` | `pwsh -Command` |
+| `powershell -NoProfile -EncodedCommand AAAA` | `powershell -Command` |
+| `sed -i 's/a/b/' README.md` | `sed -i` |
+| `sed -i.bak 's/a/b/' README.md` | `sed -i` |
+| `sed --in-place 's/a/b/' README.md` | `sed -i` |
+| `sed -Ei 's/a/b/' README.md` | `sed -i` |
+| `bash -c "python3 -c 1"` | `python3 -c` |
+| `sh -c 'node -e 1'` | `node -e` |
+| `cd src && python3 -c 1` | `python3 -c` |
+| `X=1 python3 -c 1` | `python3 -c` |
+| `env X=1 python3 -c 1` | `python3 -c` |
+| `timeout 5 python3 -c 1` | `python3 -c` |
+| `python3 -m unittest -q 2>&1 \| tail -n 80; python3 -c 1` | `python3 -c` |
+
+Allowed (AC-002; agent QA):
+
+| Command |
+|---|
+| `python3 -m unittest -q 2>&1 \| tail -n 80` |
+| `python3 .claude/bin/agentic.py acceptance` |
+| `python3 qa/probe.py > .agentic-tmp/out.txt` |
+| `node .claude/bin/test_workflow.mjs` |
+| `python3 --version` |
+| `node --version` |
+| `pwsh -NoProfile -File build/Invoke-Tests.ps1 -Path qa` |
+| `sed -n '1,20p' README.md` |
+| `grep -c x README.md` |
+| `cat > qa/t.py <<'EOF'`↵`import subprocess; subprocess.run(["python3", "-c", "1"])`↵`python3 -c 1`↵`EOF` |
+| `echo "python3 -c 1"` |
+| `sh -c "echo hi"` |
+| `bash qa/run.sh` |
