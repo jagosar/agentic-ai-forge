@@ -613,6 +613,7 @@ const summarize = ({ result, calls, gates, gateCalls }) => {
     agent_calls: result.agent_calls, models: models.sort(), re_review: reReviewCounts(result.review),
     qa_passes: (result.qa_passes || []).map(p => p.mode),
     acceptance_repairs: result.acceptance_repairs || [],
+    test_file_repairs: result.test_file_repairs || [],
     qa_known_failures: result.qa_known_failures || [],
     gate_timeouts: result.gate_timeouts || [],
     environment_retries: (result.environment_retries || []).map(r => ({ cmd: r.cmd, exit_code: r.exit_code })),

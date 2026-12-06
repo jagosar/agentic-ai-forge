@@ -30,7 +30,10 @@
       "WP-01": 1,
       "WP-02": 1,
       "WP-03": 2
-    }
+    },
+    "at_files": [
+      "acceptance/"
+    ]
   },
   "scenarios": [
     {
@@ -3116,6 +3119,404 @@
           "times": 1
         }
       ]
+    },
+    {
+      "name": "a confirmed finding on an acceptance file is fixed by the test-author",
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "findings": [
+            {
+              "wp": null,
+              "file": "acceptance/test_x.py",
+              "line": 3,
+              "problem": "AT-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers"
+            }
+          ],
+          "not_checked": []
+        },
+        {
+          "status": "PASS",
+          "axis": "standards",
+          "findings": [],
+          "not_checked": []
+        }
+      ],
+      "test_author": [
+        {
+          "status": "DONE",
+          "coverage": [
+            {
+              "ac": "AC-001",
+              "tests": [
+                "test_ac_001"
+              ]
+            }
+          ],
+          "blocker": null
+        },
+        {
+          "status": "DONE",
+          "coverage": [],
+          "blocker": null
+        }
+      ]
+    },
+    {
+      "name": "a test-author that cannot fix its findings leaves them pending",
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "findings": [
+            {
+              "wp": null,
+              "file": "acceptance/test_x.py",
+              "line": 3,
+              "problem": "AT-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers"
+            }
+          ],
+          "not_checked": []
+        },
+        {
+          "status": "PASS",
+          "axis": "standards",
+          "findings": [],
+          "not_checked": []
+        }
+      ],
+      "test_author": [
+        {
+          "status": "DONE",
+          "coverage": [
+            {
+              "ac": "AC-001",
+              "tests": [
+                "test_ac_001"
+              ]
+            }
+          ],
+          "blocker": null
+        },
+        {
+          "status": "BLOCKER",
+          "coverage": [],
+          "blocker": "x"
+        }
+      ]
+    },
+    {
+      "name": "a test-author fix that breaks the tests stops the run",
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "findings": [
+            {
+              "wp": null,
+              "file": "acceptance/test_x.py",
+              "line": 3,
+              "problem": "AT-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers"
+            }
+          ],
+          "not_checked": []
+        },
+        {
+          "status": "PASS",
+          "axis": "standards",
+          "findings": [],
+          "not_checked": []
+        }
+      ],
+      "test_author": [
+        {
+          "status": "DONE",
+          "coverage": [
+            {
+              "ac": "AC-001",
+              "tests": [
+                "test_ac_001"
+              ]
+            }
+          ],
+          "blocker": null
+        },
+        {
+          "status": "DONE",
+          "coverage": [],
+          "blocker": null
+        }
+      ],
+      "gate_fail": [
+        {
+          "prefix": "close-stage acceptance AT=done@1",
+          "exit_code": 3,
+          "output": "ACCEPTANCE (green): STILL FAILING"
+        }
+      ]
+    },
+    {
+      "name": "no test-file repair without an acceptance zone",
+      "plan": {
+        "at_files": []
+      },
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "findings": [
+            {
+              "wp": null,
+              "file": "acceptance/test_x.py",
+              "line": 3,
+              "problem": "AT-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers"
+            }
+          ],
+          "not_checked": []
+        },
+        {
+          "status": "PASS",
+          "axis": "standards",
+          "findings": [],
+          "not_checked": []
+        }
+      ],
+      "test_author": [
+        {
+          "status": "DONE",
+          "coverage": [
+            {
+              "ac": "AC-001",
+              "tests": [
+                "test_ac_001"
+              ]
+            }
+          ],
+          "blocker": null
+        },
+        {
+          "status": "DONE",
+          "coverage": [],
+          "blocker": null
+        }
+      ]
+    },
+    {
+      "name": "no test-file repair without an acceptance command",
+      "plan": {
+        "at_files": [],
+        "acceptance": false
+      },
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "findings": [
+            {
+              "wp": null,
+              "file": "acceptance/test_x.py",
+              "line": 3,
+              "problem": "AT-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers"
+            }
+          ],
+          "not_checked": []
+        },
+        {
+          "status": "PASS",
+          "axis": "standards",
+          "findings": [],
+          "not_checked": []
+        }
+      ]
+    },
+    {
+      "name": "the test-file repair runs once per run",
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "findings": [
+            {
+              "wp": null,
+              "file": "acceptance/test_x.py",
+              "line": 3,
+              "problem": "AT-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers"
+            },
+            {
+              "wp": "WP-02",
+              "file": "src/b/x.py",
+              "line": 3,
+              "problem": "STANDARDS-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers"
+            }
+          ],
+          "not_checked": []
+        },
+        {
+          "status": "PASS",
+          "axis": "standards",
+          "findings": [],
+          "not_checked": []
+        }
+      ],
+      "test_author": [
+        {
+          "status": "DONE",
+          "coverage": [
+            {
+              "ac": "AC-001",
+              "tests": [
+                "test_ac_001"
+              ]
+            }
+          ],
+          "blocker": null
+        },
+        {
+          "status": "DONE",
+          "coverage": [],
+          "blocker": null
+        }
+      ],
+      "re_review": {
+        "standards-reviewer": [
+          {
+            "verdict": "NOT_ADDRESSED"
+          },
+          {
+            "verdict": "ADDRESSED"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a finding on a package's file is not the test-author's",
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "findings": [
+            {
+              "wp": "WP-01",
+              "file": "src/a.py",
+              "line": 3,
+              "problem": "AT-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers"
+            }
+          ],
+          "not_checked": []
+        },
+        {
+          "status": "PASS",
+          "axis": "standards",
+          "findings": [],
+          "not_checked": []
+        }
+      ],
+      "test_author": [
+        {
+          "status": "DONE",
+          "coverage": [
+            {
+              "ac": "AC-001",
+              "tests": [
+                "test_ac_001"
+              ]
+            }
+          ],
+          "blocker": null
+        },
+        {
+          "status": "DONE",
+          "coverage": [],
+          "blocker": null
+        }
+      ]
+    },
+    {
+      "name": "a re-review that keeps a test-file finding",
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "findings": [
+            {
+              "wp": null,
+              "file": "acceptance/test_x.py",
+              "line": 3,
+              "problem": "AT-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers"
+            }
+          ],
+          "not_checked": []
+        },
+        {
+          "status": "PASS",
+          "axis": "standards",
+          "findings": [],
+          "not_checked": []
+        }
+      ],
+      "test_author": [
+        {
+          "status": "DONE",
+          "coverage": [
+            {
+              "ac": "AC-001",
+              "tests": [
+                "test_ac_001"
+              ]
+            }
+          ],
+          "blocker": null
+        },
+        {
+          "status": "DONE",
+          "coverage": [],
+          "blocker": null
+        }
+      ],
+      "re_review": {
+        "standards-reviewer": [
+          {
+            "verdict": "NOT_ADDRESSED"
+          }
+        ]
+      }
     }
   ]
 }

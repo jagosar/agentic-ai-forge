@@ -383,7 +383,7 @@ const unchangedClaims = (report, out, id) => {
   const seen = changedBy(out, id)
   return report && Array.isArray(report.files) && seen ? claimsUnseen(report.files, seen, str(plan.root)) : []
 }
-const run = { result: 'REVIEW', stages: [], baseline: null, work_packages: {}, verification: null, review: null, qa: null, test_audit: null, docs: null, fix_cycles: 0, pending: [], not_checked: [], gate_denials: {}, verification_failures: [], agent_calls: 0, environment_retries: [], qa_passes: [], acceptance_repairs: [], qa_known_failures: [], gate_timeouts: [] }
+const run = { result: 'REVIEW', stages: [], baseline: null, work_packages: {}, verification: null, review: null, qa: null, test_audit: null, docs: null, fix_cycles: 0, pending: [], not_checked: [], gate_denials: {}, verification_failures: [], agent_calls: 0, environment_retries: [], qa_passes: [], acceptance_repairs: [], qa_known_failures: [], gate_timeouts: [], test_file_repairs: [] }
 // Keeps each report's not_checked per call; passes `model` only when set (escalation); counts every call, failed too.
 const report = async (prompt, opts) => {
   const { model, ...rest } = opts
@@ -398,6 +398,7 @@ let needsReview = []  // the last review's needs-validation items
 const concernPending = []  // DONE_WITH_CONCERNS doubts, kept across cycles and handed to every review
 const contextGiven = new Set()  // packages already re-dispatched once with the whole document
 let repaired = false  // the acceptance repair runs once per run (design 0032)
+let testFilesRepaired = false  // the test-file repair runs once per run (design 0046)
 // A pending item for a DONE_WITH_CONCERNS doubt: no severity, so it never blocks; the reviewer weighs it.
 const concernItem = (wp, text) => ({ type: 'concern', source: wp, wp, problem: text })
 // Each check the implementer could not run (passed false, detail "not run: ..."): a needs-validation item, no blocker.
@@ -713,6 +714,92 @@ async function repairAcceptance(wave, wpIds, output) {
   return { ok: true }
 }
 
+// pipeline_repair.py, design 0046: the test-author fixes the confirmed findings on its own files, once per run.
+const AT_DIFF = '.claude/state/runs/AT.fix-1.diff'
+const REVIEW_WROTE = 'files changed during the review stage (the reviewer must not write)'
+const FIX_FAILED_CLOSE = 'the test-author\'s fix did not pass the close of the acceptance stage (see stages)'
+const testFileFindings = confirmed => {
+  const atFiles = Array.isArray(plan.at_files) ? plan.at_files : []
+  const loose = confirmed.filter(f => !isWp(f.wp))
+  if (!atFiles.length || !loose.length) return []
+  return loose.filter(f => pathsOf(f.file, str(plan.root)).map(p => ownerOf(p, { AT: atFiles })).find(Boolean) === 'AT')
+}
+const fitsTestFiles = mine => {
+  const most = plan.max_agent_calls
+  if (most === null || most === undefined) return true
+  const axes = new Set(mine.map(f => f.axis)).size
+  return 1 + axes + 1 + (plan.docs ? 1 : 0) <= most - run.agent_calls
+}
+const forgetAddressed = addressed => {
+  if (!addressed.length) return
+  for (const axis of AXES) lastConfirmed[axis] = lastConfirmed[axis].filter(f => !addressed.includes(f))
+  const rv = run.review
+  if (!rv || typeof rv !== 'object') return
+  for (const axis of AXES) {
+    if (!rv[axis] || !Array.isArray(rv[axis].confirmed)) continue
+    rv[axis].confirmed = rv[axis].confirmed.filter(f => !addressed.includes(f))
+  }
+  if (Array.isArray(rv.confirmed)) rv.confirmed = rv.confirmed.filter(f => !addressed.includes(f))
+}
+// A clean-context re-review of the test-author's fix, per axis, against its diff; then QA's stage reopens.
+async function reReviewTestFiles(mine) {
+  if (!ok(step(await seq(['open-stage review'], 'open-stage review'), 0))) {
+    return { stopped: stop('review', 'the review stage could not be opened') }
+  }
+  const asked = AXES.filter(axis => mine.some(f => f.axis === axis))
+  const answers = await parallel(asked.map(axis => () => report(
+    reReviewPrompt(axis, mine.filter(f => f.axis === axis), AT_DIFF),
+    { agentType: REVIEW_SOURCES[axis], label: `${REVIEW_SOURCES[axis]} (test files)`, schema: RE_REVIEW_SCHEMA })))
+  const addressed = []
+  asked.forEach((axis, i) => {
+    const rep = answers[i] || {}
+    const said = {}
+    for (const v of rep.verdicts || []) if (v && typeof v === 'object') said[v.fingerprint] = v.verdict
+    addressed.push(...mine.filter(f => f.axis === axis && said[f.fingerprint] === 'ADDRESSED'))
+    for (const f of rep.new_findings || []) {
+      if (!f || typeof f !== 'object') continue
+      const item = { type: 'new finding', source: REVIEW_SOURCES[axis], ...f, axis }
+      if (!newPending.some(p => pendingKey(p) === pendingKey(item))) newPending.push(item)
+    }
+  })
+  const verdict = addressed.length < mine.length ? 'fail' : 'pass'
+  const after = await seq([`close-stage review REVIEW=${verdict}`, 'open-stage qa'], 'close-stage review')
+  if (!ok(step(after, 0))) return { stopped: stop('review', REVIEW_WROTE) }
+  if (!ok(step(after, 1))) return { stopped: stop('review', 'the stage could not be opened') }
+  return { addressed }
+}
+async function repairTestFiles(confirmed) {
+  const mine = testFilesRepaired ? [] : testFileFindings(confirmed)
+  if (!mine.length || !fitsTestFiles(mine)) return { confirmed }
+  testFilesRepaired = true
+  if (!ok(step(await seqRetry(['open-stage acceptance'], 'open-stage acceptance'), 0))) {
+    return { stopped: stop('review', 'the acceptance stage could not be reopened to fix its findings') }
+  }
+  const at = await report('Fix these confirmed review findings on your acceptance files ' +
+    `(your brief is ${brief('AT')}), as JSON:\n${JSON.stringify(mine)}\nFix only what each finding names, in your zone. Do not weaken what a ` +
+    'criterion checks and do not touch production code. Run the acceptance command before you report: it must pass.',
+  { agentType: 'test-author', label: 'test-author (findings)', schema: AT_SCHEMA })
+  const status = at ? at.status : null
+  const cmd = status === 'DONE' ? 'close-stage acceptance AT=done@1 --expect green --fix'
+    : 'close-stage acceptance AT=blocker'
+  const close = step(await closeSeq([cmd], 'close-stage acceptance'), 0)
+  run.stages.push({ stage: 'acceptance findings', ok: ok(close), check: close && close.output })
+  if (status === 'DONE' && !ok(close)) {
+    return { stopped: stop('review', FIX_FAILED_CLOSE) }
+  }
+  let addressed = []
+  if (status === 'DONE') {
+    const checked = await reReviewTestFiles(mine)
+    if (checked.stopped) return checked
+    addressed = checked.addressed
+  } else if (!ok(step(await seqRetry(['open-stage qa'], 'open-stage qa'), 0))) {
+    return { stopped: stop('review', 'the stage could not be opened') }
+  }
+  forgetAddressed(addressed)
+  run.test_file_repairs.push({ findings: mine.length, test_author: status, addressed: addressed.length })
+  return { confirmed: confirmed.filter(f => !addressed.includes(f)) }
+}
+
 // One fix cycle for the given defects (already filtered by the per-package limit). `opened`: the first fix wave is open.
 async function fixCycle(defects, opened) {
   const short = budgetForCycle(defects)
@@ -842,6 +929,16 @@ const NO_RE_REVIEW = {
   spec: 'the reviewer returned no re-review report',
   standards: 'the standards reviewer returned no re-review report',
 }
+// The spec's re_review prompt: one axis, its open findings and the diffs of the fix that should close them.
+const reReviewPrompt = (axis, findings, diffs) => `Re-review the fix, on the ${AXIS_NAMES[axis]} axis only. ` +
+  'These findings were confirmed before the fix, each with its fingerprint, as JSON:\n' +
+  `${JSON.stringify(findings)}\n` +
+  `The fix's diffs are ${diffs}: read them and the code they changed. ` +
+  'For each fingerprint say ADDRESSED or NOT_ADDRESSED, with the line that shows it. ' +
+  'A finding with a "scope" is judged only in those files: ' +
+  'what its evidence says about other files is another package\'s finding. ' +
+  'Report anything new in new_findings: it is recorded and does not block this run.' +
+  (axis === 'standards' ? RULES : '')
 const reReviewStage = async post => {
   phase('Review')
   const scope = fixedSinceReview
@@ -849,15 +946,7 @@ const reReviewStage = async post => {
   for (const axis of AXES) open[axis] = lastConfirmed[axis].filter(f => scope.has(f.wp))
   const diffs = fixDiffs([...scope].sort(), fixCountAtReview)
   const asked = AXES.filter(axis => open[axis].length)
-  const answers = await parallel(asked.map(axis => () => report(
-    `Re-review the fix, on the ${AXIS_NAMES[axis]} axis only. ` +
-    'These findings were confirmed before the fix, each with its fingerprint, as JSON:\n' +
-    `${JSON.stringify(open[axis])}\n` +
-    `The fix's diffs are ${diffs}: read them and the code they changed. ` +
-    'For each fingerprint say ADDRESSED or NOT_ADDRESSED, with the line that shows it. ' +
-    'A finding with a "scope" is judged only in those files: ' +
-    'what its evidence says about other files is another package\'s finding. ' +
-    'Report anything new in new_findings: it is recorded and does not block this run.' + (axis === 'standards' ? RULES : ''),
+  const answers = await parallel(asked.map(axis => () => report(reReviewPrompt(axis, open[axis], diffs),
     { agentType: REVIEW_SOURCES[axis], label: `${REVIEW_SOURCES[axis]} (re-review)`, schema: RE_REVIEW_SCHEMA })))
   const reports = {}
   asked.forEach((axis, i) => { reports[axis] = answers[i] })
@@ -1079,7 +1168,9 @@ while (true) {
 
   const reviewed = await reviewStage(post)
   if (reviewed.stopped) return reviewed.stopped
-  const confirmed = reviewed.confirmed
+  const repairedFiles = await repairTestFiles(reviewed.confirmed)  // design 0046
+  if (repairedFiles.stopped) return repairedFiles.stopped
+  const confirmed = repairedFiles.confirmed
 
   const qa = await qaStage()
   if (!qa) return stop('qa', 'QA returned no report')

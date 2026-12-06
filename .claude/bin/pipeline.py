@@ -14,6 +14,7 @@ the package's own session, which only the fallback can) and schema= (a re-review
 """
 import re
 
+from pipeline_repair import RepairMixin
 from findings import (
     QA_NOT_RUN_DETAIL, blocks, claims_unseen, conflict_item, owned, pinned_args, qa_environment_blocked,
     qa_not_run_items, qa_triage, split_by_owner, split_pinned, verification_evidence, waiver_for, with_fingerprints
@@ -40,7 +41,7 @@ def without_cleared(v, cleared):
     return {**v, "suspects": suspects}
 
 
-class Pipeline:
+class Pipeline(RepairMixin):
     def __init__(self, spec, gate, agent, parallel=threaded, log=lambda m: None, start_wave=None, phase=lambda t: None,
                  wave_done=lambda wave: None):
         self.spec = spec
@@ -61,6 +62,7 @@ class Pipeline:
         self.concern_pending = []  # DONE_WITH_CONCERNS doubts, kept across cycles and handed to every review
         self.context_given = set()  # packages already re-dispatched once with the whole document
         self.repaired = False  # the acceptance repair runs once per run (design 0032)
+        self.test_files_repaired = False  # the test-file repair runs once per run (design 0046)
         # The review after the first full one is scoped: the confirmed findings of the packages fixed since then.
         self.reviewed, self.fixed_since_review, self.fix_count_at_review = False, set(), {}
         # QA after its first pass re-checks the packages fixed since, unless only Standards findings were fixed.
@@ -71,7 +73,7 @@ class Pipeline:
                     "review": None, "qa": None, "test_audit": None, "docs": None, "fix_cycles": 0, "pending": [],
                     "not_checked": [], "gate_denials": {}, "verification_failures": [], "agent_calls": 0,
                     "environment_retries": [], "qa_passes": [], "acceptance_repairs": [], "qa_known_failures": [],
-                    "gate_timeouts": []}
+                    "gate_timeouts": [], "test_file_repairs": []}
 
     # ---------- utilities ----------
     def stop(self, stage, detail, **extra):
@@ -406,48 +408,6 @@ class Pipeline:
                 return {"stopped": self.stop(f"wave {waves[i + 1]}", "the stage could not be opened")}
             opened = True
 
-    def repair_acceptance(self, wave, wp_ids, output):
-        """A wave blocked only by the acceptance tests, once per run: the test-author repairs them with the blockers,
-        then only the blocked packages run again. None when it does not apply; {"stopped"} or {"ok"} otherwise."""
-        reports = [self.run["work_packages"].get(wp) for wp in wp_ids]
-        blocked = acceptance_blocked(wp_ids, reports)
-        if self.repaired or not blocked or "OUTSIDE OWNERSHIP" in str(output or "") or not self.fits_repair(wave, blocked):
-            return None
-        self.repaired, where = True, f"wave {wave}"
-        open_ = self.step(self.seq_retry(["open-stage acceptance"], "open-stage acceptance"), 0)
-        if not self.ok(open_):
-            return {"stopped": self.stop(where, "the acceptance stage could not be reopened to repair the tests")}
-        blockers = [{"wp": wp, "missing": self.run["work_packages"][wp]["blocker"].get("missing")} for wp in blocked]
-        prompt = render(self.prompts["test_author_repair"], brief=brief("AT"), wave=wave, blockers=compact(blockers))
-        at = self.call("test-author", "test-author (repair)", prompt, "AT")
-        status = at.get("status") if at else None
-        state = "done" if status == "DONE" else "blocker"
-        close = self.step(self.close_seq([f"close-stage acceptance AT={state}"], "close-stage acceptance"), 0)
-        self.run["stages"].append({"stage": f"acceptance repair (wave {wave})", "ok": self.ok(close),
-                                   "check": close and close["output"]})
-        self.run["acceptance_repairs"].append({"wave": wave, "wps": blocked, "test_author": status})
-        if status != "DONE" or not self.ok(close):
-            return {"stopped": self.stop(where, "the test-author could not repair the acceptance tests")}
-        if not self.ok(self.step(self.seq_retry([f"open-stage {wave}"], f"open-stage {wave}"), 0)):
-            return {"stopped": self.stop(where, "the stage could not be opened")}
-        again = self.step(self.seq([self.launch_wave(wave, blocked, None)], f"close-stage {wave}"), 0)
-        if not again:
-            return {"stopped": self.stop(where, LOST)}
-        self.run["stages"].append({"stage": f"wave {wave} (after repair)", "ok": self.ok(again), "check": again["output"]})
-        self.add_gate_denials(again["output"])
-        if not self.ok(again):
-            return {"stopped": self.stop(where, "the wave ended with blockers, missing reports or writes outside ownership")}
-        return {"ok": True}
-
-    def fits_repair(self, wave, blocked):
-        """Whether the budget pays for the repair and the rest of the run, counted as budget_at_start counts it."""
-        most = self.plan.get("max_agent_calls")
-        if most is None:
-            return True
-        later = sum(len(ids) for w, ids in self.plan["work_packages"].items() if int(w) > int(wave))
-        needed = 1 + len(blocked) + later + len(AXES) + 1 + (1 if self.plan.get("docs") else 0)
-        return needed <= most - self.run["agent_calls"]
-
     def fix_cycle(self, defects, opened):
         short = self.budget_for_cycle(defects)
         if short:
@@ -688,6 +648,9 @@ class Pipeline:
                     continue
 
             reviewed = self.review_stage(post)
+            if "stopped" in reviewed:
+                return reviewed["stopped"]
+            reviewed = self.repair_test_files(reviewed["confirmed"])  # design 0046
             if "stopped" in reviewed:
                 return reviewed["stopped"]
             confirmed = reviewed["confirmed"]

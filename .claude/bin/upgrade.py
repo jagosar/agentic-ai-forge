@@ -153,6 +153,13 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.24.8": [
+        "The test-author fixes the confirmed review findings on its own acceptance files (issue 176): once per run, "
+        "right after the review, the acceptance stage reopens, the suite must close green, a clean-context re-review "
+        "checks each finding against the test-author's diff, and QA's stage reopens. A finding not addressed stays a "
+        "`no WP` pending item. The result records `test_file_repairs`. The acceptance repair moved, unchanged, into "
+        "pipeline_repair.py.",
+    ],
     "2.24.7": [
         "A baseline phase that fails for the environment (exit 124, EBUSY, EACCES, EPERM, a file in use) runs once "
         "more and, failing that way again, stops the run before the waves instead of hiding regressions as a "

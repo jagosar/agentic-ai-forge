@@ -387,7 +387,7 @@ def write_fix_diffs(manifest, label, attempts):
     tree_file = STATE / f"tree-{label}.txt"
     after = git_tree()
     before = tree_file.read_text(encoding="utf-8").strip() if tree_file.exists() and after else None
-    table = wps(manifest)
+    table = entities(manifest)  # the test-author's (AT) diff too (design 0046)
     runs = STATE / "runs"
     runs.mkdir(parents=True, exist_ok=True)
     for jid, n in attempts:

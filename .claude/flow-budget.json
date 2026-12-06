@@ -1,5 +1,5 @@
 {
-  "code_lines": 10205,
+  "code_lines": 10424,
   "prompt_bytes": 109931,
-  "why": "2.24.7 (design 0045, issues 177, 178, 179, 150): +77 code lines for the baseline's environment retry, the command log's times and gaps, and the relaunch texts in both engines; +452 prompt bytes for implement.md's relaunch paragraph"
+  "why": "2.24.8 (design 0046, issue 176): +219 code lines for the test-file repair in both engines (the test-author's fix, its clean-context re-review, QA's reopen) and pipeline_repair.py, which also holds the acceptance repair moved out of pipeline.py; prompt bytes unchanged (the new prompt lives in pipeline-spec.json)"
 }
