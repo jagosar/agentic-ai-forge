@@ -61,7 +61,9 @@ class FixAttemptNumberTests(unittest.TestCase):
         self.repo.run("close-stage", "1", "WP-02=done@1", "AT=done", "--fix")
         self.assertEqual((self.runs / "WP-02.fix-1.diff").read_text(encoding="utf-8"),
                          "(the diff of this attempt could not be recorded)\n")
-        self.assertFalse((self.runs / "AT.fix-1.diff").exists(), "AT owns no package files")
+        # design 0046: the test-author's attempt is diffed too, since a re-review reads it
+        self.assertEqual((self.runs / "AT.fix-1.diff").read_text(encoding="utf-8"),
+                         "(the diff of this attempt could not be recorded)\n")
 
     def test_an_attempt_that_changed_nothing_says_so(self):
         self.close("WP-02=done@1", "--fix")
