@@ -37,7 +37,8 @@ Python 3.9+ (standard library only) and the Node.js the CI uses for `test_workfl
 ## 4. Repository structure
 
 ```
-.claude/bin/inline_code.py               WP-01  new: inline_program, exact_commands, inline_refusal
+.claude/bin/inline_code.py               WP-01  new: inline_program, exact_commands, inline_refusal; words, runs_code moved in
+.claude/bin/manifest_check.py            WP-01  imports the moved names back from inline_code
 .claude/bin/guardrail.py                 WP-01  bash_rules calls inline_refusal last
 .claude/bin/installer.py                 WP-01  INSTALL_BIN gains inline_code
 .claude/bin/test_inline_code.py          WP-01  new: unit tests (every row of Annex A at function level)
@@ -58,12 +59,14 @@ docs/how-it-works.md                     WP-02  one sentence after the shell-wri
 | `shell_write_rule` loads the manifest and catches `(ManifestError, OSError, ValueError)`; a missing entity returns | `.claude/bin/guardrail.py:410-433` | `inline_refusal` catches the same errors when it loads the manifest, and then has no exemptions | read |
 | `guard` calls `bash_rules` only for an agent with an owner (`AGENTIC_WP` or a claim); the main thread and unclaimed agents return earlier | `.claude/bin/guardrail.py:465-485` | Nothing to change there | read |
 | `shell_writes` is pure text: `_strip_heredocs` drops heredoc bodies and the `<<WORD` operator; `_segments` splits at `&&`, `||`, `;`, `|` and newlines outside quotes | `.claude/bin/shell_writes.py:58-91` | `inline_code` imports the private `_strip_heredocs` and `_segments` as they are (`shell_writes.py` is not in WP-01's files; section 10) | read |
-| `words(text)` splits a command as a shell does, keeping Windows separators; `runs_code(tokens)` says whether a PowerShell line runs inline code (`-Command`, `-c`, `-EncodedCommand` and their abbreviations; false after `-File`) | `.claude/bin/manifest_check.py:60-88` | Reused for the PowerShell rows; `words` also gives the comparison form of the exempt commands | read |
+| `words(text)` splits a command as a shell does, keeping Windows separators; `is_code_flag` and `runs_code(tokens)` say whether a PowerShell line runs inline code (`-Command`, `-c`, `-EncodedCommand` and their abbreviations; false after `-File`), with `CODE_SHELLS` and `FILE_FLAGS` | `.claude/bin/manifest_check.py:41-43`, `.claude/bin/manifest_check.py:60-88` | These five names **move** to `inline_code.py` unchanged; `manifest_check.py` imports them back (`from inline_code import CODE_SHELLS, FILE_FLAGS, is_code_flag, runs_code, words  # noqa: E402, F401`) so `open_ended_rule`, `code_runner_commands` and `test_code_runner_rules.py` (which imports `runs_code` and `words` from `manifest_check`) keep working | read |
+| The hook's import budget (design 0025): a Bash call through the hook must not load `launch`, `installer`, `manifest_check`, `repo_scan`, `brief` or `findings`; `manifest_check` imports `brief` | `.claude/bin/test_hook_path.py:19-21`, `.claude/bin/test_lean_hook.py:25-26`, `.claude/bin/manifest_check.py:18` | `inline_code.py` imports only `re`, `shlex`, `shell_writes` and `core`; never `manifest_check`, not even lazily | read |
+| Each entity's own `allow_bash` (`qa.allow_bash`, `acceptance.allow_bash`; packages and the top level through `entities`) | `.claude/bin/core.py:250-268` | `exact_commands` reads the top-level list and every entity's list | read |
 | `whole_suite_rule` compares a typed command with a manifest command as word lists (`compat.split(command) == head`) | `.claude/bin/guardrail.py:375-400` | The exemption compares `words(segment)` with `words(manifest command)` the same way | read |
 | The hook test pattern: a temporary `Repo(MANIFEST)`, a Bash payload on stdin, `AGENTIC_WP` in the environment, exit 2 and the message in stderr | `.claude/bin/test_outside_zone.py:39-71` | The acceptance tests and the AT mirror it | read |
 | `MANIFEST` of the tests: `allow_bash` `Bash(python3 -m unittest:*)`, acceptance `{PY} acc.py`, packages WP-01..03; QA's zone is `qa/` by default | `.claude/bin/test_agentic.py:34-42` | `dict(MANIFEST, verify={...})` adds an exempt command | read |
 | Unit test style for a pure module | `.claude/bin/test_shell_writes.py:1-12` | Mirrored by `test_inline_code.py` | read |
-| `INSTALL_BIN` lists the shipped modules | `.claude/bin/installer.py:18-21` | Add `inline_code` | read |
+| `INSTALL_BIN` lists the shipped modules | `.claude/bin/installer.py:19-22` | Add `inline_code` | read |
 | No test in `.claude/bin` sends an inline interpreter or `sed -i` through the hook with an owner (grep of `python3 -c`, `python -c`, `node -e`, `sed -i`, `perl`, `-Command` in `test_*.py`); the PowerShell hits are pure-function tests or the outside-zone case above | `.claude/bin/test_code_runner_rules.py:19-50`, `.claude/bin/test_outside_zone.py:50-58` | No existing test to update | read |
 | `guardrail.py` has 781 lines and no stored size (limit 800) | `.claude/bin/guardrail.py:770-781`, `.claude/quality-baseline.json:1-5` | The call adds at most 4 lines; no entry for guardrail.py in the baseline (grep) | read |
 | The release notes: a dict not in version order; `"2.24.8"` sits after the `"2.11.0"` block | `.claude/bin/upgrade.py:156-162` | `"2.24.9"` goes directly above `"2.24.8"` | read |
@@ -85,20 +88,32 @@ and the program tables of Annex A (names in the module are free).
 
 ```python
 # .claude/bin/inline_code.py
-def inline_program(command):
-    """The first program of `command` (str) that runs inline code or edits a file in place, as the label of Annex A
-    ("python3 -c", "python3 (stdin)", "node -e", "deno eval", "pwsh -Command", "sed -i", "perl -i", ...), or None.
-    `exempt` is not read here. Never raises: an unparsable segment is skipped."""
+CODE_SHELLS, FILE_FLAGS                 # moved from manifest_check.py, same values
+def words(text): ...                    # moved from manifest_check.py, same body
+def is_code_flag(flag): ...             # moved from manifest_check.py, same body
+def runs_code(tokens): ...              # moved from manifest_check.py, same body
+
+def inline_program(command, exempt=()):
+    """The first segment of `command` (str) that runs inline code or edits a file in place and whose words are not
+    one of `exempt` (a sequence of word lists), as the label of Annex A ("python3 -c", "python3 (stdin)", "node -e",
+    "deno eval", "pwsh -Command", "sed -i", "perl -i", "bash (stdin)", ...), or None. The inner segments of a
+    followed shell are compared with `exempt` too. Never raises: an unparsable segment is skipped."""
 
 def exact_commands(manifest):
-    """The manifest's exact commands as word lists (manifest_check.words): acceptance.command, every verify value,
-    and every allow_bash rule `Bash(<x>)` that does not end in `:*` (as words(<x>)). Skips non-strings. [] for a
-    manifest that is not a dict."""
+    """The manifest's exact commands as word lists (words()): acceptance.command, every verify value, and every
+    rule `Bash(<x>)` not ending in `:*` (as words(<x>)) of the top-level allow_bash and of each entity's allow_bash
+    (core.entities). acceptance.files_command is not one (it holds {files}). Skips non-strings. [] for a manifest
+    that is not a dict."""
 
 def inline_refusal(owner_id, command):
-    """The refusal message (INLINE_REFUSAL formatted with owner, program, command) when a segment of `command`
-    is an inline program whose words are not one of exact_commands(load_manifest()); None otherwise. A manifest
-    that cannot be loaded (ManifestError, OSError, ValueError) gives no exemptions. Never raises otherwise."""
+    """INLINE_REFUSAL formatted with owner, program and command when
+    inline_program(command, exact_commands(load_manifest())) names a program; None otherwise. A manifest that cannot
+    be loaded (ManifestError, OSError, ValueError) gives no exemptions. Never raises otherwise."""
+```
+
+```python
+# .claude/bin/manifest_check.py: the five moved names are imported back, nothing else changes
+from inline_code import CODE_SHELLS, FILE_FLAGS, is_code_flag, runs_code, words  # noqa: E402, F401
 ```
 
 ```python
@@ -158,8 +173,8 @@ Exit code and channel are `block`'s: exit 2, the message on stderr.
 #### WP-01 · The detection and the hook rule
 
 - Wave: 1.
-- Files: `.claude/bin/inline_code.py`, `.claude/bin/guardrail.py`, `.claude/bin/installer.py`, `.claude/bin/test_inline_code.py`.
-- Contracts: implements `inline_program`, `exact_commands`, `inline_refusal` and the call in `bash_rules`. Consumes `shell_writes._strip_heredocs`, `shell_writes._segments`, `manifest_check.words`, `manifest_check.runs_code`, `core.load_manifest`, `core.ManifestError` (all existing).
+- Files: `.claude/bin/inline_code.py`, `.claude/bin/manifest_check.py`, `.claude/bin/guardrail.py`, `.claude/bin/installer.py`, `.claude/bin/test_inline_code.py`.
+- Contracts: implements `inline_program`, `exact_commands`, `inline_refusal` and the call in `bash_rules`. Moves `words`, `is_code_flag`, `runs_code`, `CODE_SHELLS`, `FILE_FLAGS` from `manifest_check.py`. Consumes `shell_writes._strip_heredocs`, `shell_writes._segments`, `core.load_manifest`, `core.entities`, `core.ManifestError` (all existing).
 - ACs: AC-001, AC-002, AC-003.
 - Patterns to mirror:
   - `.claude/bin/shell_writes.py:22-55`: a pure entry point that never raises, walking segments, with a recursion into a shell's inner command (there `_ps_command`; here `bash -c` / `sh -c`).
@@ -168,15 +183,17 @@ Exit code and channel are `block`'s: exit 2, the message on stderr.
   - `.claude/bin/test_shell_writes.py:1-12`: the unit-test layout.
 - Gotchas:
   - Strip heredoc bodies first (`_strip_heredocs`), then split (`_segments`). The heredoc operator is gone after stripping, so `python3 - <<EOF` becomes `python3 -` and `python3 <<EOF` becomes `python3`: both are the stdin form.
-  - `shlex.split` of a segment can raise `ValueError` (an unclosed quote): skip that segment. Use `manifest_check.words`, which already falls back to `split()`.
+  - `shlex.split` of a segment can raise `ValueError` (an unclosed quote): `words` already falls back to `split()`.
+  - The hook's import budget: `inline_code.py` must not import `manifest_check`, `brief`, `launch`, `installer`, `repo_scan` or `findings`, at module level or inside a function (`test_hook_path.py`, `test_lean_hook.py`).
+  - The move keeps the five names' bodies and values unchanged; `manifest_check.py` drops their definitions and imports them back.
   - Input redirection `<` and output redirections are words of the segment after `words()`: drop every word from the first one that is or starts with `<`, `>`, `1>`, `2>` or `&>` before reading the flags, so `python3 x.py > out.txt` and `python3 < x.py` are read as `python3 x.py` and `python3` (the stdin form).
   - Leading `NAME=value` words and the wrappers of Annex A are skipped before the program.
-  - `bash -c "<inner>"` (and `sh`, `zsh`, `dash`): run the same detection on `<inner>`; the inner segments are also compared with the exempt commands.
+  - Shells (`bash`, `sh`, `zsh`, `dash`): a short-option word ending in `c` (`-c`, `-lc`, `-ec`) takes the next word as `<inner>`, and the detection runs on it; the inner segments are also compared with the exempt commands. A shell with no positional and no such flag, or with `-s`, reads its program from stdin: `<name> (stdin)`.
   - PowerShell: `runs_code(words)` already returns true for a bare `pwsh` and for `pwsh -NoProfile Invoke-Pester` (a positional runs code). Keep its answer; the label is `<program> -Command`.
   - The exemption compares each segment's words, so `<exact> 2>&1 | tail -n 80` passes (the pipe ends the segment; the redirection words are dropped as above) and `<exact>; python3 -c 1` does not.
   - `guardrail.py` must stay under 800 lines.
-- Exact imports and APIs: in `inline_code.py`, `from shell_writes import _segments, _strip_heredocs`, `from manifest_check import runs_code, words`, `from core import ManifestError, load_manifest`, `import re`. In `guardrail.py`, `from inline_code import inline_refusal  # noqa: E402`, next to the `shell_writes` import.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_inline_code.py`; `python3 -m unittest discover -s .claude/bin -p test_outside_zone.py`; `python3 -m unittest discover -s .claude/bin -p test_install.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_g.py -k ac_001 -k ac_002 -k ac_003`; `python3 .claude/bin/agentic.py quality`.
+- Exact imports and APIs: in `inline_code.py`, `import re`, `import shlex`, `from shell_writes import _segments, _strip_heredocs`, `from core import ManifestError, entities, load_manifest` (with the `sys.path.insert` of `manifest_check.py:10` before them). In `manifest_check.py`, the import-back line of section 6. In `guardrail.py`, `from inline_code import inline_refusal  # noqa: E402`, next to the `shell_writes` import.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_inline_code.py`; `python3 -m unittest discover -s .claude/bin -p test_outside_zone.py`; `python3 -m unittest discover -s .claude/bin -p test_install.py`; `python3 -m unittest discover -s .claude/bin -p test_hook_path.py`; `python3 -m unittest discover -s .claude/bin -p test_lean_hook.py`; `python3 -m unittest discover -s .claude/bin -p test_code_runner_rules.py`; `python3 -m unittest discover -s .claude/bin -p test_manifest_check.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_g.py -k ac_001 -k ac_002 -k ac_003`; `python3 .claude/bin/agentic.py quality`.
 
 #### WP-02 · Docs and release 2.24.9
 
@@ -200,7 +217,7 @@ Exit code and channel are `block`'s: exit 2, the message on stderr.
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
   "work_packages": [
-    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/inline_code.py", ".claude/bin/guardrail.py", ".claude/bin/installer.py", ".claude/bin/test_inline_code.py"],
+    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/inline_code.py", ".claude/bin/manifest_check.py", ".claude/bin/guardrail.py", ".claude/bin/installer.py", ".claude/bin/test_inline_code.py"],
      "acs": ["AC-001", "AC-002", "AC-003"], "mirror": [".claude/bin/shell_writes.py:22-55", ".claude/bin/manifest_check.py:60-88", ".claude/bin/guardrail.py:402-433", ".claude/bin/test_shell_writes.py:1-12"]},
     {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
      "acs": ["AC-004"], "mirror": [".claude/bin/upgrade.py:156-162"]}
@@ -223,7 +240,8 @@ Exit code and channel are `block`'s: exit 2, the message on stderr.
 | `sed -i` and `perl -i` refused with the same message (user's choice) | Treat them as writes checked against the zone | The doc-updater's rule already names `sed -i`; Edit leaves a reviewable call |
 | An exact manifest command is exempt (user's choice) | No exception | PowerShell projects may declare `-Command` lines exactly (`powershell.md:51`); the person chose them |
 | Read-only inline use is refused too | Allow `python3 -c "print(...)"` | Whether inline code writes cannot be read from its text; Read, Grep or a script file serve the same need |
-| A new module `inline_code.py` | Inside `guardrail.py` or `shell_writes.py` | `guardrail.py` is at 781 of 800 lines; `shell_writes.py` is documented as importing nothing of the flow, and this needs `manifest_check` |
+| A new module `inline_code.py` | Inside `guardrail.py` or `shell_writes.py` | `guardrail.py` is at 781 of 800 lines; `shell_writes.py` is documented as importing nothing of the flow, and this needs `core` |
+| Move `words` and `runs_code` out of `manifest_check.py` into `inline_code.py` (found by the plan review) | Import `manifest_check` from the hook, even lazily | `manifest_check` loads `brief`; the hook's import budget (design 0025) forbids both on every Bash call |
 | Import the private `_segments` and `_strip_heredocs` | Copy them, or make them public | `shell_writes.py` is not in a package's files; a copy would drift. Noted for a later rename |
 | No change to the agents' prompts | A line in each agent | The refusal message itself names Write, Edit, Read and Grep; prompt bytes stay unchanged |
 | Version 2.24.9 | 2.25.0 | A fix |
@@ -249,9 +267,11 @@ Program families (basename, lower-cased, `.exe` removed):
 | PHP | `php` | `-r` → `php -r` |
 | PowerShell | `powershell`, `pwsh` | `manifest_check.runs_code(words)` → `<name> -Command` |
 | sed | `sed` | a word `--in-place` or `--in-place=...`, or a word matching `^-[A-Za-z]*i` → `sed -i` |
-| Shells | `bash`, `sh`, `zsh`, `dash` | `-c <inner>`: the detection runs on `<inner>` |
+| Shells | `bash`, `sh`, `zsh`, `dash` | a short-option word ending in `c` (`-c`, `-lc`): the detection runs on the next word; the stdin form or `-s` → `<name> (stdin)` |
 
-Skipped before the program: words `NAME=value`, and the wrappers `env` (with its `NAME=value` words and options), `command`, `exec`, `time`, `nohup`, `timeout` (with its first positional, the duration).
+Skipped before the program: words `NAME=value`, and the wrappers `env` (with its `NAME=value` words and options), `exec`, `time`, `nohup` (with their options), `timeout` (with its options and its first positional, the duration) and `command` (with its options; `command -v` and `command -V` only query a name, so that segment runs nothing).
+
+The stdin form (no positional, no inline flag, no info flag; or the positional `-`) applies to Python, `node`, `bun`, `ruby`, `perl`, `php` and the shells. Info flags: `-V`, `-v`, `--version`, `-h`, `--help`.
 
 Refused (AC-001; agent QA):
 
@@ -281,6 +301,12 @@ Refused (AC-001; agent QA):
 | `sed -Ei 's/a/b/' README.md` | `sed -i` |
 | `bash -c "python3 -c 1"` | `python3 -c` |
 | `sh -c 'node -e 1'` | `node -e` |
+| `bash -lc "python3 -c 1"` | `python3 -c` |
+| `bash <<'EOF'`↵`python3 -c 1`↵`EOF` | `bash (stdin)` |
+| `cat run.sh \| sh` | `sh (stdin)` |
+| `bash -s` | `bash (stdin)` |
+| `cat t.rb \| ruby` | `ruby (stdin)` |
+| `cat t.pl \| perl` | `perl (stdin)` |
 | `cd src && python3 -c 1` | `python3 -c` |
 | `X=1 python3 -c 1` | `python3 -c` |
 | `env X=1 python3 -c 1` | `python3 -c` |
@@ -304,3 +330,5 @@ Allowed (AC-002; agent QA):
 | `echo "python3 -c 1"` |
 | `sh -c "echo hi"` |
 | `bash qa/run.sh` |
+| `command -v python3` |
+| `bash --version` |
