@@ -36,6 +36,48 @@ class InlineProgramTests(unittest.TestCase):
         self.assertEqual(inline_program("python3 -W ignore -c 1"), "python3 -c")
         self.assertEqual(inline_program("bash -o pipefail -c 'php -r 1'"), "php -r")
 
+    def test_the_code_review_cases(self):
+        cases = {
+            'for f in docs/*.md; do sed -i "s/a/b/" "$f"; done': "sed -i",
+            "if true; then python3 -c 1; fi": "python3 -c",
+            "{ python3 -c 1; }": "python3 -c",
+            "! python3 -c 1": "python3 -c",
+            "timeout -k 2 5 python3 -c 1": "python3 -c",
+            "timeout -s KILL 5 python3 -c 1": "python3 -c",
+            "env -u X python3 -c 1": "python3 -c",
+            "env -C qa python3 -c 1": "python3 -c",
+            "exec -a foo python3 -c 1": "python3 -c",
+            "sed 2>/dev/null -i s/a/b/ f": "sed -i",
+            "2>/dev/null python3 -c 1": "python3 -c",
+            "python3 < /dev/null -c 1": "python3 -c",
+            "ruby -we 1": "ruby -e",
+            "ruby -i.bak -pe 's/a/b/' f": "ruby -i",
+            'python3 -c"import os" arg': "python3 -c",
+            "python3 -Sc1 x": "python3 -c",
+            "grep -l x README.md | xargs sed -i s/a/b/": "sed -i",
+            "uv run python -c 1": "python -c",
+            "poetry run python3 -c 1": "python3 -c",
+            "nice -n 5 python3 -c 1": "python3 -c",
+            "bash -euo pipefail -c 'python3 -c 1'": "python3 -c",
+            "gawk -i inplace '{print}' f": "gawk -i",
+            "fish -c 'node -e 1'": "node -e",
+        }
+        for command, label in cases.items():
+            with self.subTest(command=command):
+                self.assertEqual(inline_program(command), label)
+        for command in ("node --test", "node --test --test-reporter=dot", "python3 -VV", "pwsh x.ps1",
+                        "python3 -Wonce x.py", "uv run pytest -q"):
+            with self.subTest(command=command):
+                self.assertIsNone(inline_program(command))
+
+    def test_extra_words_after_a_redirection_break_the_exemption(self):
+        exempt = [words("pwsh -Command Lint")]
+        self.assertIsNone(inline_program("pwsh -Command Lint 2>/dev/null", exempt))
+        self.assertEqual(inline_program("pwsh -Command Lint 2>/dev/null '; Set-Content f x'", exempt), "pwsh -Command")
+
+    def test_a_malformed_allow_bash_gives_no_exemption_and_no_error(self):
+        self.assertEqual(exact_commands({"allow_bash": 5, "work_packages": []}), [])
+
     def test_an_unclosed_quote_never_raises(self):
         self.assertIsNone(inline_program("echo 'unclosed"))
         self.assertIsNone(inline_program(""))

@@ -337,3 +337,15 @@ Allowed (AC-002; agent QA):
 | `bash --version` |
 | `pwsh --version` |
 | `perl -Ilib -Mstrict qa/x.pl` |
+
+## Annex B · Additions from the code review
+
+A clean-context review of the implementation found realistic gaps; they were closed in WP-01 and are pinned in `test_inline_code.py`:
+
+- Shell keywords that start a segment (`do`, `then`, `else`, `elif`, `if`, `while`, `until`, `!`, `{`, `}`) are skipped like `NAME=value`, so `for f in ...; do sed -i ...; done` is refused.
+- Wrapper options that take a value (`timeout -k/-s`, `env -u/-C/-S`, `exec -a`, `nice -n`, `xargs -I/-n/-L/-P/-d/-E/-s/-a`) skip their value; `xargs`, `nice`, `stdbuf`, `uv run` and `poetry run` are wrappers too.
+- Redirections are dropped word by word (an operator alone takes the next word as its target) and reading goes on after them, so extra words after a redirection break the exemption and `sed 2>/dev/null -i ...` is refused.
+- Python reads option clusters: a `c` before a value letter (`W`, `X`, `Q`) or `m` is inline (`-c"code" arg`, `-Sc1 x`); `-Wonce x.py` runs a script. Ruby reads clusters like Perl (`-we`, `-i.bak -pe`).
+- `node --test` / `--run` and `python3 -VV` are not the stdin form; `pwsh x.ps1` (a script named first) is not `-Command`.
+- Shell clusters ending in `o`/`O` take a value (`-euo pipefail`); `ksh` and `fish` are shells; `awk`/`gawk -i inplace` is an in-place edit.
+- A top-level `allow_bash` that is not a list gives no exemptions instead of an error.

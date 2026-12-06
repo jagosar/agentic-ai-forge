@@ -24,14 +24,23 @@ LINE_CONTINUATION = "\\\n"
 PYTHON_RE = re.compile(r"python[\d.]*|py|pypy3?")
 ASSIGNMENT_RE = re.compile(r"[A-Za-z_]\w*=.*", re.S)
 REDIRECTION_RE = re.compile(r"\d*[<>]|&>")
+OPERATOR_ONLY_RE = re.compile(r"\d*(?:>>?|<{1,3})|&>>?")  # a redirection whose target is the next word
 PERL_VALUE_RE = re.compile(r"-(?:[IMmxC]|d:)")
+RUBY_VALUE_RE = re.compile(r"-(?:[IrCEFx]|0)")
 SED_IN_PLACE_RE = re.compile(r"-[A-Za-z]*i")
-SHELLS = {"bash", "sh", "zsh", "dash"}
-SHELL_VALUE_FLAGS = {"-o", "-O", "+o", "+O"}
-PYTHON_VALUE_FLAGS = {"-W", "-X", "-Q"}
-INFO_FLAGS = {"-V", "-v", "--version", "-h", "--help"}
+SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish"}
+SHELL_KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "}"}
+AWKS = {"awk", "gawk"}
+PYTHON_VALUE_LETTERS = set("WXQ")  # the rest of the cluster is the option's value
+INFO_FLAGS = {"-V", "-VV", "-v", "--version", "-h", "--help"}
 PS_INFO_FLAGS = {"-v", "--version", "-version", "-h", "-?", "--help"}
-WRAPPERS = {"env", "exec", "time", "nohup", "timeout", "command"}
+NODE_RUNNERS = {"--test", "--run"}  # node runs the test files or a package script it finds, not stdin
+# Wrappers that run the next program, and their options that take a value.
+WRAPPERS = {"env": {"-u", "-C", "-S", "--unset", "--chdir", "--split-string"}, "exec": {"-a"},
+            "timeout": {"-s", "-k", "--signal", "--kill-after"}, "nice": {"-n", "--adjustment"},
+            "xargs": {"-I", "-n", "-L", "-P", "-d", "-E", "-s", "-a"}, "time": set(), "nohup": set(),
+            "stdbuf": set(), "command": set()}
+RUNNERS = {"uv", "poetry"}  # `uv run` and `poetry run` run the next program
 NAME_QUERIES = {"-v", "-V"}  # `command -v x` only looks a name up
 
 
@@ -85,7 +94,8 @@ def exact_commands(manifest):
     acceptance, verify = manifest.get("acceptance"), manifest.get("verify")
     commands = [acceptance.get("command")] if isinstance(acceptance, dict) else []
     commands += list(verify.values()) if isinstance(verify, dict) else []
-    rules = list(manifest.get("allow_bash") or [])
+    top = manifest.get("allow_bash")
+    rules = list(top) if isinstance(top, list) else []
     try:
         rules += [r for ent in entities(manifest).values() for r in ent.get("allow_bash") or []]
     except (ManifestError, AttributeError, TypeError, ValueError):
@@ -126,30 +136,53 @@ def _normalised(command):
 
 
 def _segment_words(segment):
-    """The segment's words up to its first redirection."""
-    tokens = words(segment)
-    cut = next((i for i, w in enumerate(tokens) if REDIRECTION_RE.match(w)), len(tokens))
-    return tokens[:cut]
+    """The segment's words without its redirections (an operator alone takes the next word as its target)."""
+    kept, skip = [], False
+    for word in words(segment):
+        if skip:
+            skip = False
+        elif OPERATOR_ONLY_RE.fullmatch(word):
+            skip = True
+        elif not REDIRECTION_RE.match(word):
+            kept.append(word)
+    return kept
 
 
 def _unwrapped(tokens):
-    """The words from the program on, past `NAME=value` words and the wrappers; [] for `command -v`."""
+    """The words from the program on, past `NAME=value` words, shell keywords and the wrappers; [] for
+    `command -v`."""
     i = 0
     while i < len(tokens):
-        if ASSIGNMENT_RE.fullmatch(tokens[i]):
+        word = tokens[i]
+        if ASSIGNMENT_RE.fullmatch(word) or word in SHELL_KEYWORDS:
             i += 1
             continue
-        name = _program(tokens[i])
+        name = _program(word)
+        if name in RUNNERS and tokens[i + 1:i + 2] == ["run"]:
+            i = _past_options(tokens, i + 2, set())
+            continue
         if name not in WRAPPERS:
             break
         i += 1
         if name == "command" and i < len(tokens) and tokens[i] in NAME_QUERIES:
             return []
-        while i < len(tokens) and (tokens[i].startswith("-") or name == "env" and ASSIGNMENT_RE.fullmatch(tokens[i])):
-            i += 1
+        i = _past_options(tokens, i, WRAPPERS[name], name == "env")
         if name == "timeout" and i < len(tokens):
             i += 1  # the duration
     return tokens[i:]
+
+
+def _past_options(tokens, i, values, assignments=False):
+    """The index after the options (and their values) that start at `i`."""
+    while i < len(tokens):
+        word = tokens[i]
+        if word in values:
+            i += 2
+        elif word.startswith("-") or assignments and ASSIGNMENT_RE.fullmatch(word):
+            i += 1
+        else:
+            break
+    return i
 
 
 def _program(word):
@@ -164,60 +197,98 @@ def _label(tokens, exempt):
     if name in SHELLS:
         return _shell(name, args, exempt)
     if PYTHON_RE.fullmatch(name):
-        return _flagged(name, args, lambda w: not w.startswith("--") and w.endswith("c"), "-c", PYTHON_VALUE_FLAGS)
+        return _python(name, args)
     if name in ("node", "bun"):
+        if NODE_RUNNERS & set(args):
+            return None
         return _flagged(name, args, lambda w: w in ("-e", "--eval", "-p", "--print", "-pe"), "-e")
-    if name == "ruby":
-        return _flagged(name, args, lambda w: w == "-e", "-e")
     if name == "php":
         return _flagged(name, args, lambda w: w == "-r", "-r")
     if name == "perl":
-        return _perl(args)
+        return _clustered("perl", args, PERL_VALUE_RE, "eE")
+    if name == "ruby":
+        return _clustered("ruby", args, RUBY_VALUE_RE, "e")
     if name == "deno":
         return "deno eval" if next((w for w in args if not w.startswith("-")), None) == "eval" else None
     if name in CODE_SHELLS:
-        info = bool(args) and all(w.lower() in PS_INFO_FLAGS for w in args)
-        return f"{name} -Command" if runs_code(tokens) and not info else None
+        return _powershell(name, tokens)
     if name == "sed":
         in_place = any(w == "--in-place" or w.startswith("--in-place=") or SED_IN_PLACE_RE.match(w) for w in args)
         return "sed -i" if in_place else None
+    if name in AWKS:
+        pairs = zip(args, args[1:] + [""])
+        in_place = any(w in ("-iinplace", "--include=inplace") or w == "-i" and v == "inplace" for w, v in pairs)
+        return f"{name} -i" if in_place else None
     return None
 
 
-def _flagged(name, args, is_inline, flag, values=()):
-    """`<name> <flag>` for an inline flag before the first positional, the stdin form, or None (a script, a module,
-    an information flag)."""
-    skip = info = False
+def _python(name, args):
+    """`<name> -c` for a `c` in an option cluster before the script or `-m`, the stdin form, or None."""
+    info = skip = False
     for word in args:
         if skip:
             skip = False
-        elif word == "-":
+            continue
+        if word == "-":
             return f"{name} (stdin)"
-        elif not word.startswith("-") or word.startswith("-m"):
+        if not word.startswith("-"):
             return None
-        elif is_inline(word):
-            return f"{name} {flag}"
-        else:
-            info = info or word in INFO_FLAGS
-            skip = word in values
+        info = info or word in INFO_FLAGS
+        if word.startswith("--"):
+            continue
+        for i, letter in enumerate(word[1:], 1):
+            if letter == "m":
+                return None
+            if letter == "c":
+                return f"{name} -c"
+            if letter in PYTHON_VALUE_LETTERS:
+                skip = i == len(word) - 1  # `-W ignore`: the value is the next word
+                break
     return None if info else f"{name} (stdin)"
 
 
-def _perl(args):
+def _powershell(name, tokens):
+    """`<name> -Command` when the line runs inline code, but not a version query or a script named first."""
+    args = tokens[1:]
+    if args and all(w.lower() in PS_INFO_FLAGS for w in args):
+        return None
+    first = next((w for w in args if not w.startswith(("-", "/"))), "")
+    if first.lower().endswith(".ps1") and args.index(first) == 0:
+        return None  # pwsh 6+ reads a first positional as -File
+    return f"{name} -Command" if runs_code(tokens) else None
+
+
+def _flagged(name, args, is_inline, flag):
+    """`<name> <flag>` for an inline flag before the first positional, the stdin form, or None (a script, a module,
+    an information flag)."""
+    info = False
+    for word in args:
+        if word == "-":
+            return f"{name} (stdin)"
+        if not word.startswith("-") or word.startswith("-m"):
+            return None
+        if is_inline(word):
+            return f"{name} {flag}"
+        info = info or word in INFO_FLAGS
+    return None if info else f"{name} (stdin)"
+
+
+def _clustered(name, args, value_re, inline_letters):
+    """Perl and Ruby read option clusters: `i` edits in place (checked first), an inline letter runs code."""
     found, info = None, False
     for word in args:
         if word == "-":
-            return "perl (stdin)"
+            return f"{name} (stdin)"
         if not word.startswith("-"):
             return found
         info = info or word in INFO_FLAGS
-        if word in INFO_FLAGS or word.startswith("--") or PERL_VALUE_RE.match(word):
+        if word in INFO_FLAGS or word.startswith("--") or value_re.match(word):
             continue
         if "i" in word[1:]:
-            return "perl -i"
-        if "e" in word[1:] or "E" in word[1:]:
-            found = found or "perl -e"
-    return found or (None if info else "perl (stdin)")
+            return f"{name} -i"
+        if set(word[1:]) & set(inline_letters):
+            found = found or f"{name} -e"
+    return found or (None if info else f"{name} (stdin)")
 
 
 def _shell(name, args, exempt):
@@ -234,5 +305,5 @@ def _shell(name, args, exempt):
             return _first_inline(args[i + 1], exempt) if i + 1 < len(args) else None
         else:
             info = info or word in INFO_FLAGS
-            skip = word in SHELL_VALUE_FLAGS
+            skip = not word.startswith("--") and word[-1] in "oO"
     return None if info else f"{name} (stdin)"

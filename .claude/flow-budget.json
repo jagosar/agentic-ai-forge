@@ -1,5 +1,5 @@
 {
-  "code_lines": 10641,
+  "code_lines": 10712,
   "prompt_bytes": 109931,
-  "why": "2.24.9 (design 0047, issue 180): +217 code lines for inline_code.py, the hook's refusal of inline interpreters and in-place edits (Annex A's program families, the wrappers, shells followed through -c and stdin, the exact-command exemption), with words and runs_code moved in from manifest_check; prompt bytes unchanged"
+  "why": "2.24.9 (design 0047, issue 180): +288 code lines for inline_code.py, the hook's refusal of inline interpreters and in-place edits (Annex A's program families, shell keywords, wrappers and their value options, shells followed through -c and stdin, the exact-command exemption; Annex B's review additions), with words and runs_code moved in from manifest_check; prompt bytes unchanged"
 }
