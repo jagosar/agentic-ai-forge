@@ -22,7 +22,7 @@ One exception: a command that is exactly one of the manifest's commands still ru
 ### Excluded (non-goals)
 
 - A script file run by name (`python3 tools/x.py`) that writes outside the zone. The hook cannot read what a script does; `close-stage` still catches the write.
-- Wrappers other than those of Annex A (`xargs`, `find -exec`, `make`). They are not followed; `close-stage` remains the second line.
+- Command substitution (`$(...)`, backticks), subshells (`( ... )`), a single `&` and wrappers other than those of Annex A (`xargs`, `find -exec`, `make`). They are not followed; `close-stage` remains the second line.
 - Both engines, the conformance scenarios and the agents' prompts: unchanged.
 - The main thread and agents without a zone: unchanged (no owner, no Bash rules).
 
@@ -49,6 +49,7 @@ docs/how-it-works.md                     WP-02  one sentence after the shell-wri
 .claude/bin/test_acceptance_v222.py      WP-02  its version pin (line 229)
 .claude/bin/test_cycle_g.py              AT     the acceptance tests of this design
 .claude/flow-history.json                by hand, last commit
+docs/architecture/0047-*.md, README.md   by hand, when the design is approved (archive)
 ```
 
 ## 4b. Existing code context
@@ -100,10 +101,11 @@ def inline_program(command, exempt=()):
     followed shell are compared with `exempt` too. Never raises: an unparsable segment is skipped."""
 
 def exact_commands(manifest):
-    """The manifest's exact commands as word lists (words()): acceptance.command, every verify value, and every
-    rule `Bash(<x>)` not ending in `:*` (as words(<x>)) of the top-level allow_bash and of each entity's allow_bash
-    (core.entities). acceptance.files_command is not one (it holds {files}). Skips non-strings. [] for a manifest
-    that is not a dict."""
+    """The manifest's exact commands as word lists: acceptance.command, every verify value, and every rule
+    `Bash(<x>)` not ending in `:*` of the top-level allow_bash and of each entity's allow_bash (core.entities).
+    Each is normalised exactly as a typed line is: continuations joined, heredocs stripped, split into segments,
+    redirection words dropped; every segment's word list is added. acceptance.files_command is not one (it holds
+    {files}). Skips non-strings. [] for a manifest that is not a dict."""
 
 def inline_refusal(owner_id, command):
     """INLINE_REFUSAL formatted with owner, program and command when
@@ -155,7 +157,7 @@ Exit code and channel are `block`'s: exit 2, the message on stderr.
 - AC-003 · A command that is exactly a manifest command still runs
   - Scenario: `dict(MANIFEST, verify={"lint": "pwsh -Command Invoke-ScriptAnalyzer -Path src"}, allow_bash=["Bash(python3 -m unittest:*)", "Bash(node -e 1)"])`; the agent is QA.
   - Action: the hook receives (a) `pwsh -Command Invoke-ScriptAnalyzer -Path src`, (b) the same followed by ` 2>&1 | tail -n 80`, (c) `node -e 1`, (d) `pwsh -Command Invoke-ScriptAnalyzer -Path qa`, (e) `pwsh -Command Invoke-ScriptAnalyzer -Path src; python3 -c 1`, (f) `node -e 2`.
-  - Expected: exit 0 for (a), (b), (c); exit 2 with `command blocked` for (d), (e), (f).
+  - Expected: exit 0 for (a), (b), (c); exit 2 with `command blocked` for (d), (e), (f). And `installer.INSTALL_BIN` names `inline_code`.
   - Must not: exempt a prefix of a manifest command, or a line that only starts with one.
   - Check: `test_cycle_g.py`.
   - WP: WP-01
@@ -163,7 +165,7 @@ Exit code and channel are `block`'s: exit 2, the message on stderr.
 - AC-004 · Docs and release 2.24.9
   - Scenario: the flow's own repository.
   - Action: read the release files; run `agentic.py quality`.
-  - Expected: `plugin.json` version ≥ 2.24.9; `upgrade.NOTES` has `"2.24.9"` directly before `"2.24.8"` and its text names `180`; `docs/how-it-works.md` holds `inline` and `sed -i` and does not hold `2.24.9`; `test_acceptance_v222.py` pins no `"2.24.8"` beside `plugin[`; `installer.INSTALL_BIN` names `inline_code`; `agentic.py quality` exits 0.
+  - Expected: `plugin.json` version ≥ 2.24.9; `upgrade.NOTES` has `"2.24.9"` directly before `"2.24.8"` and its text names `180`; `docs/how-it-works.md` holds `sed -i` and `perl -i` (neither is in it today) and does not hold `2.24.9`; `test_acceptance_v222.py` pins no `"2.24.8"` beside `plugin[`; `agentic.py quality` exits 0.
   - Must not: leave the docs describing only redirections and heredocs.
   - Check: `test_cycle_g.py`, skipped outside the flow's repo.
   - WP: WP-02
@@ -182,7 +184,7 @@ Exit code and channel are `block`'s: exit 2, the message on stderr.
   - `.claude/bin/guardrail.py:402-433`: how a rule loads the manifest and calls `block`.
   - `.claude/bin/test_shell_writes.py:1-12`: the unit-test layout.
 - Gotchas:
-  - Strip heredoc bodies first (`_strip_heredocs`), then split (`_segments`). The heredoc operator is gone after stripping, so `python3 - <<EOF` becomes `python3 -` and `python3 <<EOF` becomes `python3`: both are the stdin form.
+  - Join line continuations first (`command.replace("\\\n", " ")`, as `universal_checks` does at `guardrail.py:298`), then strip heredoc bodies (`_strip_heredocs`), then split (`_segments`). The heredoc operator is gone after stripping, so `python3 - <<EOF` becomes `python3 -` and `python3 <<EOF` becomes `python3`: both are the stdin form.
   - `shlex.split` of a segment can raise `ValueError` (an unclosed quote): `words` already falls back to `split()`.
   - The hook's import budget: `inline_code.py` must not import `manifest_check`, `brief`, `launch`, `installer`, `repo_scan` or `findings`, at module level or inside a function (`test_hook_path.py`, `test_lean_hook.py`).
   - The move keeps the five names' bodies and values unchanged; `manifest_check.py` drops their definitions and imports them back.
@@ -193,7 +195,7 @@ Exit code and channel are `block`'s: exit 2, the message on stderr.
   - The exemption compares each segment's words, so `<exact> 2>&1 | tail -n 80` passes (the pipe ends the segment; the redirection words are dropped as above) and `<exact>; python3 -c 1` does not.
   - `guardrail.py` must stay under 800 lines.
 - Exact imports and APIs: in `inline_code.py`, `import re`, `import shlex`, `from shell_writes import _segments, _strip_heredocs`, `from core import ManifestError, entities, load_manifest` (with the `sys.path.insert` of `manifest_check.py:10` before them). In `manifest_check.py`, the import-back line of section 6. In `guardrail.py`, `from inline_code import inline_refusal  # noqa: E402`, next to the `shell_writes` import.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_inline_code.py`; `python3 -m unittest discover -s .claude/bin -p test_outside_zone.py`; `python3 -m unittest discover -s .claude/bin -p test_install.py`; `python3 -m unittest discover -s .claude/bin -p test_hook_path.py`; `python3 -m unittest discover -s .claude/bin -p test_lean_hook.py`; `python3 -m unittest discover -s .claude/bin -p test_code_runner_rules.py`; `python3 -m unittest discover -s .claude/bin -p test_manifest_check.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_g.py -k ac_001 -k ac_002 -k ac_003`; `python3 .claude/bin/agentic.py quality`.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_inline_code.py`; `python3 -m unittest discover -s .claude/bin -p test_outside_zone.py`; `python3 -m unittest discover -s .claude/bin -p test_install.py`; `python3 -m unittest discover -s .claude/bin -p test_hook_path.py`; `python3 -m unittest discover -s .claude/bin -p test_lean_hook.py -k HookPathTests`; `python3 -m unittest discover -s .claude/bin -p test_code_runner_rules.py`; `python3 -m unittest discover -s .claude/bin -p test_manifest_check.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_g.py -k ac_001 -k ac_002 -k ac_003`; `python3 .claude/bin/agentic.py quality`.
 
 #### WP-02 · Docs and release 2.24.9
 
@@ -260,12 +262,12 @@ Program families (basename, lower-cased, `.exe` removed):
 | Family | Names | Inline when (label) |
 |---|---|---|
 | Python | `python`, `python3`, `python3.N`, `py`, `pypy`, `pypy3` | a short-option word before the first positional or `-m` that ends in `c` (`-c`, `-Sc`) → `<name> -c`; the first positional is `-`, or there is no positional, no `-m`, no `-c` and no `-V`/`--version`/`-h`/`--help` → `<name> (stdin)` |
-| Node | `node`, `bun` | `-e`, `--eval`, `-p`, `--print`, `-pe` → `<name> -e`; for `node`, the stdin form as for Python (info flags `-v`, `--version`, `-h`, `--help`) → `<name> (stdin)` |
+| Node | `node`, `bun` | `-e`, `--eval`, `-p`, `--print`, `-pe` → `<name> -e`; the stdin form → `<name> (stdin)` |
 | Deno | `deno` | the first positional is `eval` → `deno eval` |
 | Ruby | `ruby` | `-e` → `ruby -e` |
-| Perl | `perl` | a short-option word holding `e` or `E` → `perl -e`; holding `i` → `perl -i` (checked first) |
+| Perl | `perl` | read only option clusters made of flag letters (a word starting `-I`, `-M`, `-m`, `-x`, `-C` or `-d:` is a value-taking option and is skipped, so `perl -Ilib -Mstrict x.pl` runs a script): holding `i` → `perl -i` (checked first); holding `e` or `E` → `perl -e` |
 | PHP | `php` | `-r` → `php -r` |
-| PowerShell | `powershell`, `pwsh` | `manifest_check.runs_code(words)` → `<name> -Command` |
+| PowerShell | `powershell`, `pwsh` | `inline_code.runs_code(words)`, except a segment whose only other words are info flags (`-v`, `--version`, `-Version`, `-h`, `-?`, `--help`) → `<name> -Command` |
 | sed | `sed` | a word `--in-place` or `--in-place=...`, or a word matching `^-[A-Za-z]*i` → `sed -i` |
 | Shells | `bash`, `sh`, `zsh`, `dash` | a short-option word ending in `c` (`-c`, `-lc`): the detection runs on the next word; the stdin form or `-s` → `<name> (stdin)` |
 
@@ -311,6 +313,7 @@ Refused (AC-001; agent QA):
 | `X=1 python3 -c 1` | `python3 -c` |
 | `env X=1 python3 -c 1` | `python3 -c` |
 | `timeout 5 python3 -c 1` | `python3 -c` |
+| `python3 \`↵`-c 1` | `python3 -c` |
 | `python3 -m unittest -q 2>&1 \| tail -n 80; python3 -c 1` | `python3 -c` |
 
 Allowed (AC-002; agent QA):
@@ -332,3 +335,5 @@ Allowed (AC-002; agent QA):
 | `bash qa/run.sh` |
 | `command -v python3` |
 | `bash --version` |
+| `pwsh --version` |
+| `perl -Ilib -Mstrict qa/x.pl` |
