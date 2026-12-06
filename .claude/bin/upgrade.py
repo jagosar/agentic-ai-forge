@@ -153,6 +153,13 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.24.9": [
+        "The hook refuses, to every agent with a zone, a Bash command that runs code written inline (`python -c`, a "
+        "program or a shell read from stdin, `node -e`, `deno eval`, `ruby -e`, `perl -e`, `php -r`, "
+        "`pwsh -Command`, also inside `bash -c`) or edits a file in place (`sed -i`, `perl -i`), and points it to "
+        "Write or Edit (issue 180). A line that is exactly one of the manifest's commands still runs. `words` and "
+        "`runs_code` moved from manifest_check into the new inline_code.py, so the hook keeps its import budget.",
+    ],
     "2.24.8": [
         "The test-author fixes the confirmed review findings on its own acceptance files (issue 176): once per run, "
         "right after the review, the acceptance stage reopens, the suite must close green, a clean-context re-review "

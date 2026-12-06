@@ -16,6 +16,8 @@ from core import (  # noqa: E402
     never_owned_problem, owner_conflict, owns, qa_entity, source_files, TEST_PATH_RE, wps
 )
 from brief import split  # noqa: E402
+# Moved to inline_code so the hook can read them without loading this module (design 0047).
+from inline_code import CODE_SHELLS, FILE_FLAGS, is_code_flag, runs_code, words  # noqa: E402, F401
 
 MIRROR_RE = re.compile(r"^([^:]+?)(?::(\d+)(?:-(\d+))?)?$")  # path[:start[-end]]
 
@@ -38,10 +40,6 @@ OPEN_ENDED = {"bash", "sh", "zsh", "fish", "dash", "python", "python3", "node", 
 # open_ended_command also reads for verify commands.
 SHELLS_ALONE = {"powershell", "pwsh", "powershell.exe", "pwsh.exe", "cmd", "cmd.exe"}
 
-# The programs whose flags run inline code (issue 118): -Command and -EncodedCommand, and their abbreviations.
-CODE_SHELLS = {"powershell", "pwsh"}
-FILE_FLAGS = {"-f", "-file"}
-
 FRONTMATTER_MODEL_RE = re.compile(r"\A---\s*\n(.*?)\n---", re.S)
 
 
@@ -56,36 +54,6 @@ def open_ended_rule(rule):
     if len(tokens) == 1 and tokens[0].lower() in SHELLS_ALONE:
         return True
     return inner.endswith(":*") and runs_code(words(prefix))
-
-def words(text):
-    """A command's words as a shell reads them, with Windows separators kept: an unquoted \\ is an escape to shlex."""
-    text = text.replace("\\", "/")
-    try:
-        return shlex.split(text)
-    except ValueError:
-        return text.split()
-
-def is_code_flag(flag):
-    return flag in ("-c", "-e", "-ec") or (len(flag) >= 3 and "-command".startswith(flag)) or (
-        len(flag) >= 4 and "-encodedcommand".startswith(flag))
-
-def runs_code(tokens):
-    """Whether a PowerShell command line (its words) runs inline code: true unless a -File / -f comes before every
-    -Command / -EncodedCommand flag (or an abbreviation of them, or a / form). False for any other program."""
-    if not tokens:
-        return False
-    program = re.split(r"[/\\]", tokens[0])[-1].lower()
-    program = program[:-4] if program.endswith(".exe") else program
-    if program not in CODE_SHELLS:
-        return False
-    for token in tokens[1:]:
-        flag = token.lower()
-        flag = "-" + flag[1:] if flag.startswith("/") else flag
-        if flag in FILE_FLAGS:
-            return False
-        if is_code_flag(flag):
-            return True
-    return True
 
 def code_runner_commands(manifest):
     """The acceptance and verify commands that run PowerShell code: allowed only exactly, never as a prefix."""
