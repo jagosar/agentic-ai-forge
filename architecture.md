@@ -60,14 +60,14 @@ docs/how-it-works.md                     WP-02
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| The acceptance repair, once per run (`self.repaired`), and its budget check | `.claude/bin/pipeline.py:409-449`, `.claude/workflows/agentic-implement.js:673-712` | Moved into `RepairMixin` with the same behaviour; its three lines over 120 characters (414, 436, 439) are rewrapped, since a new file has no long-line allowance | read |
-| `close_review` closes the review and opens QA's stage in one call, before `judge` sees the findings | `.claude/bin/pipeline.py:605-615`, `.claude/workflows/agentic-implement.js:905-915` | The repair reopens QA afterwards | read |
+| The acceptance repair, once per run (`self.repaired`), and its budget check | `.claude/bin/pipeline.py:409-449`, `.claude/workflows/agentic-implement.js:673-714` | Moved into `RepairMixin` with the same behaviour; its three lines over 120 characters (414, 436, 439) are rewrapped, since a new file has no long-line allowance | read |
+| `close_review` closes the review and opens QA's stage in one call, before `judge` sees the findings | `.claude/bin/pipeline.py:609-616`, `.claude/workflows/agentic-implement.js:905-915` | The repair reopens QA afterwards | read |
 | `judge` takes the review's confirmed findings, then QA; a finding whose `wp` is not a package becomes `no WP` | `.claude/bin/pipeline.py:684-710`, `.claude/workflows/agentic-implement.js:1080-1095` | The repair runs between `review_stage` and `qa_stage` | read |
 | `owned(findings, owners, root)` names a finding by the zone that owns its first path; JS `ownedBy` and `ownerOf` | `.claude/bin/findings.py:267-290`, `.claude/workflows/agentic-implement.js:210-222` | Called with `{"AT": at_files}` to pick the acceptance files | read |
 | `pipeline_plan` builds the plan JSON (`owners`, `root`); `at_entity` falls back to `["acceptance/"]` even with no `acceptance` section | `.claude/bin/launch.py:689-706`, `.claude/bin/core.py:254-257` | Gains `at_files`: `at_entity(manifest)["files"]` when `at_entity(manifest)["command"]` is set, else `[]` | read |
 | `close-stage ... --expect green` runs the whole acceptance command and fails unless it passes; `--fix` with `ID=state@N` writes `runs/<ID>.fix-<N>.diff`, but `write_fix_diffs` only reads packages' files (`wps`) | `.claude/bin/stage.py:325-372`, `.claude/bin/stage.py:384-405` | `write_fix_diffs` reads `entities(manifest)` so the test-author's diff is written too | read |
 | `re_review` calls each axis with the `re_review` prompt, the fingerprints and the fix diffs, by `RE_REVIEW_SCHEMA` | `.claude/bin/pipeline.py:556-595` | The test-file re-review reuses that call form | read |
-| Prompts live in `pipeline-spec.json` for the Python engine; the JS writes the same text inline | `.claude/workflows/pipeline-spec.json`, `.claude/workflows/agentic-implement.js:690-695` | `test_author_findings` goes in both, word for word | read |
+| Prompts live in `pipeline-spec.json` for the Python engine; the JS writes the same text inline | `.claude/workflows/pipeline-spec.json`, `.claude/workflows/agentic-implement.js:693-697` | `test_author_findings` goes in both, word for word | read |
 | The run's initial keys, the conformance summaries and the keys both engines must agree on | `.claude/bin/pipeline.py:69-74`, `.claude/workflows/agentic-implement.js:386`, `.claude/bin/test_pipeline.py:170-182`, `.claude/bin/test_pipeline.py:238-242`, `.claude/bin/test_workflow.mjs:600-620` | Gain `test_file_repairs` | read |
 | `INSTALL_BIN` lists the shipped modules | `.claude/bin/installer.py:18-21` | Add `pipeline_repair` | read |
 | `pipeline.py` at 796 lines (limit 800), `Pipeline.judge` at about 67 lines against a stored 73; `agentic-implement.js` at 1124 lines against 1130 (stored 1100) | `.claude/quality-baseline.json:54-57` | The mixin frees room; the call in `judge` stays within 6 lines; the JS stored size is raised by hand | read |
@@ -108,20 +108,22 @@ class RepairMixin:
 4. Close the stage:
    - `close-stage acceptance AT=done@1 --expect green --fix` when the status is `DONE` (`--fix` writes the test-author's diff, `runs/AT.fix-1.diff`);
    - `close-stage acceptance AT=blocker` otherwise.
-5. Append `{"stage": "acceptance findings", "ok": <close passed>, "check": <close output>}` to `run["stages"]`, on every path, as `repair_acceptance` does. When the status is `DONE` and the close failed, stop at `review` with `the test-author's fix left the acceptance tests failing`.
+5. Append `{"stage": "acceptance findings", "ok": ok(close), "check": close and close["output"]}` to `run["stages"]`, on every path, as `repair_acceptance` does. When the status is `DONE` and the close failed, stop at `review` with `the test-author's fix did not pass the close of the acceptance stage (see stages)` (the close fails on red acceptance tests or on writes outside the zone).
 6. Re-review (only when the status is `DONE` and the close passed), with a clean context, following the issue-176 decision as revised by the user:
    - run `seq(["open-stage review"], "open-stage review")`; if it fails, stop at `review` with `the review stage could not be opened`;
    - for each axis (`spec`, `standards`) with AT findings, call `REVIEW_SOURCES[axis]` with label `"<source> (test files)"`, the prompt `re_review`, `findings` = that axis's AT findings compacted, `diffs` = `.claude/state/runs/AT.fix-1.diff`, `rules` as in `re_review`, entity `REVIEW`, schema `RE_REVIEW_SCHEMA`; the calls run in parallel;
    - a finding whose fingerprint gets `ADDRESSED` leaves `confirmed`; any other verdict, or a missing report, keeps it (it becomes a `no WP` pending item); a report's `new_findings` go to `new_pending`, as in `re_review`;
    - close with `seq(["close-stage review REVIEW=<fail if any AT finding kept, else pass>", "open-stage qa"], "close-stage review")`; if the close fails, stop at `review` with `files changed during the review stage (the reviewer must not write)`.
 7. When there was no re-review (status not `DONE`), reopen QA alone: `seq_retry(["open-stage qa"], "open-stage qa")`; if it fails, stop at `review` with `the stage could not be opened`. `close_review` already opened QA's stage (`.claude/bin/pipeline.py:613`), so its snapshot predates the test-author's edits; reopening takes a fresh one either way.
-8. Append `{"findings": n, "test_author": status, "addressed": k}` to `run["test_file_repairs"]` (`k` = findings the re-review marked `ADDRESSED`, 0 without one) and return `{"confirmed": confirmed minus the addressed findings}`.
+8. Take the addressed findings out of `self.last_confirmed[axis]`, `run["review"][axis]["confirmed"]` and `run["review"]["confirmed"]` (so a later `re_review` does not bring them back). Append `{"findings": n, "test_author": status, "addressed": k}` to `run["test_file_repairs"]` (`k` = findings the re-review marked `ADDRESSED`, 0 without one), and return `{"confirmed": confirmed minus the addressed findings}`.
+
+Split it into helpers so no function passes 60 lines: `repair_test_files` (steps 1-5, 7, 8), `re_review_test_files(at_findings)` (step 6, returning the addressed findings or a stop) and `forget_addressed(addressed)` (step 8's removals); JS: `repairTestFiles`, `reReviewTestFiles`, `forgetAddressed`.
 
 `Pipeline` inherits `RepairMixin`. `__init__` sets `self.test_files_repaired = False`, and `run` gains `"test_file_repairs": []`. `judge` calls the method right after a review that did not stop.
 
 ### C2 · Native engine (WP-01)
 
-`repairTestFiles(confirmed)` follows the same rules, texts, labels (stage `'acceptance findings'`) and gate commands; its stop texts are the Python ones. A `let testFilesRepaired = false` sits beside `repaired`. The JS picks the AT findings with `ownerOf` over `pathsOf(f.file, str(plan.root))` against `{ AT: plan.at_files }`.
+`repairTestFiles(confirmed)` follows the same rules, texts, labels (stage `'acceptance findings'`) and gate commands, and removes the addressed findings from `lastConfirmed` and `run.review` the same way; its stop texts are the Python ones. A `let testFilesRepaired = false` sits beside `repaired`. The JS picks the AT findings with `ownerOf` over `pathsOf(f.file, str(plan.root))` against `{ AT: plan.at_files }`.
 
 ## 7. Conventions
 
@@ -151,7 +153,7 @@ class RepairMixin:
   - Action: both engines run them.
   - Expected:
     - scenario 2 closes with `close-stage acceptance AT=blocker`, then `open-stage qa` again, its `pending` holds `no WP`, and the result is `REVIEW`;
-    - scenario 3 stops at `review` with `the test-author's fix left the acceptance tests failing`;
+    - scenario 3 stops at `review` with `the test-author's fix did not pass the close of the acceptance stage`;
     - scenario 8 (the re-review says `NOT_ADDRESSED`) keeps the finding as `no WP`, closes the review with `REVIEW=fail`, and ends `REVIEW`.
   - Must not: drop the findings when the test-author reports `BLOCKER`.
   - Check: `test_cycle_f.py`, `test_ac_002_*`
@@ -258,9 +260,11 @@ in the first Standards report. The second Standards report, if any, is `PASS`.
 
 1. `a confirmed finding on an acceptance file is fixed by the test-author`: the test-author's answers are the wave-0 answer, then `{"status": "DONE", "coverage": [], "blocker": null}`; the Standards re-review answers `ADDRESSED` for the finding's fingerprint.
 2. `a test-author that cannot fix its findings leaves them pending`: the same, with the second answer `{"status": "BLOCKER", "coverage": [], "blocker": "x"}`.
-3. `a test-author fix that breaks the tests stops the run`: scenario 1, with `gate_fail` `[{"prefix": "close-stage acceptance AT=done --expect green", "exit_code": 3, "output": "ACCEPTANCE (green): STILL FAILING"}]`.
+3. `a test-author fix that breaks the tests stops the run`: scenario 1, with `gate_fail` `[{"prefix": "close-stage acceptance AT=done@1", "exit_code": 3, "output": "ACCEPTANCE (green): STILL FAILING"}]` (the harness matches by prefix; `AT=done` alone would also hit wave 0's close).
 4. `no test-file repair without an acceptance zone`: scenario 1, with the plan's `at_files` `[]`. The finding stays `no WP` and the result is `REVIEW`.
 5. `no test-file repair without an acceptance command`: scenario 4 with the plan's `acceptance` `false` too (pipeline-plan gives `at_files` `[]` then). The same outcome.
-6. `the test-file repair runs once per run`: scenario 1 plus a confirmed WP-02 finding that starts a fix cycle; the re-review confirms the acceptance-file finding again. The test-author's findings call happens once; the second time the finding stays `no WP`.
+6. `the test-file repair runs once per run`: scenario 1 plus a confirmed WP-02 finding that starts a fix cycle, with the test-file re-review answering `NOT_ADDRESSED`, so the acceptance-file finding is still open at the next review. The test-author's findings call happens once; the finding stays `no WP`.
+7. `a finding on a package's file is not the test-author's`: scenario 1 with the finding's `wp` `WP-01` and file `src/a.py`. No test-author call; WP-01's fix cycle runs.
 8. `a re-review that keeps a test-file finding`: scenario 1 with the re-review answering `NOT_ADDRESSED`.
-7. `a finding on a package's file is not the test-author's`: scenario 1 with the finding's file `src/a.py` (WP-01's). No test-author call; WP-01 fixes it.
+
+Scenario 1's finding has a line, so `check_pins` sends a `pinned acceptance/test_x.py:3` gate call before the repair: the ACs check the gates' order, not an exact list.
