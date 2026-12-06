@@ -22,6 +22,7 @@ from core import (  # noqa: E402
 )
 import command_log  # noqa: E402
 from reports import report_paths  # noqa: E402
+from inline_code import inline_refusal  # noqa: E402
 from shell_writes import write_targets  # noqa: E402
 from stage import DEFAULT_IGNORE, gate_check, gate_denials, zone_gate_check  # noqa: E402
 
@@ -406,6 +407,9 @@ def bash_rules(owner_id, cmd, cwd=None):
             block(f"{owner_id}: command blocked, {why}: {cmd}")
     whole_suite_rule(owner_id, cmd)
     shell_write_rule(owner_id, cmd, cwd)
+    why = inline_refusal(owner_id, cmd)  # design 0047: inline code and in-place edits
+    if why:
+        block(why)
 
 def shell_write_rule(owner_id, cmd, cwd):
     """A file a shell command writes inside the repo is in the owner's zone, ignored, a report or scratch (0041)."""

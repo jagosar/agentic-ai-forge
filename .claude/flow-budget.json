@@ -1,5 +1,5 @@
 {
-  "code_lines": 10424,
+  "code_lines": 10712,
   "prompt_bytes": 109931,
-  "why": "2.24.8 (design 0046, issue 176): +219 code lines for the test-file repair in both engines (the test-author's fix, its clean-context re-review, QA's reopen) and pipeline_repair.py, which also holds the acceptance repair moved out of pipeline.py; prompt bytes unchanged (the new prompt lives in pipeline-spec.json)"
+  "why": "2.24.9 (design 0047, issue 180): +288 code lines for inline_code.py, the hook's refusal of inline interpreters and in-place edits (Annex A's program families, shell keywords, wrappers and their value options, shells followed through -c and stdin, the exact-command exemption; Annex B's review additions), with words and runs_code moved in from manifest_check; prompt bytes unchanged"
 }
