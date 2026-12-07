@@ -20,7 +20,7 @@ Three bugs from the xmm-test-tool nightly:
 - `brief.py`: the commands block says where to build and that inline code is refused (design 0047).
 - `architect.md`: the `ignore` guidance names build outputs.
 - `/implement`: a new first pre-flight step that moves to the repository root.
-- Both engines: a `hooks-check` step that could not find `agentic.py` stops with `NOT_AT_ROOT`, plus a conformance scenario for it.
+- The native workflow: a gatekeeper reply that could not find `agentic.py` stops prepare with `NOT_AT_ROOT`, tested in `test_workflow.mjs`. The fallback engine needs no change: it runs `agentic.py` itself with `cwd=ROOT` and an absolute path (`.claude/bin/launch.py:484`).
 - `manifest_check.py` and `agentic.py validate`: a range on a file with uncommitted changes becomes a warning.
 - Release 2.24.10.
 
@@ -46,11 +46,9 @@ Python 3.9+ (standard library only), and the Node.js the CI uses for `test_workf
 .claude/bin/brief.py                     WP-01  COMMANDS_TEXT: where to build, inline code refused
 .claude/commands/architect.md            WP-01  the `ignore` bullet names build outputs
 .claude/bin/test_build_outputs.py        WP-01  new: unit tests of is_build_output
-.claude/commands/implement.md            WP-02  pre-flight step 0: cd to the repository root
-.claude/bin/pipeline_parts.py            WP-02  NOT_AT_ROOT, hook_step_reason
-.claude/bin/pipeline.py                  WP-02  prepare uses hook_step_reason
-.claude/workflows/agentic-implement.js   WP-02  NOT_AT_ROOT, hookStepReason, the same rule
-.claude/bin/conformance.json             WP-02  one scenario (section 8, AC-003)
+.claude/commands/implement.md            WP-02  a sentence before the pre-flight list: cd to the repository root
+.claude/workflows/agentic-implement.js   WP-02  NOT_AT_ROOT; seq() keeps a missing-script reply as a step; prepare names it
+.claude/bin/test_workflow.mjs            WP-02  a `missingScript` key in simulate and one test
 .claude/bin/manifest_check.py            WP-03  dirty_files, range_state; a moved range is a warning
 .claude/bin/agentic.py                   WP-03  validate prints the moved-range warnings
 .claude/bin/test_moved_ranges.py         WP-03  new: unit tests of range_state and the warnings
@@ -78,13 +76,16 @@ docs/architecture/0048-*.md, README.md   by hand, when the design is approved (a
 | The architect's `ignore` bullet | `.claude/commands/architect.md:221` | Gains the build outputs (section 6) | read |
 | `/implement` pre-flight steps 1-7, `validate` at step 3 | `.claude/commands/implement.md:16-25` | A step 0 is added before step 1 | read |
 | `AGENTIC = 'python3 .claude/bin/agentic.py'` is relative; `gate()` tells the gatekeeper "from the repo root" but it runs in the directory it inherits | `.claude/workflows/agentic-implement.js:22`, `.claude/workflows/agentic-implement.js:104-107` | Not changed: the permission rule is `Bash(python3 .claude/bin/agentic.py:*)` (`.claude/settings.json:4`) | read |
-| Prepare: when the first step `hooks-check` fails, the run stops with `LOST` on exit 124 and `HOOKS_DEAD` otherwise | `.claude/workflows/agentic-implement.js:855-859`, `.claude/bin/pipeline.py:218-221` | Both call the new `hook_step_reason` / `hookStepReason` | read |
-| `HOOKS_DEAD`, `LOST` and `RELAUNCH` live in `pipeline_parts.py` for Python and are written inline in the JS | `.claude/bin/pipeline_parts.py:49-55`, `.claude/workflows/agentic-implement.js:366-372` | `NOT_AT_ROOT` goes in both, word for word | read |
-| The conformance scenario for a dead hook, `gate_fail` on the `hooks-check` prefix | `.claude/bin/conformance.json` (scenario "the guardrail hook is not running") | The new scenario has the same shape | inferred |
+| Prepare is one gatekeeper call, `seq hooks-check + pipeline-plan + briefs`. `seq()` returns `null` for a reply with no JSON unless it is exit 124, which becomes a whole-call step; `seqRetry` retries a crash once; with `first` null the run stops with `LOST` | `.claude/workflows/agentic-implement.js:115-145`, `.claude/workflows/agentic-implement.js:855-864` | A missing script (`can't open file` … `agentic.py`) also becomes a whole-call step, so `hookStep` holds it and prepare stops with `NOT_AT_ROOT` | read |
+| `HOOKS_DEAD`, `LOST` and `RELAUNCH` are written inline in the JS | `.claude/workflows/agentic-implement.js:366-372` | `NOT_AT_ROOT` goes next to them | read |
+| The JS harness: `simulate(scenario)` answers the gatekeeper; `gateTimeoutOn` makes a whole `seq` call reply with exit 124; each test prints `ok   <name>` | `.claude/bin/test_workflow.mjs:52-62`, `.claude/bin/test_workflow.mjs:392-399` | `missingScript: true` makes every gatekeeper call reply exit 2 with Python's `can't open file` text | read |
+| The fallback engine runs `agentic.py` with `cwd=ROOT` and an absolute path, so it cannot hit this | `.claude/bin/launch.py:484` | No Python change; no conformance scenario | read |
+| The gatekeeper does inherit the session's directory: the field report of #184 is a `cd` in the orchestrator breaking prepare | issue 184 | The fix moves the session to the root before launching | inferred |
+| A test pins that the first numbered pre-flight step is `agentic.py hooks-check` | `.claude/bin/test_definitions.py:599-604` | The root check is a sentence before the numbered list, not a step `0.` | read |
 | `mirror_errors(wp, references)` and `reference_ok(token)` count a file's lines and fail a range outside them; `provenance_problems` returns `(errors, warnings)` | `.claude/bin/manifest_check.py:361-387`, `.claude/bin/manifest_check.py:475-511` | A range that is out on a file with uncommitted changes returns no error, and becomes a warning instead | read |
 | `cmd_validate` checks references, then prints `warning:` lines (complexity, provenance warnings, reused criteria, timeouts) | `.claude/bin/agentic.py:211-218` | It also prints the moved mirror ranges | read |
-| Tests that pin range errors on clean files or on a repo with no commit | `.claude/bin/test_field_fixes.py:126-130`, `.claude/bin/test_manifest_check.py:143-147`, `.claude/bin/test_manifest_check.py:205-215` | Still hold: no file there has uncommitted changes against a HEAD (`Repo` runs `git init` with no commit) | read |
-| Sizes: `stage.py` 480 lines, `manifest_check.py` 572, `pipeline.py` 759 (limit 800); `agentic-implement.js` 1215 against a stored 1215 (allowance 1245) | `.claude/quality-baseline.json:54-57` | The JS gains about 6 lines | read |
+| Tests that pin range errors | `.claude/bin/test_field_fixes.py:126-130`, `.claude/bin/test_manifest_check.py:143-147`, `.claude/bin/test_manifest_check.py:205-215` | The first two run in-process against the flow's own repo and hold while `.gitignore` and `.claude/bin/agentic.py` are clean; the third uses `Repo` (`git init`, no commit), so no file is dirty. The new unit tests pass `dirty` explicitly instead of reading the repo's state | read |
+| Sizes (wc -l): `stage.py` 480 lines, `manifest_check.py` 572 (limit 800, no stored size); `agentic-implement.js` 1215 against a stored 1215 (allowance 1245) | `.claude/quality-baseline.json:54-57` | The JS gains about 10 lines | read |
 
 ## 5. Data model
 
@@ -117,29 +118,28 @@ def is_build_output(rel):
 - **`ignore` (optional):** build or test artefacts that belong to nobody, for example `["dist/", "*.log"]`. Name the project's build outputs here (`bin/`, `target/`, a binary named after the module), so a build left behind does not stop a wave; untracked native binaries and libraries (`*.exe`, `*.dll`, `*.so`, `*.o`…) are ignored by default.
 ```
 
-```python
-# .claude/bin/pipeline_parts.py
-NOT_AT_ROOT = ("the gatekeeper could not find .claude/bin/agentic.py: it runs in the directory the session is in, "
-               "so launch /implement from the repository root (cd there first), then " + RELAUNCH)
-def hook_step_reason(step):
-    """Why a failed hooks-check step stops the run: LOST on exit 124; NOT_AT_ROOT when its output names agentic.py
-    and says "can't open file" or "No such file or directory"; HOOKS_DEAD otherwise."""
+```js
+// .claude/workflows/agentic-implement.js
+const NOT_AT_ROOT = 'the gatekeeper could not find .claude/bin/agentic.py: it runs in the directory the session is in, '
+  + 'so launch /implement from the repository root (cd there, or start Claude Code there), then ' + RELAUNCH
+// a reply naming agentic.py with "can't open file" or "No such file or directory"
+const missingScript = out => ...
+// seq(): a reply with no JSON that is exit 124 OR missingScript(output) becomes
+//   { steps: [{ cmd: `seq ${cmds.join(' + ')}`, exit_code, output }] }   (it is otherwise null, as today)
+// prepare: hookStep failed -> stop('prepare', exit 124 ? LOST : missingScript(hookStep.output) ? NOT_AT_ROOT
+//   : HOOKS_DEAD, { gate: hookStep })
 ```
 
 ```js
-// .claude/workflows/agentic-implement.js: the same constant (text identical) and
-const hookStepReason = s => ...   // same rule as hook_step_reason
-// prepare: return stop('prepare', hookStepReason(hookStep), { gate: hookStep })
-```
-
-```python
-# .claude/bin/pipeline.py, prepare
-return self.stop("prepare", hook_step_reason(hook_step), gate=hook_step)
+// .claude/bin/test_workflow.mjs: simulate({ missingScript: true }) answers every gatekeeper call with
+//   { exit_code: 2, output: "python3: can't open file '/repo/sub/.claude/bin/agentic.py': [Errno 2] No such file or directory" }
+test('a gatekeeper outside the repository root stops the run with its cause', ...)
+//   result.failed_stage === 'prepare', detail starts with NOT_AT_ROOT's opening words, no agent but the gatekeeper ran
 ```
 
 ```markdown
-<!-- .claude/commands/implement.md, section 1, before step 1 -->
-0. Run `git rev-parse --show-toplevel` and, if the current directory is not that path, `cd` to it (the absolute path). Every command of the flow, and the workflow's gatekeeper, runs from the repository root: `.claude/bin/agentic.py` is a relative path.
+<!-- .claude/commands/implement.md, section 1, a sentence right under the heading, before the numbered list -->
+First run `git rev-parse --show-toplevel` and, if the current directory is not that path, `cd` to it (the absolute path): every command of the flow, and the workflow's gatekeeper, runs from the repository root, since `.claude/bin/agentic.py` is a relative path.
 ```
 
 ```python
@@ -149,14 +149,20 @@ def dirty_files():
     run's own edits. An empty set when git fails (no repo, no commit)."""
 
 def range_state(rel, start, end, dirty):
+    # dirty: a set of repo-relative paths. dirty_files() runs `git diff --name-only --relative -z HEAD` with cwd=ROOT,
+    # so the paths are relative to ROOT even when ROOT is a subfolder of the git repo.
     """"missing" (the path leaves the repo or is not a file), "ok", "moved" (outside the file's lines, and rel is in
     dirty) or "out" (outside, rel not in dirty)."""
 
 def moved_mirror_warnings(manifest):
     """One warning per mirror reference whose range_state is "moved", as
     f"{wp_id}: mirror {ref} no longer fits {rel}, which has uncommitted changes: not checked"."""
-# mirror_errors(wp, references=True): "moved" is no error; "missing" and "out" keep today's messages.
-# provenance_problems(text, references=True): a read row whose bad token is "moved" gives the warning
+# One way to pass the set: validate(manifest, references=True, dirty=None) -> package_errors(..., dirty) ->
+#   mirror_errors(wp, references=True, dirty=frozenset()); provenance_problems(text, references=True, dirty=None);
+#   moved_mirror_warnings(manifest, dirty=None). A None `dirty` at validate, provenance_problems or
+#   moved_mirror_warnings means dirty_files(); mirror_errors' default (empty) means "nothing is dirty".
+# mirror_errors: "moved" is no error; "missing" and "out" keep today's messages.
+# provenance_problems: a read row whose bad token is "moved" gives the warning
 #   f"section 4b, row {n}: {token} no longer fits a file with uncommitted changes: not checked" instead of an error.
 ```
 
@@ -168,7 +174,6 @@ def moved_mirror_warnings(manifest):
 
 - Mirror the module being edited: no type annotations, short functions, early returns, and a comment naming the design (0048) where behaviour changes.
 - Lines of at most 120 characters (a new file has no long-line allowance). Functions of at most 60 lines.
-- `NOT_AT_ROOT` has the same text in both engines.
 - `dirty_files()` is computed once per `validate` and passed to `range_state`. Do not run git once per reference.
 
 ## 8. Work packages and acceptance criteria
@@ -203,16 +208,17 @@ def moved_mirror_warnings(manifest):
   - WP: WP-01
 
 - AC-003 · A gatekeeper outside the root stops with the real cause (#184)
-  - Scenario: a conformance scenario named `the gatekeeper cannot find agentic.py`. Its `gate_fail` matches the prefix `hooks-check`, with exit code 2 and output `python3: can't open file '/repo/sub/.claude/bin/agentic.py': [Errno 2] No such file or directory`.
-  - Action: run the scenario in both engines (`test_pipeline.run_scenario` and `node test_workflow.mjs --dump`).
+  - Scenario: the JS harness with `simulate({ missingScript: true })`. Every gatekeeper call replies exit 2 with `python3: can't open file '/repo/sub/.claude/bin/agentic.py': [Errno 2] No such file or directory`.
+  - Action: run `node .claude/bin/test_workflow.mjs`.
   - Expected:
-    - both engines agree on `result`, `failed_stage` and `detail`;
-    - `failed_stage` is `prepare`;
-    - `detail` starts with `the gatekeeper could not find .claude/bin/agentic.py` and holds `repository root`;
-    - the scenario `the guardrail hook is not running` keeps a `detail` that starts with `the guardrail hook is not running`;
-    - in `.claude/commands/implement.md`, a line holding `git rev-parse --show-toplevel` and `cd` comes before the line holding `agentic.py validate`.
-  - Must not: give `HOOKS_DEAD` for a missing script, or `NOT_AT_ROOT` for a hook that is really dead.
-  - Check: `test_cycle_h.py`. Fails on `main` (the detail is `HOOKS_DEAD`).
+    - exit 0;
+    - stdout holds `ok   a gatekeeper outside the repository root stops the run with its cause`;
+    - stdout still holds `ok   a gatekeeper timeout is not retried`;
+    - the conformance scenarios still pass, so the `HOOKS_DEAD` scenario is unchanged;
+    - in `.claude/commands/implement.md`, a line holding `git rev-parse --show-toplevel` and `cd` comes before the line holding `agentic.py validate`;
+    - the first numbered pre-flight step still holds `agentic.py hooks-check`.
+  - Must not: stop with `LOST` or `HOOKS_DEAD` for a missing script.
+  - Check: `test_cycle_h.py` runs the harness and reads `implement.md`. It fails on `main`, where the named test does not exist.
   - WP: WP-02
 
 - AC-004 · A range moved by the run's own edits is a warning (#166)
@@ -266,17 +272,18 @@ def moved_mirror_warnings(manifest):
 #### WP-02 · The repository root (#184)
 
 - Wave: 1.
-- Files: `.claude/commands/implement.md`, `.claude/bin/pipeline_parts.py`, `.claude/bin/pipeline.py`, `.claude/workflows/agentic-implement.js`, `.claude/bin/conformance.json`.
-- Contracts: implements `NOT_AT_ROOT`, `hook_step_reason` and its JS twin, the prepare call and step 0.
+- Files: `.claude/commands/implement.md`, `.claude/workflows/agentic-implement.js`, `.claude/bin/test_workflow.mjs`.
+- Contracts: implements `NOT_AT_ROOT`, `missingScript`, the `seq()` whole-call step, prepare's reason, the harness key and its test, and the sentence in `implement.md`.
 - ACs: AC-003.
 - Patterns to mirror:
-  - `.claude/bin/pipeline_parts.py:49-55`;
-  - `.claude/workflows/agentic-implement.js:855-859`.
+  - `.claude/workflows/agentic-implement.js:115-145`;
+  - `.claude/bin/test_workflow.mjs:392-399`.
 - Gotchas:
   - `seqRetry` runs a step with exit 2 and no JSON once more. That is harmless here: the second answer is the same.
-  - Keep the JS constant's text identical to Python's.
+  - The conformance dump must not change. The `missingScript` key is a harness option, not a conformance scenario.
 - Validation:
   - `node .claude/bin/test_workflow.mjs`;
+  - `python3 -m unittest discover -s .claude/bin -p test_definitions.py`;
   - `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`;
   - `python3 -m unittest discover -s .claude/bin -p test_cycle_h.py -k ac_003`.
 
@@ -327,8 +334,8 @@ def moved_mirror_warnings(manifest):
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/stage.py", ".claude/bin/brief.py", ".claude/commands/architect.md", ".claude/bin/test_build_outputs.py"],
      "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/stage.py:157-188", ".claude/bin/test_agentic.py:1330-1363"]},
-    {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/commands/implement.md", ".claude/bin/pipeline_parts.py", ".claude/bin/pipeline.py", ".claude/workflows/agentic-implement.js", ".claude/bin/conformance.json"],
-     "acs": ["AC-003"], "mirror": [".claude/bin/pipeline_parts.py:49-55", ".claude/workflows/agentic-implement.js:855-859"]},
+    {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/commands/implement.md", ".claude/workflows/agentic-implement.js", ".claude/bin/test_workflow.mjs"],
+     "acs": ["AC-003"], "mirror": [".claude/workflows/agentic-implement.js:115-145", ".claude/bin/test_workflow.mjs:392-399"]},
     {"id": "WP-03", "wave": 1, "depends_on": [], "files": [".claude/bin/manifest_check.py", ".claude/bin/agentic.py", ".claude/bin/test_moved_ranges.py"],
      "acs": ["AC-004"], "mirror": [".claude/bin/manifest_check.py:361-387", ".claude/bin/manifest_check.py:475-511"]},
     {"id": "WP-04", "wave": 2, "depends_on": ["WP-01", "WP-02", "WP-03"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
@@ -339,7 +346,7 @@ def moved_mirror_warnings(manifest):
 
 ## 9. Test strategy
 
-- Unit tests: `test_build_outputs.py` (WP-01) and `test_moved_ranges.py` (WP-03). For WP-02, the conformance scenario is its test.
+- Unit tests: `test_build_outputs.py` (WP-01), the new harness test in `test_workflow.mjs` (WP-02) and `test_moved_ranges.py` (WP-03).
 - Acceptance tests: `test_cycle_h.py`, written first. AC-001, AC-003 and AC-004 fail on `main`.
 - The plan is executed by hand (`"maintainer": true`). The new tests also run with `.claude/rules` moved away.
 
@@ -351,6 +358,7 @@ def moved_mirror_warnings(manifest):
 | A build output is told apart by the executable bit plus a NUL byte | The executable bit alone | A new shell script with the executable bit is source, not output |
 | `/implement` moves to the root, and the failure names its cause (user's choice) | The gatekeeper runs `cd`; absolute paths | Both would change the gatekeeper's command, which the permission rule `Bash(python3 .claude/bin/agentic.py:*)` allows only in its relative form |
 | A moved range on a file with uncommitted changes is a warning (user's choice) | Compare with the design's commit; ask the architect to write paths only | It is deterministic and cheap; the design's commit may not exist, and a written rule would not stop the failure |
+| The missing-script stop lives only in the native workflow (found by the plan review) | A conformance scenario in both engines | Prepare is one `seq` call whose missing-script reply has no JSON; the fallback engine runs `agentic.py` with `cwd=ROOT` and an absolute path, so it cannot hit this |
 | Issue 185 goes to its own cycle | Bundle it | It changes both engines' fix routing and needs its own conformance work |
 | Version 2.24.10 | 2.25.0 | These are fixes |
 
@@ -358,6 +366,7 @@ def moved_mirror_warnings(manifest):
 
 - A project that tracks no binaries but builds one inside a package's zone still gets that file counted as the package's change. This is harmless, as it is today.
 - A plan written while the tree has uncommitted edits gets warnings, not errors, for ranges in those files. A wrong range there is caught only once the file is committed.
+- The hook's shell-write rule allows `DEFAULT_IGNORE` paths, so a package can now write `*.so`, `*.a` or `*.lib` through the shell into another zone without being refused at once. `check_stage` still counts a tracked one.
 - `NOT_AT_ROOT` matches Python's English error text. A localised Python is not covered (not measured).
 - `test_lean`'s budget check is red between wave 1 and WP-04.
 - Rollback: install 2.24.9.
