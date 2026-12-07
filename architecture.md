@@ -1,169 +1,170 @@
-# Architecture: a run never ends OK while QA leaves a test red (issue 163; agentic-flow 2.24.12)
-Type: change · Size: standard
+# Architecture: verification retries the failing browser tests once, and the test-author rehearses them (issue 168; agentic-flow 2.24.13)
+Type: feature · Size: standard
 
 ## 1. Goal
 
-In issue 163, QA found a real defect in the cycle's code: a clock offset broken by `time.Duration` saturation. It left a red test that reproduces the defect and classified it `finish`, which never blocks (`qa.md:54`). The run ended `OK`: no fix cycle, a red test in the repository, and nothing pending.
+Browser (end-to-end) acceptance tests cost a whole run each time one of them fails for its own reasons, and a single intermittent failure ends the run in `REVIEW`.
 
-Decision, taken in auto mode at the user's request: option 1 of the issue. Each test QA leaves red on purpose (`red_tests`) becomes a blocking `red test` pending item. The item carries the test, its defect, the defect's package and its severity. A run can no longer end `OK` with a red test it created.
+After this change, a manifest can declare a `retry` setting with two fields:
+- `pattern`: a regular expression over a failing test's name;
+- `command`: a command with a `{tests}` word.
 
-The `finish` tier still means "no fix cycle". The person decides whether to fix the defect or keep the test.
+When a verify phase fails, its report was read, and every failing test's name matches `pattern`, verification runs `command` once with those tests. If the retry passes, the phase counts as passed and is marked `flaky` with the test names, so a pass on retry is visible rather than silently green. If the retry fails, the phase stays failed, and the attempt is recorded.
+
+The test-author's instructions also change. When the plan's acceptance tests drive a browser, the test-author rehearses them against the code as it is, to catch selector and timing errors early. In a greenfield cycle only the harness can be checked, and the instructions say so.
 
 ## 2. Scope
 
 ### Included
 
-- Both engines: `red_test_items(qa)` and its JS twin. Their items join QA's baseline pending list.
-- The presentation in `/implement` and `qa.md` say that a red test keeps the run from ending `OK`.
-- Conformance:
-  - one new scenario;
-  - the existing red-test scenario's expected result changes from `OK` to `REVIEW`.
-- Docs and release 2.24.12.
+- `verification.py`: `retry_flaky`, applied to the failing verify phases; the verify JSON gains `flaky`.
+- `manifest_check.py`: `retry_errors`. `retry` is optional, needs `pattern` (a regex that compiles) and `command` (with `{tests}` as a word of its own), and needs a `reports` entry.
+- `architect.md`: the `retry` bullet. `test-author.md`: the rehearsal rule. `implement.md`: the `flaky` phases in the presentation.
+- Release 2.24.13.
 
 ### Excluded (non-goals)
 
-- Checking that a defect's severity agrees with the wording of QA's plan (option 3 of the issue).
-- Making `finish` defects start a fix cycle.
+- A retry without a report: the test names are unknown.
+- Retrying the acceptance phase, the baseline, or a test whose name does not match.
+- The engines: a retried phase that passes is simply a passing phase in the verify JSON they read.
 
 ## 3. Stack
 
-Python 3.9+ (standard library only), and the Node.js the CI uses for `test_workflow.mjs`.
+Python 3.9+ (standard library only).
 
 ## 4. Repository structure
 
 ```
-.claude/bin/findings.py                  WP-01  RED_TEST_PROBLEM, red_test_items
-.claude/bin/pipeline.py                  WP-01  the QA baseline gains red_test_items(qa)
-.claude/workflows/agentic-implement.js   WP-01  redTestItems, the same baseline
-.claude/bin/conformance.json             WP-01  one scenario
-.claude/bin/test_qa_baseline.py          WP-01  the red-test scenario now ends REVIEW (line 66)
-.claude/commands/implement.md            WP-01  the QA bullet names the red-test items
-.claude/agents/qa.md                     WP-01  the red_tests line says a red test keeps the run from OK
+.claude/bin/verification.py              WP-01  TESTS_TOKEN, retry_flaky; verify applies it and prints `flaky`
+.claude/bin/manifest_check.py            WP-01  retry_errors in validate
+.claude/bin/test_flaky_retry.py          WP-01  new: unit tests
+.claude/commands/architect.md            WP-01  the `retry` bullet
+.claude/agents/test-author.md            WP-01  the rehearsal rule
+.claude/commands/implement.md            WP-01  the presentation names `flaky`
 docs/how-it-works.md                     WP-02
-.claude-plugin/plugin.json               WP-02  2.24.12
-.claude/bin/upgrade.py                   WP-02  NOTES["2.24.12"]
+.claude-plugin/plugin.json               WP-02  2.24.13
+.claude/bin/upgrade.py                   WP-02  NOTES["2.24.13"]
 .claude/flow-budget.json                 WP-02
 .claude/bin/test_acceptance_v222.py      WP-02  its version pin
-.claude/bin/test_cycle_j.py              AT     the acceptance tests of this design
+.claude/bin/test_cycle_k.py              AT     the acceptance tests of this design
 ```
 
 ## 4b. Existing code context
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| QA's report: `red_tests` is a list of `{test, defect}`; each defect carries `id`, `tier`, `severity` and `wp` | `.claude/agents/qa.md:54-71`, `.claude/workflows/agentic-implement.js:84` | `red_test_items` reads both lists defensively | read |
-| `_qa_lists(qa)` already reads the open defects and the red test names | `.claude/bin/findings.py:398-405` | Same defensive style | read |
-| `qa_not_run_items` / `qaNotRunItems` build pending items from a QA report | `.claude/bin/findings.py:310-328`, `.claude/workflows/agentic-implement.js:282-292` | The pattern to mirror; `red_test_items` sits next to them | read |
-| The QA judge builds `baseline` (design, no WP, needs review, needs validation, not run) and ends `OK` only when no pending item `blocks()` | `.claude/bin/pipeline.py:670-692`, `.claude/workflows/agentic-implement.js:1201-1220` | `baseline` gains `red_test_items(qa)` at its end | read |
-| `blocks()` is true for an item whose `tier` is `floor` | `.claude/bin/findings.py:36-42`, `.claude/bin/findings.py:72-77` | The red-test item carries `tier: "floor"` | read |
-| The existing scenario "a QA test left red on purpose does not block the verification after a fix", and its test, pin `OK` | `.claude/bin/test_qa_baseline.py:63-71` | Its expected result becomes `REVIEW`, with `red test` in `pending`; its other assertions still hold | read |
-| The QA bullet of the presentation in `/implement` | `.claude/commands/implement.md:66` | Gains one sentence | read |
-
-## 5. Data model
-
-```python
-{"type": "red test", "tier": "floor", "severity": "<the defect's severity, else medium>", "wp": "<the defect's wp>",
- "test": "<red_tests[].test>", "defect": "<red_tests[].defect>", "problem": RED_TEST_PROBLEM}
-RED_TEST_PROBLEM = ("QA left this test red on purpose for a defect the run did not fix: fix the defect, or decide "
-                    "to keep the test red")
-```
+| `verify` runs the phases, then sets each one's status from `passed` and the baseline, and prints the JSON | `.claude/bin/verification.py:502-552` | `retry_flaky` runs on each failed, non-skipped phase before the statuses are set | read |
+| `run_phase` returns the phase with `report` set to `read` when a report was parsed | `.claude/bin/verification.py:345-352` | A retry needs `report == "read"` | read |
+| `failed_tests(path)` gives the failing tests (`name`, `file`, `message`) of a JUnit or NUnit report; `report_path(manifest, key)` gives the report's path | `.claude/bin/reports.py:99-114`, `.claude/bin/reports.py:27-31` | The names come from there | read |
+| `run_command` runs a list of arguments without a shell; `acceptance_argv` expands a `{files}` word | `.claude/bin/verification.py:58-95`, `.claude/bin/verification.py:140-148` | `{tests}` is expanded the same way | read |
+| `report_errors` validates the optional `reports` field | `.claude/bin/manifest_check.py:278-295` | `retry_errors` follows its style and is added to `validate` | read |
+| The architect's `reports` bullet | `.claude/commands/architect.md:222` | The `retry` bullet goes after it | read |
+| The test-author's "red for the right reason" rule | `.claude/agents/test-author.md:23` | The rehearsal rule goes after it | read |
 
 ## 6. Contracts between modules
 
 ```python
-# .claude/bin/findings.py
-def red_test_items(qa):
-    """One blocking pending item per test QA left red on purpose: each red_tests entry with a non-empty string
-    `test`, once each, in order. It carries its defect's wp and severity when that defect is in qa["defects"].
-    [] when the report is not a dict or has no list."""
+# .claude/bin/verification.py
+TESTS_TOKEN = "{tests}"
+def retry_flaky(manifest, phase, started):
+    """The phase after one retry of its failing tests (design 0051), or the phase unchanged. The retry runs only
+    when manifest["retry"] is a dict, the phase failed, its report was read, and every failing test's name matches
+    retry["pattern"]. It runs retry["command"] with TESTS_TOKEN replaced by the names, in the time left. The phase
+    gains `retry`: {"tests", "exit"}. When the retry exits 0, it also gains `passed`: True and `flaky`: the names.
+    Never raises on a bad pattern: no retry."""
+# verify(): JSON gains "flaky": [{"phase", "tests"}] for each phase that passed on retry.
 ```
 
-```js
-// .claude/workflows/agentic-implement.js: redTestItems(qa), with the same rule and the same texts
+```python
+# .claude/bin/manifest_check.py
+def retry_errors(manifest):
+    """retry: optional. It must be an object with:
+    - "pattern": a regex string that compiles;
+    - "command": a string whose words include {tests} on its own.
+    The manifest must also declare a `reports` entry for a verify phase."""
 ```
 
 ## 7. Conventions
 
-The same as designs 0048 and 0049:
-- mirror each module's style;
-- lines of at most 120 characters;
-- the same texts in both engines;
-- tests named `test_ac_00N_<behaviour>`.
+- Mirror the module's style: no annotations, short functions.
+- Lines of at most 120 characters.
+- Tests are named `test_ac_00N_<behaviour>`.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · A red test left by QA keeps the run from ending OK (#163)
-  - Scenario: the conformance scenario `a test QA leaves red keeps the run from OK`. QA passes with one `finish` defect `D1` (severity `low`, package `WP-01`) and `red_tests: [{"test": "test_d1", "defect": "D1"}]`. Nothing else is pending.
+- AC-001 · A failing browser test that passes on retry is flaky, not a failure (#168)
+  - Scenario: a `Repo` whose `verify.tests` runs a script that writes a JUnit report with one failing test, `e2e_login`, and exits 1. Its `reports` holds `{"tests": "junit.xml"}`, and its `retry` holds:
+    - `pattern`: `^e2e_`;
+    - `command`: a script that writes its arguments to `.claude/state/retried.txt` and exits 0, followed by `{tests}`.
+    
+    The acceptance command passes.
+  - Action: `agentic.py verify`.
   - Expected:
-    - both engines agree;
-    - `result` is `REVIEW`;
-    - `pending` holds `red test`;
-    - `fix_cycles` is 0.
-  - Must not: end `OK`, or start a fix cycle for the `finish` defect.
-  - Check: `test_cycle_j.py`. Fails on `main`, where the result is `OK`.
+    - exit 0;
+    - the JSON's `flaky` is `[{"phase": "tests", "tests": ["e2e_login"]}]`;
+    - the `tests` phase has `retry.exit` 0;
+    - `retried.txt` holds `e2e_login`.
+  - Must not: retry when a failing test does not match the pattern (exit 3, and no `retried.txt`), or turn a failing retry into a pass (exit 3, `retry.exit` 1).
+  - Check: `test_cycle_k.py`. Fails on `main` (exit 3).
   - WP: WP-01
 
-- AC-002 · The red-test item carries what the person needs, and is built defensively
-  - Action: call `findings.red_test_items` on three reports:
-    - (a) the AC-001 report;
-    - (b) `{"red_tests": [{"test": "t"}, {"test": "t"}, {"test": ""}, 3]}`;
-    - (c) `None`.
+- AC-002 · `validate` checks `retry`; the texts name it
   - Expected:
-    - (a) gives one item: `test` `test_d1`, `defect` `D1`, `wp` `WP-01`, `severity` `low`, `tier` `floor`;
-    - (b) gives one item, with `wp` None and `severity` `medium`;
-    - (c) gives `[]`;
-    - a line of `implement.md` holds both `red test` and `REVIEW`;
-    - the `red_tests` line of `qa.md` holds `OK`.
-  - Check: `test_cycle_j.py`.
+    - `validate` exits 1 for each of these, with a message holding `retry`:
+      - `retry` without `pattern`;
+      - `pattern` `(`;
+      - a command without `{tests}`;
+      - no `reports`.
+    - `validate` exits 0 for a valid `retry` with `reports`.
+    - `architect.md` has a bullet starting `- **\`retry\``.
+    - `test-author.md` holds `rehearse`.
+    - `implement.md` holds `flaky` and `retry`.
+  - Check: `test_cycle_k.py`.
   - WP: WP-01
 
-- AC-003 · Docs and release 2.24.12
+- AC-003 · Docs and release 2.24.13
   - Expected:
-    - `plugin.json` version is at least 2.24.12;
-    - `NOTES["2.24.12"]` comes directly before `"2.24.11"` and names `163`;
-    - `docs/how-it-works.md` holds `red test` and does not hold `2.24.12`;
+    - `plugin.json` version is at least 2.24.13;
+    - `NOTES["2.24.13"]` comes directly before `"2.24.12"` and names `168`;
+    - the docs hold `retry` and `flaky`, and do not hold `2.24.13`;
     - no stale version pin;
     - `agentic.py quality` exits 0.
-  - Check: `test_cycle_j.py`, skipped outside the flow's repo.
   - WP: WP-02
 
 ### Work packages
 
-#### WP-01 · Red-test items in both engines
+#### WP-01 · The retry and its validation
 
 - Wave: 1.
-- Files: `.claude/bin/findings.py`, `.claude/bin/pipeline.py`, `.claude/workflows/agentic-implement.js`, `.claude/bin/conformance.json`, `.claude/bin/test_qa_baseline.py`, `.claude/commands/implement.md`, `.claude/agents/qa.md`.
+- Files: `.claude/bin/verification.py`, `.claude/bin/manifest_check.py`, `.claude/bin/test_flaky_retry.py`, `.claude/commands/architect.md`, `.claude/agents/test-author.md`, `.claude/commands/implement.md`.
 - ACs: AC-001, AC-002.
 - Patterns to mirror:
-  - `.claude/bin/findings.py:310-328`;
-  - `.claude/workflows/agentic-implement.js:282-292`.
+  - `.claude/bin/verification.py:140-148`;
+  - `.claude/bin/manifest_check.py:278-295`.
 - Validation:
-  - `node .claude/bin/test_workflow.mjs`;
-  - `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_qa_baseline.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_cycle_j.py -k ac_001 -k ac_002`.
+  - `python3 -m unittest discover -s .claude/bin -p test_flaky_retry.py`;
+  - `python3 -m unittest discover -s .claude/bin -p test_cycle_k.py -k ac_001 -k ac_002`.
 
-#### WP-02 · Docs and release 2.24.12
+#### WP-02 · Docs and release 2.24.13
 
 - Wave: 2.
 - Files: `docs/how-it-works.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`, `.claude/bin/test_acceptance_v222.py`.
 - ACs: AC-003.
 - Patterns to mirror: `.claude/bin/upgrade.py:156-163`.
-- Validation (by hand): the whole suite, `acceptance`, `qa`, `test_workflow.mjs` and `agentic.py quality`.
 
 ```json wp-manifest
 {
   "maintainer": true,
-  "stack": ["python", "typescript"],
+  "stack": ["python"],
   "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(node .claude/bin/test_workflow.mjs)", "Bash(python3 .claude/bin/agentic.py quality)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_j.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_j.py"},
+  "acceptance": {"files": [".claude/bin/test_cycle_k.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_k.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
   "work_packages": [
-    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/findings.py", ".claude/bin/pipeline.py", ".claude/workflows/agentic-implement.js", ".claude/bin/conformance.json", ".claude/bin/test_qa_baseline.py", ".claude/commands/implement.md", ".claude/agents/qa.md"],
-     "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/findings.py:310-328", ".claude/workflows/agentic-implement.js:282-292"]},
+    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/verification.py", ".claude/bin/manifest_check.py", ".claude/bin/test_flaky_retry.py", ".claude/commands/architect.md", ".claude/agents/test-author.md", ".claude/commands/implement.md"],
+     "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/verification.py:140-148", ".claude/bin/manifest_check.py:278-295"]},
     {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
      "acs": ["AC-003"], "mirror": [".claude/bin/upgrade.py:156-163"]}
   ]
@@ -172,9 +173,7 @@ The same as designs 0048 and 0049:
 
 ## 9. Test strategy
 
-- The conformance scenarios and the AC-002 unit checks.
-- `test_cycle_j.py` is written first.
-- The plan is executed by hand.
+`test_cycle_k.py` is written first. The unit tests go in `test_flaky_retry.py`. The plan is executed by hand.
 
 ## 10. Decisions
 
@@ -182,12 +181,14 @@ All of these were taken in auto mode, at the user's request.
 
 | Decision | Discarded | Why |
 |---|---|---|
-| A red test left by QA is a blocking pending item (option 1) | Only listing it in the presentation (option 2); also checking the severity wording (option 3) | A red test in the repository fails the next run's baseline and hides regressions as pre-existing failures. The person must see it, and `OK` must mean the repository is green |
-| `finish` still starts no fix cycle | Fixing every `finish` defect | `finish` is qa.md's triage, which the flow relies on to bound its cost; the person decides |
-| The existing red-test scenario now ends `REVIEW` | Keeping it `OK` | It is exactly the case of issue 163 |
-| Version 2.24.12 | 2.25.0 | A small change in behaviour |
+| A manifest `retry` with a name pattern and a `{tests}` command | A fixed "browser test" detection | Only the project knows which tests drive a browser, and which runner reruns them by name |
+| Only when the report was read, and every failing name matches | Also from console lines; a partial retry | Without names there is nothing safe to rerun. If any failure is not flaky-prone, the phase fails anyway |
+| A pass on retry is `flaky` in the verify JSON, not silent | Silently green | The issue asks for flakiness to stay visible |
+| Retry in verify only | Also in the baseline and the stop gate | The baseline records the state of the repository; the stop gate reruns with the scoped command already |
+| The test-author rehearses browser tests (a prompt rule) | A deterministic rehearsal step | The flow cannot tell which acceptance tests drive a browser without the plan saying so |
+| Version 2.24.13 | 2.25.0 | An optional field; behaviour without it is unchanged |
 
 ## 11. Risks and open questions
 
-- Runs whose QA leaves `finish` tests red now end in `REVIEW` instead of `OK`. This is intended, and it shows in the nightly results.
-- Rollback: install 2.24.11.
+- A real defect that fails intermittently can pass on retry. It stays visible as `flaky` in the result.
+- Rollback: install 2.24.12.
