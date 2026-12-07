@@ -5,6 +5,7 @@ The families return lists of messages in a fixed order; the tests assert on spec
 import re
 import shlex
 import subprocess
+from collections import Counter
 import sys
 from pathlib import Path
 
@@ -127,6 +128,33 @@ def complexity_warnings(manifest):
     for cmd in code_runner_commands(manifest):
         warnings.append(f"'{cmd}' runs PowerShell code: it is allowed only as the exact command, so an agent that runs "
                         "a subset of it is asked. Use a runner script with -File (.claude/rules-library/powershell.md)")
+    return warnings
+
+TYPE_RE = re.compile(r"^Type:\s*(\w+)", re.M)
+SIZE_RE = re.compile(r"Size:\s*(\w+)")
+REPRODUCTION_RE = re.compile(r"^\s*[-*]?\s*\**Reproduction\**\s*:", re.M | re.I)
+CONFLICT_SCAN_RE = re.compile(r"^#+ .*conflict scan", re.M | re.I)
+DESIGNED_TWICE_RE = re.compile(r"designed twice", re.I)
+
+def plan_shape_warnings(manifest, text):
+    """Advice from validate (design 0053, issues 61, 62, 63), never errors: a fix plan without its Reproduction
+    line, a plan whose packages share a wave without a conflict scan, and a large plan with no contract designed
+    twice."""
+    if not text:
+        return []
+    kind = (TYPE_RE.search(text) or [None, ""])[1].casefold()
+    size = (SIZE_RE.search(text) or [None, ""])[1].casefold()
+    warnings = []
+    if kind == "fix" and not REPRODUCTION_RE.search(text):
+        warnings.append("a fix plan has no 'Reproduction:' line: the command that reproduces the symptom, already "
+                        "run, with its output, before any hypothesis")
+    waves = Counter(wp.get("wave") for wp in manifest.get("work_packages", []) if isinstance(wp, dict))
+    if any(n > 1 for n in waves.values()) and not CONFLICT_SCAN_RE.search(text):
+        warnings.append("packages share a wave and the plan has no conflict scan (an annex or section headed "
+                        "'Conflict scan': one row per pair of packages sharing a contract, one per package's tests "
+                        "against its code)")
+    if size == "large" and not DESIGNED_TWICE_RE.search(text):
+        warnings.append("a large plan names no contract 'designed twice' in section 10")
     return warnings
 
 def maintainer_errors(manifest):

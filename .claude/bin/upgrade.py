@@ -153,6 +153,12 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.24.15": [
+        "The architect reproduces first, scans for conflicts and designs contested contracts twice (issues 62, 61 "
+        "and 63): a fix plan carries a `Reproduction:` line and 3-5 falsifiable hypotheses; packages sharing a wave "
+        "come with a `Conflict scan` annex; a large plan says which contract was designed twice. `validate` warns "
+        "when one is missing.",
+    ],
     "2.24.14": [
         "A run receipt and a retro command (issues 187 and 65): `agentic.py receipt` summarises a finished run from "
         "its record alone, with no model (goal, result, changed, verified, not verified, risks, approval needed and "

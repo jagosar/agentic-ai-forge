@@ -24,7 +24,7 @@ First, decide the **type** and the **size**, and tell the user in one line so th
 |---|---|---|
 | **feature** | the capability does not exist | full design |
 | **change** | it works, but different behaviour is wanted | the criteria describe the new behaviour; old tests that contradict it are updated in the WP |
-| **fix** | something is broken | the first criterion reproduces the bug: the acceptance test must fail today because of that bug |
+| **fix** | something is broken | reproduce first: run a command that shows the exact symptom and write it in section 1 as `Reproduction:` (command and output) before any hypothesis; then 3-5 falsifiable hypotheses in section 10, each with how it was tested; the first criterion reproduces the bug: the acceptance test must fail today because of that bug |
 | **refactor** | behaviour does not change | acceptance is the existing suite: green before and green after; no new behaviour criteria |
 
 | Size | Signals (the highest one wins) | What you do |
@@ -239,7 +239,9 @@ Check and fix until everything holds:
 3. Coherent waves.
 4. Every AC has a "Must not" and an automatic check, and every WP answers for at least one AC (except in a refactor), declared in its `acs`.
 5. The blind-implementer test: for each WP, can it be finished with only this document, without searching the code? If not, something is missing in 4b or in its patterns to mirror.
-6. Run `python3 .claude/bin/agentic.py validate` until it says "Manifest valid".
+6. **Conflict scan**, when packages share a wave: an annex headed `Conflict scan` with one row per pair of packages that share a contract of section 6 (what each assumes of the other, and the ruling) and one row per package (its tests against its code: what could make them disagree). The rulings are recorded there, before wave 1.
+7. **Design it twice**, in a large plan only: for each contested contract of section 6 (two reasonable shapes, or one the user questioned), sketch a second design and say in section 10 which one won and why, with the words "designed twice".
+8. Run `python3 .claude/bin/agentic.py validate` until it says "Manifest valid". It warns when a fix plan has no `Reproduction:` line, when packages share a wave without a conflict scan, and when a large plan has no contract designed twice.
 
 ## 5. Independent review
 
