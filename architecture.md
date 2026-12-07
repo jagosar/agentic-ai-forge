@@ -52,7 +52,8 @@ docs/how-it-works.md                     WP-02
 .claude-plugin/plugin.json               WP-02  2.24.11
 .claude/bin/upgrade.py                   WP-02  NOTES["2.24.11"]
 .claude/flow-budget.json                 WP-02
-.claude/bin/test_acceptance_v222.py      WP-02  its version pin
+.claude/bin/test_acceptance_v222.py      WP-02  its version pin, and the blocker.in enum it pins (line 208)
+.claude/agents/implementer.md            WP-02  the report's blocker.in values gain flaky
 .claude/bin/test_cycle_i.py              AT     the acceptance tests of this design
 .claude/flow-history.json                by hand, last commit
 docs/architecture/0049-*.md, README.md   by hand, when the design is approved (archive)
@@ -72,6 +73,9 @@ docs/architecture/0049-*.md, README.md   by hand, when the design is approved (a
 | The run's initial keys | `.claude/bin/pipeline.py:69-76`, `.claude/workflows/agentic-implement.js:392` | Gain `flaky_claims: []` | read |
 | The conformance summary, the keys both engines must agree on, and the JS dump | `.claude/bin/test_pipeline.py:165-190`, `.claude/bin/test_pipeline.py:236-246`, `.claude/bin/test_workflow.mjs:620-632` | Gain `flaky_claims` | read |
 | A scenario's verify sequence and per-round reports: `"verify": [failing, null]`, `"reports": {"implementer": {"WP-02": [{}, {...fix report}]}}` | `.claude/bin/conformance.json:2300-2340` (scenario "a fix wave blocked by the acceptance tests is not repaired") | The two new scenarios have the same shape | read |
+| A test pins the old enum: `self.assertEqual(blocker["in"]["enum"], ["design", "acceptance"])` | `.claude/bin/test_acceptance_v222.py:206-210` | WP-02 changes it to `["design", "acceptance", "flaky"]`; red between the waves | read |
+| The implementer's report section describes `blocker.in` | `.claude/agents/implementer.md:70` | WP-02 adds `flaky`: in a fix only, with the tests in `missing` and the evidence in `options` | read |
+| The pending item must block: `blocks()` gives `floor` to an item whose `tier` is `floor` | `.claude/bin/findings.py:36-42`, `.claude/workflows/agentic-implement.js:1199-1207` | The flaky item carries `tier: "floor"`, so the run ends `REVIEW` even if a later verification passes | read |
 | `agentic-implement.js` is at 1222 lines against an allowance of 1245 (stored 1215) | `.claude/quality-baseline.json:54-57` | About 15 new lines; every line at most 120 characters | read |
 
 ## 5. Data model
@@ -79,8 +83,9 @@ docs/architecture/0049-*.md, README.md   by hand, when the design is approved (a
 ```python
 # an entry of run["flaky_claims"]
 {"wp": "WP-02", "fix_cycle": 1, "tests": "<blocker.missing>", "evidence": ["<blocker.options>", ...]}
+# fix_cycle is run["fix_cycles"] at the time of the claim (the cycle number), not fix_count[wp]
 # a pending item
-{"type": "flaky test", "severity": "medium", "wp": "WP-02",
+{"type": "flaky test", "severity": "medium", "tier": "floor", "wp": "WP-02",
  "problem": "the package says these tests fail intermittently, not because of its code: a person decides",
  "tests": "<blocker.missing>", "evidence": [...]}
 ```
@@ -97,7 +102,8 @@ each such test, and in options each command you ran with its result."
 ```python
 # .claude/bin/pipeline_parts.py
 def is_flaky(report):
-    """A BLOCKED report whose blocker is a dict with in == "flaky"."""
+    """A BLOCKED report whose blocker is a dict with in == "flaky" and a non-empty `options` list (the evidence).
+    Without evidence the report stays a blocker, as any BLOCKED fix."""
 def wave_states(wp_ids, reports, fix_count=None):  # a flaky report is "done" when fix_count is given
 ```
 
@@ -154,7 +160,8 @@ for wp in by:
     - `plugin.json` version is at least 2.24.11;
     - `upgrade.NOTES` has `"2.24.11"` directly before `"2.24.10"`, and its text names `185`;
     - `docs/how-it-works.md` holds `flaky_claims` and does not hold `2.24.11`;
-    - `test_acceptance_v222.py` pins no `"2.24.10"` beside `plugin[`;
+    - `test_acceptance_v222.py` pins no `"2.24.10"` beside `plugin[`, and its enum pin holds `flaky`;
+    - `.claude/agents/implementer.md` mentions `flaky`;
     - `agentic.py quality` exits 0.
   - Must not: pin a version in the docs.
   - Check: `test_cycle_i.py`, skipped outside the flow's repo.
@@ -183,7 +190,7 @@ for wp in by:
 #### WP-02 · Docs and release 2.24.11
 
 - Wave: 2.
-- Files: `docs/how-it-works.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`, `.claude/bin/test_acceptance_v222.py`.
+- Files: `docs/how-it-works.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`, `.claude/bin/test_acceptance_v222.py`, `.claude/agents/implementer.md`.
 - ACs: AC-003.
 - Patterns to mirror: `.claude/bin/upgrade.py:156-163`.
 - Validation (by hand): the whole suite, `acceptance`, `qa`, `test_workflow.mjs` and `quality`.
@@ -199,7 +206,7 @@ for wp in by:
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/workflows/pipeline-spec.json", ".claude/workflows/agentic-implement.js", ".claude/bin/pipeline_parts.py", ".claude/bin/pipeline.py", ".claude/bin/conformance.json", ".claude/bin/test_pipeline.py", ".claude/bin/test_workflow.mjs"],
      "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/pipeline.py:411-428", ".claude/workflows/agentic-implement.js:810-826", ".claude/bin/pipeline_parts.py:83-89"]},
-    {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
+    {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py", ".claude/agents/implementer.md"],
      "acs": ["AC-003"], "mirror": [".claude/bin/upgrade.py:156-163"]}
   ]
 }
@@ -226,5 +233,6 @@ All of them were taken in auto mode: the user asked Claude to decide.
 ## 11. Risks and open questions
 
 - A package can claim flaky for a real defect. Two things limit this: the evidence is required, and the run never ends `OK` while verification is red.
-- `test_lean`'s budget check is red between wave 1 and WP-02.
+- `test_lean`'s budget check and `test_acceptance_v222.py`'s enum pin are red between wave 1 and WP-02.
+- A flaky claim without evidence (`options` empty) stays a blocker and stops the run, as today.
 - Rollback: install 2.24.10.
