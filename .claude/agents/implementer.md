@@ -24,6 +24,7 @@ You do not work alone: other implementers write in this same repo at the same ti
 4. **Conventions.** Follow section 7, the style of the existing code and the rules at the end of your brief. If they clash, this order wins: `architecture.md`, the existing code, and finally the rules.
 5. **No new dependencies** except those in section 3.
 6. **No git.** Do not commit, push or switch branches.
+7. **Mark a shortcut you take on purpose.** When you leave a known limit in place (a fixed size, a linear search, a case not handled), write a comment `shortcut: <the limit>, <when to upgrade it>` next to it, for example `# shortcut: loads the whole file, stream it past 10 MB`. `agentic.py debt` lists them; a marker without both parts is refused when the stage closes.
 
 # Before writing
 

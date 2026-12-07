@@ -1,72 +1,82 @@
-# Architecture: the architect reproduces first, scans for conflicts and designs contested contracts twice (issues 62, 61 and 63; agentic-flow 2.24.15)
-Type: change · Size: small
+# Architecture: shortcut markers and a debt ledger (issue 67; agentic-flow 2.24.16)
+Type: feature · Size: small
 
 ## 1. Goal
 
-Three items of the roadmap change how `/architect` writes a plan:
-- **#62.** A fix plan starts from a command that reproduces the exact symptom, already run, with its output. That command goes in section 1 as `Reproduction:`, before any hypothesis. Section 10 then lists 3 to 5 falsifiable hypotheses, each with how it was tested.
-- **#61.** When packages share a wave, the plan carries a `Conflict scan` annex. It has one row for each pair of packages that share a contract, and one row for each package's tests against its own code. Each row records the ruling, before wave 1.
-- **#63.** In a large plan, each contested section-6 contract is designed twice. Section 10 says which design won, and why.
+A shortcut taken on purpose is marked where it lives, as a comment: `shortcut: <limit>, <when to upgrade>`. `agentic.py debt` turns those markers into a debt ledger. Two rules keep the markers honest:
 
-The architect's instructions say all three. `validate` turns each into a warning, never an error, so a plan that skips one is told.
+- When a stage closes, a new marker that lacks either part is refused, like the other shortcuts in `core.SHORTCUT_RES`.
+- The implementer is told to mark each known limit it leaves in place.
 
 ## 2. Scope
 
 ### Included
 
-- `architect.md`: the fix row, and self-validation items 6 and 7.
-- `manifest_check.plan_shape_warnings`, printed by `validate`.
-- Release 2.24.15.
+- `debt.py`, which provides `markers` and `render`.
+- `agentic.py debt [--json]`. It exits 3 when a marker is malformed.
+- A malformed-marker entry in `SHORTCUT_RES`.
+- Implementer rule 7.
+- Registration: `INSTALL_BIN` and the command count in `test_definitions`.
+- Release 2.24.16.
 
 ### Excluded (non-goals)
 
-- Errors instead of warnings.
-- The bench measurement the roadmap asks for. It cannot run in this session, so it is left to a person.
+Writing the ledger to a file. The command prints it, and the person decides where it goes.
 
 ## 4b. Existing code context
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| `complexity_warnings` gives validate's advice, and `cmd_validate` prints each warning | `.claude/bin/manifest_check.py:107-130`, `.claude/bin/agentic.py:211-226` | `plan_shape_warnings(manifest, text)` is printed beside it | read |
-| The architect's type table and self-validation list | `.claude/commands/architect.md:23-36`, `.claude/commands/architect.md:233-243` | Gain the three rules | read |
+| `SHORTCUT_RES` and `shortcut_problems` check what a stage's change adds to a code file | `.claude/bin/core.py:146-160`, `.claude/bin/core.py:186-196` | The malformed marker becomes one more entry | read |
+| `source_files(root)` lists the repository's files | `.claude/bin/core.py:352-356` | The ledger scans the code files among them | read |
+| The implementer's rules | `.claude/agents/implementer.md:15-27` | Rule 7 is added | read |
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · `validate` warns on the three shapes
-  - Scenario: a `Repo` with WP-01 and WP-02 in wave 1. The plan's text starts with `Type: fix · Size: large`. It has no `Reproduction:` line, no `Conflict scan` heading, and does not contain the words `designed twice`.
+- AC-001 · The ledger lists well-formed markers and reports malformed ones
+  - Scenario: a repository with these code files:
+    - `src/a.py` holding `# shortcut: loads the whole file, stream it past 10 MB`;
+    - `src/b.js` holding `// shortcut: later`;
+    - `README.md` holding a marker, which does not count because it is not a code file.
   - Expected:
-    - `validate` exits 0;
-    - it prints three `warning:` lines holding `Reproduction:`, `conflict scan` and `designed twice`;
-    - with all three present, none of the three warnings is printed.
-  - Must not: turn any of them into an error.
-  - Check: `test_cycle_m.py`.
+    - `debt --json` exits 3;
+    - its `shortcuts` list has one entry, `src/a.py:1`, with the limit `loads the whole file`;
+    - its `malformed` list has one entry, `src/b.js:1`;
+    - without `src/b.js`, `debt` exits 0 and prints `# Debt ledger`.
+  - Check: `test_cycle_n.py`.
   - WP: WP-01
 
-- AC-002 · The architect is told
-  - Expected: `architect.md` holds `Reproduction:`, `falsifiable`, `Conflict scan` and `designed twice`.
-  - Check: `test_cycle_m.py`.
+- AC-002 · A new malformed marker is refused when a stage closes
+  - Action: `core.shortcut_problems("src/a.py", "", "# shortcut: later\n")`.
+  - Expected:
+    - it holds `a shortcut marker without its limit and when to upgrade`;
+    - a well-formed marker gives `[]`;
+    - the text `"shortcut: x"` inside a string, with no comment marker, gives `[]`.
+  - Check: `test_cycle_n.py`.
   - WP: WP-01
 
-- AC-003 · Docs and release 2.24.15
+- AC-003 · Docs and release 2.24.16
   - Expected:
-    - the plugin's version is at least 2.24.15;
-    - the release notes name `61`, `62` and `63`;
-    - the docs hold `Conflict scan`;
-    - `quality` exits 0.
+    - `plugin.json` is at version 2.24.16 or later;
+    - the release notes name `67`;
+    - the docs hold `debt`;
+    - `implementer.md` holds `shortcut:`;
+    - `INSTALL_BIN` names `debt`;
+    - `agentic.py quality` exits 0.
   - WP: WP-02
 
 ### Work packages
 
-#### WP-01 · The architect's rules and validate's warnings
+#### WP-01 · The markers and the ledger
 
 - Wave: 1.
-- Files: `.claude/commands/architect.md`, `.claude/bin/manifest_check.py`, `.claude/bin/agentic.py`.
+- Files: `.claude/bin/debt.py`, `.claude/bin/core.py`, `.claude/bin/agentic.py`, `.claude/bin/installer.py`, `.claude/bin/test_definitions.py`, `.claude/agents/implementer.md`.
 - ACs: AC-001, AC-002.
-- Patterns to mirror: `.claude/bin/manifest_check.py:107-130`.
+- Patterns to mirror: `.claude/bin/core.py:146-160`.
 
-#### WP-02 · Docs and release 2.24.15
+#### WP-02 · Docs and release 2.24.16
 
 - Wave: 2.
 - Files: `docs/how-it-works.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`, `.claude/bin/test_acceptance_v222.py`.
@@ -78,12 +88,12 @@ The architect's instructions say all three. `validate` turns each into a warning
   "maintainer": true,
   "stack": ["python"],
   "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(python3 .claude/bin/agentic.py quality)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_m.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_m.py"},
+  "acceptance": {"files": [".claude/bin/test_cycle_n.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_n.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
   "work_packages": [
-    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/commands/architect.md", ".claude/bin/manifest_check.py", ".claude/bin/agentic.py"],
-     "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/manifest_check.py:107-130"]},
+    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/debt.py", ".claude/bin/core.py", ".claude/bin/agentic.py", ".claude/bin/installer.py", ".claude/bin/test_definitions.py", ".claude/agents/implementer.md"],
+     "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/core.py:146-160"]},
     {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
      "acs": ["AC-003"], "mirror": [".claude/bin/upgrade.py:156-163"]}
   ]
@@ -96,11 +106,11 @@ All of these were taken in auto mode, at the user's request.
 
 | Decision | Discarded | Why |
 |---|---|---|
-| Rules in the architect's instructions, plus validate warnings | Errors | A small plan has nothing to scan, and a refactor has no symptom. Warnings inform without blocking |
-| The three roadmap items in one small cycle | Three cycles | They change the same two files and none touches the engines |
-| No bench run | Before-and-after bench | The bench needs real model runs, which this session cannot pay for. Left to a person |
+| The marker lives in a comment, as `shortcut: <limit>, <when>` | A separate file listing the debt | A marker next to the code cannot drift away from it |
+| A malformed new marker is refused when a stage closes | Prompt only | It turns a written rule into a check (#188's direction) |
+| The ledger is printed, not written to a file | A `docs/DEBT.md` kept up to date | No new file to maintain; the receipt or the retro can quote it |
+| Version 2.24.16 | 2.25.0 | Additive |
 
 ## 11. Risks and open questions
 
-- The text patterns can miss a differently worded section, which gives a false warning. That is harmless.
-- Rollback: install 2.24.14.
+A marker written in an unusual comment style is not seen. That is harmless: it simply stays unlisted. Rollback: install 2.24.15.

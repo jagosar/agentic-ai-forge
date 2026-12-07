@@ -1,5 +1,5 @@
 {
-  "code_lines": 11125,
-  "prompt_bytes": 116367,
-  "why": "2.24.15 (design 0053, issues 62, 61, 63): +35 code lines for plan_shape_warnings; +958 prompt bytes for the architect's reproduction, conflict scan and design-twice rules"
+  "code_lines": 11197,
+  "prompt_bytes": 116738,
+  "why": "2.24.16 (design 0054, issue 67): +72 code lines for debt.py, the debt command and the malformed-marker check; +371 prompt bytes for the implementer's shortcut rule"
 }

@@ -29,6 +29,8 @@ Subcommands:
   receipt [--json] [FILE]
                       The run's receipt (goal, result, changed, verified, not verified, risks, approval needed,
                       metrics), from .claude/state/runs/workflow-result.json alone; no model (design 0052).
+  debt [--json]       The debt ledger: the `shortcut: <limit>, <when to upgrade>` markers in the code. Exit 3 when a
+                      marker lacks either part (design 0054).
   briefs              Writes the slice of architecture.md each WP and the test-author need, in .claude/state/briefs/.
   run-acceptance      Wave 0: launches the test-author agent, which writes the acceptance tests before the code.
   acceptance [--all | --expect red|green]
@@ -349,6 +351,16 @@ def cmd_receipt(args):
     print(json.dumps(data, ensure_ascii=False) if as_json else receipt.render_receipt(data))
 
 
+def cmd_debt(args):
+    if any(a != "--json" for a in args):
+        die("Usage: debt [--json]")
+    debt = sibling("debt")
+    found, malformed = debt.markers()
+    print(json.dumps({"shortcuts": found, "malformed": malformed}, ensure_ascii=False) if args
+          else debt.render(found, malformed), end="" if not args else "\n")
+    return 3 if malformed else 0
+
+
 def cmd_sync_permissions(args):
     sync_permissions(require_valid())
 
@@ -506,6 +518,7 @@ COMMANDS = {
     "suite": cmd_suite,
     "snapshot": cmd_snapshot, "check-wave": cmd_check_wave, "run-wave": cmd_run_wave, "doctor": cmd_doctor,
     "plan-picture": cmd_plan_picture, "sessions-check": cmd_sessions_check, "receipt": cmd_receipt,
+    "debt": cmd_debt,
 }
 
 
