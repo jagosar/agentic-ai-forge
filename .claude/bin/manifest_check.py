@@ -4,6 +4,7 @@ The families return lists of messages in a fixed order; the tests assert on spec
 """
 import re
 import shlex
+import subprocess
 import sys
 from pathlib import Path
 
@@ -82,12 +83,15 @@ def open_ended_command(cmd):
             return True
     return False
 
-def validate(manifest, references=True):
+def validate(manifest, references=True, dirty=None):
     """Every problem of the manifest, in the order the families below report them; [] when it is valid.
-    references=False: mirror files and line ranges are not looked up (a run edits them; design 0042)."""
+    references=False: mirror files and line ranges are not looked up (a run edits them; design 0042).
+    dirty: the paths with uncommitted changes (dirty_files() when None and references are checked; design 0048)."""
+    if references and dirty is None:
+        dirty = dirty_files()
     table = wps(manifest)
     maintainer = maintainer_mode(manifest)
-    errors = maintainer_errors(manifest) + package_errors(manifest, table, references)
+    errors = maintainer_errors(manifest) + package_errors(manifest, table, references, dirty or frozenset())
     errors += ownership_errors(manifest, maintainer)
     errors += command_errors(manifest) + shape_errors(manifest) + report_errors(manifest)
     errors += stack_errors(manifest) + docs_errors(manifest)
@@ -158,7 +162,7 @@ def files_command_errors(at):
                 "(e.g. python3 -m pytest {files})."]
     return []
 
-def package_errors(manifest, table, references=True):
+def package_errors(manifest, table, references=True, dirty=frozenset()):
     """The work packages: at least one, no reserved or duplicate IDs, the acceptance command, each WP's fields,
     its mirror references and its dependencies."""
     errors = []
@@ -183,7 +187,7 @@ def package_errors(manifest, table, references=True):
         for key in ("wave", "files"):
             if key not in wp:
                 errors.append(f"{wp['id']}: missing field '{key}'.")
-        errors += mirror_errors(wp, references)
+        errors += mirror_errors(wp, references, dirty)
         acs = wp.get("acs", [])
         if not isinstance(acs, list) or any(not isinstance(a, str) or not AC_RE.fullmatch(a) for a in acs):
             errors.append(f"{wp['id']}: 'acs' must be a list of criteria such as [\"AC-001\"].")
@@ -358,9 +362,10 @@ def agent_model_errors(manifest):
                           f"not '{frontmatter_model(f)}'.")
     return errors
 
-def mirror_errors(wp, references=True):
+def mirror_errors(wp, references=True, dirty=frozenset()):
     """References to existing code ("mirror") must really exist: catches invented paths or lines. references=False:
-    only the form and the paths that would leave the repo, no file or range (checked by validate alone)."""
+    only the form and the paths that would leave the repo, no file or range (checked by validate alone). A range that
+    no longer fits a file in `dirty` (the run's own edits) is no error: moved_mirror_warnings reports it."""
     errors = []
     mirror = wp.get("mirror", [])
     if not isinstance(mirror, list):
@@ -371,20 +376,55 @@ def mirror_errors(wp, references=True):
             errors.append(f"{wp['id']}: malformed mirror reference: {ref}")
             continue
         rel, start, end = m.group(1), m.group(2), m.group(3)
-        f = ROOT / rel
         if not references:
             if ".." in Path(rel).parts or rel.startswith("/"):
                 errors.append(f"{wp['id']}: mirror points to a file that does not exist: {rel}")
             continue
-        if ".." in Path(rel).parts or rel.startswith("/") or not f.is_file():
+        state = range_state(rel, start, end, dirty)
+        if state == "missing":
             errors.append(f"{wp['id']}: mirror points to a file that does not exist: {rel}")
-            continue
-        if start:
-            n = sum(1 for _ in f.open(encoding="utf-8", errors="replace"))
-            a, b = int(start), int(end or start)
-            if not (1 <= a <= b <= n):
-                errors.append(f"{wp['id']}: mirror {ref} out of range ({rel} has {n} lines).")
+        elif state == "out":
+            errors.append(f"{wp['id']}: mirror {ref} out of range ({rel} has {line_count(ROOT / rel)} lines).")
     return errors
+
+def dirty_files():
+    """The paths with uncommitted changes against HEAD, relative to ROOT (staged and unstaged): a run's own edits.
+    An empty set when git fails (no repo, no commit). Design 0048."""
+    try:
+        r = subprocess.run(["git", "diff", "--name-only", "--relative", "-z", "HEAD"], cwd=ROOT, capture_output=True)
+    except (OSError, subprocess.SubprocessError):  # git is not installed
+        return set()
+    return set(r.stdout.decode("utf-8", "replace").split("\0")) - {""} if r.returncode == 0 else set()
+
+def line_count(path):
+    with path.open(encoding="utf-8", errors="replace") as f:
+        return sum(1 for _ in f)
+
+def range_state(rel, start, end, dirty):
+    """"missing" (the path leaves the repo or is not a file), "ok", "moved" (the range is outside the file's lines and
+    the file has uncommitted changes) or "out" (outside, on a clean file)."""
+    f = ROOT / rel
+    if ".." in Path(rel).parts or rel.startswith("/") or not f.is_file():
+        return "missing"
+    if not start:
+        return "ok"
+    a, b = int(start), int(end or start)
+    if 1 <= a <= b <= line_count(f):
+        return "ok"
+    return "moved" if Path(rel).as_posix() in dirty else "out"
+
+def moved_mirror_warnings(manifest, dirty=None):
+    """One warning per mirror reference whose range no longer fits a file with uncommitted changes (design 0048)."""
+    dirty = dirty_files() if dirty is None else dirty
+    warnings = []
+    for wp in manifest.get("work_packages", []):
+        mirror = wp.get("mirror", []) if isinstance(wp, dict) else []
+        for ref in mirror if isinstance(mirror, list) else []:
+            m = MIRROR_RE.match(str(ref))
+            if m and range_state(m.group(1), m.group(2), m.group(3), dirty) == "moved":
+                warnings.append(f"{wp.get('id')}: mirror {ref} no longer fits {m.group(1)}, which has uncommitted "
+                                "changes: not checked")
+    return warnings
 
 # ---------- waivers: reflex findings the plan accepts, with the narrowest scope and who decided ----------
 
@@ -472,28 +512,36 @@ def reference_candidate(token):
         return True
     return ".." not in Path(path).parts and (ROOT / path).is_file()
 
-def reference_ok(token):
+def reference_state(token, dirty=frozenset()):
     path, _, lines = token.rpartition(":")
     a, _, b = lines.partition("-")
-    f = ROOT / path
-    if ".." in Path(path).parts or path.startswith("/") or not f.is_file():
-        return False
-    n = sum(1 for _ in f.open(encoding="utf-8", errors="replace"))
-    return 1 <= int(a) <= int(b or a) <= n
+    return range_state(path, a, b or a, dirty)
 
-def row_problem(n, cells, column, references=True):
+def reference_ok(token):
+    return reference_state(token) == "ok"
+
+def row_problem(n, cells, column, references=True, dirty=frozenset()):
+    """(the row's error or None, its warning or None)."""
     source = cells[column].replace("`", "").strip().casefold() if column < len(cells) else ""
     if source not in SOURCES:
-        return f"section 4b, row {n}: Source must be read or inferred"
+        return f"section 4b, row {n}: Source must be read or inferred", None
     if source == "inferred":
-        return None
+        return None, None
     tokens = [t for cell in cells for t in re.findall(r"`([^`]+)`", cell) if reference_candidate(t)]
     if not tokens:
-        return f"section 4b, row {n}: read needs a file:line"
-    bad = next((t for t in tokens if not reference_ok(t)), None) if references else None
-    return f"section 4b, row {n}: {bad} does not exist or is out of range" if bad else None
+        return f"section 4b, row {n}: read needs a file:line", None
+    if not references:
+        return None, None
+    states = [(t, reference_state(t, dirty)) for t in tokens]
+    bad = next((t for t, s in states if s in ("missing", "out")), None)
+    if bad:
+        return f"section 4b, row {n}: {bad} does not exist or is out of range", None
+    moved = next((t for t, s in states if s == "moved"), None)
+    if moved:
+        return None, f"section 4b, row {n}: {moved} no longer fits a file with uncommitted changes: not checked"
+    return None, None
 
-def provenance_problems(text, references=True):
+def provenance_problems(text, references=True, dirty=None):
     """(errors, warnings) for section 4b of an architecture.md text: each row read (checked) or inferred.
     references=False: a read row still needs a file:line, but it is not looked up (design 0042)."""
     body = next((lines for kind, key, lines in split(text) if kind == "section" and key == "4b"), None)
@@ -503,21 +551,23 @@ def provenance_problems(text, references=True):
     header = [c.casefold() for c in table_cells(rows[0])]
     if "source" not in header:
         return [], ["section 4b has no Source column: mark each row read or inferred"]
-    column, errors = header.index("source"), []
+    if references and dirty is None:
+        dirty = dirty_files()
+    column, errors, warnings = header.index("source"), [], []
     for n, row in enumerate(rows[2:], 1):
-        problem = row_problem(n, table_cells(row), column, references)
-        if problem:
-            errors.append(problem)
-    return errors, []
+        problem, warning = row_problem(n, table_cells(row), column, references, dirty or frozenset())
+        errors += [problem] if problem else []
+        warnings += [warning] if warning else []
+    return errors, warnings
 
-def require_valid(references=False):
+def require_valid(references=False, dirty=None):
     """The valid manifest, or exit 1. Only `validate` checks references (mirror files and ranges)."""
     try:
         manifest = load_manifest()
     except ManifestError as e:
         die(str(e))
     try:
-        errors = validate(manifest, references)
+        errors = validate(manifest, references, dirty)
     except (TypeError, AttributeError) as e:  # a field of the wrong JSON type, past what the checks name
         errors = [f"a field has the wrong type ({e})"]
     if errors:

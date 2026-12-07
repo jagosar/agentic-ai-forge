@@ -59,6 +59,8 @@ async function simulate(scenario = {}, args = {}) {
         if (scenario.garble || (scenario.garbleOn && cmd.includes(scenario.garbleOn))) return { exit_code: 0, output: 'sorry, here is a summary instead' }
         // The gatekeeper's own Bash call timed out: no JSON comes back, only its exit 124 (design 0043).
         if (scenario.gateTimeoutOn && cmd.includes(scenario.gateTimeoutOn)) return { exit_code: 124, output: 'Command timed out' }
+        // The session is away from the repository root: python cannot open the script (design 0048).
+        if (scenario.missingScript) return { exit_code: 2, output: MISSING_SCRIPT }
         const steps = []
         for (const sub of cmd.slice(4).split(' + ')) {
           const r = respond(sub)
@@ -132,6 +134,8 @@ function reReviewReport(declared, agentType, round, prompt) {
 }
 
 const grave = (wp, severity = 'high') => ({ severity, wp, file: 'src/a.py', line: 3, problem: 'p', evidence: 'e' })
+const MISSING_SCRIPT = "python3: can't open file '/repo/sub/.claude/bin/agentic.py': " +
+  '[Errno 2] No such file or directory'
 const tests = []
 const test = (name, fn) => tests.push({ name, fn })
 
@@ -387,6 +391,14 @@ test('agents read their brief, the judges the whole document', async () => {
   assert.ok(prompt('test-auditor').includes('.claude/state/briefs/AT.md'))
   assert.ok(calls.find(c => c.label === 'WP-02 (fix)').prompt.includes('.claude/state/briefs/WP-02.md'))
   for (const type of ['reviewer', 'qa', 'verifier', 'doc-updater']) assert.ok(!prompt(type).includes('briefs/'), type)
+})
+
+test('a gatekeeper outside the repository root stops the run with its cause', async () => {
+  const { result, calls } = await simulate({ missingScript: true })
+  assert.equal(result.failed_stage, 'prepare')
+  assert.ok(result.detail.startsWith('the gatekeeper could not find .claude/bin/agentic.py'), result.detail)
+  assert.ok(result.detail.includes('repository root'), result.detail)
+  assert.ok(calls.every(c => c.type === 'gatekeeper'), 'no agent but the gatekeeper ran')
 })
 
 test('a gatekeeper timeout is not retried', async () => {

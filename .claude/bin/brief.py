@@ -85,9 +85,11 @@ COMMANDS_TEXT = (
     "\n### Commands you may run\n\nRun your package's own tests (a file or a selection, within these rules) and "
     "`python3 .claude/bin/agentic.py acceptance`, the acceptance tests of this run, and the build, type and lint "
     "commands below; do not invent another form of them. The whole test suite (`verify.tests` as it is) runs at "
-    "verification after the wave: the hook refuses it here. A command outside these rules, such as inline "
-    "`powershell -Command`, can be refused (auto mode judges it); list a check you could not run in "
-    "`not_checked`.\n\n")
+    "verification after the wave: the hook refuses it here. Build into `.agentic-tmp/` (for example "
+    "`go build -o .agentic-tmp/`) or into the output path the plan names: a build output left in the repository "
+    "outside your zone can stop the wave. Code written inline (`python -c`, `node -e`, `powershell -Command`) and "
+    "in-place edits (`sed -i`) are refused by the hook: write files with Write or Edit. A command outside these "
+    "rules can be refused (auto mode judges it); list a check you could not run in `not_checked`.\n\n")
 
 
 def commands_block(manifest):

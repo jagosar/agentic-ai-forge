@@ -29,9 +29,14 @@ from verification import (  # noqa: E402
 
 # Where agents put scratch output (a test report, a log): ignored by every stage (design 0041).
 SCRATCH_DIR = ".agentic-tmp/"
-# Caches and artefacts that test and build tools generate: they do not count as changes.
+# Caches and artefacts that test and build tools generate: they do not count as changes. Native binaries and
+# libraries a build leaves are artefacts too, unless git tracks them (design 0048, issue 183).
 DEFAULT_IGNORE = ["__pycache__/", "*.pyc", ".pytest_cache/", ".mypy_cache/", ".ruff_cache/",
-                  "node_modules/", ".coverage", "coverage/", ".nyc_output/", ".DS_Store", ".tsbuildinfo", SCRATCH_DIR]
+                  "node_modules/", ".coverage", "coverage/", ".nyc_output/", ".DS_Store", ".tsbuildinfo", SCRATCH_DIR,
+                  "*.exe", "*.dll", "*.so", "*.dylib", "*.o", "*.obj", "*.a", "*.lib"]
+# The magic numbers of native executables: ELF, PE (MZ) and Mach-O (both byte orders, 32/64 bits, universal).
+EXECUTABLE_MAGICS = (b"\x7fELF", b"MZ", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe",
+                     b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
 
 STAGE_LABELS = {"qa": qa_entity, "acceptance": at_entity, "review": review_entity, "docs": docs_entity}
 
@@ -154,6 +159,19 @@ def content_problems(manifest, label, changes):
         problems += [f"{path}: {what}" for what in shortcut_problems(path, old, new)]
     return problems
 
+def is_build_output(rel):
+    """A native executable a build left (go build without -o): no suffix, not a symlink, the executable bit and the
+    magic number of an ELF, PE or Mach-O file. A script, a data file or a link is not output (design 0048); on
+    Windows, where every file passes X_OK, the magic number alone decides."""
+    path = ROOT / rel
+    try:
+        if path.suffix or path.is_symlink() or not path.is_file() or not os.access(path, os.X_OK):
+            return False
+        with path.open("rb") as f:
+            return f.read(4).startswith(EXECUTABLE_MAGICS)
+    except OSError:
+        return False
+
 def check_stage(manifest, label):
     snap_file = STATE / f"snapshot-{label}.json"
     if not snap_file.exists():
@@ -163,7 +181,8 @@ def check_stage(manifest, label):
     patterns = DEFAULT_IGNORE + manifest.get("ignore", [])
     tracked = index_files()
     changed = sorted(p for p in before.keys() | after.keys()
-                     if before.get(p) != after.get(p) and (p in tracked or not ignored(p, patterns)))
+                     if before.get(p) != after.get(p)
+                     and (p in tracked or not (ignored(p, patterns) or is_build_output(p))))
     owners = stage_owners(manifest, label)
     report = {o["id"]: [] for o in owners}
     violations, owned = [], []
