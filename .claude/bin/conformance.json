@@ -3633,6 +3633,39 @@
           }
         ]
       }
+    },
+    {
+      "name": "a test QA leaves red keeps the run from OK",
+      "qa": [
+        {
+          "status": "PASS",
+          "plan": [
+            "contracts",
+            "test_d1 stays red on purpose"
+          ],
+          "gaps": [],
+          "needs_validation": [],
+          "defects": [
+            {
+              "tier": "finish",
+              "id": "D1",
+              "severity": "low",
+              "wp": "WP-01",
+              "kind": "implementation",
+              "section": "6",
+              "repro": "r",
+              "fix": "f",
+              "if_skipped": "s"
+            }
+          ],
+          "red_tests": [
+            {
+              "test": "test_d1",
+              "defect": "D1"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

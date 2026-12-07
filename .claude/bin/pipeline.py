@@ -17,7 +17,7 @@ import re
 from pipeline_repair import RepairMixin
 from findings import (
     QA_NOT_RUN_DETAIL, blocks, claims_unseen, conflict_item, owned, pinned_args, qa_environment_blocked,
-    qa_not_run_items, qa_triage, split_by_owner, split_pinned, verification_evidence, waiver_for, with_fingerprints
+    qa_not_run_items, qa_triage, red_test_items, split_by_owner, split_pinned, verification_evidence, waiver_for, with_fingerprints
 )
 from pipeline_parts import (  # noqa: F401 - re-exported: launch.py and the tests read them as pipeline.<name>
     lines_json, compact, PLACEHOLDER_RE, render, brief, threaded, WAVE_TAIL, ANSWERED, RETRY_OUTPUT, NOT_RUN_RE,
@@ -680,7 +680,7 @@ class Pipeline(RepairMixin):
             unassigned = [d for d in confirmed + [d for d in qa["defects"] if blocking_impl(d)] if d["wp"] not in plan["wave_of"]]
             baseline = ([{"type": "design", **d} for d in design] + [{"type": "no WP", **d} for d in unassigned]
                         + self.needs_review + [self.needs_item("qa", i) for i in qa.get("needs_validation") or []]
-                        + qa_not_run_items(qa))
+                        + qa_not_run_items(qa) + red_test_items(qa))
             close_qa = f"close-stage qa QA={'pass' if qa['status'] == 'PASS' else 'fail'}"
 
             eligible = self.split_by_limit(impl) if impl else []

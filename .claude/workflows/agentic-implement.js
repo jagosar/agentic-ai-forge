@@ -287,6 +287,25 @@ const qaNotRunItems = qa => {
   return cmds.length ? cmds.map(c => notRunItem(c, `run ${c}`))
     : [notRunItem('QA\'s validation', 'allow QA\'s test commands, then run /implement again')]
 }
+// findings.py's red_test_items: a test QA leaves red on purpose keeps the run from OK (design 0050).
+const RED_TEST_PROBLEM = 'QA left this test red on purpose for a defect the run did not fix: fix the defect, or ' +
+  'decide to keep the test red'
+const redTestItems = qa => {
+  if (!qa || typeof qa !== 'object' || !Array.isArray(qa.red_tests)) return []
+  const defects = new Map((Array.isArray(qa.defects) ? qa.defects : [])
+    .filter(d => d && typeof d === 'object' && typeof d.id === 'string').map(d => [d.id, d]))
+  const seen = new Set()
+  const items = []
+  for (const red of qa.red_tests) {
+    const test = red && typeof red === 'object' ? red.test : null
+    if (typeof test !== 'string' || !test || seen.has(test)) continue
+    seen.add(test)
+    const d = defects.get(red.defect) || {}
+    items.push({ type: 'red test', tier: 'floor', severity: d.severity || 'medium', wp: d.wp === undefined ? null : d.wp,
+      test, defect: red.defect === undefined ? null : red.defect, problem: RED_TEST_PROBLEM })
+  }
+  return items
+}
 // findings.py's pin helpers: a Standards reflex finding with a line may be pinned by an acceptance test.
 const PIN_PATH = /^[A-Za-z0-9_.@-]+(?:\/[A-Za-z0-9_.@-]+)*$/
 const PIN_MAX_ARGS = 40
@@ -1209,7 +1228,7 @@ while (true) {
   const unassigned = [...confirmed, ...qa.defects.filter(d => d.kind === 'implementation' && blocks(d))]
     .filter(d => !isWp(d.wp))
   const baseline = [...designDefects.map(d => ({ type: 'design', ...d })), ...unassigned.map(d => ({ type: 'no WP', ...d })),
-    ...needsReview, ...(qa.needs_validation || []).map(i => needsItem('qa', i)), ...qaNotRunItems(qa)]
+    ...needsReview, ...(qa.needs_validation || []).map(i => needsItem('qa', i)), ...qaNotRunItems(qa), ...redTestItems(qa)]
   const closeQa = `close-stage qa QA=${qa.status === 'PASS' ? 'pass' : 'fail'}`
 
   const eligible = implDefects.length ? splitByLimit(implDefects) : []
