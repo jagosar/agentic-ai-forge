@@ -93,7 +93,7 @@ def validate(manifest, references=True, dirty=None):
     maintainer = maintainer_mode(manifest)
     errors = maintainer_errors(manifest) + package_errors(manifest, table, references, dirty or frozenset())
     errors += ownership_errors(manifest, maintainer)
-    errors += command_errors(manifest) + shape_errors(manifest) + report_errors(manifest)
+    errors += command_errors(manifest) + shape_errors(manifest) + report_errors(manifest) + retry_errors(manifest)
     errors += stack_errors(manifest) + docs_errors(manifest)
     errors += agent_model_errors(manifest) + waiver_errors(manifest)
     return errors
@@ -292,6 +292,27 @@ def report_errors(manifest):
         problem = _report_problem(path, table)
         if problem:
             errors.append(f"reports: {key}: {problem}.")
+    return errors
+
+def retry_errors(manifest):
+    """retry: optional (design 0051); {"pattern": a regex, "command": a command with {tests} as a word of its own},
+    and a `reports` entry for a verify phase, since the failing tests are read from it by name."""
+    retry = manifest.get("retry")
+    if retry is None:
+        return []
+    if not isinstance(retry, dict):
+        return ['retry: must be an object, e.g. {"pattern": "^e2e_", "command": "npx playwright test {tests}"}.']
+    errors = []
+    try:
+        re.compile(retry.get("pattern"))
+    except (TypeError, re.error):
+        errors.append("retry: 'pattern' must be a regular expression over a failing test's name.")
+    command = retry.get("command")
+    if not isinstance(command, str) or "{tests}" not in words(command):
+        errors.append("retry: 'command' must hold {tests} as a word of its own, where the failing tests go.")
+    reports = manifest.get("reports")
+    if not isinstance(reports, dict) or not set(reports) & set(VERIFY_PHASES):
+        errors.append("retry: needs a `reports` entry for a verify phase, to read the failing tests by name.")
     return errors
 
 def known_packs():

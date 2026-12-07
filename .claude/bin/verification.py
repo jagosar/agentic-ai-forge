@@ -137,6 +137,33 @@ def _end_leftovers(proc, readers):
         _joined(readers)
     return ORPHAN_NOTE + "it was ended"
 
+TESTS_TOKEN = "{tests}"
+
+
+def retry_flaky(manifest, phase, started):
+    """The phase after one retry of its failing tests (design 0051, issue 168), or unchanged: only when the manifest
+    declares `retry`, the phase failed, its report was read and every failing test's name matches retry["pattern"].
+    A retry that exits 0 marks the phase passed and `flaky`, so the pass stays visible."""
+    retry = manifest.get("retry")
+    if not isinstance(retry, dict) or phase.get("passed") or phase.get("report") != "read":
+        return phase
+    rel = report_path(manifest, phase["name"])
+    names = [t["name"] for t in (failed_tests(ROOT / rel) if rel else None) or [] if t.get("name")]
+    try:
+        rx = re.compile(retry["pattern"])
+        template = compat.split(retry["command"])
+    except (KeyError, TypeError, ValueError, re.error):
+        return phase
+    if not names or not all(rx.search(n) for n in names):
+        return phase
+    argv = []
+    for token in template:
+        argv += names if token == TESTS_TOKEN else [token]
+    code, tail = run_command(argv, timeout=command_log.timeout_for(time.monotonic() - started))
+    phase = dict(phase, retry={"tests": names, "exit": code, "tail": tail})
+    return dict(phase, passed=True, flaky=names) if code == 0 else phase
+
+
 def acceptance_argv(manifest, files):
     """The scoped acceptance command for those files, or None: no files_command in the manifest, or no files."""
     template = at_entity(manifest).get("files_command")
@@ -505,7 +532,8 @@ def verify(manifest):
     started = time.monotonic()
     saved = json.loads(BASELINE.read_text(encoding="utf-8")).get("phases", []) if BASELINE.exists() else []
     base = {p["name"]: p for p in saved}
-    phases = run_phases(manifest, "verify", started)
+    phases = [ph if ph.get("skipped") else retry_flaky(manifest, ph, started)
+              for ph in run_phases(manifest, "verify", started)]
     for ph in phases:
         if ph.get("skipped"):
             continue
@@ -548,5 +576,6 @@ def verify(manifest):
     ledger_stage("verification", "OK" if ok else "REVIEW: " + ", ".join(blocking))
     print(json.dumps({"ok": ok, "blocking": blocking, "preexisting_failures": preexisting, "suspects": suspects,
                       "zone_suspects": zone_suspects, "timed_out": [p["name"] for p in phases if p.get("timed_out")],
+                      "flaky": [{"phase": p["name"], "tests": p["flaky"]} for p in phases if p.get("flaky")],
                       "phases": phases}, ensure_ascii=False))
     sys.exit(0 if ok else 3)

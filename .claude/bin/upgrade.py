@@ -153,6 +153,12 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.24.13": [
+        "Flaky browser tests (issue 168): an optional manifest `retry` (`pattern` over failing test names, "
+        "`command` with `{tests}`) reruns a failed verify phase's tests once when its report was read and every "
+        "name matches; a pass marks the phase `flaky` in the verify result instead of failing the run. `validate` "
+        "checks the field, and the test-author rehearses browser tests against the code in wave 0.",
+    ],
     "2.24.12": [
         "A run never ends `OK` while QA leaves a test red (issue 163): each test in QA's `red_tests` becomes a "
         "blocking `red test` pending item with its defect, package and severity, so the run ends `REVIEW`. A "
