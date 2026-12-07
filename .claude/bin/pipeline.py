@@ -25,7 +25,7 @@ from pipeline_parts import (  # noqa: F401 - re-exported: launch.py and the test
     failing_lines, gate_line, concern_item, untested_items, not_run, missing_context, pending_key, REVIEW_SOURCES,
     AXES, AXIS_NAMES, NO_RE_REVIEW, RE_REVIEW_SCHEMA, POINTED_RULES, rules_of, acceptance_blocked,
     OUTSIDE_ZONE_PROBLEM, outside_zone_files, only_outside_zone, NO_OWNER, open_defects_note, verification_stop_detail,
-    gate_timeout_note, BASELINE_ERROR
+    gate_timeout_note, BASELINE_ERROR, FLAKY_PROBLEM, is_flaky
 )
 
 
@@ -54,7 +54,7 @@ class Pipeline(RepairMixin):
         self.wave_done = wave_done
         self.plan = None
         self.rules = ""
-        self.fix_count, self.fix_history, self.limit_pending = {}, {}, []
+        self.fix_count, self.fix_history, self.limit_pending, self.flaky_pending = {}, {}, [], []
         self.qa_pending = []  # the last QA's design and no-WP items: they stay listed whatever comes after
         self.outside_zone_pending = []  # files QA left outside its zone: kept across QA rounds (design 0041)
         self.conflict_pending = []  # Standards findings an acceptance test pins: listed, never fixed in this run
@@ -73,7 +73,7 @@ class Pipeline(RepairMixin):
                     "review": None, "qa": None, "test_audit": None, "docs": None, "fix_cycles": 0, "pending": [],
                     "not_checked": [], "gate_denials": {}, "verification_failures": [], "agent_calls": 0,
                     "environment_retries": [], "qa_passes": [], "acceptance_repairs": [], "qa_known_failures": [],
-                    "gate_timeouts": [], "test_file_repairs": []}
+                    "gate_timeouts": [], "test_file_repairs": [], "flaky_claims": []}
 
     # ---------- utilities ----------
     def stop(self, stage, detail, **extra):
@@ -161,8 +161,8 @@ class Pipeline(RepairMixin):
         return claims_unseen(report["files"], seen, self.plan.get("root"))
 
     def pending_now(self):
-        return (self.qa_pending + self.outside_zone_pending + list(self.limit_pending) + self.conflict_pending + list(self.concern_pending)
-                + list(self.new_pending))
+        return (self.qa_pending + self.outside_zone_pending + list(self.limit_pending) + list(self.flaky_pending)
+                + self.conflict_pending + list(self.concern_pending) + list(self.new_pending))
 
     def split_by_limit(self, defects):
         eligible = []
@@ -422,10 +422,22 @@ class Pipeline(RepairMixin):
         out = self.run_waves(waves, by_wave, by, opened)
         for wp in by:
             self.fix_count[wp] = self.fix_count.get(wp, 0) + 1
+        for wp in by:
+            if is_flaky(self.run["work_packages"].get(wp)):
+                self.record_flaky(wp, self.run["work_packages"][wp]["blocker"])
         self.fixed_since_review |= set(by)
         self.fixed_since_qa |= set(by)
         self.sources_since_qa |= {d.get("source") for d in defects}
         return out
+
+    def record_flaky(self, wp, blocker):
+        """A flaky claim with evidence ends the package's fixing and goes to a person (design 0049)."""
+        self.run["flaky_claims"].append({"wp": wp, "fix_cycle": self.run["fix_cycles"], "tests": blocker.get("missing"),
+                                         "evidence": blocker.get("options")})
+        self.flaky_pending.append({"type": "flaky test", "severity": "medium", "tier": "floor", "wp": wp,
+                                   "problem": FLAKY_PROBLEM, "tests": blocker.get("missing"),
+                                   "evidence": blocker.get("options")})
+        self.fix_count[wp] = self.plan["max_fix_cycles"]
 
     # ---------- the budget, in model agent calls ----------
     def budget_at_start(self):

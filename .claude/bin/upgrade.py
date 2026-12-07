@@ -153,6 +153,12 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.24.11": [
+        "A package in a fix cycle can report a flaky test (issue 185): BLOCKED with `blocker.in: \"flaky\"`, the "
+        "tests in `missing` and the evidence in `options` (the test passes alone at least 3 times). The fix stage "
+        "closes as done, the run records `flaky_claims` and a blocking `flaky test` pending item for a person, and "
+        "the package gets no further fix attempt. Without evidence, or outside a fix, it stays a blocker.",
+    ],
     "2.24.10": [
         "Untracked build outputs no longer stop a wave (issue 183): native binaries and libraries (`*.exe`, `*.dll`, "
         "`*.so`, `*.dylib`, `*.o`, `*.obj`, `*.a`, `*.lib`) and an executable binary with no extension are not "

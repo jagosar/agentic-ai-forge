@@ -205,7 +205,7 @@ class DefinitionTests(unittest.TestCase):
     def test_ac_007_the_spec_asks_for_the_repair_and_leaves_the_rules_to_the_brief(self):
         spec = json.loads((CLAUDE / "workflows/pipeline-spec.json").read_text(encoding="utf-8"))
         blocker = spec["schemas"]["implementer"]["properties"]["blocker"]["properties"]
-        self.assertEqual(blocker["in"]["enum"], ["design", "acceptance"])
+        self.assertEqual(blocker["in"]["enum"], ["design", "acceptance", "flaky"])
         for name in ("implement", "fix"):
             self.assertIn('blocker.in "acceptance"', spec["prompts"][name], name)
         for name in self.WRITERS:
@@ -226,7 +226,7 @@ class DefinitionTests(unittest.TestCase):
 class ReleaseTests(unittest.TestCase):
     def test_ac_008_release_2_22_0(self):
         plugin = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(plugin["version"], "2.24.10")
+        self.assertEqual(plugin["version"], "2.24.11")
         import upgrade
         notes = upgrade.NOTES["2.22.0"]
         for word in ("brief", "acceptance_repairs"):

@@ -1,5 +1,5 @@
 {
-  "code_lines": 10800,
-  "prompt_bytes": 110666,
-  "why": "2.24.10 (design 0048, issues 183, 184, 166): +88 code lines for build outputs in check_stage (is_build_output, the native globs), the workflow's missing-script stop and the moved-range warnings of validate (dirty_files, range_state); +735 prompt bytes for the /implement root check and the architect's ignore guidance"
+  "code_lines": 10856,
+  "prompt_bytes": 110929,
+  "why": "2.24.11 (design 0049, issue 185): +56 code lines for the flaky claim in both engines (is_flaky, the fix wave's done mark, record_flaky, flaky_claims and its pending item); +263 prompt bytes for the implementer's flaky blocker"
 }

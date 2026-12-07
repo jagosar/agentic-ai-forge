@@ -46,7 +46,7 @@ const REPORT_SCHEMA = obj(['status', 'wp', 'files', 'checks', 'internal_decision
   checks: { type: 'array', items: { type: 'object', required: ['command', 'passed'], properties: { command: { type: 'string' }, passed: { type: 'boolean' }, detail: { type: 'string' } } } },
   internal_decisions: { type: 'array', items: { type: 'string' } },
   blocker: { type: ['object', 'null'], required: ['missing', 'section'], properties: { missing: { type: 'string' }, section: { type: 'string' }, options: { type: 'array', items: { type: 'string' } },
-    in: { type: 'string', enum: ['design', 'acceptance'] } } },
+    in: { type: 'string', enum: ['design', 'acceptance', 'flaky'] } } },
   not_checked: NOT_CHECKED,
   concerns: { type: 'array', items: { type: 'string' } },
   missing_context: { type: ['object', 'null'], required: ['what', 'section'], properties: { what: { type: 'string' }, section: { type: 'string' } } },
@@ -363,6 +363,13 @@ const brief = id => `.claude/state/briefs/${id}.md`
 const ACCEPTANCE_BLOCKER = ' If your package is done and the acceptance tests themselves fail (an error inside a test or ' +
   'its doubles, not in your code), return BLOCKED with blocker.in "acceptance" and, in missing, each failing test, ' +
   'its file and its error.'
+// A fixer may say a failing test is not its code, with evidence (design 0049); only in the fix prompt.
+const FLAKY_BLOCKER = ' If a failing test is not caused by your code (it passes when you run it alone at least 3 times ' +
+  'and fails only under load or with the whole suite), change nothing for it and return BLOCKED with blocker.in ' +
+  '"flaky", in missing each such test, and in options each command you ran with its result.'
+const FLAKY_PROBLEM = 'the package says these tests fail intermittently, not because of its code: a person decides'
+const isFlaky = rep => !!rep && rep.status === 'BLOCKED' && !!rep.blocker && typeof rep.blocker === 'object' &&
+  rep.blocker.in === 'flaky' && Array.isArray(rep.blocker.options) && rep.blocker.options.length > 0
 const REFUTE_CONFIDENCE = 0.7
 // verify and baseline run the whole suite: each goes in a gatekeeper call of its own, so it fits in one Bash timeout.
 const WAVE_TAIL = ['verify', 'open-stage review', 'callers']
@@ -389,7 +396,7 @@ const unchangedClaims = (report, out, id) => {
   const seen = changedBy(out, id)
   return report && Array.isArray(report.files) && seen ? claimsUnseen(report.files, seen, str(plan.root)) : []
 }
-const run = { result: 'REVIEW', stages: [], baseline: null, work_packages: {}, verification: null, review: null, qa: null, test_audit: null, docs: null, fix_cycles: 0, pending: [], not_checked: [], gate_denials: {}, verification_failures: [], agent_calls: 0, environment_retries: [], qa_passes: [], acceptance_repairs: [], qa_known_failures: [], gate_timeouts: [], test_file_repairs: [] }
+const run = { result: 'REVIEW', stages: [], baseline: null, work_packages: {}, verification: null, review: null, qa: null, test_audit: null, docs: null, fix_cycles: 0, pending: [], not_checked: [], gate_denials: {}, verification_failures: [], agent_calls: 0, environment_retries: [], qa_passes: [], acceptance_repairs: [], qa_known_failures: [], gate_timeouts: [], test_file_repairs: [], flaky_claims: [] }
 // Keeps each report's not_checked per call; passes `model` only when set (escalation); counts every call, failed too.
 const report = async (prompt, opts) => {
   const { model, ...rest } = opts
@@ -417,7 +424,9 @@ const untestedItems = (wp, rep) =>
 // Close-stage marks: DONE and DONE_WITH_CONCERNS are done, no report is error, anything else is a blocker.
 const DONE_STATUSES = new Set(['DONE', 'DONE_WITH_CONCERNS'])
 // In a fix wave (counts given) each mark carries the attempt in this run, @N: it names the diff the next attempt reads.
-const waveStates = (wpIds, reports, counts) => wpIds.map((wp, i) => `${wp}=${!reports[i] ? 'error' : DONE_STATUSES.has(reports[i].status) ? 'done' : 'blocker'}${counts ? `@${(counts[wp] || 0) + 1}` : ''}`)
+const waveStates = (wpIds, reports, counts) => wpIds.map((wp, i) => `${wp}=${!reports[i] ? 'error'
+  : DONE_STATUSES.has(reports[i].status) || (counts && isFlaky(reports[i])) ? 'done' : 'blocker'}${counts
+  ? `@${(counts[wp] || 0) + 1}` : ''}`)
 // The stop gate's denials in a close-stage output ("GATE: WP-01=1 WP-02=0"), per package; {} if absent.
 // pipeline_parts.outside_zone_files / only_outside_zone / OUTSIDE_ZONE_PROBLEM: the same rules.
 const OTHER_CLOSE_FAILURES = [
@@ -465,12 +474,14 @@ const stop = (stage, detail, extra) =>
 const fixCount = {}
 const fixHistory = {}
 const limitPending = []
+const flakyPending = []
 const conflictPending = []  // Standards findings an acceptance test pins: listed, never fixed in this run
 let qaPending = []  // the last QA's design and no-WP items: they stay listed whatever comes after
 const outsideZonePending = []  // files QA left outside its zone: kept across QA rounds (design 0041)
 const newPending = []  // what a re-review found that was not open: listed, never fixed in this run
 const pendingNow = () => [
-  ...qaPending, ...outsideZonePending, ...limitPending, ...conflictPending, ...concernPending, ...newPending]
+  ...qaPending, ...outsideZonePending, ...limitPending, ...flakyPending, ...conflictPending, ...concernPending,
+  ...newPending]
 // Pipeline.qa_outside_zone: a close that failed only for files outside QA's zone leaves them pending (design 0041).
 const qaOutsideZone = async (closed, wave) => {
   const out = closed ? closed.output : null
@@ -578,7 +589,7 @@ async function launchWave(wave, wpIds, defectsByWp) {
     if (defectsByWp) {
       const attempt = (fixCount[wp] || 0) + 1
       prompt = `Fix ${wp}. Your brief is ${brief(wp)}. The code already exists. These are the defects the judges (reviewer, QA and verification) attribute to your package, as JSON:\n` +
-        `${JSON.stringify(defectsByWp[wp])}\nStay within the contract, do not touch other packages' files or the acceptance tests, and keep the acceptance tests of your criteria green. A defect in a file no package owns (for example, a caller your change broke) is fixed from your own files: keep that caller working with a compatible change, such as a default for a new parameter or a wrapper that keeps the old signature, unless section 6 explicitly forbids it. Return BLOCKED only when no compatible change exists in your files.` + ACCEPTANCE_BLOCKER
+        `${JSON.stringify(defectsByWp[wp])}\nStay within the contract, do not touch other packages' files or the acceptance tests, and keep the acceptance tests of your criteria green. A defect in a file no package owns (for example, a caller your change broke) is fixed from your own files: keep that caller working with a compatible change, such as a default for a new parameter or a wrapper that keeps the old signature, unless section 6 explicitly forbids it. Return BLOCKED only when no compatible change exists in your files.` + ACCEPTANCE_BLOCKER + FLAKY_BLOCKER
       if (attempt > 1) {
         prompt += `\nThis is attempt ${attempt} of ${plan.max_fix_cycles}: the previous one did not fix it. The defects it was given:\n${JSON.stringify((fixHistory[wp] || []).slice(-2, -1)[0])}\n` +
           `What it changed is in .claude/state/runs/${wp}.fix-${attempt - 1}.diff: read it first and do not repeat that approach. ` +
@@ -807,6 +818,13 @@ async function repairTestFiles(confirmed) {
 }
 
 // One fix cycle for the given defects (already filtered by the per-package limit). `opened`: the first fix wave is open.
+// A flaky claim with evidence ends the package's fixing and goes to a person (design 0049).
+const recordFlaky = (wp, blocker) => {
+  run.flaky_claims.push({ wp, fix_cycle: run.fix_cycles, tests: blocker.missing, evidence: blocker.options })
+  flakyPending.push({ type: 'flaky test', severity: 'medium', tier: 'floor', wp, problem: FLAKY_PROBLEM,
+    tests: blocker.missing, evidence: blocker.options })
+  fixCount[wp] = plan.max_fix_cycles
+}
 async function fixCycle(defects, opened) {
   const short = budgetForCycle(defects)
   if (short) return { stopped: short }
@@ -821,6 +839,7 @@ async function fixCycle(defects, opened) {
   for (const w of waves) byWave[w] = Object.keys(by).filter(wp => plan.wave_of[wp] === w).sort()
   const out = await runWaves(waves, byWave, by, opened)
   for (const wp of Object.keys(by)) fixCount[wp] = (fixCount[wp] || 0) + 1
+  for (const wp of Object.keys(by)) if (isFlaky(run.work_packages[wp])) recordFlaky(wp, run.work_packages[wp].blocker)
   for (const wp of Object.keys(by)) { fixedSinceReview.add(wp); fixedSinceQa.add(wp) }
   for (const d of defects) sourcesSinceQa.add(d.source)
   return out
