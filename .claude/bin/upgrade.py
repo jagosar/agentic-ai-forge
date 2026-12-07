@@ -153,6 +153,13 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.24.14": [
+        "A run receipt and a retro command (issues 187 and 65): `agentic.py receipt` summarises a finished run from "
+        "its record alone, with no model (goal, result, changed, verified, not verified, risks, approval needed and "
+        "metrics such as tokens per accepted package), and `/implement` shows it first. `/retro` gives the receipt "
+        "to four analysts and writes a report under docs/retro/ whose findings cite path:line and propose "
+        "deterministic checks for mechanical mistakes.",
+    ],
     "2.24.13": [
         "Flaky browser tests (issue 168): an optional manifest `retry` (`pattern` over failing test names, "
         "`command` with `{tests}`) reruns a failed verify phase's tests once when its report was read and every "

@@ -52,7 +52,7 @@ The workflow returns a JSON. Save it first, because it is the full record of the
 
 Do not write it directly into `.claude/`, which is a protected path, and do not pass it through a heredoc, because Bash's safety filter blocks it. (In the fallback mode the engine has already saved the same JSON there: read it and skip these two steps.)
 
-Then present it like this:
+Then run `python3 .claude/bin/agentic.py receipt` and show its output first: the run's receipt, built from the record alone (what changed, what was verified and what was not, the risks, what needs approval and the metrics). `/retro` analyses the run further when the person asks. Then present it like this:
 
 - **Status:** `result` (`OK` or `REVIEW`) and, if it failed, `failed_stage` and `detail`. A `detail` without `failed_stage` says QA did not run because the environment refused its commands: list the pending items of kind `qa not run`.
 - **A resumed run whose agent cannot claim:** when an agent of a resumed run reports that its zone `was already claimed`, the agent that held it was stopped and the stage that empties the claims was served from the workflow's cache. Section 2 frees the claims before a resumed launch; if one is still held, ask the user to confirm no run is live, free it from the main thread with `python3 .claude/bin/agentic.py release <ID>` (no id frees every claim) and resume the run.

@@ -76,6 +76,7 @@ Requirements in one line: a Pro, Max, Team or Enterprise plan, Dynamic workflows
 | `/architect` | latest Opus | Classifies the request, researches, interviews and writes `architecture.md` |
 | `plan-reviewer` | latest Opus | Reviews the plan in a clean context before you approve it |
 | `/implement` | latest Sonnet | Validates, launches the workflow and holds the commit gate |
+| `/retro` | latest Sonnet | Analyses a finished run from its receipt along four axes and proposes deterministic checks |
 | `agentic-implement` | script | The native workflow: tests first, waves, verification, review, QA, fixes, docs |
 | `test-author` | latest Sonnet | Writes the acceptance tests from the criteria, before the code |
 | `implementer` | latest Sonnet | Builds one work package, in parallel with the rest of its wave |

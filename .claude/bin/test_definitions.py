@@ -44,7 +44,7 @@ AGENTS = {
     "gatekeeper": {"model": "haiku", "tools": {"Bash"}},
     "doc-updater": {"model": "sonnet", "tools": WRITE_TOOLS, "claim": "DOCS"},
 }
-COMMANDS = {"architect": "opus", "implement": "sonnet"}
+COMMANDS = {"architect": "opus", "implement": "sonnet", "retro": "sonnet"}
 # Manifest fields agentic.py understands: all must be documented in /architect.
 MANIFEST_FIELDS = ["work_packages", "id", "wave", "depends_on", "files", "allow_bash", "acceptance", "verify",
                    "qa", "ignore", "agent", "mirror", "config_edit", "stack", "docs", "codemap", "waivers", "reports"]
@@ -507,7 +507,7 @@ class StructureTests(unittest.TestCase):
     def test_commands_match_the_docstring(self):
         listed = set(re.findall(r"^  ([a-z][\w-]+)", agentic.__doc__.split("Subcommands:")[1], re.M))
         self.assertEqual(set(agentic.COMMANDS), listed)
-        self.assertEqual(len(agentic.COMMANDS), 40)
+        self.assertEqual(len(agentic.COMMANDS), 41)  # 0052: receipt
 
     @FLOW_REPO_ONLY  # a project does not carry the flow's own guides
     def test_docs_list_every_module(self):

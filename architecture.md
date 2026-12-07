@@ -1,32 +1,33 @@
-# Architecture: verification retries the failing browser tests once, and the test-author rehearses them (issue 168; agentic-flow 2.24.13)
+# Architecture: a run receipt and a retro command (issues 187 and 65; agentic-flow 2.24.14)
 Type: feature · Size: standard
 
 ## 1. Goal
 
-Browser (end-to-end) acceptance tests cost a whole run each time one of them fails for its own reasons, and a single intermittent failure ends the run in `REVIEW`.
+This design covers two linked issues:
+- **#187, the receipt:** a short summary of a finished run, built only from what the harness recorded, never from what an agent claimed.
+- **#65, the retro:** a `/retro` command that analyses a finished run along four axes: cost and time, repeated work, stumbles, and plan adherence. Every finding cites `path:line`. A mechanical mistake becomes a proposed deterministic check, not a prompt line.
 
-After this change, a manifest can declare a `retry` setting with two fields:
-- `pattern`: a regular expression over a failing test's name;
-- `command`: a command with a `{tests}` word.
-
-When a verify phase fails, its report was read, and every failing test's name matches `pattern`, verification runs `command` once with those tests. If the retry passes, the phase counts as passed and is marked `flaky` with the test names, so a pass on retry is visible rather than silently green. If the retry fails, the phase stays failed, and the attempt is recorded.
-
-The test-author's instructions also change. When the plan's acceptance tests drive a browser, the test-author rehearses them against the code as it is, to catch selector and timing errors early. In a greenfield cycle only the harness can be checked, and the instructions say so.
+The receipt is the retro's deterministic base:
+- `agentic.py receipt` reads `.claude/state/runs/workflow-result.json` with no model and prints the receipt, in Markdown or, with `--json`, as data.
+- `/retro` runs `agentic.py receipt --json`, hands the JSON to four analyst subagents running in parallel, and writes their findings to `docs/retro/<date>-<slug>.md`.
 
 ## 2. Scope
 
 ### Included
 
-- `verification.py`: `retry_flaky`, applied to the failing verify phases; the verify JSON gains `flaky`.
-- `manifest_check.py`: `retry_errors`. `retry` is optional, needs `pattern` (a regex that compiles) and `command` (with `{tests}` as a word of its own), and needs a `reports` entry.
-- `architect.md`: the `retry` bullet. `test-author.md`: the rehearsal rule. `implement.md`: the `flaky` phases in the presentation.
-- Release 2.24.13.
+- A new module, `receipt.py`, with `build_receipt(result, plan_title)` and `render_receipt(receipt)`.
+- `agentic.py receipt [--json] [FILE]`.
+- `.claude/commands/retro.md`, with `model: sonnet`.
+- Registration:
+  - `INSTALL_BIN` gains `receipt`;
+  - `test_definitions.COMMANDS` gains `retro`.
+- `/implement` presents the receipt first.
+- Release 2.24.14.
 
 ### Excluded (non-goals)
 
-- A retry without a report: the test names are unknown.
-- Retrying the acceptance phase, the baseline, or a test whose name does not match.
-- The engines: a retried phase that passes is simply a passing phase in the verify JSON they read.
+- A retro that changes code or opens issues by itself: it writes a report, and a person decides.
+- A before-and-after measurement with the bench.
 
 ## 3. Stack
 
@@ -35,123 +36,136 @@ Python 3.9+ (standard library only).
 ## 4. Repository structure
 
 ```
-.claude/bin/verification.py              WP-01  TESTS_TOKEN, retry_flaky; verify applies it and prints `flaky`
-.claude/bin/manifest_check.py            WP-01  retry_errors in validate
-.claude/bin/test_flaky_retry.py          WP-01  new: unit tests
-.claude/commands/architect.md            WP-01  the `retry` bullet
-.claude/agents/test-author.md            WP-01  the rehearsal rule
-.claude/commands/implement.md            WP-01  the presentation names `flaky`
+.claude/bin/receipt.py                   WP-01  new: build_receipt, render_receipt
+.claude/bin/agentic.py                   WP-01  the receipt command and its usage line
+.claude/bin/installer.py                 WP-01  INSTALL_BIN gains receipt
+.claude/bin/test_receipt.py              WP-01  new: unit tests
+.claude/commands/retro.md                WP-01  new: the /retro command
+.claude/commands/implement.md            WP-01  the presentation starts with the receipt
+.claude/bin/test_definitions.py          WP-01  COMMANDS gains retro: sonnet
 docs/how-it-works.md                     WP-02
-.claude-plugin/plugin.json               WP-02  2.24.13
-.claude/bin/upgrade.py                   WP-02  NOTES["2.24.13"]
+.claude-plugin/plugin.json               WP-02  2.24.14
+.claude/bin/upgrade.py                   WP-02  NOTES["2.24.14"]
 .claude/flow-budget.json                 WP-02
 .claude/bin/test_acceptance_v222.py      WP-02  its version pin
-.claude/bin/test_cycle_k.py              AT     the acceptance tests of this design
+.claude/bin/test_cycle_l.py              AT
 ```
 
 ## 4b. Existing code context
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| `verify` runs the phases, then sets each one's status from `passed` and the baseline, and prints the JSON | `.claude/bin/verification.py:502-552` | `retry_flaky` runs on each failed, non-skipped phase before the statuses are set | read |
-| `run_phase` returns the phase with `report` set to `read` when a report was parsed | `.claude/bin/verification.py:345-352` | A retry needs `report == "read"` | read |
-| `failed_tests(path)` gives the failing tests (`name`, `file`, `message`) of a JUnit or NUnit report; `report_path(manifest, key)` gives the report's path | `.claude/bin/reports.py:99-114`, `.claude/bin/reports.py:27-31` | The names come from there | read |
-| `run_command` runs a list of arguments without a shell; `acceptance_argv` expands a `{files}` word | `.claude/bin/verification.py:58-95`, `.claude/bin/verification.py:140-148` | `{tests}` is expanded the same way | read |
-| `report_errors` validates the optional `reports` field | `.claude/bin/manifest_check.py:278-295` | `retry_errors` follows its style and is added to `validate` | read |
-| The architect's `reports` bullet | `.claude/commands/architect.md:222` | The `retry` bullet goes after it | read |
-| The test-author's "red for the right reason" rule | `.claude/agents/test-author.md:23` | The rehearsal rule goes after it | read |
+| `save-result` writes the run to `.claude/state/runs/workflow-result.json`, with `timings` and, when it can read them, `usage` (`total`, `by_agent`) | `.claude/bin/agentic.py:291-326`, `.claude/bin/core.py:444-447` | The receipt's input | read |
+| The command table and the usage text | `.claude/bin/agentic.py:18-48`, `.claude/bin/agentic.py:470-485` | `receipt` is added to both | read |
+| `INSTALL_BIN` | `.claude/bin/installer.py:19-22` | Gains `receipt` | read |
+| A test checks the frontmatter model of each of the flow's commands | `.claude/bin/test_definitions.py:47`, `.claude/bin/test_definitions.py:256-262` | `COMMANDS` gains `"retro": "sonnet"` | read |
+| The run keys the receipt reads: `result`, `failed_stage`, `detail`, `work_packages` (reports with `files`), `verification` (`phases`, `flaky`), `pending`, `not_checked`, `flaky_claims`, `test_file_repairs`, `acceptance_repairs`, `gate_timeouts`, `environment_retries`, `fix_cycles`, `verification_failures`, `agent_calls`, `timings` (`gaps`), `usage` | `.claude/workflows/agentic-implement.js:392` | Read defensively: an older result may lack any of them | read |
 
 ## 6. Contracts between modules
 
 ```python
-# .claude/bin/verification.py
-TESTS_TOKEN = "{tests}"
-def retry_flaky(manifest, phase, started):
-    """The phase after one retry of its failing tests (design 0051), or the phase unchanged. The retry runs only
-    when manifest["retry"] is a dict, the phase failed, its report was read, and every failing test's name matches
-    retry["pattern"]. It runs retry["command"] with TESTS_TOKEN replaced by the names, in the time left. The phase
-    gains `retry`: {"tests", "exit"}. When the retry exits 0, it also gains `passed`: True and `flaky`: the names.
-    Never raises on a bad pattern: no retry."""
-# verify(): JSON gains "flaky": [{"phase", "tests"}] for each phase that passed on retry.
+# .claude/bin/receipt.py
+BLOCKING_SEVERITIES = ("critical", "high")
+def build_receipt(result, plan_title=None):
+    """A dict built only from the run's record. Never raises on a missing or ill-typed key. Its keys:
+    - goal: plan_title;
+    - result, failed_stage, detail;
+    - changed: {wp: [files]}, from the reports;
+    - verified: the phase names whose status is ok;
+    - flaky: [{phase, tests}];
+    - not_verified: the skipped or timed-out phases, and the not_checked entries as "agent:label: item";
+    - risks: {pending: {type: count}, flaky_claims, repairs, gate_timeouts, environment_retries, gaps};
+    - approval_needed: [{type, problem or test}], one for each pending item with tier floor or a blocking severity;
+    - metrics:
+      - agent_calls, fix_cycles;
+      - verifications: failures + 1;
+      - accepted_packages: reports with DONE or DONE_WITH_CONCERNS;
+      - tokens: usage.total input + output, or None;
+      - tokens_per_accepted_package: tokens // accepted_packages, when both are known."""
+def render_receipt(receipt):
+    """The receipt as Markdown: "# Run receipt", then the sections Goal, Result, Changed, Verified, Not verified,
+    Risks, Approval needed and Metrics, in that order. An empty section says "none"."""
 ```
 
-```python
-# .claude/bin/manifest_check.py
-def retry_errors(manifest):
-    """retry: optional. It must be an object with:
-    - "pattern": a regex string that compiles;
-    - "command": a string whose words include {tests} on its own.
-    The manifest must also declare a `reports` entry for a verify phase."""
+```text
+agentic.py receipt [--json] [FILE]
+  FILE defaults to .claude/state/runs/workflow-result.json; the goal is the first heading of architecture.md.
+  Exit 1 with a message when the file is missing or not a JSON object. Prints the Markdown, or the JSON with --json.
 ```
-
-## 7. Conventions
-
-- Mirror the module's style: no annotations, short functions.
-- Lines of at most 120 characters.
-- Tests are named `test_ac_00N_<behaviour>`.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · A failing browser test that passes on retry is flaky, not a failure (#168)
-  - Scenario: a `Repo` whose `verify.tests` runs a script that writes a JUnit report with one failing test, `e2e_login`, and exits 1. Its `reports` holds `{"tests": "junit.xml"}`, and its `retry` holds:
-    - `pattern`: `^e2e_`;
-    - `command`: a script that writes its arguments to `.claude/state/retried.txt` and exits 0, followed by `{tests}`.
-    
-    The acceptance command passes.
-  - Action: `agentic.py verify`.
+- AC-001 · The receipt is built from the record alone (#187)
+  - Scenario: a run record with:
+    - `result: REVIEW`;
+    - two reports: WP-01 `DONE` with `files: ["src/a.py"]`, and WP-02 `BLOCKED`;
+    - verification phases `tests` (status ok) and `lint` (skipped), and `flaky: [{"phase": "tests", "tests": ["e2e_a"]}]`;
+    - two pending items: a `flaky test` with tier `floor`, and a `no WP` with severity `low`;
+    - `not_checked: [{"agent": "qa", "label": "QA", "items": ["perf"]}]`;
+    - `usage.total: {input: 900, output: 100}`.
+  - Action: `receipt.build_receipt(record, "X")`.
   - Expected:
-    - exit 0;
-    - the JSON's `flaky` is `[{"phase": "tests", "tests": ["e2e_login"]}]`;
-    - the `tests` phase has `retry.exit` 0;
-    - `retried.txt` holds `e2e_login`.
-  - Must not: retry when a failing test does not match the pattern (exit 3, and no `retried.txt`), or turn a failing retry into a pass (exit 3, `retry.exit` 1).
-  - Check: `test_cycle_k.py`. Fails on `main` (exit 3).
+    - `changed` is `{"WP-01": ["src/a.py"]}`;
+    - `verified` holds `tests`;
+    - `not_verified` holds `lint` and `qa:QA: perf`;
+    - `risks.pending` is `{"flaky test": 1, "no WP": 1}`;
+    - `approval_needed` has one item;
+    - the metrics hold `accepted_packages` 1, `tokens` 1000 and `tokens_per_accepted_package` 1000;
+    - `render_receipt` starts with `# Run receipt` and holds the eight section names.
+  - Must not:
+    - count a blocked package as accepted;
+    - raise on an empty record: `{}` gives a receipt whose sections say "none".
+  - Check: `test_cycle_l.py`.
   - WP: WP-01
 
-- AC-002 · `validate` checks `retry`; the texts name it
+- AC-002 · `agentic.py receipt`
+  - Scenario: a `Repo` with a record in `.claude/state/runs/workflow-result.json`.
   - Expected:
-    - `validate` exits 1 for each of these, with a message holding `retry`:
-      - `retry` without `pattern`;
-      - `pattern` `(`;
-      - a command without `{tests}`;
-      - no `reports`.
-    - `validate` exits 0 for a valid `retry` with `reports`.
-    - `architect.md` has a bullet starting `- **\`retry\``.
-    - `test-author.md` holds `rehearse`.
-    - `implement.md` holds `flaky` and `retry`.
-  - Check: `test_cycle_k.py`.
+    - `receipt` exits 0 and prints `# Run receipt`;
+    - `receipt --json` prints JSON with a `metrics` key;
+    - with no record, it exits 1.
+  - Check: `test_cycle_l.py`.
   - WP: WP-01
 
-- AC-003 · Docs and release 2.24.13
+- AC-003 · The `/retro` command
   - Expected:
-    - `plugin.json` version is at least 2.24.13;
-    - `NOTES["2.24.13"]` comes directly before `"2.24.12"` and names `168`;
-    - the docs hold `retry` and `flaky`, and do not hold `2.24.13`;
+    - `.claude/commands/retro.md`:
+      - has `model: sonnet`;
+      - holds `agentic.py receipt --json`;
+      - names the four axes: `cost and time`, `repeated work`, `stumbles` and `plan adherence`;
+      - requires `path:line`;
+      - writes to `docs/retro/`;
+      - turns a mechanical mistake into a proposed deterministic check.
+    - `implement.md` holds `agentic.py receipt`.
+    - `installer.INSTALL_BIN` names `receipt`.
+  - Check: `test_cycle_l.py`.
+  - WP: WP-01
+
+- AC-004 · Docs and release 2.24.14
+  - Expected:
+    - `plugin.json` version is at least 2.24.14;
+    - `NOTES["2.24.14"]` comes directly before `"2.24.13"` and names `65` and `187`;
+    - the docs hold `receipt` and `/retro`, and do not hold `2.24.14`;
     - no stale version pin;
     - `agentic.py quality` exits 0.
   - WP: WP-02
 
 ### Work packages
 
-#### WP-01 · The retry and its validation
+#### WP-01 · The receipt and /retro
 
 - Wave: 1.
-- Files: `.claude/bin/verification.py`, `.claude/bin/manifest_check.py`, `.claude/bin/test_flaky_retry.py`, `.claude/commands/architect.md`, `.claude/agents/test-author.md`, `.claude/commands/implement.md`.
-- ACs: AC-001, AC-002.
-- Patterns to mirror:
-  - `.claude/bin/verification.py:140-148`;
-  - `.claude/bin/manifest_check.py:278-295`.
-- Validation:
-  - `python3 -m unittest discover -s .claude/bin -p test_flaky_retry.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_cycle_k.py -k ac_001 -k ac_002`.
+- Files: `.claude/bin/receipt.py`, `.claude/bin/agentic.py`, `.claude/bin/installer.py`, `.claude/bin/test_receipt.py`, `.claude/commands/retro.md`, `.claude/commands/implement.md`, `.claude/bin/test_definitions.py`.
+- ACs: AC-001, AC-002, AC-003.
+- Patterns to mirror: `.claude/bin/agentic.py:291-326`.
 
-#### WP-02 · Docs and release 2.24.13
+#### WP-02 · Docs and release 2.24.14
 
 - Wave: 2.
 - Files: `docs/how-it-works.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`, `.claude/bin/test_acceptance_v222.py`.
-- ACs: AC-003.
+- ACs: AC-004.
 - Patterns to mirror: `.claude/bin/upgrade.py:156-163`.
 
 ```json wp-manifest
@@ -159,21 +173,17 @@ def retry_errors(manifest):
   "maintainer": true,
   "stack": ["python"],
   "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(node .claude/bin/test_workflow.mjs)", "Bash(python3 .claude/bin/agentic.py quality)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_k.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_k.py"},
+  "acceptance": {"files": [".claude/bin/test_cycle_l.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_l.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
   "work_packages": [
-    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/verification.py", ".claude/bin/manifest_check.py", ".claude/bin/test_flaky_retry.py", ".claude/commands/architect.md", ".claude/agents/test-author.md", ".claude/commands/implement.md"],
-     "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/verification.py:140-148", ".claude/bin/manifest_check.py:278-295"]},
+    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/receipt.py", ".claude/bin/agentic.py", ".claude/bin/installer.py", ".claude/bin/test_receipt.py", ".claude/commands/retro.md", ".claude/commands/implement.md", ".claude/bin/test_definitions.py"],
+     "acs": ["AC-001", "AC-002", "AC-003"], "mirror": [".claude/bin/agentic.py:291-326"]},
     {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
-     "acs": ["AC-003"], "mirror": [".claude/bin/upgrade.py:156-163"]}
+     "acs": ["AC-004"], "mirror": [".claude/bin/upgrade.py:156-163"]}
   ]
 }
 ```
-
-## 9. Test strategy
-
-`test_cycle_k.py` is written first. The unit tests go in `test_flaky_retry.py`. The plan is executed by hand.
 
 ## 10. Decisions
 
@@ -181,14 +191,14 @@ All of these were taken in auto mode, at the user's request.
 
 | Decision | Discarded | Why |
 |---|---|---|
-| A manifest `retry` with a name pattern and a `{tests}` command | A fixed "browser test" detection | Only the project knows which tests drive a browser, and which runner reruns them by name |
-| Only when the report was read, and every failing name matches | Also from console lines; a partial retry | Without names there is nothing safe to rerun. If any failure is not flaky-prone, the phase fails anyway |
-| A pass on retry is `flaky` in the verify JSON, not silent | Silently green | The issue asks for flakiness to stay visible |
-| Retry in verify only | Also in the baseline and the stop gate | The baseline records the state of the repository; the stop gate reruns with the scoped command already |
-| The test-author rehearses browser tests (a prompt rule) | A deterministic rehearsal step | The flow cannot tell which acceptance tests drive a browser without the plan saying so |
-| Version 2.24.13 | 2.25.0 | An optional field; behaviour without it is unchanged |
+| The receipt and the retro in one cycle, with the retro built on the receipt | Two separate cycles | The retro needs the same deterministic facts |
+| The receipt reads only the run's record, with no model | Asking an agent to summarise | It shows what the harness can prove (the "Harness Engineering" article, section 12) |
+| Cost is measured as tokens per accepted package, plus the number of verifications (the comment on #187) | Dollars | Tokens are recorded whenever usage is; the price per model changes |
+| `/retro` writes a report and proposes checks; a person turns them into issues | Opening issues itself | Opening an issue acts outside the repository, and Results→Issues owns that |
+| `/retro` runs on Sonnet, and its analysts are subagents | Opus | The analysis reads JSON and the state files, and the person decides afterwards |
+| Version 2.24.14 | 2.25.0 | The change only adds things |
 
 ## 11. Risks and open questions
 
-- A real defect that fails intermittently can pass on retry. It stays visible as `flaky` in the result.
-- Rollback: install 2.24.12.
+- The retro is only as good as the analysts' prompts. The receipt's numbers keep it grounded.
+- Rollback: install 2.24.13.
