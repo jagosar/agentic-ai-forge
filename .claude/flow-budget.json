@@ -1,5 +1,5 @@
 {
-  "code_lines": 10903,
-  "prompt_bytes": 111230,
-  "why": "2.24.12 (design 0050, issue 163): +47 code lines for red_test_items in both engines; +301 prompt bytes for the red-test sentences in /implement and qa.md"
+  "code_lines": 10959,
+  "prompt_bytes": 112185,
+  "why": "2.24.13 (design 0051, issue 168): +56 code lines for retry_flaky in verify and retry_errors in validate; +955 prompt bytes for the architect's retry field, the test-author's rehearsal rule and the presentation's flaky phases"
 }
