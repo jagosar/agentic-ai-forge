@@ -153,6 +153,11 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.24.12": [
+        "A run never ends `OK` while QA leaves a test red (issue 163): each test in QA's `red_tests` becomes a "
+        "blocking `red test` pending item with its defect, package and severity, so the run ends `REVIEW`. A "
+        "`finish` defect still starts no fix cycle: the person fixes it or decides to keep the test red.",
+    ],
     "2.24.11": [
         "A package in a fix cycle can report a flaky test (issue 185): BLOCKED with `blocker.in: \"flaky\"`, the "
         "tests in `missing` and the evidence in `options` (the test passes alone at least 3 times). The fix stage "

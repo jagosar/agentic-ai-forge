@@ -52,7 +52,7 @@
       "long_lines": 7
     },
     ".claude/workflows/agentic-implement.js": {
-      "lines": 1215,
+      "lines": 1260,
       "long_lines": 64
     },
     "acceptance/test_docs_ab.py": {

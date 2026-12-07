@@ -63,7 +63,9 @@ class EngineCase(unittest.TestCase):
 class TriageEngineTests(EngineCase):
     def test_ac_001_a_qa_test_left_red_on_purpose_does_not_stop_the_verification(self):
         s = self.agree(KNOWN)
-        self.assertEqual((s["failed_stage"], s["result"], s["fix_cycles"]), (None, "OK", 1), s["detail"])
+        # design 0050: the test QA left red keeps the run from OK
+        self.assertEqual((s["failed_stage"], s["result"], s["fix_cycles"]), (None, "REVIEW", 1), s["detail"])
+        self.assertIn("red test", s["pending"])
         self.assertEqual(len([g for g in s["gates"] if g == "open-stage review"]), 2, s["gates"])
         expected = [{"fix_cycle": 1, "phase": "tests", "line": "qa/test_x.py::test_d1_flags_errors_only FAILED"}]
         self.assertEqual(full_result(KNOWN)["qa_known_failures"], expected)

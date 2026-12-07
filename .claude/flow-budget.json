@@ -1,5 +1,5 @@
 {
-  "code_lines": 10856,
-  "prompt_bytes": 110929,
-  "why": "2.24.11 (design 0049, issue 185): +56 code lines for the flaky claim in both engines (is_flaky, the fix wave's done mark, record_flaky, flaky_claims and its pending item); +263 prompt bytes for the implementer's flaky blocker"
+  "code_lines": 10903,
+  "prompt_bytes": 111230,
+  "why": "2.24.12 (design 0050, issue 163): +47 code lines for red_test_items in both engines; +301 prompt bytes for the red-test sentences in /implement and qa.md"
 }

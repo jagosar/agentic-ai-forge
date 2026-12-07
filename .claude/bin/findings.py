@@ -324,6 +324,29 @@ def qa_not_run_items(qa):
     return [_not_run_item(cmd, "run " + cmd) for cmd in commands]
 
 
+RED_TEST_PROBLEM = ("QA left this test red on purpose for a defect the run did not fix: fix the defect, or decide "
+                    "to keep the test red")
+
+
+def red_test_items(qa):
+    """One blocking pending item per test QA left red on purpose (design 0050, issue 163): each red_tests entry with
+    a non-empty string `test`, once, in order, with its defect's wp and severity when the defect is listed."""
+    if not isinstance(qa, dict) or not isinstance(qa.get("red_tests"), list):
+        return []
+    listed = qa.get("defects") if isinstance(qa.get("defects"), list) else []
+    defects = {d["id"]: d for d in listed if isinstance(d, dict) and isinstance(d.get("id"), str)}
+    items, seen = [], set()
+    for red in qa["red_tests"]:
+        test = red.get("test") if isinstance(red, dict) else None
+        if not isinstance(test, str) or not test or test in seen:
+            continue
+        seen.add(test)
+        defect = defects.get(red.get("defect"), {})
+        items.append({"type": "red test", "tier": "floor", "severity": defect.get("severity") or "medium",
+                      "wp": defect.get("wp"), "test": test, "defect": red.get("defect"), "problem": RED_TEST_PROBLEM})
+    return items
+
+
 def _not_run_item(cmd, how):
     return {"type": "needs validation", "source": "qa", "wp": None, "file": None, "kind": "qa not run",
             "problem": cmd, "claim": cmd, "fact": QA_NOT_RUN_FACT, "how_to_check": how}
