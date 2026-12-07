@@ -26,6 +26,9 @@ Subcommands:
                       Saves the workflow JSON in .claude/state/runs/workflow-result.json (from FILE, which it
                       deletes, or from stdin). The launcher cannot write in .claude/, a protected path. With --run,
                       adds the token usage of that workflow run, read from Claude Code's own files when they are there.
+  receipt [--json] [FILE]
+                      The run's receipt (goal, result, changed, verified, not verified, risks, approval needed,
+                      metrics), from .claude/state/runs/workflow-result.json alone; no model (design 0052).
   briefs              Writes the slice of architecture.md each WP and the test-author need, in .claude/state/briefs/.
   run-acceptance      Wave 0: launches the test-author agent, which writes the acceptance tests before the code.
   acceptance [--all | --expect red|green]
@@ -325,6 +328,26 @@ def cmd_save_result(args):
     print(f"Saved to {out.relative_to(ROOT)} (result: {data.get('result', '?')}){note}")
 
 
+def cmd_receipt(args):
+    as_json = "--json" in args
+    rest = [a for a in args if a != "--json"]
+    if len(rest) > 1 or any(a.startswith("--") for a in rest):
+        die("Usage: receipt [--json] [FILE]")
+    path = (ROOT / rest[0]) if rest else STATE / "runs" / "workflow-result.json"
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        die(f"receipt: no run record to read at {path} ({e.__class__.__name__}).")
+    if not isinstance(record, dict):
+        die("receipt: the run record is not a JSON object.")
+    text = ARCH.read_text(encoding="utf-8") if ARCH.exists() else ""
+    title = next((x.lstrip("# ").replace("Architecture: ", "", 1) for x in text.splitlines() if x.startswith("# ")),
+                 None)
+    receipt = sibling("receipt")
+    data = receipt.build_receipt(record, title)
+    print(json.dumps(data, ensure_ascii=False) if as_json else receipt.render_receipt(data))
+
+
 def cmd_sync_permissions(args):
     sync_permissions(require_valid())
 
@@ -481,7 +504,7 @@ COMMANDS = {
     "run-acceptance": cmd_run_acceptance, "run-review": cmd_run_review, "acceptance": cmd_acceptance,
     "suite": cmd_suite,
     "snapshot": cmd_snapshot, "check-wave": cmd_check_wave, "run-wave": cmd_run_wave, "doctor": cmd_doctor,
-    "plan-picture": cmd_plan_picture, "sessions-check": cmd_sessions_check,
+    "plan-picture": cmd_plan_picture, "sessions-check": cmd_sessions_check, "receipt": cmd_receipt,
 }
 
 
