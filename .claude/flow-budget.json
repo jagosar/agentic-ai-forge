@@ -1,5 +1,5 @@
 {
-  "code_lines": 11090,
-  "prompt_bytes": 115409,
-  "why": "2.24.14 (design 0052, issues 187 and 65): +131 code lines for receipt.py and the receipt command; +3224 prompt bytes for the new /retro command and the receipt step of /implement"
+  "code_lines": 11125,
+  "prompt_bytes": 116367,
+  "why": "2.24.15 (design 0053, issues 62, 61, 63): +35 code lines for plan_shape_warnings; +958 prompt bytes for the architect's reproduction, conflict scan and design-twice rules"
 }
