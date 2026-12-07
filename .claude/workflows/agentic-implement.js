@@ -122,9 +122,10 @@ const seq = async (cmds, label) => {
   const g = await gate(`seq ${cmds.join(' + ')}`, label)
   const parsed = g ? lastJson(g.output) : null
   if (parsed && Array.isArray(parsed.steps)) return parsed
-  // A whole call that timed out is a step with exit 124, so it is never retried (design 0043).
-  if (!g || g.exit_code !== 124) return null
-  return { steps: [{ cmd: `seq ${cmds.join(' + ')}`, exit_code: 124, output: String(g.output || '') }] }
+  // A whole call that timed out is a step with exit 124, so it is never retried (design 0043); one that could not
+  // find agentic.py is a step too, so prepare names the cause (design 0048).
+  if (!g || (g.exit_code !== 124 && !missingScript(g.output))) return null
+  return { steps: [{ cmd: `seq ${cmds.join(' + ')}`, exit_code: g.exit_code, output: String(g.output || '') }] }
 }
 // Once more if lost, or crashed before agentic.py answered (exit not 0/1/3, no JSON): prepare and lone open-stages.
 const ANSWERED = [0, 1, 3]
@@ -369,6 +370,11 @@ const HOOKS_DEAD = 'the guardrail hook is not running in this session: run `agen
 // pipeline_parts.RELAUNCH, LOST and BASELINE_ERROR: the same texts (design 0045).
 const RELAUNCH = 'relaunch the run, not a resume (which would replay this answer): with no `start_wave` if it ' +
   'stopped at prepare, baseline or wave 0, else with `start_wave` set to the wave after the last one that closed'
+// The gatekeeper runs in the session's directory: away from the root, `python3 .claude/bin/agentic.py` is not found.
+const NOT_AT_ROOT = 'the gatekeeper could not find .claude/bin/agentic.py: it runs in the directory the session is ' +
+  'in, so launch /implement from the repository root (cd there, or start Claude Code there), then '
+const missingScript = out => /agentic\.py/.test(String(out || '')) &&
+  /can't open file|No such file or directory/.test(String(out || ''))
 const LOST = 'the gatekeeper returned no usable result (a timeout or garbled output); the command may have run ' +
   `anyway: check \`agentic.py status\`, then ${RELAUNCH}`
 const BASELINE_ERROR = 'the baseline could not be measured: a verify command did not run, timed out or failed for ' +
@@ -855,7 +861,8 @@ phase('Prepare')
 const first = await seqRetry(['hooks-check', 'pipeline-plan', 'briefs'], 'prepare')
 const hookStep = step(first, 0)
 if (hookStep && !ok(hookStep)) {
-  return stop('prepare', hookStep.exit_code === 124 ? LOST : HOOKS_DEAD, { gate: hookStep })
+  const why = hookStep.exit_code === 124 ? LOST : missingScript(hookStep.output) ? NOT_AT_ROOT + RELAUNCH : HOOKS_DEAD
+  return stop('prepare', why, { gate: hookStep })
 }
 const planStep = step(first, 1)
 const plan = ok(planStep) ? lastJson(planStep.output) : null

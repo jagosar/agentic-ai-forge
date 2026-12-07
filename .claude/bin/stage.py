@@ -29,9 +29,12 @@ from verification import (  # noqa: E402
 
 # Where agents put scratch output (a test report, a log): ignored by every stage (design 0041).
 SCRATCH_DIR = ".agentic-tmp/"
-# Caches and artefacts that test and build tools generate: they do not count as changes.
+# Caches and artefacts that test and build tools generate: they do not count as changes. Native binaries and
+# libraries a build leaves are artefacts too, unless git tracks them (design 0048, issue 183).
 DEFAULT_IGNORE = ["__pycache__/", "*.pyc", ".pytest_cache/", ".mypy_cache/", ".ruff_cache/",
-                  "node_modules/", ".coverage", "coverage/", ".nyc_output/", ".DS_Store", ".tsbuildinfo", SCRATCH_DIR]
+                  "node_modules/", ".coverage", "coverage/", ".nyc_output/", ".DS_Store", ".tsbuildinfo", SCRATCH_DIR,
+                  "*.exe", "*.dll", "*.so", "*.dylib", "*.o", "*.obj", "*.a", "*.lib"]
+BINARY_SNIFF_BYTES = 8192  # a NUL byte in the start of a file marks it as binary, as git does
 
 STAGE_LABELS = {"qa": qa_entity, "acceptance": at_entity, "review": review_entity, "docs": docs_entity}
 
@@ -154,6 +157,18 @@ def content_problems(manifest, label, changes):
         problems += [f"{path}: {what}" for what in shortcut_problems(path, old, new)]
     return problems
 
+def is_build_output(rel):
+    """A native binary a build left (go build without -o): no suffix, the executable bit and a NUL byte in its first
+    bytes. A text script with the executable bit is source, not output (design 0048)."""
+    path = ROOT / rel
+    try:
+        if path.suffix or not path.is_file() or not os.access(path, os.X_OK):
+            return False
+        with path.open("rb") as f:
+            return b"\0" in f.read(BINARY_SNIFF_BYTES)
+    except OSError:
+        return False
+
 def check_stage(manifest, label):
     snap_file = STATE / f"snapshot-{label}.json"
     if not snap_file.exists():
@@ -163,7 +178,8 @@ def check_stage(manifest, label):
     patterns = DEFAULT_IGNORE + manifest.get("ignore", [])
     tracked = index_files()
     changed = sorted(p for p in before.keys() | after.keys()
-                     if before.get(p) != after.get(p) and (p in tracked or not ignored(p, patterns)))
+                     if before.get(p) != after.get(p)
+                     and (p in tracked or not (ignored(p, patterns) or is_build_output(p))))
     owners = stage_owners(manifest, label)
     report = {o["id"]: [] for o in owners}
     violations, owned = [], []

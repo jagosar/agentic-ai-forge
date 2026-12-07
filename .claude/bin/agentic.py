@@ -100,7 +100,8 @@ from core import (  # noqa: E402
     stage_of, status_to_state, stop, usage_records, with_claims,
 )
 from manifest_check import (  # noqa: E402
-    complexity_warnings, frontmatter_model, known_packs, provenance_problems, require_valid, reused_criteria, validate
+    complexity_warnings, dirty_files, frontmatter_model, known_packs, moved_mirror_warnings, provenance_problems,
+    require_valid, reused_criteria, validate
 )
 from repo_scan import (  # noqa: E402
     PATH_RE, callers, codemap, declared_stack, detect_stack, docs_check, pinned, rules_sync
@@ -199,19 +200,20 @@ def cmd_release(args):
         print("Nothing to release.")
 
 
-def plan_provenance(references):
+def plan_provenance(references, dirty=None):
     """The provenance of section 4b: dies on an error, returns the warnings. references=False (a run's start): the
     file:line of a read row is not looked up, since the cycle may have edited it (design 0042)."""
     text = ARCH.read_text(encoding="utf-8") if ARCH.exists() else ""
-    errors, warnings = provenance_problems(text, references) if text else ([], [])
+    errors, warnings = provenance_problems(text, references, dirty) if text else ([], [])
     if errors:
         die("Invalid manifest:\n  " + "\n  ".join(errors))
     return warnings
 
 
 def cmd_validate(args):
-    manifest = require_valid(references=True)
-    warnings = plan_provenance(references=True)
+    dirty = dirty_files()  # once per validate: a range the run's own edits moved is a warning (design 0048)
+    manifest = require_valid(references=True, dirty=dirty)
+    warnings = moved_mirror_warnings(manifest, dirty) + plan_provenance(references=True, dirty=dirty)
     text = ARCH.read_text(encoding="utf-8") if ARCH.exists() else ""
     print("Manifest valid.")
     for warning in (complexity_warnings(manifest) + warnings + reused_criteria(manifest, text)

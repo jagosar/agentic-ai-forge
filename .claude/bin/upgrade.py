@@ -153,6 +153,14 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.24.10": [
+        "Untracked build outputs no longer stop a wave (issue 183): native binaries and libraries (`*.exe`, `*.dll`, "
+        "`*.so`, `*.dylib`, `*.o`, `*.obj`, `*.a`, `*.lib`) and an executable binary with no extension are not "
+        "changes; the brief says to build into `.agentic-tmp/` and the architect names build outputs in `ignore`. "
+        "`/implement` moves to the project root first, and a gatekeeper that cannot find agentic.py stops prepare "
+        "with that cause instead of a lost answer (issue 184). `validate` turns a mirror or section 4b range that no "
+        "longer fits a file with uncommitted changes, a relaunched run's own edits, into a warning (issue 166).",
+    ],
     "2.24.9": [
         "The hook refuses, to every agent with a zone, a Bash command that runs code written inline (`python -c`, a "
         "program or a shell read from stdin, `node -e`, `deno eval`, `ruby -e`, `perl -e`, `php -r`, "
