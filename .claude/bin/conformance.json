@@ -2359,6 +2359,122 @@
       ]
     },
     {
+      "name": "a package in a fix cycle reports a flaky test",
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-02": {
+                "phases": [
+                  "tests"
+                ],
+                "files": [
+                  "src/b/x.py"
+                ],
+                "acs": [
+                  "AC-002"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "fails",
+                "tail": [
+                  "FAILED src/b/x.py test_ac_002"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-02": {
+                "phases": [
+                  "tests"
+                ],
+                "files": [
+                  "src/b/x.py"
+                ],
+                "acs": [
+                  "AC-002"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "fails",
+                "tail": [
+                  "FAILED src/b/x.py test_ac_002"
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "reports": {
+        "implementer": {
+          "WP-02": [
+            {},
+            {
+              "status": "BLOCKED",
+              "blocker": {
+                "missing": "test_ac_002 fails under load only",
+                "section": "8",
+                "in": "flaky",
+                "options": [
+                  "pytest -k test_ac_002 x3: 3 passed"
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "a flaky claim in a first implementation is a blocker",
+      "reports": {
+        "implementer": {
+          "WP-01": [
+            {
+              "status": "BLOCKED",
+              "blocker": {
+                "missing": "test_ac_001 fails under load only",
+                "section": "8",
+                "in": "flaky",
+                "options": [
+                  "pytest -k test_ac_001 x3: 3 passed"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "gate_fail": [
+        {
+          "prefix": "close-stage 1 WP-01=blocker",
+          "exit_code": 3,
+          "output": "RESULT: REVIEW"
+        }
+      ]
+    },
+    {
       "name": "a reflex finding pinned by an acceptance test goes to pending",
       "plan": {
         "root": "/repo"

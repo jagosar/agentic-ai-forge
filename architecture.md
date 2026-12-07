@@ -1,35 +1,34 @@
-# Architecture: build outputs do not stop a wave, /implement runs from the root, and a relaunch does not fail on moved line ranges (issues 183, 184, 166; agentic-flow 2.24.10)
-Type: fix · Size: standard
+# Architecture: a package in a fix cycle can report a flaky test with evidence (issue 185; agentic-flow 2.24.11)
+Type: change · Size: standard
 
 ## 1. Goal
 
-Three bugs from the xmm-test-tool nightly:
+In cycle 28 of the xmm-test-tool nightly, verification failed on AC-1100, which belongs to WP-06, so the fix cycle sent WP-06 to fix it. The failure was a race under load, not a defect, so the package changed nothing. The cycle was spent. Today a fixer has no way to answer "my code is right; this test fails intermittently". Its only BLOCKED exits are design and acceptance, and a BLOCKED fix stops the whole run.
 
-- **#183.** In cycle 28 a package ran `go build` without `-o`. The binary it left in the module root belongs to no zone, so the whole wave ended in `REVIEW` even though all six packages did their work. After this change:
-  - an untracked build output (a native binary or library) is not a change;
-  - the architect declares the project's build outputs in `ignore`;
-  - each package's brief says where to build.
-- **#184.** The gatekeeper inherits the session's working directory. After a `cd` into a subfolder it cannot find `.claude/bin/agentic.py`, and the run stops at `prepare`. The issue does not quote the message. Reading the code, a missing script gives a reply with no JSON, so today the run stops with `LOST` ("the gatekeeper returned no usable result"), which hides the cause. After this change, `/implement` moves to the project root before anything else, and that failure stops with a message that names the real cause.
-- **#166 (reopened).** `/implement` runs `agentic.py validate` before it launches. `validate` checks every `mirror` line range and every section 4b `file:line` against the working tree. When a run that already edited those files is launched again, `validate` fails and sends the person back to `/architect`. After this change, a range that no longer fits a file with uncommitted changes is a warning, not an error.
+After this change, a package in a fix cycle can return `BLOCKED` with `blocker.in: "flaky"`. Its report must give the failing tests and the evidence: the commands it ran and their results, with the test passing alone at least 3 times. The flow then does three things:
+
+1. It closes the fix stage normally. The package counts as done.
+2. It records a `flaky test` pending item for a person, with that evidence, and adds an entry to the result's `flaky_claims`.
+3. It sends that package no further fix attempt in this run. Its later defects go to the fix-limit pending item, as for any package past its limit.
+
+The run then ends in `REVIEW`, never `OK`, while verification stays red.
 
 ## 2. Scope
 
 ### Included
 
-- `stage.py`: more entries in `DEFAULT_IGNORE`, and untracked executable binaries without an extension count as build outputs.
-- `brief.py`: the commands block says where to build and that inline code is refused (design 0047).
-- `architect.md`: the `ignore` guidance names build outputs.
-- `/implement`: a sentence before the numbered pre-flight list that moves to the project root (the folder holding `.claude/bin/agentic.py`).
-- The native workflow: a gatekeeper reply that could not find `agentic.py` stops prepare with `NOT_AT_ROOT`, tested in `test_workflow.mjs`. The fallback engine needs no change: it runs `agentic.py` itself with `cwd=ROOT` and an absolute path (`.claude/bin/launch.py:484`).
-- `manifest_check.py` and `agentic.py validate`: a range on a file with uncommitted changes becomes a warning.
-- Release 2.24.10.
+- The report schema in both engines: `blocker.in` gains `"flaky"`.
+- The fix prompt gains one sentence in the spec and its JS twin, and only the fix prompt. A first implementation has no failing test to judge.
+- The close-stage mark: in a fix wave, a flaky BLOCKED report is `done`.
+- After a fix cycle, in both engines: the pending item, `flaky_claims`, and the package's fix count raised to the limit.
+- Two conformance scenarios, plus the summary and compared keys.
+- Docs and release 2.24.11.
 
 ### Excluded (non-goals)
 
-- Issue 185, a flaky test in a fix cycle: it is the next cycle.
-- Moving build outputs aside, or deleting them.
-- Tracked binaries: git tracks them, so they still count as changes.
-- Comparing ranges against the design's commit. The user chose the warning instead.
+- Retrying a failing test automatically (issue 168).
+- Running the test several times on the flow's side to check the claim. The person decides with the evidence.
+- A flaky claim in a first implementation wave: it stays a blocker, as today.
 
 ## 3. Stack
 
@@ -42,346 +41,198 @@ Python 3.9+ (standard library only), and the Node.js the CI uses for `test_workf
 ## 4. Repository structure
 
 ```
-.claude/bin/stage.py                     WP-01  DEFAULT_IGNORE gains build outputs; is_build_output; check_stage uses it
-.claude/bin/brief.py                     WP-01  COMMANDS_TEXT: where to build, inline code refused
-.claude/commands/architect.md            WP-01  the `ignore` bullet names build outputs
-.claude/bin/test_build_outputs.py        WP-01  new: unit tests of is_build_output
-.claude/commands/implement.md            WP-02  a sentence before the pre-flight list: cd to the repository root
-.claude/workflows/agentic-implement.js   WP-02  NOT_AT_ROOT; seq() keeps a missing-script reply as a step; prepare names it
-.claude/bin/test_workflow.mjs            WP-02  a `missingScript` key in simulate and one test
-.claude/bin/manifest_check.py            WP-03  dirty_files, range_state; a moved range is a warning
-.claude/bin/agentic.py                   WP-03  validate prints the moved-range warnings
-.claude/bin/test_moved_ranges.py         WP-03  new: unit tests of range_state and the warnings
-docs/how-it-works.md                     WP-04
-.claude-plugin/plugin.json               WP-04  2.24.10
-.claude/bin/upgrade.py                   WP-04  NOTES["2.24.10"]
-.claude/flow-budget.json                 WP-04
-.claude/bin/test_acceptance_v222.py      WP-04  its version pin
-.claude/bin/test_cycle_h.py              AT     the acceptance tests of this design
+.claude/workflows/pipeline-spec.json     WP-01  the report schema's blocker.in; the fix prompt's sentence
+.claude/workflows/agentic-implement.js   WP-01  REPORT_SCHEMA, FLAKY_BLOCKER, waveStates, fixCycle, flaky_claims
+.claude/bin/pipeline_parts.py            WP-01  wave_states: a flaky fix report is done; is_flaky
+.claude/bin/pipeline.py                  WP-01  fix_cycle records the claim; flaky_claims in the run
+.claude/bin/conformance.json             WP-01  two scenarios (AC-001, AC-002)
+.claude/bin/test_pipeline.py             WP-01  flaky_claims in summarize and the compared keys
+.claude/bin/test_workflow.mjs            WP-01  flaky_claims in the --dump summary
+docs/how-it-works.md                     WP-02
+.claude-plugin/plugin.json               WP-02  2.24.11
+.claude/bin/upgrade.py                   WP-02  NOTES["2.24.11"]
+.claude/flow-budget.json                 WP-02
+.claude/bin/test_acceptance_v222.py      WP-02  its version pin, and the blocker.in enum it pins (line 208)
+.claude/agents/implementer.md            WP-02  the report's blocker.in values gain flaky
+.claude/bin/test_cycle_i.py              AT     the acceptance tests of this design
 .claude/flow-history.json                by hand, last commit
-docs/architecture/0048-*.md, README.md   by hand, when the design is approved (archive)
+docs/architecture/0049-*.md, README.md   by hand, when the design is approved (archive)
 ```
 
 ## 4b. Existing code context
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| `DEFAULT_IGNORE` lists tool caches and `.agentic-tmp/`, but no build outputs | `.claude/bin/stage.py:30-34` | Gains `*.exe`, `*.dll`, `*.so`, `*.dylib`, `*.o`, `*.obj`, `*.a`, `*.lib` | read |
-| `check_stage` counts a path as changed when its digest moved and it is tracked or not ignored (`p in tracked or not ignored(p, patterns)`); an unowned change prints `OUTSIDE OWNERSHIP` and the stage fails | `.claude/bin/stage.py:157-188` | The filter also skips `is_build_output(p)` for untracked paths; tracked paths keep counting | read |
-| `ignored(path, patterns)`: a folder pattern ends in `/`; any other pattern is matched with `fnmatch` against the path and its basename | `.claude/bin/core.py:292-300` | Unchanged | read |
-| The hook's shell-write rule also allows `DEFAULT_IGNORE` paths | `.claude/bin/guardrail.py:425-434` | It gains the new globs without any edit | read |
-| The test pattern for stage checks: commit, `snapshot 1`, `as_agent()`, write files, `check-wave 1` gives exit 0 or 3 and the paths in stdout | `.claude/bin/test_agentic.py:1330-1363` | Mirrored by the acceptance tests of AC-001 | read |
-| `COMMANDS_TEXT` and `commands_block(manifest)`: the block appears only when the manifest has `verify` (other than tests) or `allow_bash`; it still says inline `powershell -Command` "can be refused (auto mode judges it)" | `.claude/bin/brief.py:84-101` | The text is replaced (section 6) | read |
-| Tests that read the commands block check only its heading and the acceptance command | `.claude/bin/test_brief_commands.py:15-27`, `.claude/bin/test_cycle_c.py:150-160` | Still hold after the change | read |
-| The architect's `ignore` bullet | `.claude/commands/architect.md:221` | Gains the build outputs (section 6) | read |
-| `/implement` pre-flight steps 1-7, `validate` at step 3 | `.claude/commands/implement.md:16-25` | A sentence goes before the numbered list (see the `test_definitions.py` row) | read |
-| `AGENTIC = 'python3 .claude/bin/agentic.py'` is relative; `gate()` tells the gatekeeper "from the repo root" but it runs in the directory it inherits | `.claude/workflows/agentic-implement.js:22`, `.claude/workflows/agentic-implement.js:104-107` | Not changed: the permission rule is `Bash(python3 .claude/bin/agentic.py:*)` (`.claude/settings.json:4`) | read |
-| Prepare is one gatekeeper call, `seq hooks-check + pipeline-plan + briefs`. `seq()` returns `null` for a reply with no JSON unless it is exit 124, which becomes a whole-call step; `seqRetry` retries a crash once; with `first` null the run stops with `LOST` | `.claude/workflows/agentic-implement.js:115-145`, `.claude/workflows/agentic-implement.js:855-864` | A missing script (`can't open file` … `agentic.py`) also becomes a whole-call step, so `hookStep` holds it and prepare stops with `NOT_AT_ROOT` | read |
-| `HOOKS_DEAD`, `LOST` and `RELAUNCH` are written inline in the JS | `.claude/workflows/agentic-implement.js:366-372` | `NOT_AT_ROOT` goes next to them | read |
-| The JS harness: `simulate(scenario)` answers the gatekeeper; `gateTimeoutOn` makes a whole `seq` call reply with exit 124; each test prints `ok   <name>` | `.claude/bin/test_workflow.mjs:52-62`, `.claude/bin/test_workflow.mjs:392-399` | `missingScript: true` makes every gatekeeper call reply exit 2 with Python's `can't open file` text | read |
-| The fallback engine runs `agentic.py` with `cwd=ROOT` and an absolute path, so it cannot hit this | `.claude/bin/launch.py:484` | No Python change; no conformance scenario | read |
-| The gatekeeper does inherit the session's directory: the field report of #184 is a `cd` in the orchestrator breaking prepare. The report does not include the gatekeeper's output, so the exact message seen is not known; another cause (the hook's heartbeat written under another root, `guardrail.py:645-660`) would give `HOOKS_DEAD` instead | issue 184 | Moving the session to the project root before launching covers both; `NOT_AT_ROOT` names the missing-script case | inferred |
-| A test pins that the first numbered pre-flight step is `agentic.py hooks-check` | `.claude/bin/test_definitions.py:599-604` | The root check is a sentence before the numbered list, not a step `0.` | read |
-| `mirror_errors(wp, references)` and `reference_ok(token)` count a file's lines and fail a range outside them; `provenance_problems` returns `(errors, warnings)` | `.claude/bin/manifest_check.py:361-387`, `.claude/bin/manifest_check.py:475-511` | A range that is out on a file with uncommitted changes returns no error, and becomes a warning instead | read |
-| `cmd_validate` checks references, then prints `warning:` lines (complexity, provenance warnings, reused criteria, timeouts) | `.claude/bin/agentic.py:211-218` | It also prints the moved mirror ranges | read |
-| Tests that pin range errors | `.claude/bin/test_field_fixes.py:126-130`, `.claude/bin/test_manifest_check.py:143-147`, `.claude/bin/test_manifest_check.py:205-215` | The first two run in-process against the flow's own repo and hold while `.gitignore` and `.claude/bin/agentic.py` are clean; the third uses `Repo` (`git init`, no commit), so no file is dirty. The new unit tests pass `dirty` explicitly instead of reading the repo's state | read |
-| Sizes (wc -l): `stage.py` 480 lines, `manifest_check.py` 572 (limit 800, no stored size); `agentic-implement.js` 1215 against a stored 1215 (allowance 1245) | `.claude/quality-baseline.json:54-57` | The JS gains about 10 lines | read |
+| The report schema: `blocker.in` takes `design` or `acceptance` | `.claude/workflows/agentic-implement.js:41-53`, `.claude/workflows/pipeline-spec.json:245-258` | Gains `flaky` in both places | read |
+| The fix prompt ends with the acceptance-blocker sentence. Python renders the spec's `fix` text; the JS writes the same text inline | `.claude/workflows/pipeline-spec.json:16`, `.claude/workflows/agentic-implement.js:363-365`, `.claude/workflows/agentic-implement.js:575-585` | `FLAKY_BLOCKER` goes right after `ACCEPTANCE_BLOCKER` in the fix prompt, word for word in both (section 6), before `{retry}` | read |
+| `wave_states` / `waveStates`: DONE and DONE_WITH_CONCERNS are `done`, no report is `error`, anything else is `blocker`; a fix wave adds `@N` | `.claude/bin/pipeline_parts.py:83-89`, `.claude/workflows/agentic-implement.js:420` | In a fix wave (counts given), a BLOCKED report with `blocker.in == "flaky"` is `done` | read |
+| `run_waves` stops a fix wave whose close fails with "the fix ended with blockers or writes outside ownership"; the acceptance repair runs only in implement waves | `.claude/workflows/agentic-implement.js:640-668` | Unchanged: the flaky mark is `done`, so the close passes | read |
+| `fix_cycle` / `fixCycle` runs the waves, then raises `fix_count` for each package | `.claude/bin/pipeline.py:411-428`, `.claude/workflows/agentic-implement.js:810-826` | After that, each package whose last report is flaky gets its claim recorded and `fix_count[wp] = max_fix_cycles` | read |
+| `split_by_limit` sends a package's defects past `max_fix_cycles` to `limit_pending` as `fix limit reached` | `.claude/bin/pipeline.py:167-174`, `.claude/workflows/agentic-implement.js:496-503` | This is why the raised count ends the package's fixing | read |
+| `pending_now` / `pendingNow` joins the pending lists | `.claude/bin/pipeline.py:163-165`, `.claude/workflows/agentic-implement.js:467-473` | The flaky items join it (`flaky_pending` / `flakyPending`) | read |
+| The run's initial keys | `.claude/bin/pipeline.py:69-76`, `.claude/workflows/agentic-implement.js:392` | Gain `flaky_claims: []` | read |
+| The conformance summary, the keys both engines must agree on, and the JS dump | `.claude/bin/test_pipeline.py:165-190`, `.claude/bin/test_pipeline.py:236-246`, `.claude/bin/test_workflow.mjs:620-632` | Gain `flaky_claims` | read |
+| A scenario's verify sequence and per-round reports: `"verify": [failing, null]`, `"reports": {"implementer": {"WP-02": [{}, {...fix report}]}}` | `.claude/bin/conformance.json:2300-2340` (scenario "a fix wave blocked by the acceptance tests is not repaired") | The two new scenarios have the same shape | read |
+| A test pins the old enum: `self.assertEqual(blocker["in"]["enum"], ["design", "acceptance"])` | `.claude/bin/test_acceptance_v222.py:206-210` | WP-02 changes it to `["design", "acceptance", "flaky"]`; red between the waves | read |
+| The implementer's report section describes `blocker.in` | `.claude/agents/implementer.md:70` | WP-02 adds `flaky`: in a fix only, with the tests in `missing` and the evidence in `options` | read |
+| The pending item must block: `blocks()` gives `floor` to an item whose `tier` is `floor` | `.claude/bin/findings.py:36-42`, `.claude/workflows/agentic-implement.js:1199-1207` | The flaky item carries `tier: "floor"`, so the run ends `REVIEW` even if a later verification passes | read |
+| `agentic-implement.js` is at 1222 lines against an allowance of 1245 (stored 1215) | `.claude/quality-baseline.json:54-57` | About 15 new lines; every line at most 120 characters | read |
 
 ## 5. Data model
 
-No persistent data.
+```python
+# an entry of run["flaky_claims"]
+{"wp": "WP-02", "fix_cycle": 1, "tests": "<blocker.missing>", "evidence": ["<blocker.options>", ...]}
+# fix_cycle is run["fix_cycles"] at the time of the claim (the cycle number), not fix_count[wp]
+# a pending item
+{"type": "flaky test", "severity": "medium", "tier": "floor", "wp": "WP-02",
+ "problem": "the package says these tests fail intermittently, not because of its code: a person decides",
+ "tests": "<blocker.missing>", "evidence": [...]}
+```
 
 ## 6. Contracts between modules
 
-```python
-# .claude/bin/stage.py
-DEFAULT_IGNORE  # gains "*.exe", "*.dll", "*.so", "*.dylib", "*.o", "*.obj", "*.a", "*.lib"
-def is_build_output(rel):
-    """True for a file at ROOT/rel with no suffix, the executable bit (os.access X_OK) and a NUL byte in its first
-    8192 bytes: a native binary a build left (go build without -o). False for anything else, a missing file
-    included; never raises (an OSError gives False)."""
-# check_stage: changed = ... if before.get(p) != after.get(p) and (p in tracked or not (ignored(p, patterns) or
-#              is_build_output(p)))
+```text
+FLAKY_BLOCKER (the same text in the spec's fix prompt and in the JS):
+" If a failing test is not caused by your code (it passes when you run it alone at least 3 times and fails only
+under load or with the whole suite), change nothing for it and return BLOCKED with blocker.in \"flaky\", in missing
+each such test, and in options each command you ran with its result."
 ```
 
 ```python
-# .claude/bin/brief.py, COMMANDS_TEXT, replacing its last sentence ("A command outside these rules, ...")
-"Build into `.agentic-tmp/` (for example `go build -o .agentic-tmp/`) or into the output path the plan names: a "
-"build output left in the repository outside your zone can stop the wave. Code written inline (`python -c`, "
-"`node -e`, `powershell -Command`) and in-place edits (`sed -i`) are refused by the hook: write files with Write or "
-"Edit. A command outside these rules can be refused (auto mode judges it); list a check you could not run in "
-"`not_checked`.\n\n"
+# .claude/bin/pipeline_parts.py
+def is_flaky(report):
+    """A BLOCKED report whose blocker is a dict with in == "flaky" and a non-empty `options` list (the evidence).
+    Without evidence the report stays a blocker, as any BLOCKED fix."""
+def wave_states(wp_ids, reports, fix_count=None):  # a flaky report is "done" when fix_count is given
 ```
 
-```markdown
-<!-- .claude/commands/architect.md, the ignore bullet -->
-- **`ignore` (optional):** build or test artefacts that belong to nobody, for example `["dist/", "*.log"]`. Name the project's build outputs here (`bin/`, `target/`, a binary named after the module), so a build left behind does not stop a wave; untracked native binaries and libraries (`*.exe`, `*.dll`, `*.so`, `*.o`…) are ignored by default.
+```python
+# .claude/bin/pipeline.py, Pipeline.fix_cycle, after fix_count is raised
+for wp in by:
+    rep = self.run["work_packages"].get(wp)
+    if is_flaky(rep):
+        self.record_flaky(wp, rep)   # flaky_claims entry, flaky_pending item, fix_count[wp] = max_fix_cycles
 ```
 
 ```js
-// .claude/workflows/agentic-implement.js
-const NOT_AT_ROOT = 'the gatekeeper could not find .claude/bin/agentic.py: it runs in the directory the session is in, '
-  + 'so launch /implement from the repository root (cd there, or start Claude Code there), then ' + RELAUNCH
-// a reply naming agentic.py with "can't open file" or "No such file or directory"
-const missingScript = out => ...
-// seq(): a reply with no JSON that is exit 124 OR missingScript(output) becomes
-//   { steps: [{ cmd: `seq ${cmds.join(' + ')}`, exit_code, output }] }   (it is otherwise null, as today)
-// prepare: hookStep failed -> stop('prepare', exit 124 ? LOST : missingScript(hookStep.output) ? NOT_AT_ROOT
-//   : HOOKS_DEAD, { gate: hookStep })
-```
-
-```js
-// .claude/bin/test_workflow.mjs: simulate({ missingScript: true }) answers every gatekeeper call with
-//   { exit_code: 2, output: "python3: can't open file '/repo/sub/.claude/bin/agentic.py': [Errno 2] No such file or directory" }
-test('a gatekeeper outside the repository root stops the run with its cause', ...)
-//   result.failed_stage === 'prepare', detail starts with NOT_AT_ROOT's opening words, no agent but the gatekeeper ran
-```
-
-```markdown
-<!-- .claude/commands/implement.md, section 1, a sentence right under the heading, before the numbered list -->
-First make sure the current directory is the project root, the folder that holds `.claude/bin/agentic.py`: if it is not, `cd` to `$CLAUDE_PROJECT_DIR` when it is set, else to the output of `git rev-parse --show-toplevel`, and check that `.claude/bin/agentic.py` exists there (if not, stop and tell the user to start Claude Code in the project's root). Every command of the flow, and the workflow's gatekeeper, runs from that root, since `.claude/bin/agentic.py` is a relative path.
-```
-
-```python
-# .claude/bin/manifest_check.py
-def dirty_files():
-    """The paths with uncommitted changes against HEAD (`git diff --name-only --relative -z HEAD`, run with
-    cwd=ROOT, staged and unstaged): a run's own edits. An empty set when git fails (no repo, no commit)."""
-
-def range_state(rel, start, end, dirty):
-    # dirty: a set of repo-relative paths. dirty_files() runs `git diff --name-only --relative -z HEAD` with cwd=ROOT,
-    # so the paths are relative to ROOT even when ROOT is a subfolder of the git repo.
-    """"missing" (the path leaves the repo or is not a file), "ok", "moved" (outside the file's lines, and rel is in
-    dirty) or "out" (outside, rel not in dirty)."""
-
-def moved_mirror_warnings(manifest):
-    """One warning per mirror reference whose range_state is "moved", as
-    f"{wp_id}: mirror {ref} no longer fits {rel}, which has uncommitted changes: not checked"."""
-# One way to pass the set: validate(manifest, references=True, dirty=None) -> package_errors(..., dirty) ->
-#   mirror_errors(wp, references=True, dirty=frozenset()); provenance_problems(text, references=True, dirty=None);
-#   moved_mirror_warnings(manifest, dirty=None). A None `dirty` at validate, provenance_problems or
-#   moved_mirror_warnings means dirty_files(); mirror_errors' default (empty) means "nothing is dirty".
-# cmd_validate computes dirty_files() once and passes it to require_valid/validate, plan_provenance/
-#   provenance_problems and moved_mirror_warnings (require_valid and plan_provenance gain a `dirty=None` argument).
-# references=False (pipeline-plan, open-stage, briefs) never runs git.
-# mirror_errors: "moved" is no error; "missing" and "out" keep today's messages.
-# provenance_problems: a read row whose bad token is "moved" gives the warning
-#   f"section 4b, row {n}: {token} no longer fits a file with uncommitted changes: not checked" instead of an error.
-```
-
-```python
-# .claude/bin/agentic.py, cmd_validate: the printed warnings also include moved_mirror_warnings(manifest).
+// .claude/workflows/agentic-implement.js: isFlaky, waveStates, fixCycle and recordFlaky mirror the Python.
+// flakyPending joins pendingNow; run.flaky_claims starts as [].
 ```
 
 ## 7. Conventions
 
-- Mirror the module being edited: no type annotations (this goes against `.claude/rules/agentic/python.md`, which asks for them on public signatures; the existing modules have none, and section 4b's style wins by precedence), short functions, early returns, and a comment naming the design (0048) where behaviour changes.
-- Lines of at most 120 characters (a new file has no long-line allowance). Functions of at most 60 lines.
-- `dirty_files()` is computed once per `validate` and passed to `range_state`. Do not run git once per reference.
-- Every new line of `agentic-implement.js` is at most 120 characters: the file is at its stored size, and nobody owns `quality-baseline.json`.
-- The acceptance tests are named `test_ac_00N_<behaviour>`, so the validations can select them with `-k ac_00N`.
+- Mirror the module being edited: no type annotations, short functions, early returns, and a comment naming the design (0049).
+- `FLAKY_BLOCKER` and the pending item's `problem` text are identical in both engines; the conformance `prompts` comparison checks the first.
+- Lines of at most 120 characters. Functions of at most 60 lines.
+- The acceptance tests are named `test_ac_00N_<behaviour>`.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · An untracked build output does not stop a wave (#183)
-  - Scenario: `Repo(MANIFEST)`. The repo commits `src/a.py` and a tracked `bin/tool.exe`, then runs `snapshot 1` and `as_agent()` (as `.claude/bin/test_agentic.py:1330-1363` does).
-  - Action: write `src/a.py` (owned by WP-01). Then write these untracked files:
-    - `next/xmm-next.exe`;
-    - `lib/x.so`;
-    - `obj/a.o`;
-    - `next/xmm-next` with bytes `b"\x7fELF\x00\x01"`, mode 0o755.
-    
-    Then run `check-wave 1`.
-  - Expected: exit 0, and stdout has no `OUTSIDE OWNERSHIP`. Then each of these, with a fresh snapshot, gives exit 3 and its path in stdout:
-    - `tools/run` holding `#!/bin/sh\necho hi\n`, mode 0o755;
-    - `data/blob` holding `b"\x00\x01"`, mode 0o644;
-    - the tracked `bin/tool.exe`, modified.
-  - Must not: ignore a text script, a non-executable file or a tracked file.
-  - Check: `test_cycle_h.py`. The mode cases are skipped on Windows. Fails on `main` (exit 3).
+- AC-001 · A package in a fix cycle can report a flaky test, and the run goes on to a person (#185)
+  - Scenario: the conformance scenario `a package in a fix cycle reports a flaky test`.
+    - Verification fails twice with suspect `WP-02`, phase `tests`.
+    - `WP-02`'s fix report is `{"status": "BLOCKED", "blocker": {"missing": "test_ac_002 fails under load only", "section": "8", "in": "flaky", "options": ["pytest -k test_ac_002 x3: 3 passed"]}}`.
+  - Action: run the scenario in both engines.
+  - Expected:
+    - both engines agree on `result`, `pending`, `gates`, `agents` and `flaky_claims`;
+    - the gates hold `close-stage 1 WP-02=done@1 --fix`;
+    - `pending` holds `flaky test`;
+    - `flaky_claims` is `[{"wp": "WP-02", "fix_cycle": 1}]`, as the summary keeps it;
+    - `WP-02 (fix)` runs once, although `max_fix_cycles` is 2;
+    - `result` is `REVIEW`;
+    - the fix prompt holds `blocker.in "flaky"`.
+  - Must not: stop with "the fix ended with blockers", send WP-02 a second fix, or end `OK`.
+  - Check: `test_cycle_i.py`. Fails on `main`: the scenario does not exist, and the mark is `blocker`.
   - WP: WP-01
 
-- AC-002 · The brief and the architect say where builds go (#183)
-  - Scenario: `brief.commands_block({"verify": {"lint": "x"}, "allow_bash": []})`, and the text of `.claude/commands/architect.md`.
-  - Expected:
-    - the block holds `.agentic-tmp/`, `go build -o` and `Write or Edit`;
-    - the block does not hold `inline \`powershell -Command\`, can be refused`;
-    - the architect's line starting with `- **\`ignore\`` holds `build outputs` and `*.exe`.
-  - Must not: drop the block's existing heading or its `agentic.py acceptance` sentence.
-  - Check: `test_cycle_h.py`.
+- AC-002 · Other BLOCKED fixes keep today's behaviour
+  - Scenario: the existing scenario `a fix wave blocked by the acceptance tests is not repaired`, and a new one, `a flaky claim in a first implementation is a blocker`, where WP-01's first report is BLOCKED with `in: "flaky"`.
+  - Expected: both stop with their current details (`the fix ended with blockers or writes outside ownership`, and `the wave ended with blockers, missing reports or writes outside ownership`); `flaky_claims` is empty; the engines agree.
+  - Must not: treat an `acceptance` or `design` blocker, or a flaky claim outside a fix, as done.
+  - Check: `test_cycle_i.py`.
   - WP: WP-01
 
-- AC-003 · A gatekeeper outside the root stops with the real cause (#184)
-  - Scenario: the JS harness with `simulate({ missingScript: true })`. Every gatekeeper call replies exit 2 with `python3: can't open file '/repo/sub/.claude/bin/agentic.py': [Errno 2] No such file or directory`.
-  - Action: run `node .claude/bin/test_workflow.mjs`.
+- AC-003 · Docs and release 2.24.11
   - Expected:
-    - exit 0;
-    - stdout holds `ok   a gatekeeper outside the repository root stops the run with its cause`;
-    - stdout still holds `ok   a gatekeeper timeout is not retried`;
-    - the conformance scenarios still pass, so the `HOOKS_DEAD` scenario is unchanged;
-    - in `.claude/commands/implement.md`, a line holding `git rev-parse --show-toplevel` and `cd` comes before the line holding `agentic.py validate`;
-    - the first numbered pre-flight step still holds `agentic.py hooks-check`.
-  - Must not: stop with `LOST` or `HOOKS_DEAD` for a missing script.
-  - Check: `test_cycle_h.py` runs the harness and reads `implement.md`. It fails on `main`, where the named test does not exist.
-  - WP: WP-02
-
-- AC-004 · A range moved by the run's own edits is a warning (#166)
-  - Scenario: a `Repo`. Its `architecture.md` holds the manifest, with WP-01's `mirror` set to `["src/a.py:1-3"]`, and a section 4b table with one `read` row citing `` `src/a.py:1-3` ``. `src/a.py` has 3 lines. Commit everything.
-  - Action: overwrite `src/a.py` with 1 line (not committed), then run `validate`.
-  - Expected:
-    - exit 0;
-    - stdout holds two `warning:` lines naming `src/a.py:1-3`, one for the mirror and one for section 4b, each holding `uncommitted changes`.
-    
-    Then three cases fail, each with exit 1:
-    - commit the 1-line file and run `validate` again: stderr holds `out of range`;
-    - delete `src/a.py` without committing: stderr holds `does not exist`;
-    - in a repo with no commit: a 1-line `src/a.py` cited as `src/a.py:1-3` gives `out of range`.
-  - Must not: accept a missing file, or an out-of-range reference on a clean file.
-  - Check: `test_cycle_h.py`. Fails on `main` (exit 1).
-  - WP: WP-03
-
-- AC-005 · Docs and release 2.24.10
-  - Scenario: the flow's own repository.
-  - Expected:
-    - `plugin.json` version is at least 2.24.10;
-    - `upgrade.NOTES` has `"2.24.10"` directly before `"2.24.9"`, and its text names `183`, `184` and `166`;
-    - `docs/how-it-works.md` holds `is_build_output` or `build outputs`, and does not hold `2.24.10`;
-    - `test_acceptance_v222.py` pins no `"2.24.9"` beside `plugin[`;
+    - `plugin.json` version is at least 2.24.11;
+    - `upgrade.NOTES` has `"2.24.11"` directly before `"2.24.10"`, and its text names `185`;
+    - `docs/how-it-works.md` holds `flaky_claims` and does not hold `2.24.11`;
+    - `test_acceptance_v222.py` pins no `"2.24.10"` beside `plugin[`, and its enum pin holds `flaky`;
+    - `.claude/agents/implementer.md` mentions `flaky`;
     - `agentic.py quality` exits 0.
   - Must not: pin a version in the docs.
-  - Check: `test_cycle_h.py`, skipped outside the flow's repo.
-  - WP: WP-04
+  - Check: `test_cycle_i.py`, skipped outside the flow's repo.
+  - WP: WP-02
 
 ### Work packages
 
-#### WP-01 · Build outputs (#183)
+#### WP-01 · The flaky claim in both engines
 
 - Wave: 1.
-- Files: `.claude/bin/stage.py`, `.claude/bin/brief.py`, `.claude/commands/architect.md`, `.claude/bin/test_build_outputs.py`.
-- Contracts: implements `DEFAULT_IGNORE`, `is_build_output`, the `check_stage` filter, `COMMANDS_TEXT` and the architect bullet.
+- Files: `.claude/workflows/pipeline-spec.json`, `.claude/workflows/agentic-implement.js`, `.claude/bin/pipeline_parts.py`, `.claude/bin/pipeline.py`, `.claude/bin/conformance.json`, `.claude/bin/test_pipeline.py`, `.claude/bin/test_workflow.mjs`.
 - ACs: AC-001, AC-002.
 - Patterns to mirror:
-  - `.claude/bin/stage.py:157-188`;
-  - `.claude/bin/test_agentic.py:1330-1363`.
+  - `.claude/bin/pipeline.py:411-428`;
+  - `.claude/workflows/agentic-implement.js:810-826`;
+  - `.claude/bin/pipeline_parts.py:83-89`.
 - Gotchas:
-  - `is_build_output` runs only for untracked paths. Keep the `p in tracked or …` order, so git's files are never read.
-  - Read at most 8192 bytes, with `open(..., "rb")`.
-  - On Windows, `os.access(X_OK)` is true for every file; the NUL-byte test still keeps text files out.
-- Validation:
-  - `python3 -m unittest discover -s .claude/bin -p test_build_outputs.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_agentic.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_brief_commands.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_cycle_h.py -k ac_001 -k ac_002`.
-
-#### WP-02 · The repository root (#184)
-
-- Wave: 1.
-- Files: `.claude/commands/implement.md`, `.claude/workflows/agentic-implement.js`, `.claude/bin/test_workflow.mjs`.
-- Contracts: implements `NOT_AT_ROOT`, `missingScript`, the `seq()` whole-call step, prepare's reason, the harness key and its test, and the sentence in `implement.md`.
-- ACs: AC-003.
-- Patterns to mirror:
-  - `.claude/workflows/agentic-implement.js:115-145`;
-  - `.claude/bin/test_workflow.mjs:392-399`.
-- Gotchas:
-  - `seqRetry` runs a step with exit 2 and no JSON once more. That is harmless here: the second answer is the same.
-  - The conformance dump must not change. The `missingScript` key is a harness option, not a conformance scenario.
+  - Record the claim after `fix_count` is raised, or the raise to the limit is lost.
+  - The flaky sentence goes only into the fix prompt.
+  - Keep `flaky_claims` in the summaries as `[{wp, fix_cycle}]`, so the free text does not have to match between engines.
 - Validation:
   - `node .claude/bin/test_workflow.mjs`;
-  - `python3 -m unittest discover -s .claude/bin -p test_definitions.py`;
   - `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_cycle_h.py -k ac_003`.
+  - `python3 -m unittest discover -s .claude/bin -p test_cycle_i.py -k ac_001 -k ac_002`.
 
-#### WP-03 · Moved ranges (#166)
-
-- Wave: 1.
-- Files: `.claude/bin/manifest_check.py`, `.claude/bin/agentic.py`, `.claude/bin/test_moved_ranges.py`.
-- Contracts: implements `dirty_files`, `range_state`, `moved_mirror_warnings`, the changes to `mirror_errors` and `provenance_problems`, and `cmd_validate`.
-- ACs: AC-004.
-- Patterns to mirror:
-  - `.claude/bin/manifest_check.py:361-387`;
-  - `.claude/bin/manifest_check.py:475-511`.
-- Gotchas:
-  - `mirror_errors` and `reference_ok` are called per package and per token, so pass `dirty` down instead of calling git each time. A module-level cache that `validate` fills once is acceptable.
-  - `references=False` keeps today's behaviour: no lookup.
-  - `manifest_check` must not be imported by the hook (design 0025); this change adds no import to `guardrail.py`.
-- Validation:
-  - `python3 -m unittest discover -s .claude/bin -p test_moved_ranges.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_manifest_check.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_field_fixes.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_cycle_h.py -k ac_004`.
-
-#### WP-04 · Docs and release 2.24.10
+#### WP-02 · Docs and release 2.24.11
 
 - Wave: 2.
-- Files: `docs/how-it-works.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`, `.claude/bin/test_acceptance_v222.py`.
-- ACs: AC-005.
+- Files: `docs/how-it-works.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`, `.claude/bin/test_acceptance_v222.py`, `.claude/agents/implementer.md`.
+- ACs: AC-003.
 - Patterns to mirror: `.claude/bin/upgrade.py:156-163`.
-- Gotchas:
-  - `NOTES["2.24.10"]` goes directly above `"2.24.9"`.
-  - Old versions in acceptance files are written split (`"2.24." + "9"`).
-  - Measure the budget last, then run `agentic.py flow-history` in the last commit.
-- Validation (by hand):
-  - `python3 -m unittest discover -s .claude/bin -p "test_*.py"`;
-  - `python3 -m unittest discover -s acceptance`;
-  - `python3 -m unittest discover -s qa`;
-  - `node .claude/bin/test_workflow.mjs`;
-  - `python3 .claude/bin/agentic.py quality`.
+- Validation (by hand): the whole suite, `acceptance`, `qa`, `test_workflow.mjs` and `quality`.
 
 ```json wp-manifest
 {
   "maintainer": true,
   "stack": ["python", "typescript"],
   "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(node .claude/bin/test_workflow.mjs)", "Bash(python3 .claude/bin/agentic.py quality)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_h.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_h.py"},
+  "acceptance": {"files": [".claude/bin/test_cycle_i.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_i.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
   "work_packages": [
-    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/stage.py", ".claude/bin/brief.py", ".claude/commands/architect.md", ".claude/bin/test_build_outputs.py"],
-     "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/stage.py:157-188", ".claude/bin/test_agentic.py:1330-1363"]},
-    {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/commands/implement.md", ".claude/workflows/agentic-implement.js", ".claude/bin/test_workflow.mjs"],
-     "acs": ["AC-003"], "mirror": [".claude/workflows/agentic-implement.js:115-145", ".claude/bin/test_workflow.mjs:392-399"]},
-    {"id": "WP-03", "wave": 1, "depends_on": [], "files": [".claude/bin/manifest_check.py", ".claude/bin/agentic.py", ".claude/bin/test_moved_ranges.py"],
-     "acs": ["AC-004"], "mirror": [".claude/bin/manifest_check.py:361-387", ".claude/bin/manifest_check.py:475-511"]},
-    {"id": "WP-04", "wave": 2, "depends_on": ["WP-01", "WP-02", "WP-03"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
-     "acs": ["AC-005"], "mirror": [".claude/bin/upgrade.py:156-163"]}
+    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/workflows/pipeline-spec.json", ".claude/workflows/agentic-implement.js", ".claude/bin/pipeline_parts.py", ".claude/bin/pipeline.py", ".claude/bin/conformance.json", ".claude/bin/test_pipeline.py", ".claude/bin/test_workflow.mjs"],
+     "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/pipeline.py:411-428", ".claude/workflows/agentic-implement.js:810-826", ".claude/bin/pipeline_parts.py:83-89"]},
+    {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py", ".claude/agents/implementer.md"],
+     "acs": ["AC-003"], "mirror": [".claude/bin/upgrade.py:156-163"]}
   ]
 }
 ```
 
 ## 9. Test strategy
 
-- Unit tests: `test_build_outputs.py` (WP-01), the new harness test in `test_workflow.mjs` (WP-02) and `test_moved_ranges.py` (WP-03).
-- Acceptance tests: `test_cycle_h.py`, written first. AC-001, AC-003 and AC-004 fail on `main`.
-- The plan is executed by hand (`"maintainer": true`). The new tests also run with `.claude/rules` moved away.
+- Unit tests: the conformance scenarios (WP-01).
+- Acceptance tests: `test_cycle_i.py`, written first. AC-001 fails on `main`.
+- The plan is executed by hand (`"maintainer": true`).
 
 ## 10. Decisions
 
+All of them were taken in auto mode: the user asked Claude to decide.
+
 | Decision | Discarded | Why |
 |---|---|---|
-| Untracked native binaries and libraries are ignored by default; the architect names other outputs; the brief says where to build (user's choice) | Guidance only; extensions only | One forgotten `-o` cost a whole wave. A binary without an extension (Go on Linux) has no glob to match |
-| A build output is told apart by the executable bit plus a NUL byte | The executable bit alone | A new shell script with the executable bit is source, not output |
-| `/implement` moves to the root, and the failure names its cause (user's choice) | The gatekeeper runs `cd`; absolute paths | Both would change the gatekeeper's command, which the permission rule `Bash(python3 .claude/bin/agentic.py:*)` allows only in its relative form |
-| A moved range on a file with uncommitted changes is a warning (user's choice) | Compare with the design's commit; ask the architect to write paths only | It is deterministic and cheap; the design's commit may not exist, and a written rule would not stop the failure |
-| The missing-script stop lives only in the native workflow (found by the plan review) | A conformance scenario in both engines | Prepare is one `seq` call whose missing-script reply has no JSON; the fallback engine runs `agentic.py` with `cwd=ROOT` and an absolute path, so it cannot hit this |
-| Issue 185 goes to its own cycle | Bundle it | It changes both engines' fix routing and needs its own conformance work |
-| Version 2.24.10 | 2.25.0 | These are fixes |
+| A flaky claim needs evidence: tests passing alone at least 3 times, and the commands run (the user chose "with evidence") | A bare claim | Without evidence, a package could claim flaky to escape any fix |
+| The flow does not run the test again itself | A deterministic re-run of the named tests | Matching a claim's free text to a runnable test id is not reliable; #168 brings the single retry |
+| The claim ends the package's fixing and goes to a person | A retry or a test-author repair | A race under load is a judgement for a person; a repair would have no defect to fix |
+| Only in fix waves | Also in first implementations | A first wave has no failing verification to judge |
+| Version 2.24.11 | 2.25.0 | A small change in behaviour |
 
 ## 11. Risks and open questions
 
-- An untracked binary that existed when the stage opened and is then deleted or rebuilt (`go clean`, a second build) still counts as a change: a missing file cannot be read. This is not handled here.
-- A project that tracks no binaries but builds one inside a package's zone still gets that file counted as the package's change. This is harmless, as it is today.
-- A plan written while the tree has uncommitted edits gets warnings, not errors, for ranges in those files. A wrong range there is caught only once the file is committed.
-- The hook's shell-write rule allows `DEFAULT_IGNORE` paths, so a package can now write `*.so`, `*.a` or `*.lib` through the shell into another zone without being refused at once. `check_stage` still counts a tracked one.
-- `NOT_AT_ROOT` matches Python's English error text. A localised Python is not covered (not measured).
-- `test_lean`'s budget check is red between wave 1 and WP-04.
-- Rollback: install 2.24.9.
-
-## Annex A · Changes from the code review
-
-A clean-context review of the implementation found two gaps, closed before merging:
-
-- `missingScript` matches only Python's own `can't open file '…agentic.py'` message, and only prepare keeps such a reply as a step (`seqRetry(..., 'prepare', true)`). Other `seq` calls return `null` as before, so a traceback that mentions `agentic.py` cannot turn into a fake step.
-- `is_build_output` checks the magic number of a native executable (ELF, PE `MZ`, Mach-O) instead of any NUL byte, and refuses symlinks. On Windows, where every file passes `X_OK`, a data file with no extension, or a UTF-16 text file, is not ignored.
-- `dirty_files` returns an empty set when git is not installed, and `range_state` compares the path in its POSIX form.
-- Known and accepted: `*.obj` also names Wavefront meshes, and the globs are case-sensitive on POSIX (`FOO.EXE` still counts).
+- A package can claim flaky for a real defect. Two things limit this: the evidence is required, and the run never ends `OK` while verification is red.
+- `test_lean`'s budget check and `test_acceptance_v222.py`'s enum pin are red between wave 1 and WP-02.
+- A flaky claim without evidence (`options` empty) stays a blocker and stops the run, as today.
+- Rollback: install 2.24.10.

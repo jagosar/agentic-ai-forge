@@ -80,13 +80,32 @@ CONCERNS_PROMPT = ("\nThe implementers finished with these concerns about their 
                    "Check each one: confirm it as a finding with its severity, or leave it out if the code is right.")
 
 
+FLAKY_PROBLEM = "the package says these tests fail intermittently, not because of its code: a person decides"
+
+
+def is_flaky(report):
+    """A BLOCKED report whose blocker says in "flaky" and carries the evidence in a non-empty `options`
+    (design 0049)."""
+    if not isinstance(report, dict):
+        return False
+    blocker = report.get("blocker")
+    return (report.get("status") == "BLOCKED" and isinstance(blocker, dict) and blocker.get("in") == "flaky"
+            and isinstance(blocker.get("options"), list) and bool(blocker["options"]))
+
+
 def wave_states(wp_ids, reports, fix_count=None):
     """The close-stage marks of a wave. DONE and DONE_WITH_CONCERNS are done; no report is error; anything else
     (NEEDS_CONTEXT after its re-dispatch, BLOCKED, or a status outside the schema) is a blocker. In a fix wave
-    (fix_count given) each mark carries the attempt in this run, @N, which names the diff the next attempt reads."""
+    (fix_count given) each mark carries the attempt in this run, @N, which names the diff the next attempt reads,
+    and a flaky claim with evidence is done (design 0049)."""
     done = ("DONE", "DONE_WITH_CONCERNS")
-    return [f"{wp}={'error' if not rep else 'done' if rep.get('status') in done else 'blocker'}"
-            + ("" if fix_count is None else f"@{fix_count.get(wp, 0) + 1}") for wp, rep in zip(wp_ids, reports)]
+
+    def mark(rep):
+        if not rep:
+            return "error"
+        return "done" if rep.get("status") in done or (fix_count is not None and is_flaky(rep)) else "blocker"
+    return [f"{wp}={mark(rep)}" + ("" if fix_count is None else f"@{fix_count.get(wp, 0) + 1}")
+            for wp, rep in zip(wp_ids, reports)]
 
 
 def failing_lines(phase):
