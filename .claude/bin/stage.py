@@ -34,7 +34,9 @@ SCRATCH_DIR = ".agentic-tmp/"
 DEFAULT_IGNORE = ["__pycache__/", "*.pyc", ".pytest_cache/", ".mypy_cache/", ".ruff_cache/",
                   "node_modules/", ".coverage", "coverage/", ".nyc_output/", ".DS_Store", ".tsbuildinfo", SCRATCH_DIR,
                   "*.exe", "*.dll", "*.so", "*.dylib", "*.o", "*.obj", "*.a", "*.lib"]
-BINARY_SNIFF_BYTES = 8192  # a NUL byte in the start of a file marks it as binary, as git does
+# The magic numbers of native executables: ELF, PE (MZ) and Mach-O (both byte orders, 32/64 bits, universal).
+EXECUTABLE_MAGICS = (b"\x7fELF", b"MZ", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe",
+                     b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
 
 STAGE_LABELS = {"qa": qa_entity, "acceptance": at_entity, "review": review_entity, "docs": docs_entity}
 
@@ -158,14 +160,15 @@ def content_problems(manifest, label, changes):
     return problems
 
 def is_build_output(rel):
-    """A native binary a build left (go build without -o): no suffix, the executable bit and a NUL byte in its first
-    bytes. A text script with the executable bit is source, not output (design 0048)."""
+    """A native executable a build left (go build without -o): no suffix, not a symlink, the executable bit and the
+    magic number of an ELF, PE or Mach-O file. A script, a data file or a link is not output (design 0048); on
+    Windows, where every file passes X_OK, the magic number alone decides."""
     path = ROOT / rel
     try:
-        if path.suffix or not path.is_file() or not os.access(path, os.X_OK):
+        if path.suffix or path.is_symlink() or not path.is_file() or not os.access(path, os.X_OK):
             return False
         with path.open("rb") as f:
-            return b"\0" in f.read(BINARY_SNIFF_BYTES)
+            return f.read(4).startswith(EXECUTABLE_MAGICS)
     except OSError:
         return False
 

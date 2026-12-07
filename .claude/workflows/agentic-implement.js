@@ -114,7 +114,7 @@ const lastJson = out => {
 }
 // Several commands in one gatekeeper call: { steps: [{ cmd, exit_code, output }] }, up to the first failing step, or
 // null when the reply is lost or garbled. Not retried (close-stage changes state), except through seqRetry.
-const seq = async (cmds, label) => {
+const seq = async (cmds, label, keepMissing = false) => {
   if (cmds.length === 1) {
     const g = await gate(cmds[0], label)
     return g ? { steps: [{ cmd: cmds[0], exit_code: g.exit_code, output: g.output }] } : null
@@ -124,13 +124,13 @@ const seq = async (cmds, label) => {
   if (parsed && Array.isArray(parsed.steps)) return parsed
   // A whole call that timed out is a step with exit 124, so it is never retried (design 0043); one that could not
   // find agentic.py is a step too, so prepare names the cause (design 0048).
-  if (!g || (g.exit_code !== 124 && !missingScript(g.output))) return null
+  if (!g || (g.exit_code !== 124 && !(keepMissing && missingScript(g.output)))) return null
   return { steps: [{ cmd: `seq ${cmds.join(' + ')}`, exit_code: g.exit_code, output: String(g.output || '') }] }
 }
 // Once more if lost, or crashed before agentic.py answered (exit not 0/1/3, no JSON): prepare and lone open-stages.
 const ANSWERED = [0, 1, 3]
-const seqRetry = async (cmds, label) => {
-  const res = await seq(cmds, label)
+const seqRetry = async (cmds, label, keepMissing = false) => {
+  const res = await seq(cmds, label, keepMissing)
   const last = res && res.steps.length ? res.steps[res.steps.length - 1] : null
   if (last && last.exit_code === 124) {  // the command may have run: never twice (design 0043)
     run.gate_timeouts.push(label)
@@ -142,7 +142,7 @@ const seqRetry = async (cmds, label) => {
   const output = String(last ? last.output : '').slice(0, 300)
   run.environment_retries.push({ label, cmd: cmds.join(' + '), exit_code: last ? last.exit_code : null, output })
   log(`${label}: retried once (environment error)`)
-  return seq(cmds, label)
+  return seq(cmds, label, keepMissing)
 }
 const step = (res, i) => (res && res.steps[i]) || null
 const ok = st => !!st && st.exit_code === 0
@@ -373,8 +373,8 @@ const RELAUNCH = 'relaunch the run, not a resume (which would replay this answer
 // The gatekeeper runs in the session's directory: away from the root, `python3 .claude/bin/agentic.py` is not found.
 const NOT_AT_ROOT = 'the gatekeeper could not find .claude/bin/agentic.py: it runs in the directory the session is ' +
   'in, so launch /implement from the repository root (cd there, or start Claude Code there), then '
-const missingScript = out => /agentic\.py/.test(String(out || '')) &&
-  /can't open file|No such file or directory/.test(String(out || ''))
+// Python's own message for a script path it cannot open, never a traceback that mentions agentic.py.
+const missingScript = out => /can't open file ['"][^'"\n]*agentic\.py['"]/.test(String(out || ''))
 const LOST = 'the gatekeeper returned no usable result (a timeout or garbled output); the command may have run ' +
   `anyway: check \`agentic.py status\`, then ${RELAUNCH}`
 const BASELINE_ERROR = 'the baseline could not be measured: a verify command did not run, timed out or failed for ' +
@@ -858,7 +858,7 @@ const budgetForCycle = defects => {
 // failure, blamed on no package. A resumed run (start_wave) keeps the original baseline.
 phase('Prepare')
 // hooks-check goes first: a session whose guardrail hook does not fire must not pay for a single agent.
-const first = await seqRetry(['hooks-check', 'pipeline-plan', 'briefs'], 'prepare')
+const first = await seqRetry(['hooks-check', 'pipeline-plan', 'briefs'], 'prepare', true)
 const hookStep = step(first, 0)
 if (hookStep && !ok(hookStep)) {
   const why = hookStep.exit_code === 124 ? LOST : missingScript(hookStep.output) ? NOT_AT_ROOT + RELAUNCH : HOOKS_DEAD

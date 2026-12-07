@@ -390,7 +390,10 @@ def mirror_errors(wp, references=True, dirty=frozenset()):
 def dirty_files():
     """The paths with uncommitted changes against HEAD, relative to ROOT (staged and unstaged): a run's own edits.
     An empty set when git fails (no repo, no commit). Design 0048."""
-    r = subprocess.run(["git", "diff", "--name-only", "--relative", "-z", "HEAD"], cwd=ROOT, capture_output=True)
+    try:
+        r = subprocess.run(["git", "diff", "--name-only", "--relative", "-z", "HEAD"], cwd=ROOT, capture_output=True)
+    except (OSError, subprocess.SubprocessError):  # git is not installed
+        return set()
     return set(r.stdout.decode("utf-8", "replace").split("\0")) - {""} if r.returncode == 0 else set()
 
 def line_count(path):
@@ -408,7 +411,7 @@ def range_state(rel, start, end, dirty):
     a, b = int(start), int(end or start)
     if 1 <= a <= b <= line_count(f):
         return "ok"
-    return "moved" if rel in dirty else "out"
+    return "moved" if Path(rel).as_posix() in dirty else "out"
 
 def moved_mirror_warnings(manifest, dirty=None):
     """One warning per mirror reference whose range no longer fits a file with uncommitted changes (design 0048)."""

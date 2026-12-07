@@ -134,7 +134,8 @@ function reReviewReport(declared, agentType, round, prompt) {
 }
 
 const grave = (wp, severity = 'high') => ({ severity, wp, file: 'src/a.py', line: 3, problem: 'p', evidence: 'e' })
-const MISSING_SCRIPT = "python3: can't open file '/repo/sub/.claude/bin/agentic.py': [Errno 2] No such file or directory"
+const MISSING_SCRIPT = "python3: can't open file '/repo/sub/.claude/bin/agentic.py': " +
+  '[Errno 2] No such file or directory'
 const tests = []
 const test = (name, fn) => tests.push({ name, fn })
 

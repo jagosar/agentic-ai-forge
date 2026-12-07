@@ -1,5 +1,5 @@
 {
-  "code_lines": 10794,
+  "code_lines": 10800,
   "prompt_bytes": 110666,
-  "why": "2.24.10 (design 0048, issues 183, 184, 166): +82 code lines for build outputs in check_stage (is_build_output, the native globs), the workflow's missing-script stop and the moved-range warnings of validate (dirty_files, range_state); +735 prompt bytes for the /implement root check and the architect's ignore guidance"
+  "why": "2.24.10 (design 0048, issues 183, 184, 166): +88 code lines for build outputs in check_stage (is_build_output, the native globs), the workflow's missing-script stop and the moved-range warnings of validate (dirty_files, range_state); +735 prompt bytes for the /implement root check and the architect's ignore guidance"
 }

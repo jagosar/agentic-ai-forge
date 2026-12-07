@@ -376,3 +376,12 @@ def moved_mirror_warnings(manifest):
 - `NOT_AT_ROOT` matches Python's English error text. A localised Python is not covered (not measured).
 - `test_lean`'s budget check is red between wave 1 and WP-04.
 - Rollback: install 2.24.9.
+
+## Annex A · Changes from the code review
+
+A clean-context review of the implementation found two gaps, closed before merging:
+
+- `missingScript` matches only Python's own `can't open file '…agentic.py'` message, and only prepare keeps such a reply as a step (`seqRetry(..., 'prepare', true)`). Other `seq` calls return `null` as before, so a traceback that mentions `agentic.py` cannot turn into a fake step.
+- `is_build_output` checks the magic number of a native executable (ELF, PE `MZ`, Mach-O) instead of any NUL byte, and refuses symlinks. On Windows, where every file passes `X_OK`, a data file with no extension, or a UTF-16 text file, is not ignored.
+- `dirty_files` returns an empty set when git is not installed, and `range_state` compares the path in its POSIX form.
+- Known and accepted: `*.obj` also names Wavefront meshes, and the globs are case-sensitive on POSIX (`FOO.EXE` still counts).

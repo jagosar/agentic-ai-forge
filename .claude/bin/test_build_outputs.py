@@ -35,10 +35,18 @@ class IsBuildOutputTests(unittest.TestCase):
     def test_a_script_a_plain_binary_and_a_suffix_are_not(self):
         self.put("tools/run", b"#!/bin/sh\necho hi\n", 0o755)
         self.put("data/blob", b"\x00\x01", 0o644)
-        self.put("src/tool.py", b"\x00", 0o755)
-        for rel in ("tools/run", "data/blob", "src/tool.py"):
+        self.put("data/exe-blob", b"\x00\x01", 0o755)
+        self.put("src/tool.py", b"\x7fELF", 0o755)
+        (self.root / "tools/link").symlink_to(self.root / "next")
+        for rel in ("tools/run", "data/blob", "data/exe-blob", "src/tool.py", "tools/link"):
             with self.subTest(rel=rel):
                 self.assertFalse(stage.is_build_output(rel))
+
+    def test_every_native_magic_is_an_output(self):
+        for n, magic in enumerate(stage.EXECUTABLE_MAGICS):
+            with self.subTest(magic=magic):
+                self.put(f"out/bin{n}", magic + b"\x00\x00", 0o755)
+                self.assertTrue(stage.is_build_output(f"out/bin{n}"))
 
     def test_a_missing_file_or_a_folder_is_not(self):
         (self.root / "dir").mkdir()
