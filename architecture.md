@@ -71,7 +71,7 @@ docs/architecture/0049-*.md, README.md   by hand, when the design is approved (a
 | `pending_now` / `pendingNow` joins the pending lists | `.claude/bin/pipeline.py:163-165`, `.claude/workflows/agentic-implement.js:467-473` | The flaky items join it (`flaky_pending` / `flakyPending`) | read |
 | The run's initial keys | `.claude/bin/pipeline.py:69-76`, `.claude/workflows/agentic-implement.js:392` | Gain `flaky_claims: []` | read |
 | The conformance summary, the keys both engines must agree on, and the JS dump | `.claude/bin/test_pipeline.py:165-190`, `.claude/bin/test_pipeline.py:236-246`, `.claude/bin/test_workflow.mjs:620-632` | Gain `flaky_claims` | read |
-| A scenario's verify sequence and per-round reports: `"verify": [failing, null]`, `"reports": {"implementer": {"WP-02": [{}, {...fix report}]}}` | `.claude/bin/conformance.json` (scenario "a fix wave blocked by the acceptance tests is not repaired") | The two new scenarios have the same shape | read |
+| A scenario's verify sequence and per-round reports: `"verify": [failing, null]`, `"reports": {"implementer": {"WP-02": [{}, {...fix report}]}}` | `.claude/bin/conformance.json:2300-2340` (scenario "a fix wave blocked by the acceptance tests is not repaired") | The two new scenarios have the same shape | read |
 | `agentic-implement.js` is at 1222 lines against an allowance of 1245 (stored 1215) | `.claude/quality-baseline.json:54-57` | About 15 new lines; every line at most 120 characters | read |
 
 ## 5. Data model
