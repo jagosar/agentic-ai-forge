@@ -97,9 +97,10 @@ a phase that ran scoped: "scoped": true
 def scoped_selection(manifest, wps, previous=None):
     """(tests, acceptance) for a scoped verify. tests: sorted, each once:
        - the files of source_files() that a file pattern of one of `wps` owns and that match TEST_PATH_RE;
-       - the paths (FINDING_PATH_RE, root prefix removed, backslashes as /) that match TEST_PATH_RE and exist,
-         found in the failing_lines of `previous` (the last verify's JSON; read from .claude/state/runs/verify.json
-         when None; {} when it cannot be read).
+       - the paths (FINDING_PATH_RE, root prefix removed, backslashes as /) that match TEST_PATH_RE, exist and
+         lie in no acceptance or QA zone, found in the `tests` phase of `previous` (its new_failures, else its
+         failing_lines; other phases are not read): the last verify's JSON, read from
+         .claude/state/runs/verify.json when None, {} when it cannot be read.
        acceptance: stage.run_files(manifest) when acceptance.files_command is set, else [] (imported lazily)."""
 def verify(manifest, scope=None):
     """scope: package ids, or None for a full verify. With scope and manifest["scoped_tests"]:
@@ -109,6 +110,7 @@ def verify(manifest, scope=None):
          "scoped": True), else the whole command;
        - the JSON gains "scope": {"wps", "tests", "acceptance"}.
        Without scope, or without scoped_tests: as today, with "scope": None.
+       A scoped run records the ledger stage "verification" as "OK (scoped)" or "REVIEW (scoped): <phases>".
        The baseline comparison, the cut after a blocking phase and the cache are unchanged."""
 
 # .claude/bin/manifest_check.py
@@ -119,7 +121,7 @@ def scoped_tests_errors(manifest):
 
 - `agentic.py verify [--scope WP-NN ...]`: each id must be a package of the manifest.
 - Both engines:
-  - A module-level `scopeNext` (Python: `self.scope_next`) is set to the sorted ids of the eligible packages right before the fix cycle in `failedVerification` / `failed_verification`. It is `null`/`None` everywhere else.
+  - A module-level `let scopeNext = null` (Python: `self.scope_next = None` in `Pipeline.__init__`) is set to the sorted, unique ids of the eligible packages right before the fix cycle in `failedVerification` / `failed_verification`. It is `null`/`None` everywhere else.
   - `verifyTail()` (JS) / `verify_tail()` (Python, `RepairMixin`) reads `scopeNext` and resets it to `null`. When `plan.verify_scoped` is true and the scope is set, it sends `verify --scope <ids joined by spaces>` alone. If that step passes, it sends `WAVE_TAIL` (the full verify, review open, callers) and returns that. If it fails, it returns the scoped step. Otherwise it sends `WAVE_TAIL` as today.
   - In `failedVerification`, when QA's triage clears every blocking phase of a verify whose command is not exactly `verify` (scoped), the engine does not open the review. It sends `WAVE_TAIL` and returns `{again: true, post: <its steps>}` / `("again", steps)`.
 
@@ -169,8 +171,9 @@ def scoped_tests_errors(manifest):
     - `a green scoped verify is confirmed by a full one`:
       - plan `{"verify_scoped": true}`;
       - verify answers: full fails with suspect WP-01, scoped passes, full passes;
-      - expected: the gates hold `verify --scope WP-01` followed by `seq verify + open-stage review + callers`; `result` is `OK`; `fix_cycles` is 1.
+      - expected: the gates hold `verify --scope WP-01`, then `verify`, `open-stage review` and `callers` as separate, consecutive entries (the worlds record one entry per command); `result` is `OK`; `fix_cycles` is 1.
     - `a red scoped verify is fixed again with a scoped verify`:
+      - plan `{"verify_scoped": true}`;
       - answers: full fails (WP-01), scoped fails (WP-01), scoped passes, full passes;
       - expected: `verify --scope WP-01` appears twice; `result` is `OK`; `fix_cycles` is 2.
     - `without scoped tests every verify is full`:
@@ -209,6 +212,7 @@ def scoped_tests_errors(manifest):
   - `verification.py` must import `stage` lazily, inside `scoped_selection`.
   - The cache keys on the argv, so a scoped run never replays a whole run's result.
   - `agentic.py`'s docstring `Subcommands:` line for `verify` names `[--scope WP...]` (`test_definitions.py:507` reads the names only).
+  - `architect.md`: the new `scoped_tests` bullet says the command must write the same report as `verify.tests` when `reports.tests` is set (otherwise a scoped failure is compared by phase, not by line); and line 218's "verification still runs `command` whole" gains "except a scoped fix-cycle verify, which runs `files_command` on this run's files".
 - Validation:
   - `python3 -m unittest discover -s .claude/bin -p test_agentic.py`;
   - `python3 -m unittest discover -s .claude/bin -p test_definitions.py`;
@@ -302,6 +306,7 @@ Contracts designed twice:
 ## 11. Risks and open questions
 - A scoped verify can miss a regression in a package not being fixed. The full verify that follows every scoped green catches it before the review.
 - A test that the selection misses, such as a test outside the package that the failing lines do not name, waits for the full verify.
+- `docs/how-to/onboarding.md` mentions `files_command` and has no owner here; `scoped_tests` is documented in `architect.md` and `how-it-works.md` only, and the onboarding guide can gain it later.
 - The time saved is not measured. It depends on each project's suite; the retro's 936 s acceptance run is the case it targets.
 - Rollback: remove `scoped_tests` from the manifest, or install 2.25.0.
 
