@@ -43,3 +43,4 @@ Extends the [common rules](common.md).
 | types | `mypy src` or `pyright` |
 | lint | `ruff check .` (and `ruff format --check .`) |
 | tests | `python3 -m pytest -q` or `python3 -m unittest discover -s tests` |
+| security | `bandit -q -r src` |

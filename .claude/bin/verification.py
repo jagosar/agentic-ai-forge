@@ -332,9 +332,25 @@ def normal_failure(line):
     counted = COUNT_BEFORE_RE.sub(r"\1N", COUNT_AFTER_RE.sub("N", DURATION_RE.sub("", line)))
     return " ".join(counted.split())[:MAX_TAIL_LINE]
 
-def failure_lines(lines):
-    """The lines of an output that name a failure, normalised, without repeats."""
+SECURITY_PHASE = "security"  # design 0055: its tools print findings without failure words
+FINDING_PATH_RE = re.compile(r"[\w.-]+(?:/[\w.-]+)*\.[A-Za-z]\w*")
+POSITION_RE = re.compile(r"(\.[A-Za-z]\w*):\d+(?::\d+)?")
+ADVISORY_RE = re.compile(r"\b(?:CVE-\d{4}-\d+|GHSA(?:-\w{4}){3}|RUSTSEC-\d{4}-\d+|GO-\d{4}-\d+|PYSEC-\d{4}-\d+)\b")
+
+def failure_lines(lines, security=False):
+    """The lines of an output that name a failure, normalised, without repeats. With `security`, the lines that
+    name a file or an advisory id, with the position after a path removed: a finding that moved is the same finding,
+    and a timestamp or a total is no finding (design 0055)."""
+    if security:
+        found = {normal_failure(POSITION_RE.sub(r"\1", line)) for line in lines
+                 if FINDING_PATH_RE.search(line) or ADVISORY_RE.search(line)}
+        return sorted(found - {""})
     return sorted({normal_failure(line) for line in lines if FAILURE_LINE_RE.search(line)} - {""})
+
+def _is_new(line, new, security):
+    """Whether an output line is one of a phase's new failures, read as failure_lines reads it."""
+    found = failure_lines([line], True) if security else [normal_failure(line)]
+    return bool(found) and found[0] in new
 
 def scan_lines(manifest, key, console):
     """The lines failure comparison and attribution read for one command, and its report's state ("read", "unread",
@@ -515,7 +531,8 @@ def baseline(manifest):
     saved = []
     for ph in phases:
         scan = ph.pop("_scan", None)
-        saved.append(dict(ph, failures=failure_lines(scan)) if ph.get("passed") is False else ph)
+        failures = failure_lines(scan, ph.get("name") == SECURITY_PHASE) if ph.get("passed") is False else None
+        saved.append(dict(ph, failures=failures) if failures is not None else ph)
     STATE.mkdir(parents=True, exist_ok=True)
     BASELINE.write_text(json.dumps({"phases": saved}, ensure_ascii=False, indent=2), encoding="utf-8")
     failing = [p["name"] for p in phases if p.get("passed") is False]
@@ -542,7 +559,8 @@ def verify(manifest):
         known = base.get(ph["name"], {}).get("failures")  # absent in a baseline from an earlier version
         if base.get(ph["name"], {}).get("report") != ph.get("report"):
             known = None  # a report read on one side only: the lines differ in form, compare the phase
-        new = [f for f in failure_lines(ph["_scan"]) if f not in set(known)] if known is not None else []
+        found = failure_lines(ph["_scan"], ph["name"] == SECURITY_PHASE)
+        new = [f for f in found if f not in set(known)] if known is not None else []
         if ph["passed"]:
             ph["status"] = "ok"
         elif was is False and not new:
@@ -551,7 +569,8 @@ def verify(manifest):
             ph["status"] = "regression"
             ph["new_failures"] = new[:10]
             # only the new failures say who broke something: the old ones belong to nobody in this run
-            ph["_scan"] = [line for line in ph["_scan"] if normal_failure(line) in new]
+            sec = ph["name"] == SECURITY_PHASE
+            ph["_scan"] = [line for line in ph["_scan"] if _is_new(line, new, sec)]
         else:
             ph["status"] = "regression" if was else "fails"
     if at_entity(manifest)["command"]:
@@ -561,7 +580,7 @@ def verify(manifest):
     for ph in phases:
         scan = ph.pop("_scan", [])
         if ph.get("status") in ("regression", "fails"):
-            ph["failing_lines"] = failure_lines(scan)[:MAX_FAILING_LINES]
+            ph["failing_lines"] = failure_lines(scan, ph["name"] == SECURITY_PHASE)[:MAX_FAILING_LINES]
             quality = ph["name"] == "quality"  # its lines name the file at fault: the owner by path, or a zone
             if quality:
                 zone_suspects = {z: {"phases": ["quality"], "files": f} for z, f in zone_files(manifest, scan).items()}

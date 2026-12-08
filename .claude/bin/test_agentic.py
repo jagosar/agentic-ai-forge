@@ -494,7 +494,7 @@ class PipelineCommandTests(Base):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         out = json.loads(r.stdout)
         names = [p["name"] for p in out["phases"]]
-        self.assertEqual(names, ["build", "types", "lint", "tests", "acceptance"])
+        self.assertEqual(names, ["build", "types", "lint", "tests", "security", "acceptance"])
         self.assertTrue(out["phases"][0]["skipped"])
         self.repo.write("lint.py", "import sys\nsys.exit(2)\n")
         r = self.repo.run("verify")

@@ -1,5 +1,5 @@
 {
-  "code_lines": 11197,
-  "prompt_bytes": 116738,
-  "why": "2.24.16 (design 0054, issue 67): +72 code lines for debt.py, the debt command and the malformed-marker check; +371 prompt bytes for the implementer's shortcut rule"
+  "code_lines": 11222,
+  "prompt_bytes": 117685,
+  "why": "2.24.17 (design 0055, issue 193): +25 code lines for the security phase's finding lines (file or advisory id, position ignored); +947 prompt bytes for the security row of each rules file and the architect's proposal"
 }

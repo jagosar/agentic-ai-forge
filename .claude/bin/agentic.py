@@ -19,8 +19,8 @@ Subcommands:
   seq CMD [ARGS] + CMD [ARGS] ...
                       Runs several of the commands above in order, stopping at the first that fails; one JSON line out.
   baseline            Baseline: the verify phases BEFORE touching anything (separates regressions from existing failures).
-  verify              Build/types/lint/tests phases + green acceptance, compared with the baseline. JSON, with the
-                      work packages that own what a failure mentions ("suspects").
+  verify              Build/types/lint/tests/security phases + green acceptance, compared with the baseline. JSON,
+                      with the work packages that own what a failure mentions ("suspects").
   sync-permissions    Adds to .claude/settings.local.json the permissions the agents need.
   save-result [FILE] [--run RUN_ID]
                       Saves the workflow JSON in .claude/state/runs/workflow-result.json (from FILE, which it

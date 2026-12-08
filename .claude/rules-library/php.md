@@ -42,3 +42,4 @@ Extends the [common rules](common.md).
 | types | `vendor/bin/phpstan analyse` |
 | lint | `vendor/bin/php-cs-fixer fix --dry-run` or `vendor/bin/pint --test` |
 | tests | `vendor/bin/phpunit` or `vendor/bin/pest` |
+| security | `composer audit` |

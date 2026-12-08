@@ -93,7 +93,7 @@ SYMBOL_RES = {
         r"(?:class|interface|record|enum|object|struct|protocol|trait)\s+(\w+)"),
     (".rb",): re.compile(r"^(?:class|module)\s+([A-Z][\w:]*)"),
 }
-VERIFY_PHASES = ("build", "types", "lint", "tests")
+VERIFY_PHASES = ("build", "types", "lint", "tests", "security")  # security: design 0055
 BASELINE = STATE / "baseline.json"
 # Every orchestrated agent (implementers and QA) always uses the latest Sonnet. `sonnet` is the alias
 # Claude Code resolves to the newest Sonnet it knows; it cannot be changed by config or environment.
