@@ -153,6 +153,12 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.24.18": [
+        "A long verify answer no longer stops the run (issue 203): `verify` and `baseline` write their whole JSON "
+        "under .claude/state/runs/ and print one that fits 12000 characters, marked `trimmed` when it was cut, "
+        "without shortening the failing lines QA's triage reads. `save-result` accepts an absolute path to "
+        ".agentic-result.json and saves the run's result out of the Workflow tool's wrapper (issue 205).",
+    ],
     "2.24.17": [
         "An optional `verify.security` phase (issue 193): a static analyser or dependency audit inside the gate, "
         "with a baseline, regressions routed to the package that owns the file a finding names, and findings read "
