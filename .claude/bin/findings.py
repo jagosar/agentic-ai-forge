@@ -84,6 +84,42 @@ def docs_safe(impl_defects, qa_status, pending, blocking):
             and all(not blocks(p, blocking) or tier_of(p, blocking) == "reflex" for p in pending))
 
 
+# A reflex finding on a quality limit, by its rule's words (design 0062, issue 221): re-checked with no model.
+MECHANICAL_RULES = (("width", re.compile(r"character|line length|width", re.I), None),
+                    ("function", re.compile(r"function", re.I), re.compile(r"lines?", re.I)),
+                    ("file", re.compile(r"\bfile", re.I), re.compile(r"lines?", re.I)))
+
+
+def mechanical_kind(item, blocking):
+    """'width' | 'function' | 'file' | None: a reflex item with a gate-safe `file` whose rule names a quality limit."""
+    if not isinstance(item, dict) or tier_of(item, blocking) != "reflex":
+        return None
+    path, rule = item.get("file"), item.get("rule") if isinstance(item.get("rule"), str) else ""
+    if not isinstance(path, str) or not re.fullmatch(PIN_PATH, path):
+        return None
+    return next((kind for kind, first, second in MECHANICAL_RULES
+                 if first.search(rule) and (second is None or second.search(rule))), None)
+
+
+def mechanical_key(item, blocking):
+    """'<file>:<line or 0>:<kind>' for an item with a kind, else None: the gate's argument and its answer's key."""
+    kind = mechanical_kind(item, blocking)
+    if kind is None:
+        return None
+    line = item.get("line") if isinstance(item.get("line"), int) and not isinstance(item.get("line"), bool) else 0
+    return f"{item['file']}:{line}:{kind}"
+
+
+def mechanical_args(items, blocking):
+    """The keys of the mechanical items, each once, in order, at most PIN_MAX_ARGS."""
+    keys = []
+    for item in items:
+        key = mechanical_key(item, blocking)
+        if key and key not in keys and len(keys) < PIN_MAX_ARGS:
+            keys.append(key)
+    return keys
+
+
 def text_sum(text):
     """The sum of the code points of text, modulo 1000000007: a check that a long text arrived whole."""
     total = 0

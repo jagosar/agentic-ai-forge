@@ -360,6 +360,18 @@ const splitPinned = (findings, answer) => {
 }
 const conflictItem = f =>
   ({ type: 'acceptance conflict', source: 'standards-reviewer', ...f, decision: ACCEPTANCE_CONFLICT_DECISION })
+// findings.py's mechanical_kind/_key/_args: a reflex finding on a quality limit, by its rule's words (design 0062).
+const MECHANICAL = [['width', /character|line length|width/i, null], ['function', /function/i, /lines?/i],
+  ['file', /\bfile/i, /lines?/i]]
+const mechanicalKind = f => {
+  const usable = !!f && tierOf(f) === 'reflex' && typeof f.file === 'string' && PIN_PATH.test(f.file)
+  const rule = usable && typeof f.rule === 'string' ? f.rule : ''
+  const hit = MECHANICAL.find(([, first, second]) => first.test(rule) && (!second || second.test(rule)))
+  return hit ? hit[0] : null
+}
+const mechanicalKey = (f, kind = mechanicalKind(f)) =>
+  (kind ? `${f.file}:${Number.isInteger(f.line) ? f.line : 0}:${kind}` : null)
+const mechanicalArgs = items => [...new Set(items.map(f => mechanicalKey(f)).filter(Boolean))].slice(0, PIN_MAX_ARGS)
 // findings.py's qa_triage: the failing lines of a failed verification that are tests QA left red on purpose, the
 // phases made only of them, whether every blocking phase is cleared, and defects for the open QA defects lines name.
 const TRIAGED = ['quality', 'acceptance']
@@ -438,7 +450,8 @@ const unchangedClaims = (report, out, id) => {
   const seen = changedBy(out, id)
   return report && Array.isArray(report.files) && seen ? claimsUnseen(report.files, seen, str(plan.root)) : []
 }
-const run = { result: 'REVIEW', stages: [], baseline: null, work_packages: {}, verification: null, review: null, qa: null, test_audit: null, docs: null, fix_cycles: 0, pending: [], not_checked: [], gate_denials: {}, verification_failures: [], agent_calls: 0, environment_retries: [], qa_passes: [], acceptance_repairs: [], qa_known_failures: [], gate_timeouts: [], test_file_repairs: [], flaky_claims: [], verifier_model: null }
+const run = { result: 'REVIEW', stages: [], baseline: null, work_packages: {}, verification: null, review: null, qa: null, test_audit: null, docs: null, fix_cycles: 0, pending: [], not_checked: [], gate_denials: {}, verification_failures: [], agent_calls: 0, environment_retries: [], qa_passes: [], acceptance_repairs: [], qa_known_failures: [], gate_timeouts: [], test_file_repairs: [], flaky_claims: [], verifier_model: null,
+  qa_test_repairs: [], mechanical_closed: [] }
 // Keeps each report's not_checked per call; passes `model` only when set (escalation); counts every call, failed too.
 const report = async (prompt, opts) => {
   const { model, ...rest } = opts
@@ -1135,6 +1148,51 @@ const withoutCleared = (v, cleared) => {
   }
   return { ...v, suspects }
 }
+// pipeline_repair.repair_qa_tests: a failing test of QA's zone goes back to QA once per run (design 0062).
+let qaTestsRepaired = false
+const QA_REPAIR = failing => 'Repair the tests of your zone that fail at verification, according to ' +
+  `architecture.md. The failing files and lines, as JSON:\n${failing}\nIf a test is wrong (a limit too tight, a ` +
+  'wrong expectation), fix it. If it shows a real defect in the code, leave it red, list it in red_tests and report ' +
+  'the defect. Run only these tests and the full suite again; do not repeat the rest of your pass.'
+const fitsQaRepair = (most = plan.max_agent_calls) => most == null || 2 + (plan.docs ? 1 : 0) <= most - run.agent_calls
+const repairQaTests = async v => {
+  const found = v && typeof v === 'object' ? v.qa_suspects : null
+  const files = found && Array.isArray(found.files) ? found.files : []
+  if (qaTestsRepaired || !files.length || !fitsQaRepair()) return null
+  qaTestsRepaired = true
+  const opened = step(await seq(['open-stage qa'], 'open-stage qa'), 0)
+  if (!ok(opened)) return { end: stop('verification', 'the QA stage could not be opened to repair its tests') }
+  const failing = JSON.stringify({ files, lines: found.lines || [] })
+  const r = await report(QA_REPAIR(failing) + RULES, { agentType: 'qa', label: 'qa (test repair)', schema: QA_SCHEMA })
+  const status = r ? r.status : null, verdict = status === 'PASS' ? 'pass' : 'fail'
+  const closed = await closeSeq([`close-stage qa QA=${verdict}`], 'close-stage qa')
+  const wrote = 'files changed during the QA test repair outside its zone'
+  if (!ok(step(closed, 0))) return { end: stop('verification', wrote) }
+  const defects = r && Array.isArray(r.defects) ? r.defects : []
+  run.qa_test_repairs.push({ files, status, defects })
+  const impl = defects.filter(d => d && d.kind === 'implementation' && blocks(d) && isWp(d.wp))
+    .map(d => ({ source: 'qa', ...d }))
+  const eligible = impl.length ? splitByLimit(impl) : []
+  const fixed = eligible.length ? await fixCycle(eligible, false) : null
+  if (fixed) return fixed.stopped ? { end: fixed.stopped } : { again: true, post: fixed.post }
+  const tail = await seq(WAVE_TAIL, 'verify')
+  return { again: true, post: tail ? tail.steps : [] }
+}
+// pipeline_repair.close_mechanical: pending reflex findings on a quality limit that hold now are closed (0062).
+const closeMechanical = async impl => {
+  const args = mechanicalArgs(run.pending)
+  if (!args.length) return impl
+  const answer = step(await seq([`mechanical ${args.join(' ')}`], 'mechanical'), 0)
+  const found = ok(answer) ? lastJson(answer.output) : null
+  const closed = new Set(found && Array.isArray(found.closed) ? found.closed.filter(k => args.includes(k)) : [])
+  if (!closed.size) return impl
+  const shut = p => closed.has(mechanicalKey(p))
+  run.mechanical_closed.push(...run.pending.filter(shut))
+  for (const b of [limitPending, conflictPending, newPending]) b.splice(0, b.length, ...b.filter(p => !shut(p)))
+  qaPending = qaPending.filter(p => !shut(p))
+  run.pending = pendingNow()
+  return impl.filter(d => !shut(d))
+}
 async function failedVerification(v) {
   // Each failed verification stays in the result: the run's last verification overwrites the earlier ones.
   const V = run.verification && typeof run.verification === 'object' ? run.verification : {}
@@ -1158,7 +1216,10 @@ async function failedVerification(v) {
   defects.push(...t.defects.filter(d => isWp(d.wp) && !owned.has(d.wp)))
   const named = t.open.map(d => `${d.id} (${typeof d.wp === 'string' ? d.wp : 'no WP'})`).join(', ')
   const note = t.open.length ? `; QA's open defects: ${named}` : ''
-  if (!defects.length) return { end: stop('verification', verificationStopDetail(run.verification, note)) }
+  if (!defects.length) {
+    const repaired = await repairQaTests(run.verification)
+    return repaired || { end: stop('verification', verificationStopDetail(run.verification, note)) }
+  }
   const eligible = splitByLimit(defects)
   run.pending = pendingNow()
   if (!eligible.length) return { end: run }
@@ -1263,9 +1324,10 @@ while (true) {
   qaPending = baseline
   run.pending = pendingNow()
   if (eligible.length === 0) {
+    const open = await closeMechanical(implDefects)  // design 0062
     if (qaEnvironmentBlocked(qa)) run.detail = QA_NOT_RUN_DETAIL
-    run.result = implDefects.length || qa.status === 'BLOCKER' || run.pending.some(p => blocks(p)) ? 'REVIEW' : 'OK'
-    const docs = plan.docs && (run.result === 'OK' || docsSafe(implDefects, qa.status, run.pending))
+    run.result = open.length || qa.status === 'BLOCKER' || run.pending.some(p => blocks(p)) ? 'REVIEW' : 'OK'
+    const docs = plan.docs && (run.result === 'OK' || docsSafe(open, qa.status, run.pending))
     const fin = await closeSeq([closeQa, ...(docs ? [...(plan.codemap ? ['codemap'] : []), 'open-stage docs'] : [])], 'close-stage qa')
     if (!ok(step(fin, 0))) return stop('qa', 'files changed during the QA stage outside its zone')
     if (docs) {

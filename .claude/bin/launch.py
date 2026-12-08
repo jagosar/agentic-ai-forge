@@ -54,7 +54,7 @@ SEQ_PRINT_MAX = 24_000  # seq's whole printed line (design 0058); the whole payl
 SEQ_TRIMMED_TEXT = 500  # what is left of a step's output with no JSON line when the line is trimmed
 
 SEQ_COMMANDS = {"pipeline-plan", "briefs", "baseline", "open-stage", "close-stage", "verify", "codemap", "docs-check",
-                "acceptance", "callers", "hooks-check", "pinned"}
+                "acceptance", "callers", "hooks-check", "pinned", "mechanical"}
 
 PIPELINE_STATE = STATE / "pipeline.json"
 
@@ -214,6 +214,7 @@ def usage_of(path, spent=0.0):
     total = data.get("total_cost_usd")
     return {"input": (u.get("input_tokens") or 0) + (u.get("cache_creation_input_tokens") or 0),
             "cache_read": u.get("cache_read_input_tokens") or 0, "output": u.get("output_tokens") or 0,
+            "cache_write": u.get("cache_creation_input_tokens") or 0,  # 0062: a part of input, shown apart
             "cost_usd": None if total is None else round(max(total - spent, 0), COST_DECIMALS),
             "turns": data.get("num_turns") or 0}
 

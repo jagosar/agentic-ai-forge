@@ -48,7 +48,8 @@ class OddShapesTests(unittest.TestCase):
                                           cache_creation_input_tokens=2.5),
                                   message("m2", input_tokens=4, output_tokens=6)]})
         self.assertEqual(found["by_agent"], [{"id": "QA", "agent": "qa", "label": "qa", "model": "m", "input": 4,
-                                              "cache_read": 0, "output": 6, "turns": 2, "cost_usd": None}])
+                                              "cache_read": 0, "cache_write": 0, "output": 6, "turns": 2,
+                                              "cost_usd": None}])
 
     def test_lines_without_an_id_or_a_usage_are_skipped(self):
         found = self.usage([agent("a", agentType="reviewer", label="reviewer")],

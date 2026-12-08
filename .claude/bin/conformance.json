@@ -3869,6 +3869,157 @@
           }
         ]
       }
+    },
+    {
+      "name": "a red test in QA's zone is repaired by QA",
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {},
+            "qa_suspects": {
+              "phases": [
+                "tests"
+              ],
+              "files": [
+                "qa/test_x.py"
+              ],
+              "lines": [
+                "tests: FAIL qa/test_x.py::test_a timeout"
+              ]
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "FAIL qa/test_x.py::test_a timeout"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "exit_code": 0,
+          "output": {
+            "ok": true,
+            "blocking": [],
+            "preexisting_failures": [],
+            "suspects": {},
+            "phases": [
+              {
+                "name": "tests",
+                "passed": true
+              }
+            ]
+          }
+        }
+      ],
+      "qa": [
+        {
+          "status": "PASS",
+          "plan": [
+            "the timeout of test_a was too tight"
+          ],
+          "defects": [],
+          "gaps": []
+        }
+      ]
+    },
+    {
+      "name": "the QA test repair runs once per run",
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {},
+            "qa_suspects": {
+              "phases": [
+                "tests"
+              ],
+              "files": [
+                "qa/test_x.py"
+              ],
+              "lines": [
+                "tests: FAIL qa/test_x.py::test_a timeout"
+              ]
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "FAIL qa/test_x.py::test_a timeout"
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "qa": [
+        {
+          "status": "PASS",
+          "plan": [
+            "the timeout of test_a was too tight"
+          ],
+          "defects": [],
+          "gaps": []
+        }
+      ]
+    },
+    {
+      "name": "a mechanical finding that now holds is closed",
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "findings": [
+            {
+              "wp": "WP-02",
+              "file": "src/b/x.py",
+              "line": 3,
+              "problem": "STANDARDS-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "severity": "low",
+              "rule": "no line over 120 characters"
+            }
+          ],
+          "not_checked": []
+        }
+      ],
+      "re_review": {
+        "standards-reviewer": [
+          {
+            "verdict": "NOT_ADDRESSED"
+          }
+        ]
+      },
+      "gate_fail": [
+        {
+          "prefix": "mechanical",
+          "exit_code": 0,
+          "output": {
+            "closed": [
+              "src/b/x.py:3:width"
+            ],
+            "kept": []
+          }
+        }
+      ]
     }
   ]
 }

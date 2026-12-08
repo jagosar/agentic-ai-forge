@@ -44,13 +44,13 @@ def _count(value):
 
 
 def _transcript_usage(path):
-    """{"input", "cache_read", "output", "turns"} of one agent's transcript, or None when it cannot be read. One API
-    message is written on several lines with the same id: it counts once."""
+    """{"input", "cache_read", "cache_write", "output", "turns"} of one agent's transcript, or None when it cannot be
+    read. One API message is written on several lines with the same id: it counts once."""
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
     except (OSError, ValueError):
         return None
-    seen, total = set(), {"input": 0, "cache_read": 0, "output": 0, "turns": 0}
+    seen, total = set(), {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "turns": 0}
     for line in lines:
         try:
             message = json.loads(line).get("message")
@@ -63,6 +63,7 @@ def _transcript_usage(path):
         seen.add(ident)
         total["input"] += _count(used.get("input_tokens")) + _count(used.get("cache_creation_input_tokens"))
         total["cache_read"] += _count(used.get("cache_read_input_tokens"))
+        total["cache_write"] += _count(used.get("cache_creation_input_tokens"))  # 0062: a part of input
         total["output"] += _count(used.get("output_tokens"))
         total["turns"] += 1
     return total

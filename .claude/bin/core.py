@@ -446,12 +446,13 @@ def usage_records():
 
 def usage_summary(records):
     costs = [r["cost_usd"] for r in records if r.get("cost_usd") is not None]
-    total = {k: sum(r.get(k) or 0 for r in records) for k in ("input", "cache_read", "output", "turns")}
+    total = {k: sum(r.get(k) or 0 for r in records) for k in ("input", "cache_read", "cache_write", "output", "turns")}
     return {"total": {**total, "cost_usd": sum(costs) if costs else None}, "by_agent": records}
 
 def usage_line(r):
     cost = "?" if r.get("cost_usd") is None else f"{r['cost_usd']:.2f}"
-    return f"in {r['input']} · cache {r['cache_read']} · out {r['output']} · ${cost}"
+    write = r.get("cache_write") or 0  # absent in a record written before design 0062
+    return f"in {r['input']} · cache {r['cache_read']} · write {write} · out {r['output']} · ${cost}"
 
 def ledger_render():
     d = ledger_read()
