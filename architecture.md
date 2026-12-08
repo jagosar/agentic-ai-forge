@@ -53,6 +53,7 @@ Python 3.9+ (standard library only), and the Node.js the CI uses for `test_workf
 .claude/bin/mechanical.py                WP-03  new: check(items)
 .claude/bin/agentic.py                   WP-03  the mechanical command
 .claude/bin/installer.py                 WP-03  INSTALL_BIN gains mechanical
+.claude/bin/test_definitions.py          WP-03  the command count, 42 to 43
 .claude/bin/launch.py                    WP-04  usage_of gains cache_write; SEQ_COMMANDS gains mechanical
 .claude/bin/core.py                      WP-04  usage_summary and usage_line
 .claude/bin/workflow_usage.py            WP-04  cache_write
@@ -116,13 +117,14 @@ docs/how-it-works.md                     WP-05
 def run_phases(manifest, by, started, classify=None):
     """classify(phase) -> (phase, blocks): the phase as classify returns it (retry_flaky gives a new dict) and
     whether it blocks; run_phases keeps the returned phase. With it, after the first blocking phase the remaining
-    VERIFY_PHASES are appended as {"name", "skipped": True, "cut_after": <that phase>}; the quality phase is
+    VERIFY_PHASES, configured or not, are appended as {"name", "skipped": True, "cut_after": <that phase>}; the quality phase is
     always appended and classified. Without it (baseline), as today."""
 # verify: classify = retry_flaky, then today's status rules (lines 608-629); blocks = status in
 #   ("regression", "fails"). After a cut, acceptance is
 #   {"name": "acceptance", "skipped": True, "cut_after": <phase>} and is not run.
 #   qa_suspects: for every phase with status regression or fails other than quality, each failing line
-#   (failure_lines of its scan) holding a FINDING_PATH_RE path owned by qa_entity(manifest)["files"] adds the phase,
+#   (failure_lines of its scan, with backslashes made "/" and the repo root prefix removed, as attribute does at
+#   line 431) holding a FINDING_PATH_RE path owned by qa_entity(manifest)["files"] adds the phase,
 #   the path and "<phase>: <line>" (at most SUSPECT_MAX_LINES lines). {} when none.
 
 # .claude/bin/mechanical.py
@@ -191,7 +193,7 @@ If a test is wrong (a limit too tight, a wrong expectation), fix it. If it shows
   - Scenario: `test_agentic.Repo`.
     - `verify` = `{"lint": <exit 0>, "tests": <exit 1, prints "FAIL src/a.py">}`.
     - The acceptance command writes `acc-ran.txt` and exits 0.
-    - A baseline was taken while `tests` passed.
+    - A baseline was taken while `tests` passed, and `quality --init` was run (as `test_quality.py:372` does), so the quality phase exists.
   - Action: `agentic.py verify`.
   - Expected:
     - exit 3;
@@ -268,7 +270,7 @@ If a test is wrong (a limit too tight, a wrong expectation), fix it. If it shows
 - AC-006 · Docs and release 2.25.0
   - Expected:
     - the version is at least 2.25.0;
-    - `NOTES["2.25.0"]` is the first key, directly before `"2.24.23"`, and names `167`, `220`, `221` and `155`;
+    - `keys[keys.index("2.25.0") + 1] == "2.24.23"` over `list(upgrade.NOTES)`, and its notes name `167`, `220`, `221` and `155`;
     - `docs/how-it-works.md` holds `cut_after`, `qa_test_repairs`, `mechanical_closed` and `cache_write`, and does not hold `2.25.0`;
     - no `plugin[` line in `test_acceptance_v222.py` names `2.24.23`;
     - `quality` exits 0.
@@ -317,7 +319,9 @@ If a test is wrong (a limit too tight, a wrong expectation), fix it. If it shows
   - `.claude/quality-baseline.json` is never owned. Before WP-02 runs, the maintainer sets the JS file's stored `lines` to 1320 by hand (section 10); check: `grep -A2 'agentic-implement.js' .claude/quality-baseline.json` shows `"lines": 1320`. Its `long_lines` stays 64, so WP-02 adds no long line.
   - Keep the text "security and green acceptance" in the workflow (`test_cycle_p.py:102` checks it).
   - `implement.md` keeps exactly one line starting `- **Usage` (`test_native_usage.py:243`).
-  - `pipeline.py` may reach 800 lines, and `Pipeline.judge` at most 73. The logic lives in `pipeline_repair.py` and `findings.py`.
+  - `pipeline.py` has 775 lines against 800, and `Pipeline.judge` 71 against 73. `repair_qa_tests` and `close_mechanical` are `RepairMixin` methods in `pipeline_repair.py`; `failed_verification` gains the repair call and `judge` exactly one line (`self.close_mechanical()`).
+  - `test_pipeline.py` (751 lines) and `test_workflow.mjs` (762) have no stored allowance: each stays at most 800 lines.
+  - In the conformance world, the QA repair and QA's own pass take answers from the same `qa` list, in call order (`test_pipeline.py:129-131`): the AC-003 scenario lists the repair's answer first.
   - Summaries: `qa_test_repairs` as `[{files, status}]`, and `mechanical_closed` as `[item type]`, both in `test_pipeline.py` (summary and compared keys) and `test_workflow.mjs`.
   - The test world answers `mechanical` only through `gate_fail` (prefix `mechanical`). Elsewhere it answers nothing usable, which closes nothing.
   - `qa.md` gains one line on the repair prompt. `implement.md` gains report lines for `qa_test_repairs`, `mechanical_closed` and a phase's `cut_after`.
@@ -332,14 +336,18 @@ If a test is wrong (a limit too tight, a wrong expectation), fix it. If it shows
 - Files:
   - `.claude/bin/mechanical.py`;
   - `.claude/bin/agentic.py`;
-  - `.claude/bin/installer.py`.
+  - `.claude/bin/installer.py`;
+  - `.claude/bin/test_definitions.py`.
 - Contracts: implements `mechanical.check` and `agentic.py mechanical`.
 - ACs: AC-004 (the checks of `mechanical.check`).
 - Patterns to mirror: `.claude/bin/repo_scan.py:412-421`, `.claude/bin/quality.py:199-262`.
 - Gotchas:
   - Import `quality` and `verification.quality_state` lazily inside `check`, as `agentic.py` imports its siblings.
   - Never raise.
-  - Add the command to `agentic.py`'s command table and its usage text.
+  - Add the command to `agentic.py`'s `COMMANDS` table and to its module docstring's `Subcommands:` list
+    (`test_definitions.py:507` compares them), and move `test_definitions.py:510`'s count from 42 to 43
+    (comment `0062: mechanical`).
+  - `mechanical_args` callers pass at most 40 items (`PIN_MAX_ARGS`, `findings.py`); `check` handles any number.
 - Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_w.py -k ac_004`.
 
 #### WP-04 · cache_write
@@ -393,7 +401,7 @@ If a test is wrong (a limit too tight, a wrong expectation), fix it. If it shows
      "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/verification.py:398-410", ".claude/bin/verification.py:464-473"]},
     {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/bin/pipeline.py", ".claude/bin/pipeline_repair.py", ".claude/bin/findings.py", ".claude/workflows/agentic-implement.js", ".claude/workflows/pipeline-spec.json", ".claude/bin/conformance.json", ".claude/bin/test_pipeline.py", ".claude/bin/test_workflow.mjs", ".claude/agents/qa.md", ".claude/commands/implement.md"],
      "acs": ["AC-003", "AC-004"], "mirror": [".claude/bin/pipeline_repair.py:82-112", ".claude/workflows/agentic-implement.js:1051-1064"]},
-    {"id": "WP-03", "wave": 1, "depends_on": [], "files": [".claude/bin/mechanical.py", ".claude/bin/agentic.py", ".claude/bin/installer.py"],
+    {"id": "WP-03", "wave": 1, "depends_on": [], "files": [".claude/bin/mechanical.py", ".claude/bin/agentic.py", ".claude/bin/installer.py", ".claude/bin/test_definitions.py"],
      "acs": ["AC-004"], "mirror": [".claude/bin/repo_scan.py:412-421", ".claude/bin/quality.py:199-262"]},
     {"id": "WP-04", "wave": 1, "depends_on": [], "files": [".claude/bin/launch.py", ".claude/bin/core.py", ".claude/bin/workflow_usage.py", ".claude/bin/receipt.py", ".claude/bin/test_launcher.py", ".claude/bin/test_native_usage.py", ".claude/bin/test_workflow_usage.py"],
      "acs": ["AC-005"], "mirror": [".claude/bin/launch.py:208-218", ".claude/bin/workflow_usage.py:53-69"]},
@@ -404,6 +412,7 @@ If a test is wrong (a limit too tight, a wrong expectation), fix it. If it shows
 ```
 
 ## 9. Test strategy
+- Before WP-02: the maintainer raises the JS file's stored `lines` to 1320 in `.claude/quality-baseline.json` by hand, and the plan's `baseline` is taken after that.
 - Temporary repos for `verify`, `mechanical` and the usage records.
 - Conformance scenarios run on both engines for the repair and the re-check.
 - `test_cycle_w.py` is written first.
@@ -435,6 +444,7 @@ Contracts designed twice:
 - The rule-text regex can miss a mechanical finding worded differently. It then stays pending, as today.
 - QA's repair can turn a test green by loosening it. The repair runs in QA's zone and the next verify runs the whole suite, but the decision is QA's. The record (`qa_test_repairs`) shows it for the person.
 - How the retro's long-line findings stayed in its result was not reproduced here (#221). The re-check closes them whatever the path.
+- `qa_suspects` needs a failing line that names the file (pytest's `FAILED qa/test_x.py::t`, Pester's script path). A runner that prints only a test's name (unittest's `FAIL: t (test_x.T)`) gives none, and the run stops with `NO_OWNER` as today.
 
 ## Annex A · Conflict scan
 
