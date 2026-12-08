@@ -76,10 +76,10 @@ No new data. The stopped result gains `"relaunch": <RELAUNCH>`.
 ```python
 # .claude/bin/stage.py
 BRANCH_KEYS = ("remote", "merge", "rebase", "pushremote")  # git lowercases variable names
-def config_lines(text, branch):
-    """The lines of `git config --list` output that a stage protects: every line except those whose key is
-    branch.<name>.<var>, unless <name> == branch and <var> is in BRANCH_KEYS. The subsection name is everything
-    between "branch." and the last "." of the key; a key is what precedes the first "=". Sorted. Pure."""
+def config_lines(entries, branch):  # entries: list[str], each "key\nvalue" or "key" (git config --list --null)
+    """The entries a stage protects: every one except those whose key is branch.<name>.<var>, unless
+    <name> == branch and <var> is in BRANCH_KEYS. The key is what precedes the first newline; the subsection
+    name is everything between "branch." and the key's last ".". Sorted. Pure."""
 def ref_lines(text, branch):
     """The lines of `git for-each-ref --format=%(refname) %(objectname)` output that a stage protects: every line
     except refs/remotes/* and refs/heads/<name> for a name other than `branch`. Sorted. Pure."""
@@ -89,8 +89,9 @@ def ref_lines(text, branch):
 ```
 
 - `stop()`: `{**run, "result": "REVIEW", "failed_stage", "detail", "relaunch": RELAUNCH, **extra}`, and the same in the JS, on the existing `stop` lines (no new line in the JS).
+- `implement.md:57` (the Status bullet) names `relaunch` next to `failed_stage` and `detail`, and `implement.md:58` says to relaunch, following `relaunch`, instead of "resume the run".
 - `implement.md:35` becomes one line for any stopped run of the native workflow: read its `relaunch`, do not resume it from `/workflows`, run `agentic.py release`, then relaunch with `args` `{}` when `failed_stage` is `prepare`, `baseline` or `wave 0`, else with `start_wave`. It keeps the phrases "do not resume", "/workflows", "start_wave" and "wave 0" on that line.
-- `git_state` runs `git config --file <common>/config --list --null`: entries are split on NUL, and key and value on the first newline, so a multi-line value is one entry. Each entry is passed to `config_lines` as `key=value`. When the command fails, the output is empty and the hash is of "".
+- `git_state` runs `git config --file <common>/config --list --null`, splits the output on NUL (empty entries dropped) and hashes `"\0".join(config_lines(entries, branch))`. When the command fails, the list is empty and the hash is of "".
 - The scratch sentence, added (not replacing) in `COMMANDS_TEXT` right after the build sentence, and at the end of `test-author.md` rule 4:
 
 ```text
@@ -109,7 +110,7 @@ Logs and reports a command writes go under `.agentic-tmp/`, by their exact path 
 ### Acceptance criteria
 
 - AC-001 · Other branches' config and refs do not stop a stage (#214)
-  - Scenario: a temporary repo (`test_agentic.Repo`) with one commit on its branch, `snapshot 1` taken.
+  - Scenario: a temporary repo (`test_agentic.Repo`, which only runs `git init`): the test makes its first commit, reads the branch name with `git symbolic-ref --short HEAD` (never assumes `main`), and takes `snapshot 1`. A second worktree goes in its own `tempfile.mkdtemp()` folder, outside the repo, removed in cleanup.
   - Action: `check-wave 1` after each change, each on a fresh repo:
     - `git config branch.other.vscode-merge-base main`;
     - `git branch other`, then a commit on `other` made from a second worktree (`git worktree add`);
@@ -128,7 +129,7 @@ Logs and reports a command writes go under `.agentic-tmp/`, by their exact path 
     - `check-wave 1` exits 0 after writing `.agentic-tmp-at.log` at the root;
     - `stage.DEFAULT_IGNORE` holds `.agentic-tmp*`;
     - `brief.COMMANDS_TEXT` and `test-author.md` hold `.agentic-tmp/at.log`.
-  - Must not: ignore `src/agentic-tmp.py`, so `check-wave 1` exits 3 when it is written outside every zone.
+  - Must not: ignore `src/agentic-tmp.py` (no leading dot), so `check-wave 1` exits 3 when it is written outside every zone. Matching at any depth is intended: `src/.agentic-tmp.log` is ignored too.
   - Check: `test_cycle_t.py`.
   - WP: WP-01
 
@@ -138,7 +139,7 @@ Logs and reports a command writes go under `.agentic-tmp/`, by their exact path 
     - both engines agree on `relaunch` in every scenario (`test_pipeline.py`'s comparison);
     - every scenario whose `failed_stage` is set has `relaunch` equal to `pipeline_parts.RELAUNCH`;
     - a scenario that ends without a stop has `relaunch` null;
-    - `implement.md` holds `relaunch`.
+    - `implement.md`'s Status line (the one starting `- **Status:**`) holds `relaunch`, and no line of `implement.md` holds "resume the run".
   - Must not: change `detail`.
   - Check: `test_cycle_t.py`.
   - WP: WP-02
@@ -186,7 +187,7 @@ Logs and reports a command writes go under `.agentic-tmp/`, by their exact path 
 - Patterns to mirror: `.claude/bin/test_pipeline.py:158-185`, `.claude/workflows/agentic-implement.js:508-510`.
 - Gotchas:
   - `test_workflow.mjs` and `test_pipeline.py` must summarise `relaunch` the same way: null when absent.
-  - The JS file has 1284 lines against a limit of 1290, and its long lines must not grow: put `relaunch` on the existing `stop` lines.
+  - The JS file has 1284 lines against a limit of 1290, and its long lines must not grow: put `relaunch: RELAUNCH,` on line 510, before `...(extra || {})`.
 - Validation:
   - `node .claude/bin/test_workflow.mjs`;
   - `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`.
