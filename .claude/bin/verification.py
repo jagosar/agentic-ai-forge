@@ -1,6 +1,7 @@
 """Verification: manifest commands run without a shell, the acceptance check, the baseline and verify phases with their
 failure attribution, and the clean-code ratchet (quality.py) as a command and as a phase.
 """
+import copy
 import json
 import os
 import re
@@ -519,6 +520,59 @@ def retry_environment(manifest, phases, started):
         out.append(dict(again, environment=True) if environment_failed(again) else again)
     return out
 
+# The printed verify and baseline JSON (design 0056, issue 203): the workflow only gets the gatekeeper's Bash answer,
+# which Claude Code cuts beyond its own limit (not measured); `seq` wraps this answer with others, escaped once more.
+PRINT_MAX_CHARS = 12000
+TRIMMED_TAIL = 3
+TRIMMED_SUSPECT_LINES = 5
+TRIMMED_STRING = 120
+
+
+def _trim_strings(value):
+    if isinstance(value, str):
+        return value[:TRIMMED_STRING]
+    if isinstance(value, list):
+        return [_trim_strings(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _trim_strings(v) for k, v in value.items()}
+    return value
+
+
+def _trim_steps(data):
+    """The ways to shorten a verify or baseline JSON, mildest first. failing_lines and new_failures are never
+    shortened: QA's triage clears a phase only when its list is shorter than QA_TRIAGE_MAX_LINES."""
+    phases = [p for p in data.get("phases", []) if isinstance(p, dict)]
+    suspects = [s for s in (data.get("suspects") or {}).values() if isinstance(s, dict)]
+    yield lambda: [p.update(tail=p["tail"][-TRIMMED_TAIL:]) for p in phases if isinstance(p.get("tail"), list)]
+    yield lambda: [s.update(lines=s["lines"][:TRIMMED_SUSPECT_LINES]) for s in suspects
+                   if isinstance(s.get("lines"), list)]
+    yield lambda: [p.pop("tail", None) for p in phases]
+    yield lambda: [s.pop("lines", None) for s in suspects]
+
+
+def bounded(data, full_path):
+    """The JSON text of `data` within PRINT_MAX_CHARS, trimmed step by step when it is longer, marked `trimmed`
+    with the `full` file's path; printed over the budget only when no step is left (design 0056)."""
+    text = json.dumps(data, ensure_ascii=False)
+    if len(text) <= PRINT_MAX_CHARS:
+        return text
+    out = dict(copy.deepcopy(data), trimmed=True, full=full_path)
+    for step in _trim_steps(out):
+        step()
+        text = json.dumps(out, ensure_ascii=False)
+        if len(text) <= PRINT_MAX_CHARS:
+            return text
+    return json.dumps(_trim_strings(out), ensure_ascii=False)
+
+
+def print_bounded(data, name):
+    """Writes the whole JSON to .claude/state/runs/<name> and prints its bounded form."""
+    full = STATE / "runs" / name
+    full.parent.mkdir(parents=True, exist_ok=True)
+    full.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(bounded(data, full.relative_to(ROOT).as_posix()))
+
+
 def baseline(manifest):
     """Baseline: the state of the verify phases BEFORE touching anything. Separates regressions from existing failures.
     Without verify commands there is nothing to measure: it does nothing (the workflow always asks for it)."""
@@ -538,8 +592,8 @@ def baseline(manifest):
     failing = [p["name"] for p in phases if p.get("passed") is False]
     ledger_stage("baseline", "OK" if not failing else "with existing failures: " + ", ".join(failing))
     environment = [p["name"] for p in phases if p.get("environment")]
-    print(json.dumps({"phases": phases, "preexisting_failures": failing, "environment_failures": environment},
-                     ensure_ascii=False))
+    print_bounded({"phases": phases, "preexisting_failures": failing, "environment_failures": environment},
+                  "baseline-full.json")
     errored = [p["name"] for p in phases if p.get("exit") in (124, 126, 127)]
     sys.exit(1 if errored or environment else 0)
 
@@ -593,8 +647,8 @@ def verify(manifest):
     preexisting = [p["name"] for p in phases if p.get("status") == "pre-existing failure"]
     ok = not blocking
     ledger_stage("verification", "OK" if ok else "REVIEW: " + ", ".join(blocking))
-    print(json.dumps({"ok": ok, "blocking": blocking, "preexisting_failures": preexisting, "suspects": suspects,
-                      "zone_suspects": zone_suspects, "timed_out": [p["name"] for p in phases if p.get("timed_out")],
-                      "flaky": [{"phase": p["name"], "tests": p["flaky"]} for p in phases if p.get("flaky")],
-                      "phases": phases}, ensure_ascii=False))
+    print_bounded({"ok": ok, "blocking": blocking, "preexisting_failures": preexisting, "suspects": suspects,
+                   "zone_suspects": zone_suspects, "timed_out": [p["name"] for p in phases if p.get("timed_out")],
+                   "flaky": [{"phase": p["name"], "tests": p["flaky"]} for p in phases if p.get("flaky")],
+                   "phases": phases}, "verify.json")
     sys.exit(0 if ok else 3)
