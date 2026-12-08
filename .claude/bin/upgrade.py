@@ -153,6 +153,12 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.24.20": [
+        "A green verify is no longer lost to the gatekeeper's output limit (issue 212): `callers` prints at most "
+        "6000 characters and writes its whole list to .claude/state/runs/callers.json, which the reviewer is told "
+        "to read when the list is cut; every `seq` call writes .claude/state/runs/seq.json and prints at most 24000 "
+        "characters, keeping each step's last JSON line whole.",
+    ],
     "2.24.19": [
         "QA follows the project's verification guides (issue 190): the manifest's `qa.guides` lists Markdown files "
         "with numbered manual checks, `validate` checks they exist, QA's full pass is told to follow them and "

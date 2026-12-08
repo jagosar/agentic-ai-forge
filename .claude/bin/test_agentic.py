@@ -952,9 +952,10 @@ class CallersTests(Base):
         self.commit()
         self.repo.write("src/a.py", "".join(f"def {n}():\n    return 1\n\n\n" for n in names))
         out = self.callers()
-        self.assertEqual(len(out["callers"]), 80)
-        self.assertTrue(out["truncated"])
-        self.assertEqual([c["symbol"] for c in out["callers"]][:10], ["s0"] * 10)
+        whole = json.loads((self.repo.dir / ".claude/state/runs/callers.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(whole["callers"]), 80)  # the printed list is bounded (design 0058)
+        self.assertTrue(whole["truncated"] and out["truncated"])
+        self.assertEqual([c["symbol"] for c in whole["callers"]][:10], ["s0"] * 10)
 
     def test_without_git_or_without_a_commit_it_still_answers(self):
         self.repo.write("src/a.py", "def f():\n    pass\n")

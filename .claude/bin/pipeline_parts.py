@@ -74,7 +74,7 @@ CALLERS_PROMPT = ("\nCallers, outside the diff, of the public symbols this chang
                   "(the reviewer must read them), as JSON:\n{items}\nA change that breaks one of them is a finding "
                   "on the package that "
                   "owns the changed symbol, even though the caller's file was not touched.{truncated}")
-CALLERS_TRUNCATED = " The list is truncated."
+CALLERS_TRUNCATED = " The list is truncated; the whole list is in .claude/state/runs/callers.json."
 
 
 def callers_of(step):
