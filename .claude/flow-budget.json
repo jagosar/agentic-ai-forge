@@ -1,5 +1,5 @@
 {
-  "code_lines": 11396,
+  "code_lines": 11460,
   "prompt_bytes": 118509,
-  "why": "2.24.19 (design 0057, issue 190): +101 code lines for qa.guides (validate check, plan key, guides sentence, guide_step_items in both engines, QA schema) and +824 prompt bytes for the qa.md and architect.md lines"
+  "why": "2.24.20 (design 0058, issue 212): +64 code lines for the bounded callers answer (bounded_callers, save_run_json) and seq's bounded line (bounded_seq), and the reviewer's truncated sentence in the JS; prompt bytes unchanged"
 }

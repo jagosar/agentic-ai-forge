@@ -12,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from core import (  # noqa: E402
     ARCHIVE_DIR, DEFAULT_CODEMAP, ManifestError, ROOT, RULES_DIR, RULES_LIBRARY, SKIP_DIRS, at_entity, codemap_path,
-    die, docs_entity, ledger_stage, load_manifest, owns, qa_entity, source_files, symbol_re
+    STATE, die, docs_entity, ledger_stage, load_manifest, owns, qa_entity, source_files, symbol_re
 )
 
 # Signals for each rules pack: project files (in any folder) and code extensions.
@@ -185,6 +185,8 @@ CALLER_RE_TEMPLATE = r"(?<![\w$])%s(?![\w$])"  # the symbol as a whole word; $ f
 
 EMPTY_CALLERS = {"changed": [], "symbols": {}, "callers": [], "truncated": False}
 
+CALLERS_PRINT_MAX = 6000  # the printed callers line (design 0058); the whole answer goes to runs/callers.json
+
 # ---------- pins: acceptance tests that fix the text of a line ----------
 
 PIN_PATH = r"[A-Za-z0-9_.@-]+(?:/[A-Za-z0-9_.@-]+)*"  # the same pattern as findings.PIN_PATH (a test holds them equal)
@@ -284,18 +286,48 @@ def find_callers(changed, symbols):
         out = out[:CALLERS_MAX]
     return out, truncated
 
+def save_run_json(name, data):
+    """Writes `data` whole to .claude/state/runs/<name>; its repo-relative path, or None when it cannot be written."""
+    path = STATE / "runs" / name
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    except OSError as e:
+        print(f"[agentic] {name} not saved: {e}", file=sys.stderr)
+        return None
+    return path.relative_to(ROOT).as_posix()
+
+def bounded_callers(data, full_path):
+    """The JSON text of a callers answer within CALLERS_PRINT_MAX (design 0058). When longer: trimmed, the `full`
+    path unless None, `changed` and `symbols` emptied (no engine reads them), then callers dropped from the end,
+    keeping at least one, with truncated set. The kept callers are a prefix of the list, never edited. Pure."""
+    text = json.dumps(data, ensure_ascii=False)
+    if len(text) <= CALLERS_PRINT_MAX:
+        return text
+    out = dict(data, changed=[], symbols={}, callers=list(data.get("callers") or []), trimmed=True)
+    if full_path is not None:
+        out["full"] = full_path
+    text = json.dumps(out, ensure_ascii=False)
+    while len(text) > CALLERS_PRINT_MAX and len(out["callers"]) > 1:
+        out["callers"].pop()
+        out["truncated"] = True
+        text = json.dumps(out, ensure_ascii=False)
+    return text
+
 def callers():
-    """One JSON line for the engines: the changed code files, their public symbols and the callers outside the diff.
-    Exits 0 whatever happens: an instrument never stops the review."""
+    """One JSON line for the engines: the changed code files, their public symbols and the callers outside the diff,
+    bounded; the whole answer goes to runs/callers.json. Exits 0 whatever happens: an instrument never stops the
+    review."""
     try:
         changed = changed_code_files()
         symbols = {rel: syms for rel in changed for syms in [file_symbols(rel)] if syms}
         found, truncated = find_callers(changed, symbols)
-        print(json.dumps({"changed": changed, "symbols": symbols, "callers": found, "truncated": truncated},
-                         ensure_ascii=False))
+        data = {"changed": changed, "symbols": symbols, "callers": found, "truncated": truncated}
     except Exception as e:  # noqa: BLE001 - the step must not stop the review
         print(f"[agentic] callers skipped: {type(e).__name__}: {e}", file=sys.stderr)
         print(json.dumps(dict(EMPTY_CALLERS, error=f"{type(e).__name__}: {e}"), ensure_ascii=False))
+        sys.exit(0)
+    print(bounded_callers(data, save_run_json("callers.json", data)))
     sys.exit(0)
 
 

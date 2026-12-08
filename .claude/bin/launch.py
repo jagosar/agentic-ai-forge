@@ -27,7 +27,9 @@ from core import (  # noqa: E402
 import command_log  # noqa: E402
 from stage import check_stage, snapshot, stage_owners  # noqa: E402
 from verification import quality_limits_text  # noqa: E402
-from repo_scan import injected_by_claude_code, render_rules, rule_files, rules_text  # noqa: E402
+from repo_scan import (  # noqa: E402
+    injected_by_claude_code, render_rules, rule_files, rules_text, save_run_json
+)
 from findings import blocks, text_sum, waiver_for  # noqa: E402
 
 TYPE_RE = re.compile(r"^(?:Type|Tipo):\s*(feature|change|fix|refactor)\b", re.M | re.I)
@@ -46,6 +48,10 @@ IMPLEMENTER_PROMPTS = ("implement", "fix", "implement_full")
 SOURCE_RANK = {"one-off": 2, "per-agent": 1, "record": 0}
 
 SEQ_OUTPUT_CAP = 12_000
+
+SEQ_PRINT_MAX = 24_000  # seq's whole printed line (design 0058); the whole payload goes to runs/seq.json
+
+SEQ_TRIMMED_TEXT = 500  # what is left of a step's output with no JSON line when the line is trimmed
 
 SEQ_COMMANDS = {"pipeline-plan", "briefs", "baseline", "open-stage", "close-stage", "verify", "codemap", "docs-check",
                 "acceptance", "callers", "hooks-check", "pinned"}
@@ -497,6 +503,23 @@ def run_steps(groups, env=None):
             break
     return ok, results
 
+def _verdict_only(output):
+    """A step's output reduced to its last JSON line (the engines' own test), or to its tail when it has none."""
+    lines = [ln.strip() for ln in output.strip().split("\n") if ln.strip().startswith("{")]
+    return "[trimmed]\n" + (lines[-1] if lines else output[-SEQ_TRIMMED_TEXT:])
+
+def bounded_seq(payload, full_path):
+    """The JSON line of seq's {"ok", "steps"} within SEQ_PRINT_MAX, unchanged when it fits (design 0058). Otherwise
+    each step's output keeps only its last JSON line (or its tail), with trimmed and the `full` path unless None; a
+    JSON line is never cut, so the line may stay longer. ok, cmd and exit_code never change. Pure."""
+    text = json.dumps(payload, ensure_ascii=False)
+    if len(text) <= SEQ_PRINT_MAX:
+        return text
+    out = dict(payload, steps=[dict(s, output=_verdict_only(s["output"])) for s in payload["steps"]], trimmed=True)
+    if full_path is not None:
+        out["full"] = full_path
+    return json.dumps(out, ensure_ascii=False)
+
 def seq(steps):
     """seq CMD ARGS + CMD ARGS ...: runs several of the workflow's commands one after another and stops at the first
     that fails. One call, one JSON line: {"ok", "steps": [{"cmd", "exit_code", "output"}]}. It saves the workflow's
@@ -512,7 +535,8 @@ def seq(steps):
     if any(not g or g[0] not in SEQ_COMMANDS for g in groups):
         die(f"Uso: seq CMD [ARGS] + CMD [ARGS] ...  (commands: {', '.join(sorted(SEQ_COMMANDS))})")
     ok, results = run_steps(groups)
-    print(json.dumps({"ok": ok, "steps": results}, ensure_ascii=False))
+    payload = {"ok": ok, "steps": results}
+    print(bounded_seq(payload, save_run_json("seq.json", payload)))
     sys.exit(0 if ok else next(x["exit_code"] for x in results if x["exit_code"] != 0))
 
 
