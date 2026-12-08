@@ -17,7 +17,7 @@ from core import (  # noqa: E402
     WORKER_MODEL, WP_ID_RE, at_entity, die, docs_entity, entities, is_flow_repo, load_manifest, maintainer_mode,
     never_owned_problem, owner_conflict, owns, qa_entity, source_files, TEST_PATH_RE, wps
 )
-from brief import split  # noqa: E402
+from brief import AC_RE as AC_LINE_RE, blocks, split, subsections  # noqa: E402
 # Moved to inline_code so the hook can read them without loading this module (design 0047).
 from inline_code import CODE_SHELLS, FILE_FLAGS, is_code_flag, runs_code, words  # noqa: E402, F401
 
@@ -155,6 +155,39 @@ def plan_shape_warnings(manifest, text):
                         "against its code)")
     if size == "large" and not DESIGNED_TWICE_RE.search(text):
         warnings.append("a large plan names no contract 'designed twice' in section 10")
+    return warnings
+
+PATH_TOKEN_RE = re.compile(r"`([^`\s]*[/.][^`\s]*)`")
+LINE_SUFFIX_RE = re.compile(r":\d+(?:-\d+)?$")
+
+def _criteria_blocks(text):
+    """{AC-NNN: its text}: each '- AC-NNN' block of section 8's acceptance criteria, outside fences."""
+    body = next((lines for kind, key, lines in split(text) if kind == "section" and key == "8"), [])
+    found = {}
+    for chunk in subsections(body):
+        if chunk and "Acceptance criteria" in chunk[0]:
+            found.update({ac: "".join(lines) for ac, lines in blocks(chunk, AC_LINE_RE)[1].items()})
+    return found
+
+def wave_reach_warnings(manifest, text):
+    """validate's advice (design 0060, issue 204), never errors: a criterion whose block names, in backticks, a file
+    of a package in a later wave than every package that answers for it cannot pass before that wave."""
+    table = wps(manifest)
+    warnings = []
+    for ac, block in _criteria_blocks(text or "").items():
+        owners = [wp for wp in table.values() if ac in (wp.get("acs") or [])]
+        if not owners:
+            continue
+        owner = max(owners, key=lambda wp: wp["wave"])  # the first of the latest wave, in manifest order
+        seen = set()
+        for token in PATH_TOKEN_RE.findall(block):
+            path = LINE_SUFFIX_RE.sub("", token)
+            other = next((wp for wp in table.values() if any(owns(f, path) for f in wp.get("files", []))), None)
+            if path in seen or other is None or other in owners or other["wave"] <= owner["wave"]:
+                continue
+            seen.add(path)
+            warnings.append(f"{ac} ({owner['id']}, wave {owner['wave']}) names {path}, a file of {other['id']} in "
+                            f"wave {other['wave']}: its owner cannot pass it before wave {other['wave']}")
     return warnings
 
 def maintainer_errors(manifest):

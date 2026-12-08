@@ -1,5 +1,5 @@
 {
-  "code_lines": 11502,
-  "prompt_bytes": 118796,
-  "why": "2.24.21 (design 0059, issues 213 and 214): +42 code lines for config_lines, ref_lines and the filtered git_state, and relaunch in both engines' stop; +287 prompt bytes for the scratch-path sentence in test-author.md and the relaunch lines in implement.md"
+  "code_lines": 11552,
+  "prompt_bytes": 119145,
+  "why": "2.24.22 (design 0060, issues 204 and 206): +50 code lines for wave_reach_warnings and docs_safe in both engines; +349 prompt bytes for the architect's wave-reach check and implement.md's documentation line"
 }

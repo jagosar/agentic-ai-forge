@@ -67,7 +67,7 @@ Then run `python3 .claude/bin/agentic.py receipt` and show its output first: the
 - **Usage (`usage`, if recorded):** tokens by agent type from `usage.by_agent` (new input, cache read, output), and how many agents had no transcript (`missing`).
 - **Time (`timings`):** the total seconds of the flow's own steps, the three slowest steps, and each manifest command with its runs, how many were reused and its seconds. A command with `repeats` above 0 ran more than once on unchanged code: say so as a notice, with the command. When `timings.outputs` is present, give per agent the Bash outputs cut and the characters kept out of its context (`chars_saved`, counted as if Claude Code honoured the cut); a `not_cut` above 0 means long failures reached the agent whole.
 - **Fixes:** `fix_cycles` and which WPs were fixed. A failed verification also goes to a fix cycle when `verification.suspects` names the package that owns the failure.
-- **Documentation (`docs`, if there was any):** files the doc-updater updated, whether the code map changed, and the result of `docs-check`.
+- **Documentation (`docs`, if there was any):** files the doc-updater updated, whether the code map changed, and the result of `docs-check`. It also runs on a `REVIEW` run when only reflex findings are left (style, such as width): the behaviour is accepted, and the run stays `REVIEW`.
 - **Pending (`pending`):** each item with its type.
   - **Design:** goes to `/architect`.
   - **Needs validation** (items of type `needs validation`): each item's claim, the fact to check and how; the person checks it, it never blocks.

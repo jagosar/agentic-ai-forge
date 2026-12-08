@@ -77,6 +77,13 @@ def blocks(item, blocking, waivers=()):
     return tier == "floor"
 
 
+def docs_safe(impl_defects, qa_status, pending, blocking):
+    """True when only reflex items keep the run from OK (design 0060, issue 206): QA is not BLOCKER, every impl
+    defect is reflex, and every pending item that blocks is reflex. The docs then run; the result stays REVIEW."""
+    return (qa_status != "BLOCKER" and all(tier_of(d, blocking) == "reflex" for d in impl_defects)
+            and all(not blocks(p, blocking) or tier_of(p, blocking) == "reflex" for p in pending))
+
+
 def text_sum(text):
     """The sum of the code points of text, modulo 1000000007: a check that a long text arrived whole."""
     total = 0

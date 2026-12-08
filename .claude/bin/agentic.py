@@ -106,7 +106,7 @@ from core import (  # noqa: E402
 )
 from manifest_check import (  # noqa: E402
     complexity_warnings, dirty_files, frontmatter_model, known_packs, moved_mirror_warnings, plan_shape_warnings,
-    provenance_problems, require_valid, reused_criteria, validate
+    provenance_problems, require_valid, reused_criteria, validate, wave_reach_warnings
 )
 from repo_scan import (  # noqa: E402
     PATH_RE, callers, codemap, declared_stack, detect_stack, docs_check, pinned, rules_sync
@@ -221,7 +221,8 @@ def cmd_validate(args):
     warnings = moved_mirror_warnings(manifest, dirty) + plan_provenance(references=True, dirty=dirty)
     text = ARCH.read_text(encoding="utf-8") if ARCH.exists() else ""
     print("Manifest valid.")
-    for warning in (complexity_warnings(manifest) + plan_shape_warnings(manifest, text) + warnings
+    for warning in (complexity_warnings(manifest) + plan_shape_warnings(manifest, text)
+                    + wave_reach_warnings(manifest, text) + warnings
                     + reused_criteria(manifest, text)
                     + command_log.timeout_warnings()):
         print(f"warning: {warning}")

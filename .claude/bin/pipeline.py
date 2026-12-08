@@ -16,7 +16,7 @@ import re
 
 from pipeline_repair import RepairMixin
 from findings import (
-    QA_NOT_RUN_DETAIL, blocks, claims_unseen, conflict_item, owned, pinned_args, qa_environment_blocked,
+    QA_NOT_RUN_DETAIL, blocks, claims_unseen, docs_safe, conflict_item, owned, pinned_args, qa_environment_blocked,
     qa_not_run_items, qa_triage, red_test_items, guide_step_items, split_by_owner, split_pinned, verification_evidence, waiver_for, with_fingerprints
 )
 from pipeline_parts import (  # noqa: F401 - re-exported: launch.py and the tests read them as pipeline.<name>
@@ -691,7 +691,8 @@ class Pipeline(RepairMixin):
                 run["detail"] = QA_NOT_RUN_DETAIL if qa_environment_blocked(qa) else run.get("detail")
                 run["result"] = ("REVIEW" if impl or qa["status"] == "BLOCKER"
                                  or any(blocks(p, self.blocking) for p in run["pending"]) else "OK")
-                docs = run["result"] == "OK" and plan.get("docs")
+                docs = plan.get("docs") and (run["result"] == "OK" or docs_safe(
+                    impl, qa["status"], run["pending"], self.blocking))
                 fin = self.close_seq([close_qa] + ((["codemap"] if plan.get("codemap") else []) + ["open-stage docs"] if docs else []),
                                "close-stage qa")
                 if not self.ok(self.step(fin, 0)):

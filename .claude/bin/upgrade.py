@@ -153,6 +153,11 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.24.22": [
+        "`validate` warns when a criterion names a file of a package in a later wave than every package that "
+        "answers for it (issue 204). The doc-updater also runs when the only blocking items left are reflex "
+        "findings, such as width, with no QA BLOCKER; the run stays REVIEW (issue 206).",
+    ],
     "2.24.21": [
         "Every stopped run carries `relaunch` (issue 213): a Workflow resume replays the answer that stopped it, "
         "whatever the cause, so the run is relaunched, never resumed. A scratch file beside .agentic-tmp/ "
