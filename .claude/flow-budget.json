@@ -1,5 +1,5 @@
 {
-  "code_lines": 11222,
+  "code_lines": 11295,
   "prompt_bytes": 117685,
-  "why": "2.24.17 (design 0055, issue 193): +25 code lines for the security phase's finding lines (file or advisory id, position ignored); +947 prompt bytes for the security row of each rules file and the architect's proposal"
+  "why": "2.24.18 (design 0056, issues 203 and 205): +73 code lines for the bounded verify/baseline JSON (bounded, its trim steps, print_bounded) and save-result's path check and Workflow unwrapping; prompt bytes unchanged"
 }

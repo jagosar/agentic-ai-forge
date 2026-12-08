@@ -307,13 +307,25 @@ def _usage_note(data, run):
     return f" · usage: {len(found['by_agent'])} agent(s){missing}"
 
 
+WORKFLOW_WRAPPER_KEYS = ("summary", "agentCount", "logs")
+
+
+def _unwrapped(data):
+    """The run's record from the Workflow tool's output, which wraps it as {summary, agentCount, logs, result: {...}}
+    (design 0056, issue 205); a record that is not wrapped comes back as it is."""
+    inner = data.get("result")
+    if not isinstance(inner, dict) or not any(k in data for k in WORKFLOW_WRAPPER_KEYS):
+        return data
+    return dict(inner, workflow={k: data[k] for k in ("summary", "agentCount") if k in data})
+
+
 def cmd_save_result(args):
     # The launcher cannot write in .claude/ (a protected path): this saves the workflow JSON here, read from stdin.
     # With FILE (e.g. .agentic-result.json at the root), it reads and deletes it; without it, it reads stdin.
     # With --run, the workflow run's token usage is read from Claude Code's files and saved with it.
     name, run = _save_result_args(args)
-    src = (ROOT / name) if name else None
-    if src is not None and (Path(name).as_posix() != RESULT_FILE or not src.is_file()):
+    src = (ROOT / name) if name else None  # an absolute name stays absolute
+    if src is not None and (src.resolve() != (ROOT / RESULT_FILE).resolve() or not src.is_file()):
         die(f"save-result: only {RESULT_FILE}, at the repo root, is read (and then deleted).")
     try:
         data = json.loads(src.read_text(encoding="utf-8")) if src else json.loads(compat.read_stdin_text())
@@ -321,6 +333,7 @@ def cmd_save_result(args):
         die(f"save-result: not valid JSON: {e}")
     if not isinstance(data, dict):
         die("save-result: the workflow's result is a JSON object.")
+    data = _unwrapped(data)
     note = _usage_note(data, run) if run is not None else ""
     data["timings"] = command_log.timings()
     out = STATE / "runs" / "workflow-result.json"
