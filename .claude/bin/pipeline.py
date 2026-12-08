@@ -17,7 +17,7 @@ import re
 from pipeline_repair import RepairMixin
 from findings import (
     QA_NOT_RUN_DETAIL, blocks, claims_unseen, conflict_item, owned, pinned_args, qa_environment_blocked,
-    qa_not_run_items, qa_triage, red_test_items, split_by_owner, split_pinned, verification_evidence, waiver_for, with_fingerprints
+    qa_not_run_items, qa_triage, red_test_items, guide_step_items, split_by_owner, split_pinned, verification_evidence, waiver_for, with_fingerprints
 )
 from pipeline_parts import (  # noqa: F401 - re-exported: launch.py and the tests read them as pipeline.<name>
     lines_json, compact, PLACEHOLDER_RE, render, brief, threaded, WAVE_TAIL, ANSWERED, RETRY_OUTPUT, NOT_RUN_RE,
@@ -25,7 +25,7 @@ from pipeline_parts import (  # noqa: F401 - re-exported: launch.py and the test
     failing_lines, gate_line, concern_item, untested_items, not_run, missing_context, pending_key, REVIEW_SOURCES,
     AXES, AXIS_NAMES, NO_RE_REVIEW, RE_REVIEW_SCHEMA, POINTED_RULES, rules_of, acceptance_blocked,
     OUTSIDE_ZONE_PROBLEM, outside_zone_files, only_outside_zone, NO_OWNER, open_defects_note, verification_stop_detail,
-    gate_timeout_note, BASELINE_ERROR, FLAKY_PROBLEM, is_flaky
+    gate_timeout_note, BASELINE_ERROR, FLAKY_PROBLEM, is_flaky, guides_sentence
 )
 
 
@@ -597,7 +597,8 @@ class Pipeline(RepairMixin):
         full = not run["qa"] or not sources or qa_environment_blocked(run["qa"])
         mode = "full" if full else "kept" if sources == {"standards-reviewer"} else "scoped"
         if mode == "full":
-            report = self.call("qa", "qa", render(self.prompts["qa"], rules=self.rules), "QA")
+            guides = guides_sentence(self.plan.get("qa_guides") or [])
+            report = self.call("qa", "qa", render(self.prompts["qa"], guides=guides, rules=self.rules), "QA")
         elif mode == "scoped":
             scope = sorted(self.fixed_since_qa)
             diffs = ", ".join(f".claude/state/runs/{wp}.fix-{n}.diff" for wp in scope
@@ -680,7 +681,7 @@ class Pipeline(RepairMixin):
             unassigned = [d for d in confirmed + [d for d in qa["defects"] if blocking_impl(d)] if d["wp"] not in plan["wave_of"]]
             baseline = ([{"type": "design", **d} for d in design] + [{"type": "no WP", **d} for d in unassigned]
                         + self.needs_review + [self.needs_item("qa", i) for i in qa.get("needs_validation") or []]
-                        + qa_not_run_items(qa) + red_test_items(qa))
+                        + qa_not_run_items(qa) + red_test_items(qa) + guide_step_items(qa))
             close_qa = f"close-stage qa QA={'pass' if qa['status'] == 'PASS' else 'fail'}"
 
             eligible = self.split_by_limit(impl) if impl else []

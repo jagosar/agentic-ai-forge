@@ -29,6 +29,15 @@ def render(template, **values):
     return PLACEHOLDER_RE.sub(lambda m: str(values[m.group(1)]) if m.group(1) in values else m.group(0), template)
 
 
+GUIDES_SENTENCE = (" Follow each of these verification guides step by step and report every step in guide_steps, with "
+                   "its evidence: {paths}.")
+
+
+def guides_sentence(paths):
+    """What fills the QA prompt's {guides} (design 0057): the sentence naming the guides, or "" without any."""
+    return GUIDES_SENTENCE.format(paths=", ".join(paths)) if paths else ""
+
+
 def brief(ident):
     """Where `agentic.py briefs` writes the slice of architecture.md an agent reads."""
     return f".claude/state/briefs/{ident}.md"

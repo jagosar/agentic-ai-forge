@@ -95,7 +95,7 @@ def validate(manifest, references=True, dirty=None):
     errors = maintainer_errors(manifest) + package_errors(manifest, table, references, dirty or frozenset())
     errors += ownership_errors(manifest, maintainer)
     errors += command_errors(manifest) + shape_errors(manifest) + report_errors(manifest) + retry_errors(manifest)
-    errors += stack_errors(manifest) + docs_errors(manifest)
+    errors += stack_errors(manifest) + docs_errors(manifest) + qa_guide_errors(manifest, references)
     errors += agent_model_errors(manifest) + waiver_errors(manifest)
     return errors
 
@@ -320,6 +320,24 @@ def report_errors(manifest):
         problem = _report_problem(path, table)
         if problem:
             errors.append(f"reports: {key}: {problem}.")
+    return errors
+
+def qa_guide_errors(manifest, references=True):
+    """qa.guides: optional (design 0057); relative paths with forward slashes and no '..'; with references, each an
+    existing file under ROOT (a run may create one, so a run's validate does not look them up)."""
+    guides = (manifest.get("qa") or {}).get("guides") if isinstance(manifest.get("qa"), dict) else None
+    if guides is None:
+        return []
+    if not isinstance(guides, list):
+        return ['qa: "guides" must be a list of paths, e.g. ["docs/verify/ui.md"].']
+    errors = []
+    for path in guides:
+        if not isinstance(path, str) or not path.strip():
+            errors.append("qa: guides: each guide must be a non-empty path.")
+        elif path.startswith("/") or re.match(r"^[A-Za-z]:", path) or "\\" in path or ".." in path.split("/"):
+            errors.append(f"qa: guides: '{path}' must be relative, with forward slashes and no '..'.")
+        elif references and not (ROOT / path).is_file():
+            errors.append(f"qa: guides: '{path}' does not exist.")
     return errors
 
 def retry_errors(manifest):

@@ -347,6 +347,44 @@ def red_test_items(qa):
     return items
 
 
+def guide_step_items(qa):
+    """One `needs validation` item per guide step QA did not run, reported without evidence, or reported as failed
+    without a defect id (design 0057): the first of those facts that holds, in that order. Never blocking."""
+    if not isinstance(qa, dict) or not isinstance(qa.get("guide_steps"), list):
+        return []
+    items = []
+    for n, entry in enumerate(qa["guide_steps"], 1):
+        if not isinstance(entry, dict):
+            continue
+        fact = _guide_step_fact(entry)
+        if fact:
+            items.append(_guide_step_item(entry, n, fact))
+    return items
+
+
+def _filled(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _guide_step_fact(entry):
+    if entry.get("ran") is not True:
+        return "not run"
+    if not _filled(entry.get("evidence")):
+        return "no evidence"
+    if entry.get("passed") is not True and not _filled(entry.get("defect")):
+        return "failed without a defect"
+    return None
+
+
+def _guide_step_item(entry, n, fact):
+    guide = entry["guide"] if _filled(entry.get("guide")) else "unnamed guide"
+    step = entry["step"] if _filled(entry.get("step")) else f"step {n}"
+    claim = f"{guide}: {step}"
+    return {"type": "needs validation", "source": "qa", "wp": None,
+            "file": entry["guide"] if _filled(entry.get("guide")) else None, "kind": "guide step",
+            "problem": claim, "claim": claim, "fact": fact, "how_to_check": f"follow {guide}, step {step}"}
+
+
 def _not_run_item(cmd, how):
     return {"type": "needs validation", "source": "qa", "wp": None, "file": None, "kind": "qa not run",
             "problem": cmd, "claim": cmd, "fact": QA_NOT_RUN_FACT, "how_to_check": how}
