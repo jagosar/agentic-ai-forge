@@ -108,7 +108,7 @@ def verify(manifest, scope=None):
          whole tests command runs, unchanged), and the phase gets "scoped": True;
        - the acceptance phase runs acceptance_argv(manifest, acceptance files) when that list is not empty (marked
          "scoped": True), else the whole command;
-       - the JSON gains "scope": {"wps", "tests", "acceptance"}.
+       - the JSON gains "scope": {"wps" (sorted, unique), "tests", "acceptance"}.
        Without scope, or without scoped_tests: as today, with "scope": None.
        A scoped run records the ledger stage "verification" as "OK (scoped)" or "REVIEW (scoped): <phases>".
        The baseline comparison, the cut after a blocking phase and the cache are unchanged."""
@@ -179,7 +179,12 @@ def scoped_tests_errors(manifest):
     - `without scoped tests every verify is full`:
       - the first scenario without `verify_scoped`;
       - expected: no gate holds `--scope`.
-  - Must not: change any of the 125 existing scenarios (`test_pipeline.py`'s comparison still passes with their recorded gates).
+    - `a scoped failure that QA's triage clears is confirmed by a full one`:
+      - plan `{"verify_scoped": true}`;
+      - QA's first report leaves `test_d1` red for defect D1 (`red_tests`);
+      - verify answers: full fails (WP-01), scoped fails with only `test_d1` failing, full passes;
+      - expected: the gates hold `verify --scope WP-01`, then `verify`, `open-stage review` and `callers` (no `open-stage review` right after the scoped verify).
+  - Must not: touch the existing scenarios. Checked in `test_cycle_x.py` with `test_pipeline.run_scenario` and `node test_workflow.mjs --dump`: in each of the scenarios whose plan has no `verify_scoped`, in both engines, no gate holds `--scope`.
   - Check: `test_cycle_x.py`.
   - WP: WP-02
 
@@ -233,6 +238,8 @@ def scoped_tests_errors(manifest):
 - Gotchas:
   - Precondition: the JS file's stored `lines` is 1340 in `.claude/quality-baseline.json`, set by hand by the maintainer. Check: `grep -A2 'agentic-implement.js' .claude/quality-baseline.json` shows `"lines": 1340`.
   - `judge` (72 of 73 lines) and `runAfterPlan` do not change: the logic lives in `verify_tail` / `verifyTail` and in `failed_verification`.
+  - The QA test repair's verify (`.claude/bin/pipeline_repair.py:192`, `.claude/workflows/agentic-implement.js:1178`) stays `seq(WAVE_TAIL, 'verify')`: it follows no package fix.
+  - `pipeline.py` is at 780 of 800 lines and stores 29 long lines: the additions there (`scope_next`, setting the scope, the cleared branch) stay short and add no long line.
   - `test_workflow.mjs` has hand-written tests that compare `'verify'` exactly (`:150`, `:174`, `:364-376`, `:448-472`). They stay valid because a project without `verify_scoped` never sends `--scope`.
 - Validation:
   - `node .claude/bin/test_workflow.mjs`;
@@ -306,6 +313,7 @@ Contracts designed twice:
 ## 11. Risks and open questions
 - A scoped verify can miss a regression in a package not being fixed. The full verify that follows every scoped green catches it before the review.
 - A test that the selection misses, such as a test outside the package that the failing lines do not name, waits for the full verify.
+- WP-02 is blocked until the maintainer raises the JS file's stored lines from 1320 to 1340 in `.claude/quality-baseline.json` (it is at 1350 of 1350 today); until then `quality`, and so AC-004, cannot pass.
 - `docs/how-to/onboarding.md` mentions `files_command` and has no owner here; `scoped_tests` is documented in `architect.md` and `how-it-works.md` only, and the onboarding guide can gain it later.
 - The time saved is not measured. It depends on each project's suite; the retro's 936 s acceptance run is the case it targets.
 - Rollback: remove `scoped_tests` from the manifest, or install 2.25.0.
