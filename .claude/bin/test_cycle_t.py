@@ -121,7 +121,8 @@ class ScratchTests(unittest.TestCase):
         self.assertIn(".agentic-tmp*", stage.DEFAULT_IGNORE)
         self.assertTrue(".agentic-tmp/at.log" in brief.COMMANDS_TEXT)
         if core.is_flow_repo(ROOT):
-            self.assertTrue(".agentic-tmp/at.log" in (ROOT / ".claude/agents/test-author.md").read_text(encoding="utf-8"))
+            author = (ROOT / ".claude/agents/test-author.md").read_text(encoding="utf-8")
+            self.assertTrue(".agentic-tmp/at.log" in author)
 
 
 def summaries():

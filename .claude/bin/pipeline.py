@@ -25,7 +25,7 @@ from pipeline_parts import (  # noqa: F401 - re-exported: launch.py and the test
     failing_lines, gate_line, concern_item, untested_items, not_run, missing_context, pending_key, REVIEW_SOURCES,
     AXES, AXIS_NAMES, NO_RE_REVIEW, RE_REVIEW_SCHEMA, POINTED_RULES, rules_of, acceptance_blocked,
     OUTSIDE_ZONE_PROBLEM, outside_zone_files, only_outside_zone, NO_OWNER, open_defects_note, verification_stop_detail,
-    gate_timeout_note, BASELINE_ERROR, FLAKY_PROBLEM, is_flaky, guides_sentence
+    gate_timeout_note, BASELINE_ERROR, FLAKY_PROBLEM, is_flaky, guides_sentence, RELAUNCH
 )
 
 
@@ -78,7 +78,7 @@ class Pipeline(RepairMixin):
     # ---------- utilities ----------
     def stop(self, stage, detail, **extra):
         detail += gate_timeout_note(self.run["gate_timeouts"])
-        return {**self.run, "result": "REVIEW", "failed_stage": stage, "detail": detail, **extra}
+        return {**self.run, "result": "REVIEW", "failed_stage": stage, "detail": detail, "relaunch": RELAUNCH, **extra}
 
     def seq(self, cmds, label):
         """Several commands in one call; None if the gate failed. Stops at the first step that fails."""

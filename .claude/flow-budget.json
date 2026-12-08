@@ -1,5 +1,5 @@
 {
-  "code_lines": 11460,
-  "prompt_bytes": 118509,
-  "why": "2.24.20 (design 0058, issue 212): +64 code lines for the bounded callers answer (bounded_callers, save_run_json) and seq's bounded line (bounded_seq), and the reviewer's truncated sentence in the JS; prompt bytes unchanged"
+  "code_lines": 11502,
+  "prompt_bytes": 118796,
+  "why": "2.24.21 (design 0059, issues 213 and 214): +42 code lines for config_lines, ref_lines and the filtered git_state, and relaunch in both engines' stop; +287 prompt bytes for the scratch-path sentence in test-author.md and the relaunch lines in implement.md"
 }
