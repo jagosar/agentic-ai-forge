@@ -21,7 +21,7 @@
     "test_auditor": "Audit the acceptance tests against the brief they were written from, {brief}. The test-author reports this coverage, as JSON:\n{coverage}",
     "reviewer": "Review the integrated code according to architecture.md.{callers}{concerns}",
     "verifier": "Try to refute this finding from the reviewer, as JSON:\n{finding}",
-    "qa": "Run the system's QA validation according to architecture.md.{rules}",
+    "qa": "Run the system's QA validation according to architecture.md.{guides}{rules}",
     "qa_recheck": "Re-check the system after a fix, according to architecture.md. Packages fixed since your last pass: {wps}. The fixes' diffs are {diffs}: read them and the code they changed. Your last report listed these defects, as JSON:\n{defects}\nRun the tests in your zone and the full suite again, and add tests only for what the diffs changed. Report every defect that is still open, from that list or new, with the same fields; leave out the ones the fix closed. Do not repeat the rest of your first pass.{rules}",
     "doc_updater": "Update the documentation according to architecture.md and the integrated code.",
     "implement_full": "Implement {wp}. Your first attempt returned NEEDS_CONTEXT: {missing}. This time your brief is architecture.md, whole: read it and implement. The rules you must follow are at the end of {brief}. If the document does not settle it, return BLOCKED with the section that should.",
@@ -679,6 +679,36 @@
             ],
             "properties": {
               "test": {
+                "type": "string"
+              },
+              "defect": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "guide_steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "step",
+              "ran"
+            ],
+            "properties": {
+              "guide": {
+                "type": "string"
+              },
+              "step": {
+                "type": "string"
+              },
+              "ran": {
+                "type": "boolean"
+              },
+              "passed": {
+                "type": "boolean"
+              },
+              "evidence": {
                 "type": "string"
               },
               "defect": {

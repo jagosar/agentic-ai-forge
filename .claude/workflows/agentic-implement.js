@@ -82,6 +82,10 @@ const QA_SCHEMA = obj(['status', 'plan', 'defects', 'gaps', 'needs_validation'],
   not_run: { type: 'array', items: { type: 'string' } },
   // Optional: the tests QA leaves red on purpose, each with the defect it reproduces (design 0036).
   red_tests: { type: 'array', items: obj(['test'], { test: { type: 'string' }, defect: { type: 'string' } }) },
+  // Optional: each step of the plan's verification guides QA followed (design 0057).
+  guide_steps: { type: 'array', items: obj(['step', 'ran'], { guide: { type: 'string' }, step: { type: 'string' },
+    ran: { type: 'boolean' }, passed: { type: 'boolean' }, evidence: { type: 'string' },
+    defect: { type: 'string' } }) },
 })
 // A re-review: one verdict per fingerprint it was given; anything new is recorded and never reopens the fix.
 const TEXT = { type: 'string' }
@@ -306,6 +310,22 @@ const redTestItems = qa => {
   }
   return items
 }
+// findings.py's guide_step_items: a guide step not run, without evidence or failed without a defect (design 0057).
+const filled = v => typeof v === 'string' && v.trim() !== ''
+const guideStepItems = qa => !qa || typeof qa !== 'object' || !Array.isArray(qa.guide_steps) ? []
+  : qa.guide_steps.flatMap((e, i) => {
+    if (!e || typeof e !== 'object' || Array.isArray(e)) return []
+    const fact = e.ran !== true ? 'not run' : !filled(e.evidence) ? 'no evidence'
+      : e.passed !== true && !filled(e.defect) ? 'failed without a defect' : null
+    const guide = filled(e.guide) ? e.guide : 'unnamed guide'
+    const step = filled(e.step) ? e.step : `step ${i + 1}`
+    return fact ? [{ type: 'needs validation', source: 'qa', wp: null, file: filled(e.guide) ? e.guide : null,
+      kind: 'guide step', problem: `${guide}: ${step}`, claim: `${guide}: ${step}`, fact,
+      how_to_check: `follow ${guide}, step ${step}` }] : []
+  })
+// pipeline_parts.py's guides_sentence: what QA's full pass is told about the plan's guides.
+const guidesSentence = paths => paths.length ? ' Follow each of these verification guides step by step and report ' +
+  `every step in guide_steps, with its evidence: ${paths.join(', ')}.` : ''
 // findings.py's pin helpers: a Standards reflex finding with a line may be pinned by an acceptance test.
 const PIN_PATH = /^[A-Za-z0-9_.@-]+(?:\/[A-Za-z0-9_.@-]+)*$/
 const PIN_MAX_ARGS = 40
@@ -1067,7 +1087,8 @@ const qaStage = async () => {
   const full = !run.qa || sourcesSinceQa.size === 0 || qaEnvironmentBlocked(run.qa)
   const mode = full ? 'full' : onlyStandards ? 'kept' : 'scoped'
   const scope = [...fixedSinceQa].sort()
-  const prompt = mode === 'full' ? 'Run the system\'s QA validation according to architecture.md.'
+  const prompt = mode === 'full' ? 'Run the system\'s QA validation according to architecture.md.' +
+      guidesSentence(plan.qa_guides || [])
     : 'Re-check the system after a fix, according to architecture.md. ' +
       `Packages fixed since your last pass: ${scope.join(', ')}. ` +
       `The fixes' diffs are ${fixDiffs(scope, fixCountAtQa)}: read them and the code they changed. ` +
@@ -1228,7 +1249,8 @@ while (true) {
   const unassigned = [...confirmed, ...qa.defects.filter(d => d.kind === 'implementation' && blocks(d))]
     .filter(d => !isWp(d.wp))
   const baseline = [...designDefects.map(d => ({ type: 'design', ...d })), ...unassigned.map(d => ({ type: 'no WP', ...d })),
-    ...needsReview, ...(qa.needs_validation || []).map(i => needsItem('qa', i)), ...qaNotRunItems(qa), ...redTestItems(qa)]
+    ...needsReview, ...(qa.needs_validation || []).map(i => needsItem('qa', i)), ...qaNotRunItems(qa), ...redTestItems(qa),
+    ...guideStepItems(qa)]
   const closeQa = `close-stage qa QA=${qa.status === 'PASS' ? 'pass' : 'fail'}`
 
   const eligible = implDefects.length ? splitByLimit(implDefects) : []

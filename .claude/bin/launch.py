@@ -452,8 +452,14 @@ def run_review(manifest):
                                    ("STANDARDS", "standards-reviewer", render_prompt(manifest, "standards_reviewer"),
                                     "REVIEW")], "PASS")
 
+def qa_guides(manifest):
+    """The manifest's qa.guides (design 0057), [] without them."""
+    qa = manifest.get("qa")
+    return list((qa if isinstance(qa, dict) else {}).get("guides") or [])
+
 def run_qa(manifest):
-    run_stage(manifest, "qa", [("QA", "qa", render_prompt(manifest, "qa"))], "PASS")
+    guides = pipeline_module().guides_sentence(qa_guides(manifest))
+    run_stage(manifest, "qa", [("QA", "qa", render_prompt(manifest, "qa", guides=guides))], "PASS")
 
 def run_docs(manifest):
     if not docs_entity(manifest):
@@ -702,6 +708,7 @@ def pipeline_plan(manifest):
             "wave_of": {wp["id"]: wp["wave"] for wp in wps(manifest).values()},
             "owners": {wp["id"]: list(wp["files"]) for wp in wps(manifest).values()}, "root": ROOT.as_posix(),
             "at_files": list(at_entity(manifest)["files"]) if at_entity(manifest)["command"] else [],  # 0046
+            "qa_guides": qa_guides(manifest),  # 0057
             "bash_timeout_ms": command_log.bash_limit_ms(),
             "work_packages": {str(w): sorted(wp["id"] for wp in stage_owners(manifest, str(w))) for w in waves}}
     print(json.dumps(plan))

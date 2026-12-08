@@ -3666,6 +3666,76 @@
           ]
         }
       ]
+    },
+    {
+      "name": "QA follows the project's verification guides",
+      "plan": {
+        "qa_guides": [
+          "docs/verify/ui.md"
+        ]
+      },
+      "qa": [
+        {
+          "status": "PASS",
+          "plan": [
+            "contracts",
+            "the verification guide"
+          ],
+          "gaps": [],
+          "needs_validation": [],
+          "defects": [],
+          "guide_steps": [
+            {
+              "guide": "docs/verify/ui.md",
+              "step": "1. start the dev server",
+              "ran": true,
+              "passed": true,
+              "evidence": "listening on 5173"
+            },
+            {
+              "guide": "docs/verify/ui.md",
+              "step": "2. click the new control",
+              "ran": false
+            },
+            {
+              "guide": "docs/verify/ui.md",
+              "step": "3. check the console",
+              "ran": true,
+              "passed": true,
+              "evidence": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a guide step that failed without a defect",
+      "plan": {
+        "qa_guides": [
+          "docs/verify/ui.md"
+        ]
+      },
+      "qa": [
+        {
+          "status": "PASS",
+          "plan": [
+            "contracts",
+            "the verification guide"
+          ],
+          "gaps": [],
+          "needs_validation": [],
+          "defects": [],
+          "guide_steps": [
+            {
+              "guide": "docs/verify/ui.md",
+              "step": "1. open the page",
+              "ran": true,
+              "passed": false,
+              "evidence": "a blank page"
+            }
+          ]
+        }
+      ]
     }
   ]
 }
