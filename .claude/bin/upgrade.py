@@ -153,6 +153,12 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.26.0": [
+        "Fix cycles verify only what they touched (#167, design 0063). With the manifest's `scoped_tests` (the tests "
+        "command with {files}), the verify after a fix cycle that follows a failed verification runs `agentic.py "
+        "verify --scope` on the fixed packages' tests, the tests the failures name and this run's acceptance files; "
+        "when it passes, a full verify runs before the review. Without `scoped_tests` nothing changes.",
+    ],
     "2.25.0": [
         "Verification costs less and stops less (design 0062). `verify` stops after the first phase that blocks: the "
         "rest are skipped with `cut_after` (#167); a pre-existing failure does not cut, `quality` always runs and the "
