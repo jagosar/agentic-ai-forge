@@ -58,6 +58,9 @@ docs/how-it-works.md                     WP-03
 | `RELAUNCH` is defined in both engines with the same text | `.claude/bin/pipeline_parts.py:61-62`, `.claude/workflows/agentic-implement.js:417-418` | Unchanged; `pipeline.py` adds it to its `pipeline_parts` import (`.claude/bin/pipeline.py:22-28`) | read |
 | The conformance summaries and the compared keys | `.claude/bin/test_pipeline.py:158-185`, `.claude/bin/test_pipeline.py:241-244`, `.claude/bin/test_workflow.mjs:629` | Add `relaunch` (`result.get("relaunch")` / `result.relaunch \|\| null`) next to `flaky_claims` | read |
 | /implement's paragraph for a lost answer | `.claude/commands/implement.md:35` | It becomes the paragraph for any stop: read `relaunch`, never resume from /workflows | read |
+| `test_cycle_e` pins that paragraph: one line holding "do not resume", "/workflows", "start_wave" and "wave 0" | `.claude/bin/test_cycle_e.py:139-142` | The new paragraph stays one line holding those four phrases | read |
+| `test_cycle_h` pins `.agentic-tmp/` and `go build -o` in `COMMANDS_TEXT` | `.claude/bin/test_cycle_h.py:94` | The build sentence stays; the scratch sentence goes right after it | read |
+| The fallback engine prints only `result`, `failed_stage` and `detail`; the whole result goes to `runs/workflow-result.json` | `.claude/bin/launch.py:692-696` | Unchanged: its `--resume` replays nothing (section 11) | read |
 | `DEFAULT_IGNORE`, shared by `check_stage` and the shell-write guard | `.claude/bin/stage.py:34-36`, `.claude/bin/guardrail.py:425-437` | `".agentic-tmp*"` after `SCRATCH_DIR`; the guard follows by itself | read |
 | `ignored` matches a pattern without `/` against the path and the base name with `fnmatch` | `.claude/bin/core.py:295-303` | `.agentic-tmp*` matches `.agentic-tmp-at.log` and `.agentic-tmp-x/a.log` | read |
 | `COMMANDS_TEXT` names `.agentic-tmp/` only for builds | `.claude/bin/brief.py:84-92` | One sentence: logs and reports under `.agentic-tmp/<file>`, e.g. `.agentic-tmp/at.log` | read |
@@ -85,8 +88,10 @@ def ref_lines(text, branch):
 #              branch = `git symbolic-ref -q --short HEAD`, "" when HEAD is detached.
 ```
 
-- `stop()`: `{**run, "result": "REVIEW", "failed_stage", "detail", "relaunch": RELAUNCH, **extra}`, and the same in the JS.
-- The scratch sentence, the same in `COMMANDS_TEXT` and `test-author.md` rule 4:
+- `stop()`: `{**run, "result": "REVIEW", "failed_stage", "detail", "relaunch": RELAUNCH, **extra}`, and the same in the JS, on the existing `stop` lines (no new line in the JS).
+- `implement.md:35` becomes one line for any stopped run of the native workflow: read its `relaunch`, do not resume it from `/workflows`, run `agentic.py release`, then relaunch with `args` `{}` when `failed_stage` is `prepare`, `baseline` or `wave 0`, else with `start_wave`. It keeps the phrases "do not resume", "/workflows", "start_wave" and "wave 0" on that line.
+- `git_state` runs `git config --file <common>/config --list --null`: entries are split on NUL, and key and value on the first newline, so a multi-line value is one entry. Each entry is passed to `config_lines` as `key=value`. When the command fails, the output is empty and the hash is of "".
+- The scratch sentence, added (not replacing) in `COMMANDS_TEXT` right after the build sentence, and at the end of `test-author.md` rule 4:
 
 ```text
 Logs and reports a command writes go under `.agentic-tmp/`, by their exact path (for example `.agentic-tmp/at.log`).
@@ -107,7 +112,7 @@ Logs and reports a command writes go under `.agentic-tmp/`, by their exact path 
   - Scenario: a temporary repo (`test_agentic.Repo`) with one commit on its branch, `snapshot 1` taken.
   - Action: `check-wave 1` after each change, each on a fresh repo:
     - `git config branch.other.vscode-merge-base main`;
-    - `git branch other`;
+    - `git branch other`, then a commit on `other` made from a second worktree (`git worktree add`);
     - `git update-ref refs/remotes/origin/main HEAD`.
   - Expected: exit 0 each time.
   - Must not let through, each on a fresh repo:
@@ -142,7 +147,7 @@ Logs and reports a command writes go under `.agentic-tmp/`, by their exact path 
   - Expected:
     - the version is at least 2.24.21;
     - `NOTES["2.24.21"]` sits directly before `"2.24.20"` and names `213` and `214`;
-    - `docs/how-it-works.md` holds `relaunch` and does not hold `2.24.21`;
+    - `docs/how-it-works.md` holds `` `relaunch` `` (in backticks), `.agentic-tmp*` and `other branches`, and does not hold `2.24.21`;
     - no `plugin[` line in `test_acceptance_v222.py` names `2.24.20`;
     - `quality` exits 0.
   - Must not: pin the version in the docs.
@@ -181,7 +186,7 @@ Logs and reports a command writes go under `.agentic-tmp/`, by their exact path 
 - Patterns to mirror: `.claude/bin/test_pipeline.py:158-185`, `.claude/workflows/agentic-implement.js:508-510`.
 - Gotchas:
   - `test_workflow.mjs` and `test_pipeline.py` must summarise `relaunch` the same way: null when absent.
-  - `quality.py` lets the JS file grow by at most 30 lines over its stored size; this adds one key.
+  - The JS file has 1284 lines against a limit of 1290, and its long lines must not grow: put `relaunch` on the existing `stop` lines.
 - Validation:
   - `node .claude/bin/test_workflow.mjs`;
   - `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`.
@@ -238,6 +243,7 @@ Temporary repos for `check-wave`, the conformance comparison for `relaunch`, and
 ## 11. Risks and open questions
 - A stage opened by 2.24.20 and closed by 2.24.21 compares an old hash against a new one and stops once with "git state changed: config, refs". Upgrading between stages avoids it, as for any `.claude/` change in mid-run.
 - `remote.*` and other repo-wide keys are still protected: a session that adds a remote during a stage stops it, which is wanted.
+- The fallback engine carries the same `relaunch` text, but its `--resume` recomputes the start wave and replays nothing: /implement's line speaks of the native workflow, and the fallback's printed summary is unchanged.
 - Rollback: install 2.24.20.
 
 ## Annex A · Conflict scan
