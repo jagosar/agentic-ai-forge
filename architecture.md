@@ -5,7 +5,7 @@ Type: fix · Size: standard
 
 **Issue 203.** In run 2 of the xmm-test-tool nightly, verification had 12 failures. The gatekeeper's answer to `verify` came back `[truncated]`, the workflow could not parse it, and the run stopped with "no usable result" before the fix cycle. The workflow has no disk access, so it only gets what the gatekeeper's Bash answer carries. That answer is cut once it is long enough. Claude Code cuts a Bash output at a size it sets; this run's limit was not measured.
 
-After this change, `verify` and `baseline` write their whole JSON to `.claude/state/runs/verify.json` (or `baseline.json`) and print a version bounded to `PRINT_MAX_CHARS` (12000). To fit, it trims the long lists step by step. When it trims, it says so: `"trimmed": true` and `"full": "<path>"`.
+After this change, `verify` and `baseline` write their whole JSON to `.claude/state/runs/verify.json` and `.claude/state/runs/baseline-full.json` (never to `BASELINE`, `.claude/state/baseline.json`, which verify reads its known failures from) and print a version bounded to `PRINT_MAX_CHARS` (12000). To fit, it trims the long lists step by step. When it trims, it says so: `"trimmed": true` and `"full": "<path>"`.
 
 Reproduction: 12 failing tests, each with a 300-character line, across two packages. This gives a verify JSON of about 30,000 characters: the 8-line tail of each phase, 10 failing lines per phase, and 20 own lines per suspect. This figure is computed from the caps in `verification.py:43-48`, not measured on a real run.
 
@@ -47,7 +47,7 @@ docs/how-it-works.md                     WP-02
 |---|---|---|---|
 | The caps that size the verify JSON: `MAX_FAILING_LINES` 10, `SUSPECT_MAX_LINES` 20, `MAX_TAIL_LINE` 300 | `.claude/bin/verification.py:43-48` | `bounded` trims below them only when the whole JSON is too long | read |
 | `baseline` and `verify` print their JSON at the end | `.claude/bin/verification.py:541`, `.claude/bin/verification.py:596-599` | Each writes the full JSON to its file, then prints `bounded(...)` | read |
-| The workflow reads verify's JSON from the gatekeeper's text (`lastJson(v.output)`) and uses `phases[].failing_lines`, `new_failures`, `tail`, `suspects[wp].lines`, `blocking` and `ok` | `.claude/workflows/agentic-implement.js:1206`, `.claude/workflows/agentic-implement.js:325-345` | Every key stays, only shorter | read |
+| The workflow reads verify's JSON from the gatekeeper's text (`lastJson(v.output)`); its consumers use `phases[].failing_lines`, `new_failures`, `tail`, `suspects[wp].lines`, `blocking` and `ok`, and cope with a missing `tail` or `lines` (`p.tail || []`, `.get(...) or []`) | `.claude/workflows/agentic-implement.js:1206`, `.claude/workflows/agentic-implement.js:543-558`, `.claude/bin/findings.py:240-264` | Steps 3-4 may remove `tail` and `lines`; failing_lines and new_failures are never shortened (QA triage, design 0036) | read |
 | `save-result` accepts only the exact relative name, and saves `data` as it came | `.claude/bin/agentic.py:310-331`, `.claude/bin/installer.py:35` | Resolve the path and compare it with `ROOT / RESULT_FILE`; unwrap a dict `result` | read |
 
 ## 6. Contracts between modules
@@ -59,34 +59,43 @@ def bounded(data, full_path):
     """The JSON text of `data`, within PRINT_MAX_CHARS. When it is too long, these steps run one after another,
     stopping at the first that fits:
     1. each phase's tail goes down to 3 lines;
-    2. failing_lines and new_failures go down to 5;
-    3. each suspect's lines go down to 5;
-    4. tails are removed;
-    5. suspects' lines are removed.
-    A trimmed text holds "trimmed": true and "full": full_path. Never drops ok, blocking, preexisting_failures,
-    suspects' keys, phases' names and statuses."""
+    2. each suspect's lines go down to 5;
+    3. tails are removed;
+    4. suspects' lines are removed;
+    5. every remaining string longer than 120 characters is cut to 120.
+    If it still does not fit, it is printed as it is (over the budget), still marked trimmed.
+    failing_lines and new_failures are never shortened: QA's triage clears a phase only when its list is shorter
+    than QA_TRIAGE_MAX_LINES (10), and a shorter list could hide failures.
+    A trimmed text holds "trimmed": true and "full": full_path, the POSIX path relative to ROOT; an untrimmed one has
+    neither key. The full file is written with indent=2. Never drops ok, blocking, preexisting_failures, suspects'
+    keys, phases' names and statuses."""
 ```
 
 ```python
 # .claude/bin/agentic.py, cmd_save_result
 # accepts FILE when (ROOT / FILE).resolve() == (ROOT / RESULT_FILE).resolve(); an absolute path counts the same.
 # Workflow wrapper: when data["result"] is a dict and data has "summary", "agentCount" or "logs", the saved record is
-# data["result"], with "workflow": {"summary": ..., "agentCount": ...} added.
+# data["result"], with "workflow": {"summary": ..., "agentCount": ...} added. The unwrapping happens before usage and
+# timings are added, so both land on the run's record.
 ```
+
+## 7. Conventions
+
+Mirror each module's style, no annotations. Lines are at most 120 characters. Tests are named `test_ac_00N_<behaviour>`. The design is archived by hand as `docs/architecture/0056-bounded-verify-save-result.md`.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
 - AC-001 · A long verify answer still parses (#203)
-  - Scenario: a `Repo`. Its `verify.tests` prints 40 failing lines of 280 characters each, naming `src/a.py` and `src/b/x.py`, and exits 1.
+  - Scenario: a `Repo(MANIFEST)` (WP-01 owns `src/a.py`, WP-02 owns `src/b/`). Its `verify.tests` prints 40 failing lines of 280 characters each, the even ones naming `src/a.py` and the odd ones `src/b/x.py`, and exits 1.
   - Action: `agentic.py verify`.
   - Expected:
     - exit 3;
     - stdout's last JSON line is at most 12000 characters and parses;
     - it holds `"trimmed": true`, `"full": ".claude/state/runs/verify.json"`, `ok: false`, `blocking: ["tests"]`, and suspects `WP-01` and `WP-02`;
     - `.claude/state/runs/verify.json` holds the untrimmed JSON, longer than 12000 characters.
-  - Must not: drop `blocking` or the suspects' keys, or trim a short answer. With one short failure, there is no `trimmed` key.
+  - Must not: drop `blocking` or the suspects' keys, shorten `failing_lines` below what verify gives (QA triage relies on it), or trim a short answer: with one short failure there is no `trimmed` key.
   - Check: `test_cycle_q.py`. Fails on `main`: the line is longer than 12000 characters.
   - WP: WP-01
 
@@ -127,6 +136,7 @@ def bounded(data, full_path):
   - `bounded` works on a deep copy, so the full file keeps everything.
   - `ensure_ascii=False`, as today.
   - `quality`: `verify` is close to 60 lines, so add the file write in a helper.
+  - Do not touch `.claude/flow-budget.json`: WP-02 raises it (`test_lean` is red in between).
 - Validation:
   - `python3 -m unittest discover -s .claude/bin -p test_bounded_json.py`;
   - `python3 -m unittest discover -s .claude/bin -p test_cycle_q.py -k ac_001 -k ac_002`;
