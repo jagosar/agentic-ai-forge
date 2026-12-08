@@ -41,3 +41,4 @@ Extends the [common rules](common.md).
 | types | `cargo check --all-targets` |
 | lint | `cargo clippy --all-targets -- -D warnings` |
 | tests | `cargo test` |
+| security | `cargo audit` |

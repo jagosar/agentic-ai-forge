@@ -3,10 +3,10 @@ export const meta = {
   description: 'Takes architecture.md to verified code: wave 0 (acceptance first), parallel waves, verification, adversarial review, QA, capped fix cycles and living documentation.',
   phases: [
     { title: 'Prepare', detail: 'pipeline-plan: waves, packages, acceptance and the fix limit' },
-    { title: 'Baseline', detail: 'state of build, types, lint and tests before any change' },
+    { title: 'Baseline', detail: 'build, types, lint, tests and security before any change' },
     { title: 'Wave 0', detail: 'the test-author writes the acceptance tests; they must be red; the test-auditor checks they are not weak' },
     { title: 'Waves', detail: 'implementers in parallel per wave, with ownership checked' },
-    { title: 'Verification', detail: 'build, types, lint, tests and green acceptance' },
+    { title: 'Verification', detail: 'build, types, lint, tests, security and green acceptance' },
     { title: 'Review', detail: 'reviewer and adversarial verification of serious findings' },
     { title: 'QA', detail: 'exploratory tests beyond the acceptance criteria' },
     { title: 'Fixes', detail: 'each defect goes back to its package, with a cycle limit' },
@@ -892,8 +892,8 @@ const budgetForCycle = defects => {
 }
 
 // ---------- Prepare + Baseline ----------
-// The baseline (build, types, lint, tests before anything changes) makes a phase that already failed a pre-existing
-// failure, blamed on no package. A resumed run (start_wave) keeps the original baseline.
+// The baseline (build, types, lint, tests, security before anything changes) makes a phase that already failed a
+// pre-existing failure, blamed on no package. A resumed run (start_wave) keeps the original baseline.
 phase('Prepare')
 // hooks-check goes first: a session whose guardrail hook does not fire must not pay for a single agent.
 const first = await seqRetry(['hooks-check', 'pipeline-plan', 'briefs'], 'prepare', true)

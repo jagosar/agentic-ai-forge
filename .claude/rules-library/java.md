@@ -44,3 +44,4 @@ Extends the [common rules](common.md).
 | types | (the compiler covers it in the build) |
 | lint | `./mvnw -q checkstyle:check` or `./gradlew check -x test` |
 | tests | `./mvnw -q test` or `./gradlew test` |
+| security | `mvn -q org.owasp:dependency-check-maven:check -DfailBuildOnCVSS=7` |

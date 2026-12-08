@@ -40,3 +40,4 @@ Extends the [common rules](common.md).
 | types | (the compiler covers it in the build) |
 | lint | `swiftlint --strict` |
 | tests | `swift test` |
+| security | no common tool: leave the phase out |

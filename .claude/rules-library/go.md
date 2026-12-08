@@ -44,3 +44,4 @@ Extends the [common rules](common.md).
 | types | `go vet ./...` |
 | lint | `golangci-lint run` |
 | tests | `go test -race ./...` |
+| security | `govulncheck ./...` |

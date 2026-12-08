@@ -43,3 +43,4 @@ Extends the [common rules](common.md).
 | types | (not applicable, or `bundle exec srb tc` with Sorbet) |
 | lint | `bundle exec rubocop` |
 | tests | `bin/rails test` or `bundle exec rspec` |
+| security | `bundle exec bundler-audit check --update` |

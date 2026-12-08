@@ -49,3 +49,4 @@ Extends the [common rules](common.md).
 | types | `npx tsc --noEmit` |
 | lint | `npx eslint .` |
 | tests | `npm test` or `npx vitest run` |
+| security | `npm audit --audit-level=high` |

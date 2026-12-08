@@ -41,3 +41,4 @@ Extends the [common rules](common.md).
 | types | (the compiler covers it in the build) |
 | lint | `./gradlew ktlintCheck` or `./gradlew detekt` |
 | tests | `./gradlew test` |
+| security | `./gradlew dependencyCheckAnalyze` (the OWASP plugin, with `failBuildOnCVSS = 7`) |

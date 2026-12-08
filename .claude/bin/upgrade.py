@@ -153,6 +153,12 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.24.17": [
+        "An optional `verify.security` phase (issue 193): a static analyser or dependency audit inside the gate, "
+        "with a baseline, regressions routed to the package that owns the file a finding names, and findings read "
+        "as lines naming a file (position ignored) or an advisory id. Each rules file names its tool, and "
+        "/architect proposes it.",
+    ],
     "2.24.16": [
         "Shortcut markers and a debt ledger (issue 67): a shortcut taken on purpose is marked in a comment as "
         "`shortcut: <limit>, <when to upgrade>`; `agentic.py debt` lists them and exits 3 for a malformed one, the "

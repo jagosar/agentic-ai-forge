@@ -47,6 +47,7 @@ Extends the [common rules](common.md). Written for Windows PowerShell 5.1 and Pe
 | types | (not applicable) |
 | lint | `powershell -NoProfile -NonInteractive -File build/Invoke-Lint.ps1` |
 | tests | `powershell -NoProfile -NonInteractive -File build/Invoke-Tests.ps1` |
+| security | a runner script with `-File` that runs `Invoke-ScriptAnalyzer` with the security rules |
 
 Run the tools through a runner script with `-File`, never inline code with `-Command`. A prefix rule such as `Bash(powershell -Command X:*)` lets an agent append any code, so `validate` rejects it, and `sync-permissions` allows a `-Command` line only exactly: an agent that runs a subset of the tests is then asked. With `-File` the program is fixed, and its arguments (a subset of the tests) are safe to allow as a prefix:
 

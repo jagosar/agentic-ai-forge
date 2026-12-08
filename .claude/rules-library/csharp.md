@@ -40,3 +40,4 @@ Extends the [common rules](common.md).
 | types | (the compiler covers it in the build) |
 | lint | `dotnet format --verify-no-changes` |
 | tests | `dotnet test --nologo` |
+| security | `dotnet build -warnaserror:NU1901,NU1902,NU1903,NU1904` (NuGet audit) |
