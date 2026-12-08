@@ -1,5 +1,5 @@
 {
-  "code_lines": 11566,
-  "prompt_bytes": 119145,
-  "why": "2.24.23 (design 0061, issue 192): +14 code lines for verifier_escalation (its check, the plan's verifier_model, the verifier call's model and the record in both engines, the receipt metric); prompt bytes unchanged"
+  "code_lines": 11861,
+  "prompt_bytes": 119914,
+  "why": "2.25.0 (design 0062, issues 167, 220, 221, 155): +295 code lines for verify's cut and qa_suspects, the QA test repair and the mechanical re-check in both engines, the mechanical gate command, and cache_write in usage and the receipt; +769 prompt bytes for the qa_repair prompt and the qa.md and implement.md lines"
 }

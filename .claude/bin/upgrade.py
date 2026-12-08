@@ -153,6 +153,14 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.25.0": [
+        "Verification costs less and stops less (design 0062). `verify` stops after the first phase that blocks: the "
+        "rest are skipped with `cut_after` (#167); a pre-existing failure does not cut, `quality` always runs and the "
+        "baseline is never cut. A failing test of QA's zone goes back to QA once per run instead of stopping with "
+        "'no work package owns the failure' (#220). Pending reflex findings on a quality limit are re-checked with "
+        "`agentic.py mechanical` before the result and closed when they hold (#221). Usage records and the receipt "
+        "count `cache_write` apart (#155).",
+    ],
     "2.24.23": [
         "The verifier can run on another model (issue 192): `verifier_escalation: true` in .claude/agentic.json "
         "runs it on the escalation model (Opus), off by default and independent of `escalation`. The run's result "
