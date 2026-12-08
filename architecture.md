@@ -55,7 +55,7 @@ docs/how-it-works.md                     WP-03
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
 | `stop()` builds every stopped result, in each engine | `.claude/bin/pipeline.py:79-81`, `.claude/workflows/agentic-implement.js:508-510` | Both add `relaunch: RELAUNCH` after `detail`, before `extra` | read |
-| `RELAUNCH` is defined in both engines with the same text | `.claude/bin/pipeline_parts.py:61-62`, `.claude/workflows/agentic-implement.js:417-418` | Unchanged; `pipeline.py` adds it to its `pipeline_parts` import (`pipeline.py:22-28`) | read |
+| `RELAUNCH` is defined in both engines with the same text | `.claude/bin/pipeline_parts.py:61-62`, `.claude/workflows/agentic-implement.js:417-418` | Unchanged; `pipeline.py` adds it to its `pipeline_parts` import (`.claude/bin/pipeline.py:22-28`) | read |
 | The conformance summaries and the compared keys | `.claude/bin/test_pipeline.py:158-185`, `.claude/bin/test_pipeline.py:241-244`, `.claude/bin/test_workflow.mjs:629` | Add `relaunch` (`result.get("relaunch")` / `result.relaunch \|\| null`) next to `flaky_claims` | read |
 | /implement's paragraph for a lost answer | `.claude/commands/implement.md:35` | It becomes the paragraph for any stop: read `relaunch`, never resume from /workflows | read |
 | `DEFAULT_IGNORE`, shared by `check_stage` and the shell-write guard | `.claude/bin/stage.py:34-36`, `.claude/bin/guardrail.py:425-437` | `".agentic-tmp*"` after `SCRATCH_DIR`; the guard follows by itself | read |
