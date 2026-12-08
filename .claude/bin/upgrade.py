@@ -153,6 +153,12 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.24.19": [
+        "QA follows the project's verification guides (issue 190): the manifest's `qa.guides` lists Markdown files "
+        "with numbered manual checks, `validate` checks they exist, QA's full pass is told to follow them and "
+        "reports each step in `guide_steps`; a step not run, without evidence or failed without a defect becomes "
+        "a `needs validation` item for a person, never blocking.",
+    ],
     "2.24.18": [
         "A long verify answer no longer stops the run (issue 203): `verify` and `baseline` write their whole JSON "
         "under .claude/state/runs/ and print one that fits 12000 characters, marked `trimmed` when it was cut, "

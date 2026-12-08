@@ -1,5 +1,5 @@
 {
-  "code_lines": 11295,
-  "prompt_bytes": 117685,
-  "why": "2.24.18 (design 0056, issues 203 and 205): +73 code lines for the bounded verify/baseline JSON (bounded, its trim steps, print_bounded) and save-result's path check and Workflow unwrapping; prompt bytes unchanged"
+  "code_lines": 11396,
+  "prompt_bytes": 118509,
+  "why": "2.24.19 (design 0057, issue 190): +101 code lines for qa.guides (validate check, plan key, guides sentence, guide_step_items in both engines, QA schema) and +824 prompt bytes for the qa.md and architect.md lines"
 }

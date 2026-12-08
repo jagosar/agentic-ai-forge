@@ -140,8 +140,8 @@ class GuideItemTests(unittest.TestCase):
 
     @FLOW_REPO_ONLY  # the commands and agents are not installed as files a project's tests can read
     def test_ac_002_the_texts_name_it(self):
-        self.assertIn("guide_steps", (ROOT / ".claude/agents/qa.md").read_text(encoding="utf-8"))
-        self.assertIn("guides", (ROOT / ".claude/commands/architect.md").read_text(encoding="utf-8"))
+        self.assertTrue("guide_steps" in (ROOT / ".claude/agents/qa.md").read_text(encoding="utf-8"))
+        self.assertTrue("guides" in (ROOT / ".claude/commands/architect.md").read_text(encoding="utf-8"))
 
 
 @FLOW_REPO_ONLY  # it reads this repository's docs and release files
