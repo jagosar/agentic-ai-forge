@@ -395,18 +395,26 @@ def run_phase(manifest, name, cmd, by, started):
     phase = timed(phase, r["code"], timeout)
     return dict(phase, report=r["report"]) if r["report"] else phase
 
-def run_phases(manifest, by, started):
-    """The verify phases, in order, sharing one Bash call's time from `started` (design 0042)."""
+def run_phases(manifest, by, started, classify=None):
+    """The verify phases, in order, sharing one Bash call's time from `started` (design 0042). classify(phase) ->
+    (phase, blocks), given by verify only (design 0062): after the first blocking phase the rest are skipped with
+    `cut_after`; the quality phase always runs. The baseline passes none and is never cut."""
     cfg = manifest.get("verify", {})
-    phases = []
+    phases, cut = [], None
     for name in VERIFY_PHASES:
-        if name not in cfg:
+        if cut:
+            phases.append({"name": name, "skipped": True, "cut_after": cut})
+        elif name not in cfg:
             phases.append({"name": name, "skipped": True})
-            continue
-        phases.append(run_phase(manifest, name, cfg[name], by, started))
+        elif classify is None:
+            phases.append(run_phase(manifest, name, cfg[name], by, started))
+        else:
+            phase, blocks = classify(run_phase(manifest, name, cfg[name], by, started))
+            phases.append(phase)
+            cut = name if blocks else None
     extra = quality_phase()
     if extra:
-        phases.append(extra)
+        phases.append(classify(extra)[0] if classify else extra)
     return phases
 
 def timed(phase, code, timeout):
@@ -603,34 +611,56 @@ def verify(manifest):
     started = time.monotonic()
     saved = json.loads(BASELINE.read_text(encoding="utf-8")).get("phases", []) if BASELINE.exists() else []
     base = {p["name"]: p for p in saved}
-    phases = [ph if ph.get("skipped") else retry_flaky(manifest, ph, started)
-              for ph in run_phases(manifest, "verify", started)]
-    for ph in phases:
-        if ph.get("skipped"):
-            continue
-        was = base.get(ph["name"], {}).get("passed")
-        ph["baseline_passed"] = was
-        known = base.get(ph["name"], {}).get("failures")  # absent in a baseline from an earlier version
-        if base.get(ph["name"], {}).get("report") != ph.get("report"):
-            known = None  # a report read on one side only: the lines differ in form, compare the phase
-        found = failure_lines(ph["_scan"], ph["name"] == SECURITY_PHASE)
-        new = [f for f in found if f not in set(known)] if known is not None else []
-        if ph["passed"]:
-            ph["status"] = "ok"
-        elif was is False and not new:
-            ph["status"] = "pre-existing failure"
-        elif was is False:
-            ph["status"] = "regression"
-            ph["new_failures"] = new[:10]
-            # only the new failures say who broke something: the old ones belong to nobody in this run
-            sec = ph["name"] == SECURITY_PHASE
-            ph["_scan"] = [line for line in ph["_scan"] if _is_new(line, new, sec)]
-        else:
-            ph["status"] = "regression" if was else "fails"
+
+    def classify(phase):
+        phase = retry_flaky(manifest, phase, started)
+        _classify(phase, base)
+        return phase, phase["status"] in ("regression", "fails")
+
+    phases = run_phases(manifest, "verify", started, classify)
+    cut = next((p["cut_after"] for p in phases if p.get("cut_after")), None)
     if at_entity(manifest)["command"]:
-        phases.append(acceptance_phase(manifest, started))
+        phases.append({"name": "acceptance", "skipped": True, "cut_after": cut} if cut
+                      else acceptance_phase(manifest, started))
     blocking = [p["name"] for p in phases if p.get("status") in ("regression", "fails")]
-    suspects, zone_suspects = {}, {}
+    suspects, zone_suspects, qa_suspects = _suspects(manifest, phases)
+    preexisting = [p["name"] for p in phases if p.get("status") == "pre-existing failure"]
+    ok = not blocking
+    ledger_stage("verification", "OK" if ok else "REVIEW: " + ", ".join(blocking))
+    print_bounded({"ok": ok, "blocking": blocking, "preexisting_failures": preexisting, "suspects": suspects,
+                   "zone_suspects": zone_suspects, "qa_suspects": qa_suspects,
+                   "timed_out": [p["name"] for p in phases if p.get("timed_out")],
+                   "flaky": [{"phase": p["name"], "tests": p["flaky"]} for p in phases if p.get("flaky")],
+                   "phases": phases}, "verify.json")
+    sys.exit(0 if ok else 3)
+
+
+def _classify(ph, base):
+    """Sets a run phase's status against the baseline: ok, pre-existing failure, regression or fails."""
+    was = base.get(ph["name"], {}).get("passed")
+    ph["baseline_passed"] = was
+    known = base.get(ph["name"], {}).get("failures")  # absent in a baseline from an earlier version
+    if base.get(ph["name"], {}).get("report") != ph.get("report"):
+        known = None  # a report read on one side only: the lines differ in form, compare the phase
+    found = failure_lines(ph["_scan"], ph["name"] == SECURITY_PHASE)
+    new = [f for f in found if f not in set(known)] if known is not None else []
+    if ph["passed"]:
+        ph["status"] = "ok"
+    elif was is False and not new:
+        ph["status"] = "pre-existing failure"
+    elif was is False:
+        ph["status"] = "regression"
+        ph["new_failures"] = new[:10]
+        # only the new failures say who broke something: the old ones belong to nobody in this run
+        sec = ph["name"] == SECURITY_PHASE
+        ph["_scan"] = [line for line in ph["_scan"] if _is_new(line, new, sec)]
+    else:
+        ph["status"] = "regression" if was else "fails"
+
+
+def _suspects(manifest, phases):
+    """(suspects, zone_suspects, qa_suspects) of the blocking phases; pops each phase's _scan."""
+    suspects, zone_suspects, qa_suspects = {}, {}, {}
     for ph in phases:
         scan = ph.pop("_scan", [])
         if ph.get("status") in ("regression", "fails"):
@@ -644,11 +674,26 @@ def verify(manifest):
                 entry["files"] = sorted(set(entry["files"]) | set(info["files"]))
                 entry["acs"] = sorted(set(entry["acs"]) | set(info["acs"]))
             own_lines(manifest, suspects, ph["name"], scan, not quality)
-    preexisting = [p["name"] for p in phases if p.get("status") == "pre-existing failure"]
-    ok = not blocking
-    ledger_stage("verification", "OK" if ok else "REVIEW: " + ", ".join(blocking))
-    print_bounded({"ok": ok, "blocking": blocking, "preexisting_failures": preexisting, "suspects": suspects,
-                   "zone_suspects": zone_suspects, "timed_out": [p["name"] for p in phases if p.get("timed_out")],
-                   "flaky": [{"phase": p["name"], "tests": p["flaky"]} for p in phases if p.get("flaky")],
-                   "phases": phases}, "verify.json")
-    sys.exit(0 if ok else 3)
+            if not quality:
+                qa_lines(manifest, qa_suspects, ph["name"], scan)
+    return suspects, zone_suspects, qa_suspects
+
+
+def qa_lines(manifest, found, phase, scan):
+    """Adds to `found` the failing lines of a phase that name a file of QA's zone (design 0062, issue 220):
+    {"phases", "files", "lines"}, each "<phase>: <line>", at most SUSPECT_MAX_LINES lines."""
+    zone = qa_entity(manifest)["files"]
+    for line in failure_lines(scan, phase == SECURITY_PHASE):
+        text = line.replace("\\", "/").replace(ROOT.as_posix() + "/", "")
+        files = sorted({m.group(0) for m in FINDING_PATH_RE.finditer(text) if any(owns(z, m.group(0)) for z in zone)})
+        if not files:
+            continue
+        found.setdefault("phases", [])
+        found.setdefault("files", [])
+        found.setdefault("lines", [])
+        if phase not in found["phases"]:
+            found["phases"].append(phase)
+        found["files"] = sorted(set(found["files"]) | set(files))
+        entry = f"{phase}: {line}"
+        if entry not in found["lines"] and len(found["lines"]) < SUSPECT_MAX_LINES:
+            found["lines"].append(entry)

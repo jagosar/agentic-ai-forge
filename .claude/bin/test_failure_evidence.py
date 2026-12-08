@@ -123,9 +123,9 @@ class FailingLinesTests(Case):
            "verify": {"tests": f"{PY} t.py"},
            "work_packages": [{"id": "WP-01", "wave": 1, "depends_on": [], "files": ["src/a.py"], "acs": ["AC-001"]}]}
 
-    def phases(self, tests, acceptance, code=1):
+    def phases(self, tests, acceptance, code=1, tests_code=None):
         repo = self.repo(self.ONE)
-        repo.write("t.py", script(tests, code))
+        repo.write("t.py", script(tests, code if tests_code is None else tests_code))
         repo.write("acc.py", script(acceptance, code))
         _, out = self.verify(repo)
         return {p["name"]: p for p in out["phases"]}
@@ -134,9 +134,15 @@ class FailingLinesTests(Case):
         phases = self.phases(["FAILED acceptance/test_x.py::test_ac_001_total - assert 3 == 4",
                               "1 failed, 4 passed in 0.12s"], [BOM])
         tests, acceptance = phases["tests"], phases["acceptance"]
-        self.assertEqual((tests["status"], acceptance["status"]), ("fails", "fails"))
+        self.assertEqual(tests["status"], "fails")
         self.assertTrue(any("test_ac_001_total" in line for line in tests["failing_lines"]), tests)
         self.assertFalse(any("0.12s" in line for line in tests["failing_lines"]), tests)
+        # design 0062: a blocking phase cuts the ones after it, acceptance included
+        self.assertEqual(acceptance, {"name": "acceptance", "skipped": True, "cut_after": "tests"})
+
+    def test_ac_004_a_failing_acceptance_lists_its_failing_lines(self):
+        acceptance = self.phases(["4 passed in 0.12s"], [BOM], tests_code=0)["acceptance"]
+        self.assertEqual(acceptance["status"], "fails")
         self.assertEqual(acceptance["failing_lines"], [BOM])
 
     def test_ac_004_at_most_ten_lines(self):
