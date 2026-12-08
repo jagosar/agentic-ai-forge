@@ -1,184 +1,257 @@
-# Architecture: verify and baseline print a bounded JSON, and save-result accepts any path to the result and unwraps the Workflow's result (issues 203 and 205; agentic-flow 2.24.18)
+# Architecture: callers prints a bounded list and seq bounds its whole line, so a green verify is never lost (issue 212; agentic-flow 2.24.20)
 Type: fix · Size: standard
 
 ## 1. Goal
 
-**Issue 203.** In run 2 of the xmm-test-tool nightly, verification had 12 failures. The gatekeeper's answer to `verify` came back `[truncated]`, the workflow could not parse it, and the run stopped with "no usable result" before the fix cycle. The workflow has no disk access, so it only gets what the gatekeeper's Bash answer carries. That answer is cut once it is long enough. Claude Code cuts a Bash output at a size it sets; this run's limit was not measured.
+The workflow runs `agentic.py seq verify + open-stage review + callers` through the gatekeeper. In xmm-test-tool nightly cycle 30 (runs `wf_f4301d12-9a8` and `wf_b7be83ea-9e9`), verify passed. Even so, the run stopped with "the gatekeeper returned no usable result".
 
-After this change, `verify` and `baseline` write their whole JSON to `.claude/state/runs/verify.json` and `.claude/state/runs/baseline-full.json` (never to `BASELINE`, `.claude/state/baseline.json`, which verify reads its known failures from) and print a version bounded to `PRINT_MAX_CHARS` (12000). To fit, it trims the long lists step by step. When it trims, it says so: `"trimmed": true` and `"full": "<path>"`.
+The line `seq` prints was about 30 KB, mostly from `callers`. Claude Code saved the output to a file and showed the gatekeeper only a 2 KB preview, so the JSON was lost.
 
-Reproduction: 12 failing tests, each with a 300-character line, across two packages. This gives a verify JSON of about 30,000 characters: the 8-line tail of each phase, 10 failing lines per phase, and 20 own lines per suspect. This figure is computed from the caps in `verification.py:43-48`, not measured on a real run.
+Two outputs have no bound today:
+- `callers` prints up to 80 entries of up to 160 characters of text each (`repo_scan.py:178-182`);
+- `seq` keeps each step's last JSON line whole (`launch.py:466-475`).
 
-**Issue 205.** `save-result` refuses an absolute path to `.agentic-result.json`. It also saves the Workflow tool's wrapper (`{summary, agentCount, logs, result: {...}}`) instead of the run's result. After this change, it accepts any spelling that resolves to `ROOT/.agentic-result.json`. When it finds the wrapper, it saves the `result` object, keeping `summary` and `agentCount` under `workflow`.
+After this fix:
+- `callers` writes its whole JSON to `.claude/state/runs/callers.json` and prints a list that fits 6000 characters, and the reviewer is told where the whole list is;
+- `seq` writes its whole JSON to `.claude/state/runs/seq.json` and prints a line of at most 24000 characters whenever its steps' JSON lines fit.
+
+Reproduction: on `main`, the `callers` JSON of 80 callers with 160-character lines prints more than 6000 characters (AC-002). On `main`, `seq`'s printed line for a verify JSON of 11900 characters, a callers JSON of 5900 characters and 8000 characters of text before them is longer than 24000 characters (AC-001).
 
 ## 2. Scope
 
 ### Included
-
-- `verification.py`:
-  - `PRINT_MAX_CHARS`;
-  - `bounded(data, full_path)`;
-  - `verify` and `baseline` write the full JSON and print the bounded one.
-- `agentic.py`: the path check and the unwrapping in `cmd_save_result`.
-- Release 2.24.18.
+- `launch.bounded_seq` and `seq` writing `runs/seq.json`.
+- `repo_scan.bounded_callers` and `callers` writing `runs/callers.json`.
+- The reviewer prompt's truncated sentence, in both engines, with a conformance scenario.
+- Release 2.24.20.
 
 ### Excluded (non-goals)
+- `pipeline-plan`'s line, whose `rules_text` can be long (not measured). Its JSON is kept whole as today.
+- The fallback engine's gate (`launch.py:641-642`), which calls `run_steps` in process. No tool limit applies there, and it does not print.
+- The gatekeeper agent's own handling of a saved output.
 
-- Raising Claude Code's output limit through its settings. Whether a cloud session or the classifier honours such a setting is not verified.
-- The engines. They read the same keys, and a trimmed list is simply shorter.
+## 3. Stack
+Python 3.9+ (standard library only), and the Node.js the CI uses for `test_workflow.mjs`.
 
 ## 4. Repository structure
-
 ```
-.claude/bin/verification.py              WP-01  PRINT_MAX_CHARS, bounded; verify and baseline print it
-.claude/bin/agentic.py                   WP-01  save-result: any path to the result file; unwrap the Workflow wrapper
-.claude/bin/test_bounded_json.py         WP-01  new: unit tests of bounded
-docs/how-it-works.md                     WP-02
-.claude-plugin/plugin.json               WP-02  2.24.18
-.claude/bin/upgrade.py                   WP-02  NOTES["2.24.18"]
-.claude/flow-budget.json                 WP-02
-.claude/bin/test_acceptance_v222.py      WP-02  its version pin
-.claude/bin/test_cycle_q.py              AT
+.claude/bin/launch.py                    WP-01  SEQ_PRINT_MAX, bounded_seq, seq writes runs/seq.json
+.claude/bin/repo_scan.py                 WP-01  CALLERS_PRINT_MAX, bounded_callers, callers writes runs/callers.json
+.claude/bin/test_agentic.py              WP-01  the 80-callers test reads the whole list from runs/callers.json
+.claude/bin/pipeline_parts.py            WP-02  CALLERS_TRUNCATED names the whole list's path
+.claude/workflows/agentic-implement.js   WP-02  the same sentence
+.claude/bin/conformance.json             WP-02  scenario "truncated callers name the whole list"
+docs/how-it-works.md                     WP-03
+.claude-plugin/plugin.json               WP-03  2.24.20
+.claude/bin/upgrade.py                   WP-03  NOTES["2.24.20"]
+.claude/flow-budget.json                 WP-03
+.claude/bin/test_acceptance_v222.py      WP-03  its version pin
+.claude/bin/test_cycle_s.py              AT
 ```
 
 ## 4b. Existing code context
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| The caps that size the verify JSON: `MAX_FAILING_LINES` 10, `SUSPECT_MAX_LINES` 20, `MAX_TAIL_LINE` 300 | `.claude/bin/verification.py:43-48` | `bounded` trims below them only when the whole JSON is too long | read |
-| `baseline` and `verify` print their JSON at the end | `.claude/bin/verification.py:541`, `.claude/bin/verification.py:596-599` | Each writes the full JSON to its file, then prints `bounded(...)` | read |
-| The workflow reads verify's JSON from the gatekeeper's text (`lastJson(v.output)`); its consumers use `phases[].failing_lines`, `new_failures`, `tail`, `suspects[wp].lines`, `blocking` and `ok`, and cope with a missing `tail` or `lines` (`p.tail || []`, `.get(...) or []`) | `.claude/workflows/agentic-implement.js:1206`, `.claude/workflows/agentic-implement.js:543-558`, `.claude/bin/findings.py:240-264` | Steps 3-4 may remove `tail` and `lines`; failing_lines and new_failures are never shortened (QA triage, design 0036) | read |
-| `save-result` accepts only the exact relative name, and saves `data` as it came | `.claude/bin/agentic.py:310-331`, `.claude/bin/installer.py:35` | Resolve the path and compare it with `ROOT / RESULT_FILE`; unwrap a dict `result` | read |
+| `cap_output` cuts a step's output to `SEQ_OUTPUT_CAP` (12000), but keeps a JSON last line whole | `.claude/bin/launch.py:466-475` | Unchanged; `bounded_seq` works on the result | read |
+| `seq` builds `{"ok", "steps"}` and prints it in one line; its exit code is the first failing step's | `.claude/bin/launch.py:494-511` | It prints `bounded_seq(...)` and writes the whole payload first; exit code unchanged | read |
+| `bounded` / `print_bounded` trim a JSON step by step, mark `trimmed` and `full`, and write the whole JSON under `runs/` | `.claude/bin/verification.py:553-573` | The pattern to mirror | read |
+| `callers` prints `{changed, symbols, callers, truncated}` and always exits 0; on an error it prints `EMPTY_CALLERS` plus `error` | `.claude/bin/repo_scan.py:287-298`, `.claude/bin/repo_scan.py:186` | The success path writes the whole JSON, then prints `bounded_callers`; the error path is unchanged | read |
+| `find_callers` caps at 10 callers per symbol and 80 in total, and sets `truncated` | `.claude/bin/repo_scan.py:242-285` | Unchanged | read |
+| The engines read a step's last line that starts with `{` | `.claude/workflows/agentic-implement.js:111-114`, `.claude/bin/pipeline_parts.py:80-85` | A `"[trimmed]\n"` prefix before the JSON line keeps it parseable | read |
+| The reviewer's callers sentence and its truncated suffix | `.claude/bin/pipeline_parts.py:64-68`, `.claude/workflows/agentic-implement.js:929-933`, `.claude/bin/pipeline.py:488-490` | The suffix changes in both, word for word | read |
+| The scenario "callers reach the reviewer" sets the `callers` answer through `gate_fail` | `.claude/bin/conformance.json:979-1006` | The new scenario mirrors it with `"truncated": true` | read |
+| `test_caps_per_symbol_and_in_total_set_truncated` expects 80 printed callers | `.claude/bin/test_agentic.py:948-957` | It must read the 80 from `runs/callers.json`; the printed list is shorter | read |
+| `STATE` is `.claude/state` under `ROOT`; `launch.py` imports it from `core`, and `repo_scan.py` does not yet | `.claude/bin/core.py:42`, `.claude/bin/launch.py:21-22`, `.claude/bin/repo_scan.py:13-16` | `repo_scan.py` adds `STATE` to its `core` import | read |
+
+## 5. Data model
+
+```python
+# callers, printed when its JSON is longer than CALLERS_PRINT_MAX:
+{"changed": [...], "symbols": {...}, "callers": [<the first entries that fit>], "truncated": True,
+ "trimmed": True, "full": ".claude/state/runs/callers.json"}
+# seq, printed when its line is longer than SEQ_PRINT_MAX:
+{"ok": ..., "steps": [{"cmd", "exit_code", "output": "[trimmed]\n<the output's last JSON line>"}],
+ "trimmed": True, "full": ".claude/state/runs/seq.json"}
+```
 
 ## 6. Contracts between modules
 
 ```python
-# .claude/bin/verification.py
-PRINT_MAX_CHARS = 12000  # the printed verify/baseline JSON; the gatekeeper's Bash answer is cut beyond its limit
-def bounded(data, full_path):
-    """The JSON text of `data`, within PRINT_MAX_CHARS. When it is too long, these steps run one after another,
-    stopping at the first that fits:
-    1. each phase's tail goes down to 3 lines;
-    2. each suspect's lines go down to 5;
-    3. tails are removed;
-    4. suspects' lines are removed;
-    5. every remaining string longer than 120 characters is cut to 120.
-    If it still does not fit, it is printed as it is (over the budget), still marked trimmed.
-    failing_lines and new_failures are never shortened: QA's triage clears a phase only when its list is shorter
-    than QA_TRIAGE_MAX_LINES (10), and a shorter list could hide failures.
-    A trimmed text holds "trimmed": true and "full": full_path, the POSIX path relative to ROOT; an untrimmed one has
-    neither key. The full file is written with indent=2. Never drops ok, blocking, preexisting_failures, suspects'
-    keys, phases' names and statuses."""
+# .claude/bin/repo_scan.py
+CALLERS_PRINT_MAX = 6000
+def bounded_callers(data, full_path):
+    """The JSON text of a callers answer within CALLERS_PRINT_MAX. When longer, callers are dropped from the end
+    until it fits (the kept ones stay a prefix of the whole list, in order), adding truncated=True, trimmed=True and
+    full=full_path. If none fit, `callers` is []. Pure: it writes nothing."""
+# .claude/bin/launch.py
+SEQ_PRINT_MAX = 24000
+def bounded_seq(payload, full_path):
+    """The JSON line of {"ok", "steps"} within SEQ_PRINT_MAX, returned unchanged when it fits. When it does not fit:
+    1. each step's output becomes "[trimmed]\n" plus its last line that starts with "{", or its last 500 characters
+       when it has none;
+    2. trimmed=True and full=full_path are added;
+    3. the line is returned even if still longer: a JSON line is never cut.
+    `ok`, `cmd` and `exit_code` never change. Pure."""
 ```
 
-```python
-# .claude/bin/agentic.py, cmd_save_result
-# accepts FILE when (ROOT / FILE).resolve() == (ROOT / RESULT_FILE).resolve(); an absolute path counts the same.
-# Workflow wrapper: when data["result"] is a dict and data has "summary", "agentCount" or "logs", the saved record is
-# data["result"], with "workflow": {"summary": ..., "agentCount": ...} added. The unwrapping happens before usage and
-# timings are added, so both land on the run's record.
+- `callers()` writes `json.dumps(data, ensure_ascii=False, indent=2)` to `STATE / "runs" / "callers.json"` (creating the folder) before it prints `bounded_callers(data, ".claude/state/runs/callers.json")`.
+- `seq()` writes its whole payload, with every step's output as `cap_output` left it, to `STATE / "runs" / "seq.json"` before it prints `bounded_seq(...)`. If either write fails with an `OSError`, the step prints as it did before; it never stops.
+- Truncated callers sentence, the same text in both engines:
+
+```text
+" The list is truncated; the whole list is in .claude/state/runs/callers.json."
 ```
 
 ## 7. Conventions
-
-Mirror each module's style, no annotations. Lines are at most 120 characters. Tests are named `test_ac_00N_<behaviour>`. The design is archived by hand as `docs/architecture/0056-bounded-verify-save-result.md`.
+- Mirror `verification.bounded` / `print_bounded`.
+- The same texts in both engines.
+- Lines of at most 120 characters.
+- Tests named `test_ac_00N_<behaviour>`.
+- Archived by hand as `docs/architecture/0058-bounded-callers-and-seq.md`.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · A long verify answer still parses (#203)
-  - Scenario: a `Repo(MANIFEST)` (WP-01 owns `src/a.py`, WP-02 owns `src/b/`). Its `verify.tests` prints 40 failing lines of 280 characters each, the even ones naming `src/a.py` and the odd ones `src/b/x.py`, and exits 1.
-  - Action: `agentic.py verify`.
+- AC-001 · seq never loses a step's verdict to an oversize line (#212)
+  - Scenario: a payload of three steps:
+    - `verify`: 8000 characters of text, then a JSON line of 11900 characters with `"ok": true`;
+    - `open-stage review`: a short text;
+    - `callers`: a JSON line of 5900 characters.
+  - Action: `launch.bounded_seq(payload, ".claude/state/runs/seq.json")`.
   - Expected:
-    - exit 3;
-    - stdout's last JSON line is at most 12000 characters and parses;
-    - it holds `"trimmed": true`, `"full": ".claude/state/runs/verify.json"`, `ok: false`, `blocking: ["tests"]`, and suspects `WP-01` and `WP-02`;
-    - `.claude/state/runs/verify.json` holds the untrimmed JSON, longer than 12000 characters.
-  - Must not: drop `blocking` or the suspects' keys, shorten `failing_lines` below what verify gives (QA triage relies on it), or trim a short answer: with one short failure there is no `trimmed` key.
-  - Check: `test_cycle_q.py`. Fails on `main`: the line is longer than 12000 characters.
+    - the line is at most 24000 characters, and it parses;
+    - the last `{` line of each step's output is the original step's JSON;
+    - `trimmed` is true and `full` is the path;
+    - a payload under 24000 characters comes back unchanged, with no `trimmed`.
+  - Must not:
+    - change `ok`, `cmd` or `exit_code`;
+    - cut a JSON line.
+  - Check: `test_cycle_s.py`. It fails on `main`, where `bounded_seq` does not exist.
   - WP: WP-01
 
-- AC-002 · `save-result` accepts any path to the result, and unwraps the Workflow's result (#205)
-  - Scenario: a `Repo`.
-  - Action:
-    - (a) write `.agentic-result.json` holding `{"summary": "s", "agentCount": 3, "logs": [], "result": {"result": "OK", "fix_cycles": 0}}` and run `save-result <absolute path>`;
-    - (b) save a plain record `{"result": "REVIEW"}` through the relative name;
-    - (c) try `save-result other.json`.
+- AC-002 · callers prints a bounded list and keeps the whole one on disk (#212)
+  - Scenario:
+    - a temporary repo (`test_agentic.Repo`) has 9 symbols, each called 11 times;
+    - each calling line is about 150 characters long.
+  - Action: `agentic.py callers`.
   - Expected:
-    - (a) exits 0; `.claude/state/runs/workflow-result.json` has `result` `OK`, `fix_cycles` 0 and `workflow.agentCount` 3, and no `logs`; the source file is deleted;
-    - (b) is saved as it came;
-    - (c) still exits 1.
-  - Must not: accept a file that is not the result file, or unwrap a record whose `result` is a string.
-  - Check: `test_cycle_q.py`. Fails on `main`, because (a) is refused.
+    - the printed line is at most 6000 characters;
+    - its `callers` are a prefix of the 80 in `.claude/state/runs/callers.json`;
+    - `truncated` and `trimmed` are true, and `full` is `.claude/state/runs/callers.json`;
+    - `bounded_callers` returns a short answer unchanged.
+  - Must not: exit with anything but 0.
+  - Check: `test_cycle_s.py`. It fails on `main`, where the printed line is longer.
   - WP: WP-01
 
-- AC-003 · Docs and release 2.24.18
+- AC-003 · The reviewer is told where the whole list is, the same in both engines
+  - Scenario: the conformance scenario `truncated callers name the whole list`, which is "callers reach the reviewer" with `"truncated": true`.
   - Expected:
-    - `plugin.json` version is at least 2.24.18;
-    - `NOTES["2.24.18"]` sits directly before `"2.24.17"` and names `203` and `205`;
-    - the docs hold `PRINT_MAX_CHARS` or `trimmed`, and do not hold `2.24.18`;
-    - `test_acceptance_v222.py:229` pins `"2.24.18"`;
-    - `quality` exits 0.
-  - Must not: pin a version in the docs.
-  - Check: `test_cycle_q.py`, skipped outside the flow's repo.
+    - both engines agree on `prompts`, `result` and `pending`;
+    - the reviewer's prompt holds `.claude/state/runs/callers.json`.
+  - Must not: name the path when `truncated` is false.
+  - Check: `test_cycle_s.py`.
   - WP: WP-02
+
+- AC-004 · Docs and release 2.24.20
+  - Expected:
+    - the version is at least 2.24.20;
+    - `NOTES["2.24.20"]` sits directly before `"2.24.19"` and names `212`;
+    - `docs/how-it-works.md` holds `callers.json` and does not hold `2.24.20`;
+    - no `plugin[` line in `test_acceptance_v222.py` names `2.24.19`;
+    - `quality` exits 0.
+  - Must not: pin the version in the docs.
+  - Check: `test_cycle_s.py`, skipped outside the flow's repo.
+  - WP: WP-03
 
 ### Work packages
 
-#### WP-01 · The bounded JSON and save-result
+#### WP-01 · callers and seq bounded
 
 - Wave: 1.
-- Files: `.claude/bin/verification.py`, `.claude/bin/agentic.py`, `.claude/bin/test_bounded_json.py`.
+- Files:
+  - `.claude/bin/launch.py`;
+  - `.claude/bin/repo_scan.py`;
+  - `.claude/bin/test_agentic.py`.
 - ACs: AC-001, AC-002.
-- Patterns to mirror: `.claude/bin/verification.py:596-599`, `.claude/bin/agentic.py:310-331`.
+- Patterns to mirror: `.claude/bin/verification.py:553-573`, `.claude/bin/launch.py:494-511`.
 - Gotchas:
-  - `bounded` works on a deep copy, so the full file keeps everything.
-  - `ensure_ascii=False`, as today.
-  - `quality`: `verify` is close to 60 lines, so add the file write in a helper.
-  - Do not touch `.claude/flow-budget.json`: WP-02 raises it (`test_lean` is red in between).
+  - `bounded_callers` only drops entries; it never edits their text.
+  - `json.dumps` of the step outputs inside `seq` escapes quotes: measure the printed line, not the parts.
 - Validation:
-  - `python3 -m unittest discover -s .claude/bin -p test_bounded_json.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_cycle_q.py -k ac_001 -k ac_002`;
-  - `python3 -m unittest discover -s .claude/bin -p test_agentic.py`.
+  - `python3 -m unittest discover -s .claude/bin -p test_agentic.py`;
+  - `python3 -m unittest discover -s .claude/bin -p test_cycle_s.py -k ac_001 -k ac_002`.
 
-#### WP-02 · Docs and release 2.24.18
+#### WP-02 · The reviewer's truncated sentence
+
+- Wave: 1.
+- Files:
+  - `.claude/bin/pipeline_parts.py`;
+  - `.claude/workflows/agentic-implement.js`;
+  - `.claude/bin/conformance.json`.
+- ACs: AC-003.
+- Patterns to mirror: `.claude/bin/conformance.json:979-1006`.
+- Gotchas:
+  - The conformance comparison checks the prompts word for word.
+  - `quality.py` lets the JS file (over 800 lines) grow by at most 30 lines over its stored size.
+- Validation:
+  - `node .claude/bin/test_workflow.mjs`;
+  - `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`.
+
+#### WP-03 · Docs and release 2.24.20
 
 - Wave: 2.
-- Files: `docs/how-it-works.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`, `.claude/bin/test_acceptance_v222.py`.
-- ACs: AC-003.
-- Patterns to mirror: `.claude/bin/upgrade.py:156-163`.
+- Files:
+  - `docs/how-it-works.md`;
+  - `.claude-plugin/plugin.json`;
+  - `.claude/bin/upgrade.py`;
+  - `.claude/flow-budget.json`;
+  - `.claude/bin/test_acceptance_v222.py`.
+- ACs: AC-004.
+- Patterns to mirror: `.claude/bin/upgrade.py:156-161`.
+- Precondition: PR #211 (2.24.19) is merged and main is merged into this branch.
 
 ```json wp-manifest
 {
   "maintainer": true,
-  "stack": ["python"],
+  "stack": ["python", "typescript"],
   "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(node .claude/bin/test_workflow.mjs)", "Bash(python3 .claude/bin/agentic.py quality)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_q.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_q.py"},
+  "acceptance": {"files": [".claude/bin/test_cycle_s.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_s.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
   "work_packages": [
-    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/verification.py", ".claude/bin/agentic.py", ".claude/bin/test_bounded_json.py"],
-     "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/verification.py:596-599", ".claude/bin/agentic.py:310-331"]},
-    {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
-     "acs": ["AC-003"], "mirror": [".claude/bin/upgrade.py:156-163"]}
+    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/launch.py", ".claude/bin/repo_scan.py", ".claude/bin/test_agentic.py"],
+     "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/verification.py:553-573", ".claude/bin/launch.py:494-511"]},
+    {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/bin/pipeline_parts.py", ".claude/workflows/agentic-implement.js", ".claude/bin/conformance.json"],
+     "acs": ["AC-003"], "mirror": [".claude/bin/conformance.json:979-1006"]},
+    {"id": "WP-03", "wave": 2, "depends_on": ["WP-01", "WP-02"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
+     "acs": ["AC-004"], "mirror": [".claude/bin/upgrade.py:156-161"]}
   ]
 }
 ```
+
+## 9. Test strategy
+The pure functions and a temporary repo for `callers`, the conformance scenario, and the release checks. `test_cycle_s.py` is written first. The plan is executed by hand.
 
 ## 10. Decisions
 
 | Decision | Discarded | Why |
 |---|---|---|
-| Print a bounded JSON and keep the whole one in a file | Print only a path | The workflow has no disk; it only gets the gatekeeper's text |
-| Raise no Claude Code output setting | Set a larger Bash output limit | Whether the setting is honoured, or what it costs the agents' context, was not verified |
-| A 12000-character budget | Exactly the tool's limit | The limit is not measured, and `seq` wraps verify's answer with other steps, escaped once more |
-| Hypotheses tested for #203. H1, the answer is cut by size: consistent with `[truncated]` in the report. H2, the gatekeeper paraphrases: no, the output was cut, not rewritten. H3, the JSON is invalid: no, it is produced by `json.dumps` | | H1 holds |
-| Unwrap only a dict `result` next to the wrapper's keys | Unwrap any `result` | A run's own `result` is the string OK or REVIEW |
-| Version 2.24.18 | | Fixes |
+| Bound `callers` itself and the total `seq` line (the user's choice) | Only a total `seq` bound | Without the first, `seq` would have to cut callers without telling the reviewer |
+| `CALLERS_PRINT_MAX` 6000, `SEQ_PRINT_MAX` 24000 | 25 KB total, as the report suggests | Verify is at most 12000 and escaping grows it. 12000 + 6000, both escaped, plus short steps stays under 24000, below the report's 25 KB |
+| Keep each step's last JSON line whole | Cut JSON | A cut JSON is the lost verdict this fixes |
+| The reviewer reads the whole list from `runs/callers.json` | Only "the list is truncated" | Read-only agents can read `.claude/state/` |
+| Always write `runs/seq.json` and `runs/callers.json` | Write only when over the bound | Simpler, and the last answer is always on disk |
+| Version 2.24.20 | 2.25.0 | A fix |
 
 ## 11. Risks and open questions
+- `pipeline-plan`'s line in the prepare `seq` can still be long (not measured). If a project's rules push it past the tool's limit, the same loss can happen at start. That stays a follow-up if it shows up.
+- Rollback: install 2.24.19.
 
-- Claude Code's real cut limit is not measured. If it is below about 14000 characters for a `seq` answer, the budget must go down.
-- A trimmed answer gives the fix cycle fewer evidence lines. The full file keeps them all, for a person.
-- Rollback: install 2.24.17.
+## Annex A · Conflict scan
+
+| Pair | Shared contract | Conflict |
+|---|---|---|
+| WP-01 · WP-02 | The `callers` JSON's `truncated` key: WP-01 sets it, and WP-02's sentence reads it | None: the key and its meaning are unchanged; WP-01 only adds `trimmed` and `full`, which the engines ignore |
+| WP-01's tests · its code | `test_agentic.py:948-957` pins the printed count of 80 | WP-01 owns both and moves the count to `runs/callers.json` |
