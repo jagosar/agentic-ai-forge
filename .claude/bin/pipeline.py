@@ -64,6 +64,7 @@ class Pipeline(RepairMixin):
         self.repaired = False  # the acceptance repair runs once per run (design 0032)
         self.test_files_repaired = False  # the test-file repair runs once per run (design 0046)
         self.qa_tests_repaired = False  # the QA test repair runs once per run (design 0062)
+        self.scope_next = None  # the packages the next post-fix verify is scoped to (design 0063)
         # The review after the first full one is scoped: the confirmed findings of the packages fixed since then.
         self.reviewed, self.fixed_since_review, self.fix_count_at_review = False, set(), {}
         # QA after its first pass re-checks the packages fixed since, unless only Standards findings were fixed.
@@ -372,7 +373,7 @@ class Pipeline(RepairMixin):
     def run_waves(self, waves, by_wave, defects_by_wp, opened):
         fixing = bool(defects_by_wp)
         if not waves:
-            tail = self.seq(WAVE_TAIL, "verify")
+            tail = self.verify_tail()
             return {"post": (tail and tail["steps"]) or []}
         for i, wave in enumerate(waves):
             if not opened:
@@ -402,7 +403,7 @@ class Pipeline(RepairMixin):
             if not fixing:
                 self.wave_done(wave)
             if last:
-                tail = self.seq(WAVE_TAIL, "verify")
+                tail = self.verify_tail()
                 return {"post": (tail and tail["steps"]) or []}
             if repaired:  # the close that failed carried the next open-stage, which did not run
                 opened = False
@@ -629,6 +630,8 @@ class Pipeline(RepairMixin):
         for k in triage["known"]:
             if not any(x["phase"] == k["phase"] and x["line"] == k["line"] for x in run["qa_known_failures"]):
                 run["qa_known_failures"].append({"fix_cycle": run["fix_cycles"], **k})
+        if triage["all_cleared"] and v.get("cmd") != "verify":  # design 0063: a scoped verify is confirmed first
+            return "again", (self.seq(WAVE_TAIL, "verify") or {}).get("steps") or []
         if triage["all_cleared"]:
             res = self.seq(["open-stage review", "callers"], "open-stage review")
             if not self.ok(self.step(res, 0)):
@@ -645,6 +648,7 @@ class Pipeline(RepairMixin):
         run["pending"] = self.pending_now()
         if not eligible:
             return "end", run
+        self.scope_next = sorted({d["wp"] for d in eligible})
         fixed = self.fix_cycle(eligible, False)
         if fixed.get("stopped"):
             return "end", fixed["stopped"]

@@ -56,14 +56,14 @@ def world(decl):
         for i, f in enumerate(decl.get("gate_fail", [])):
             if applies("fail", i, f, [cmd]):
                 return {"exit_code": f["exit_code"], "output": text(f["output"])}
-        if cmd == "verify" and decl.get("verify"):
+        if cmd.split(" ")[0] == "verify" and decl.get("verify"):  # verify --scope too (design 0063)
             state["verifies"] += 1
             v = pick(decl["verify"], state["verifies"])
             if v:
                 return {"exit_code": v["exit_code"], "output": text(v["output"])}
         if cmd.startswith("pipeline-plan"):
             return {"exit_code": 0, "output": json.dumps({**base, **decl.get("plan", {})})}
-        if cmd == "verify":
+        if cmd.split(" ")[0] == "verify":
             return {"exit_code": 0, "output": json.dumps({"ok": True, "blocking": [], "preexisting_failures": [], "suspects": {},
                                                           "phases": [{"name": "tests", "passed": True}]})}
         if cmd == "baseline":
