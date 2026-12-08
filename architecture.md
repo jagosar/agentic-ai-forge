@@ -38,6 +38,8 @@ Python 3.9+ (standard library only), and the Node.js the CI uses for `test_workf
 .claude/workflows/agentic-implement.js   WP-01  the same
 .claude/bin/receipt.py                   WP-01  metrics gain verifier_model
 .claude/bin/conformance.json             WP-01  scenario "the verifier runs on the escalation model"
+.claude/bin/test_pipeline.py             WP-01  summary and compared keys gain verifier_model
+.claude/bin/test_workflow.mjs            WP-01  summary gains verifier_model
 docs/how-to/README.md                    WP-02  the escalation config line names verifier_escalation
 docs/how-it-works.md                     WP-02
 .claude-plugin/plugin.json               WP-02  2.24.23
@@ -51,9 +53,10 @@ docs/how-it-works.md                     WP-02
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| `checked_config` dies on a bad `escalation`; `pipeline_plan` gives `escalation_model` | `.claude/bin/launch.py:703-735` | `verifier_escalation` is checked the same way (a bool, default false), and the plan gains `"verifier_model": constants["escalation_model"] if cfg.get("verifier_escalation") else None`, independent of `escalation` | read |
+| `checked_config` dies on a bad `escalation`; `pipeline_plan` gives `escalation_model` | `.claude/bin/launch.py:703-735` | `verifier_escalation` is checked the same way (a bool, default false), and the plan gains `"verifier_model": constants.get("escalation_model") if cfg.get("verifier_escalation") else None`, independent of `escalation` | read |
+| The conformance summaries and compared keys | `.claude/bin/test_pipeline.py:158-187`, `.claude/bin/test_pipeline.py:241-245`, `.claude/bin/test_workflow.mjs:629-630` | Both gain `verifier_model` (`result.get("verifier_model")` / `result.verifier_model \|\| null`), compared like `relaunch` | read |
 | The verifier's call, in each engine | `.claude/workflows/agentic-implement.js:972`, `.claude/bin/pipeline.py:508-509` | JS adds `model: plan.verifier_model` to the options (`report` drops a falsy model, `.claude/workflows/agentic-implement.js:443-449`); Python passes `model=self.plan.get("verifier_model")` to `self.call` (`.claude/bin/pipeline.py:129-141`) | read |
-| The run record, initialised in each engine before the plan is read | `.claude/workflows/agentic-implement.js:441`, `.claude/bin/pipeline.py:72-76`, plan read at `.claude/workflows/agentic-implement.js:929`, `.claude/bin/pipeline.py:223` | `verifier_model: null` in the initial record (same line), set from the plan right after it is read | read |
+| The run record, initialised in each engine before the plan is read | `.claude/workflows/agentic-implement.js:441`, `.claude/bin/pipeline.py:72-76`; the plan is known non-null after `.claude/workflows/agentic-implement.js:933-935` and `.claude/bin/pipeline.py:231` (`plan = self.plan`) | `verifier_model: null` in the initial record (same line), set from the plan right after those lines, never before (the plan can be null there) | read |
 | The receipt's metrics | `.claude/bin/receipt.py:45-55` | Gains `"verifier_model": result.get("verifier_model")` | read |
 | The escalation scenario and its test | `.claude/bin/conformance.json:1441-1446`, `.claude/bin/test_fix_cycles.py:129-140`, `.claude/bin/test_fix_cycles.py:209-224` | The new scenario mirrors it with `"plan": {"verifier_model": "opus"}`; the summary's `models` lists `verifier:verify <file>#1=opus` | read |
 | The how-to config line for `escalation` | `docs/how-to/README.md:167` | Extended on the same line: the how-to hub's length is pinned by its tests | read |
@@ -99,12 +102,12 @@ VERIFIER_ESCALATION_ERROR = "agentic.json: verifier_escalation must be true or f
   - WP: WP-01
 
 - AC-002 · The verifier runs on that model, in both engines, and the record says so (#192)
-  - Scenario: the conformance scenario `the verifier runs on the escalation model`, which is `the last fix attempt escalates` with `"plan": {"verifier_model": "opus"}`.
+  - Scenario: the conformance scenario `the verifier runs on the escalation model`: `the last fix attempt escalates` with `"plan": {"escalation_model": "opus", "max_fix_cycles": 2, "verifier_model": "opus"}` (a scenario's plan is merged over the base plan, which has no `escalation_model`).
   - Expected:
     - both engines agree (`test_pipeline.py`'s comparison);
     - `models` holds an entry starting `verifier:verify ` and ending `=opus`;
     - the verifier's prompts equal those of `the last fix attempt escalates`;
-    - the fallback engine's result has `verifier_model` `opus`, and `null` in `the last fix attempt escalates`;
+    - both engines' summaries have `verifier_model` `opus`, and `null` in `the last fix attempt escalates`;
     - `receipt.build_receipt({"verifier_model": "opus"})["metrics"]["verifier_model"]` is `opus`.
   - Must not:
     - pass a model to the verifier when `verifier_model` is null;
@@ -134,13 +137,16 @@ VERIFIER_ESCALATION_ERROR = "agentic.json: verifier_escalation must be true or f
   - `.claude/bin/pipeline.py`;
   - `.claude/workflows/agentic-implement.js`;
   - `.claude/bin/receipt.py`;
-  - `.claude/bin/conformance.json`.
+  - `.claude/bin/conformance.json`;
+  - `.claude/bin/test_pipeline.py`;
+  - `.claude/bin/test_workflow.mjs`.
 - ACs: AC-001, AC-002.
 - Patterns to mirror: `.claude/bin/launch.py:703-735`, `.claude/bin/conformance.json:1441-1446`.
 - Gotchas:
   - The JS file has 1287 lines against a limit of 1290 (3 left) and no room for a new long line. The verifier call (line 972) and the run record (line 441) are already long: change them in place. The one new line, setting `run.verifier_model` after the plan, must stay under 120 characters.
   - `Pipeline.judge` may be at most 73 lines (`.claude/quality-baseline.json`). The verifier call sits in the review code, not in `judge`.
-  - The summaries in `test_pipeline.py` and `test_workflow.mjs` already compare `models`: no change there.
+  - The summaries in `test_pipeline.py` and `test_workflow.mjs` already compare `models`; they gain `verifier_model`.
+  - At `pipeline.py:508-509`, put `model=self.plan.get("verifier_model")` on a new line: appended, it passes 120.
 - Validation:
   - `node .claude/bin/test_workflow.mjs`;
   - `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`;
@@ -158,8 +164,8 @@ VERIFIER_ESCALATION_ERROR = "agentic.json: verifier_escalation must be true or f
   - `.claude/bin/test_acceptance_v222.py`.
 - ACs: AC-003.
 - Patterns to mirror: `.claude/bin/upgrade.py:156-161`.
-- `docs/how-it-works.md`: one sentence after the escalation sentence of the fix-cycle paragraph (`docs/how-it-works.md:155`). It says that `verifier_escalation: true` in `.claude/agentic.json` runs the verifier on the same model, and that the result and the receipt record it.
-- `.claude/flow-budget.json`: `code_lines` and `prompt_bytes` from `test_lean.code_lines(ROOT)` and `test_lean.prompt_bytes(ROOT)` after WP-01, with a `why` naming 2.24.23 and issue 192.
+- `docs/how-it-works.md`: one sentence after the escalation sentence of the fix-cycle paragraph (`docs/how-it-works.md:155`). It says that `verifier_escalation: true` in `.claude/agentic.json` runs the verifier on the escalation model (Opus), the one the last fix attempt uses, and that the result and the receipt record it.
+- `.claude/flow-budget.json`: `code_lines` and `prompt_bytes` from `test_lean.code_lines(ROOT)` and `test_lean.prompt_bytes(ROOT)` after WP-01 and after this package's own `upgrade.py` edit (it is counted), with a `why` naming 2.24.23 and issue 192.
 - Validation: `python3 -m unittest discover -s .claude/bin -p test_lean.py`, and `python3 -m unittest discover -s .claude/bin -p test_cycle_v.py -k ac_003`.
 
 ```json wp-manifest
@@ -171,7 +177,7 @@ VERIFIER_ESCALATION_ERROR = "agentic.json: verifier_escalation must be true or f
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
   "work_packages": [
-    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/launch.py", ".claude/bin/pipeline.py", ".claude/workflows/agentic-implement.js", ".claude/bin/receipt.py", ".claude/bin/conformance.json"],
+    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/launch.py", ".claude/bin/pipeline.py", ".claude/workflows/agentic-implement.js", ".claude/bin/receipt.py", ".claude/bin/conformance.json", ".claude/bin/test_pipeline.py", ".claude/bin/test_workflow.mjs"],
      "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/launch.py:703-735", ".claude/bin/conformance.json:1441-1446"]},
     {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"], "files": ["docs/how-to/README.md", "docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
      "acs": ["AC-003"], "mirror": [".claude/bin/upgrade.py:156-161"]}
