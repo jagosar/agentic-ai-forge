@@ -1,377 +1,242 @@
-# Architecture: verification that costs less and does not stop for nothing (issues 167, 220, 221, 155; agentic-flow 2.25.0)
+# Architecture: fix cycles verify only what they touched, and a full verify confirms every green (issue 167; agentic-flow 2.26.0)
 Type: change · Size: large
 
 ## 1. Goal
 
-Release 2.25.0 (batch #222), chosen by the user from the open issues and from a retro of an xmm-test-tool run on flow 2.24.9. The retro's report is `docs/retro/2026-12-08-per-file-test-runner.md` in that repository.
+Today every fix cycle re-runs the whole verification: the whole `tests` command and the whole acceptance command. That happens even when the fix touched one package. In the xmm-test-tool retro, verification took 64 % of a 62-minute run.
 
-Four changes. Each keeps today's safety and removes a cost or a stop that the retro showed for nothing.
+After this change, a project that declares `scoped_tests` in its manifest gets, in a fix cycle that follows a **failed verification**, a **scoped verify**:
+- the `tests` phase runs `scoped_tests` with `{files}` replaced by the test files of the packages being fixed, plus the test files the last verification's failing lines name;
+- the acceptance phase runs `acceptance.files_command` on this run's acceptance files, so the older acceptance tests stay out of the iterations;
+- build, types, lint, security and quality run as today.
 
-1. **#167, first step: verify cuts on a regression.** In the retro, acceptance ran for 936 s after the tests had already failed. After this change, once a verify phase blocks (status `regression` or `fails`), the following phases are not run. They are recorded as skipped, with the phase that cut them. A pre-existing failure does not cut, the `quality` phase always runs, and `baseline` is never cut.
-2. **#220: a red test in QA's zone goes back to QA.** Today a failing test in QA's zone that no package owns stops the run with `NO_OWNER`. After this change, `verify` reports those lines in `qa_suspects`. Both engines send QA a repair limited to those tests, once per run, then verify again. The failure stops the run as today only when the repair was already used or QA's repair does not fix it.
-3. **#221: mechanical findings are re-checked before the result.** A pending reflex finding on a `quality` limit (line width, function length, file length) is checked against the current file, with no model, through a new gate command `agentic.py mechanical`. One that holds now is closed: it moves from `pending` to `mechanical_closed`.
-4. **#155, measurement only: cache writes are counted on their own.** Today both counters add `cache_creation_input_tokens` into `input` (`launch.py:215`, `workflow_usage.py:64`). Every usage record and total gains `cache_write`, a part of `input`, which itself does not change. The receipt shows `cache_read` and `cache_write`.
+When a scoped verify passes, a **full verify** runs at once, so the review always starts from a fully verified tree. Fix cycles that follow review or QA defects keep the full verify, as today. A project without `scoped_tests` behaves exactly as today, and so do the 125 existing conformance scenarios.
 
-Reproduction:
-- **(1):** `test_agentic.Repo`, with `verify` = `tests` failing and acceptance writing a marker file. On `main`, `verify` runs acceptance: the marker exists and the acceptance phase has a `status`.
-- **(2):** the conformance scenario `verification fails with no owner` stops with `NO_OWNER`. A verification whose `qa_suspects` names `qa/test_x.py` also stops on `main`.
-- **(3):** on `main`, a pending `fix limit reached` reflex item on "no line over 120 characters" stays pending after the line is shortened.
-- **(4):** on `main`, `launch.usage_of` returns no `cache_write`.
+The user chose the following:
+- the flow selects the tests and passes them to the project's command;
+- the full verify runs when the scoped one goes green;
+- older acceptance tests run only in full verifies.
+
+Reproduction: on `main` (2.25.0), a conformance run where verification fails on WP-01 and the fix succeeds sends `verify` twice, both full. The gates hold no scoped command.
 
 ## 2. Scope
 
 ### Included
-- `verification.run_phases` / `verify`: the cut, `cut_after`, and `qa_suspects`.
-- Both engines: the QA test repair (`qa_test_repairs`), the mechanical re-check (`mechanical_closed`), and the new prompt `qa_repair`.
-- `mechanical.py` and `agentic.py mechanical`, in `SEQ_COMMANDS` and in the install list.
-- `cache_write` in the usage records, the totals, the usage line and the receipt.
-- Conformance scenarios, `qa.md`, `implement.md` and `how-it-works.md` lines, and release 2.25.0.
+- Manifest: a top-level `scoped_tests` key, validated like `acceptance.files_command`.
+- `pipeline-plan`: `verify_scoped`.
+- `agentic.py verify --scope WP...`, `verification.scoped_selection`, and the scope in verify's JSON.
+- Both engines:
+  - the post-fix verify of a verification-driven fix cycle is scoped;
+  - a green scoped verify is confirmed by a full one;
+  - a scoped failure that QA's triage clears is confirmed by a full one too.
+- The test worlds match `verify` by its first word.
+- Conformance scenarios, the `architect.md` manifest bullet, `how-it-works.md`, and release 2.26.0.
 
 ### Excluded (non-goals)
-- The rest of #167: a smoke set during the waves, or the whole suite once.
-- Repairing QA's tests more than once per run, or during a fix wave.
-- Re-checking findings that are not mechanical, or using a model to do it.
-- Changing what `input` counts, or turning prompt caching on or off (#155's other parts).
+- Coverage-based selection (`pytest --testmon` and the like). A project may put such a tool in `scoped_tests`, but the flow still passes `{files}`.
+- Scoping the post-fix verify of fix cycles that follow review or QA defects.
+- Changing `baseline`, the stop gate or the QA test repair's verify.
+- The flow's own suite (#224).
 
 ## 3. Stack
 Python 3.9+ (standard library only), and the Node.js the CI uses for `test_workflow.mjs`.
 
 ## 4. Repository structure
 ```
-.claude/bin/verification.py              WP-01  run_phases(classify=), verify's cut, cut_after, qa_suspects
-.claude/bin/test_failure_evidence.py     WP-01  the acceptance-after-a-failure test, split
-.claude/bin/pipeline.py                  WP-02  failed_verification calls repair_qa_tests; close_mechanical before the result
-.claude/bin/pipeline_repair.py           WP-02  repair_qa_tests
-.claude/bin/findings.py                  WP-02  mechanical_kind, mechanical_args
+.claude/bin/verification.py              WP-01  verify(scope=), scoped_selection, the scoped tests and acceptance argv
+.claude/bin/agentic.py                   WP-01  cmd_verify parses --scope
+.claude/bin/manifest_check.py            WP-01  scoped_tests_errors in validate
+.claude/bin/launch.py                    WP-01  pipeline-plan gains verify_scoped
+.claude/bin/test_definitions.py          WP-01  MANIFEST_FIELDS gains scoped_tests
+.claude/commands/architect.md            WP-01  the scoped_tests bullet
+.claude/bin/pipeline.py                  WP-02  run_waves' verify goes through verify_tail; failed_verification sets the scope
+.claude/bin/pipeline_repair.py           WP-02  verify_tail
 .claude/workflows/agentic-implement.js   WP-02  the same in the native engine
-.claude/workflows/pipeline-spec.json     WP-02  prompt qa_repair
-.claude/bin/conformance.json             WP-02  scenarios
-.claude/bin/test_pipeline.py             WP-02  summary: qa_test_repairs, mechanical_closed
+.claude/bin/conformance.json             WP-02  three scenarios
+.claude/bin/test_pipeline.py             WP-02  the world matches verify by its first word
 .claude/bin/test_workflow.mjs            WP-02  the same
-.claude/agents/qa.md                     WP-02  the repair prompt
-.claude/commands/implement.md            WP-02  report lines
-.claude/bin/mechanical.py                WP-03  new: check(items)
-.claude/bin/agentic.py                   WP-03  the mechanical command
-.claude/bin/installer.py                 WP-03  INSTALL_BIN gains mechanical
-.claude/bin/test_definitions.py          WP-03  the command count, 42 to 43
-.claude/bin/launch.py                    WP-04  usage_of gains cache_write; SEQ_COMMANDS gains mechanical
-.claude/bin/core.py                      WP-04  usage_summary and usage_line
-.claude/bin/workflow_usage.py            WP-04  cache_write
-.claude/bin/receipt.py                   WP-04  metrics cache_read, cache_write
-.claude/bin/test_launcher.py             WP-04  its usage record now has cache_write
-.claude/bin/test_native_usage.py         WP-04  the same
-.claude/bin/test_workflow_usage.py       WP-04  the same
-docs/how-it-works.md                     WP-05
-.claude-plugin/plugin.json               WP-05  2.25.0
-.claude/bin/upgrade.py                   WP-05  NOTES["2.25.0"]
-.claude/flow-budget.json                 WP-05
-.claude/bin/test_acceptance_v222.py      WP-05  its version pin
-.claude/bin/test_cycle_w.py              AT
+docs/how-it-works.md                     WP-03
+.claude-plugin/plugin.json               WP-03  2.26.0
+.claude/bin/upgrade.py                   WP-03  NOTES["2.26.0"]
+.claude/flow-budget.json                 WP-03
+.claude/bin/test_acceptance_v222.py      WP-03  its version pin
+.claude/bin/test_cycle_x.py              AT
 ```
 
 ## 4b. Existing code context
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| `run_phases` runs `VERIFY_PHASES` in one sequential loop, a missing command gives `{"name", "skipped": True}`, then appends the `quality` phase; `baseline` calls it too | `.claude/bin/verification.py:398-410`, `.claude/bin/verification.py:584` | Gains `classify=None`; only `verify` passes it, so `baseline` never cuts | read |
-| `verify` applies `retry_flaky` and classifies every phase after the loop, then appends acceptance unconditionally | `.claude/bin/verification.py:600-654` | The classification body (lines 608-629) moves into a function called per phase from the loop | read |
-| `acceptance_phase` | `.claude/bin/verification.py:416-424` | Not run after a cut: `{"name": "acceptance", "skipped": True, "cut_after": <phase>}` instead | read |
-| Consumers of `skipped` test it for truth; no consumer reads a skipped phase's status | `.claude/bin/receipt.py:30`, `.claude/bin/findings.py:242`, `.claude/bin/findings.py:501`, `.claude/workflows/agentic-implement.js:379` | A cut phase is `skipped: True` plus `cut_after`; nothing else changes for them | read |
-| `attribute` names packages by file or AC; `zone_files` and `zone_suspects` cover the quality phase only; `ZONES` holds AT and QA | `.claude/bin/verification.py:426-473`, `.claude/bin/verification.py:633-645` | `qa_suspects` is a new key, built from the failing lines of every non-quality phase that name a file of `qa_entity(manifest)["files"]` | read |
-| `FINDING_PATH_RE`, a path inside a line | `.claude/bin/verification.py:337` | Reused to find paths in a failing line | read |
-| `failedVerification` / `failed_verification`: triage, owners, then the `NO_OWNER` stop | `.claude/workflows/agentic-implement.js:1137-1168`, `.claude/bin/pipeline.py:619-647` | The repair is tried right before the stop, when no defect has an owner | read |
-| The test-file repair, once per run, as a mixin and its JS twin | `.claude/bin/pipeline_repair.py:1-20`, `.claude/bin/pipeline_repair.py:82-112`, `.claude/workflows/agentic-implement.js:830-860` | `repair_qa_tests` mirrors its shape: a once-per-run flag, open and close the stage, one call, a record | read |
-| Re-verify after a repair or a fix: `seq(WAVE_TAIL, 'verify')` | `.claude/workflows/agentic-implement.js:417`, `.claude/workflows/agentic-implement.js:687`, `.claude/bin/pipeline.py:373` | The repair returns `again` with that seq's steps as `post` | read |
-| QA's re-check prompt in the spec, and its Python call | `.claude/workflows/pipeline-spec.json:25`, `.claude/bin/pipeline.py:606-610` | `qa_repair` sits after it, with `{failing}` and `{rules}` | read |
-| The run record, `pendingNow` and its buckets, and the end after QA | `.claude/workflows/agentic-implement.js:441`, `.claude/workflows/agentic-implement.js:521-527`, `.claude/workflows/agentic-implement.js:1252-1276`, `.claude/bin/pipeline.py:72-76`, `.claude/bin/pipeline.py:163-175`, `.claude/bin/pipeline.py:680-706` | The record gains `qa_test_repairs: []` and `mechanical_closed: []`; the mechanical check runs right after `run.pending = pendingNow()` at JS 1264 and Python 691 | read |
-| The `pinned` gate: a safe path regex, one command through `seq`, JSON on its last line, exit 0 | `.claude/workflows/agentic-implement.js:333-341`, `.claude/workflows/agentic-implement.js:1051-1064`, `.claude/bin/findings.py:29`, `.claude/bin/findings.py:414-447`, `.claude/bin/repo_scan.py:412-421` | `mechanical` mirrors it | read |
-| `quality.measure`, `check`, the allowances and `limits_of`; `quality_state` reads the baseline | `.claude/bin/quality.py:58-60`, `.claude/bin/quality.py:199-262`, `.claude/bin/verification.py:220-234` | `mechanical.check` measures one file and reads `check`'s violations | read |
-| `usage_of` and `workflow_usage` add cache writes into `input` | `.claude/bin/launch.py:208-218`, `.claude/bin/workflow_usage.py:53-69` | Both gain `cache_write`, and `input` keeps its value | read |
-| `usage_summary`, `usage_line`; the receipt's metrics | `.claude/bin/core.py:447-454`, `.claude/bin/receipt.py:45-56` | `cache_write` joins the summed keys and the line; the metrics gain `cache_read` and `cache_write` from `usage.total` | read |
-| `SEQ_COMMANDS`; the install list | `.claude/bin/launch.py:56-57`, `.claude/bin/installer.py:20-22` | `mechanical` joins both | read |
-| The JS file stores 1260 lines and 64 long lines; it has 1288 lines | `.claude/quality-baseline.json:54-57` | Section 10: the stored lines go to 1320; no new long line | read |
-| `pipeline.py` has 775 lines against an 800 allowance; `Pipeline.judge` may be at most 73 lines | `.claude/quality-baseline.json:22-25`, `.claude/quality-baseline.json:104-107` | The repair goes in `pipeline_repair.py`, the helpers in `findings.py`; `pipeline.py` gains only the calls | read |
-| `verification fails with no owner` | `.claude/bin/conformance.json:92-103` | Unchanged: its verification has no `qa_suspects` | read |
-| `test_ac_004_every_blocking_phase_lists_its_failing_lines` makes `tests` fail (no baseline: `fails`) and expects acceptance's `status` and `failing_lines` | `.claude/bin/test_failure_evidence.py:133-140` | WP-01 splits it: `tests` failing gives acceptance `cut_after: "tests"`; `tests` passing with acceptance failing keeps today's acceptance assertions | read |
-| `usage_line` indexes the record's keys; old `usage.jsonl` records have no `cache_write` | `.claude/bin/core.py:452-454`, `.claude/bin/test_launcher.py:114-124` | Read with `r.get("cache_write") or 0`; the line still starts with `in ` | read |
-| The test-file repair's budget check | `.claude/bin/pipeline_repair.py:75-80`, `.claude/workflows/agentic-implement.js:786-791` | The QA repair checks `1 + 1 + (docs ? 1 : 0) <= max_agent_calls - agent_calls` (the repair, the QA pass after it, the docs) when a budget is set | read |
+| `cmd_verify` ignores its arguments | `.claude/bin/agentic.py:274-275` | Parses `--scope WP...`; an unknown package id or a missing id after `--scope` dies with exit 1 | read |
+| `verify(manifest)`, `run_phases` and `acceptance_phase` | `.claude/bin/verification.py:398-433`, `.claude/bin/verification.py:608-640` | `verify(manifest, scope=None)`; `run_phases` gains `overrides=None` (`{"tests": argv}`); `acceptance_phase` gains `argv=None` | read |
+| `acceptance_argv(manifest, files)` puts the files in place of `{files}`, each as its own argument | `.claude/bin/verification.py:168-176` | The scoped tests argv is built the same way from `scoped_tests` | read |
+| `run_files(manifest)`: this run's acceptance files, or `[]` for another plan; `stage` imports `verification`, so the import is lazy | `.claude/bin/stage.py:312-318` | The scoped acceptance uses `files_command` with these files, else the whole command | read |
+| `TEST_PATH_RE` and `source_files()` | `.claude/bin/core.py:134-135`, `.claude/bin/core.py:355-365` | A package's test files are the `source_files()` its `files` own that match `TEST_PATH_RE` | read |
+| `files_command_errors`: `{files}` once, as its own token, not first, not open-ended | `.claude/bin/manifest_check.py:205-224` | `scoped_tests_errors` mirrors it for the top-level key; `validate` adds it (`.claude/bin/manifest_check.py:96-99`) | read |
+| Every reader of `manifest["verify"]` expects phases only | `.claude/bin/brief.py:100`, `.claude/bin/installer.py:125`, `.claude/bin/launch.py:728`, `.claude/bin/manifest_check.py:311-324` | That is why the key is top-level and not `verify.scoped`: none of them changes | read |
+| The plan JSON | `.claude/bin/launch.py:722-744` | Gains `"verify_scoped": bool(manifest.get("scoped_tests"))` | read |
+| `runWaves` / `run_waves` send `WAVE_TAIL` after the last wave, also in a fix cycle | `.claude/workflows/agentic-implement.js:697-731`, `.claude/bin/pipeline.py:372-412` | Both `seq(WAVE_TAIL, 'verify')` become `verifyTail()` / `self.verify_tail()`; no new lines there | read |
+| `failedVerification` / `failed_verification`: triage, owners, fix cycle | `.claude/workflows/agentic-implement.js:1196-1230`, `.claude/bin/pipeline.py:621-652` | Before its `fixCycle(eligible, false)`, it sets the scope to the eligible packages; its `all_cleared` branch confirms a scoped failure with a full verify | read |
+| The test worlds match `verify` exactly | `.claude/bin/test_pipeline.py:59-68`, `.claude/bin/test_workflow.mjs:35`, `.claude/bin/test_workflow.mjs:559` | Match by the first word, so `verify --scope ...` takes the same answers | read |
+| `suite_steps` counts `c == "verify"` | `.claude/bin/test_faster_runs.py:375-390` | Unchanged: a scoped verify is not a whole-suite step | read |
+| Line budgets: the JS file at 1350 of 1350; `pipeline.py` 780 of 800; `Pipeline.judge` 72 of 73 lines | `.claude/quality-baseline.json:54-57`, `.claude/quality-baseline.json:104-107` | The maintainer raises the JS file's stored lines to 1340 by hand before WP-02 (section 10); `judge` and `runAfterPlan` do not change | read |
 
 ## 5. Data model
 
-```python
-# verify's JSON
-{"phases": [..., {"name": "acceptance", "skipped": True, "cut_after": "tests"}],
- "qa_suspects": {"phases": ["tests"], "files": ["qa/test_x.py"], "lines": ["tests: FAIL qa/test_x.py::t ..."]}}
-# qa_suspects is {} when no failing line names a file of QA's zone
-# the run record
-"qa_test_repairs": [{"files": ["qa/test_x.py"], "status": "PASS" | "FAIL" | "BLOCKER" | None, "defects": 0}],
-"mechanical_closed": [<the pending items closed>]
-# usage records and totals
-{"input": ..., "cache_read": ..., "cache_write": ..., "output": ..., "turns": ..., "cost_usd": ...}
+```text
+manifest: "scoped_tests": "python3 -m pytest -q {files}"      (optional, top level)
+plan: "verify_scoped": true | false
+verify's JSON: "scope": null | {"wps": ["WP-01"], "tests": ["tests/test_a.py"], "acceptance": ["acceptance/test_x.py"]}
+a phase that ran scoped: "scoped": true
 ```
 
 ## 6. Contracts between modules
 
 ```python
 # .claude/bin/verification.py
-def run_phases(manifest, by, started, classify=None):
-    """classify(phase) -> (phase, blocks): the phase as classify returns it (retry_flaky gives a new dict) and
-    whether it blocks; run_phases keeps the returned phase. With it, after the first blocking phase the remaining
-    VERIFY_PHASES, configured or not, are appended as {"name", "skipped": True, "cut_after": <that phase>}; the quality phase is
-    always appended and classified. Without it (baseline), as today."""
-# verify: classify = retry_flaky, then today's status rules (lines 608-629); blocks = status in
-#   ("regression", "fails"). After a cut, acceptance is
-#   {"name": "acceptance", "skipped": True, "cut_after": <phase>} and is not run.
-#   qa_suspects: for every phase with status regression or fails other than quality, each failing line
-#   (failure_lines of its scan, with backslashes made "/" and the repo root prefix removed, as attribute does at
-#   line 431) holding a FINDING_PATH_RE path owned by qa_entity(manifest)["files"] adds the phase,
-#   the path and "<phase>: <line>" (at most SUSPECT_MAX_LINES lines). {} when none.
+def scoped_selection(manifest, wps, previous=None):
+    """(tests, acceptance) for a scoped verify. tests: sorted, each once:
+       - the files of source_files() that a file pattern of one of `wps` owns and that match TEST_PATH_RE;
+       - the paths (FINDING_PATH_RE, root prefix removed, backslashes as /) that match TEST_PATH_RE and exist,
+         found in the failing_lines of `previous` (the last verify's JSON; read from .claude/state/runs/verify.json
+         when None; {} when it cannot be read).
+       acceptance: stage.run_files(manifest) when acceptance.files_command is set, else [] (imported lazily)."""
+def verify(manifest, scope=None):
+    """scope: package ids, or None for a full verify. With scope and manifest["scoped_tests"]:
+       - the tests phase runs scoped_tests with {files} = the tests of scoped_selection (when that list is empty, the
+         whole tests command runs, unchanged), and the phase gets "scoped": True;
+       - the acceptance phase runs acceptance_argv(manifest, acceptance files) when that list is not empty (marked
+         "scoped": True), else the whole command;
+       - the JSON gains "scope": {"wps", "tests", "acceptance"}.
+       Without scope, or without scoped_tests: as today, with "scope": None.
+       The baseline comparison, the cut after a blocking phase and the cache are unchanged."""
 
-# .claude/bin/mechanical.py
-KINDS = ("width", "function", "file")
-def check(items, root=ROOT):
-    """items: ["<path>:<line>:<kind>"]. Returns {"closed": [...], "kept": [...]}, each item once, in order.
-    width: closed when quality.check reports no long_lines violation for the file AND line <line> is at most
-           limits["line_chars"] characters (or the file has fewer lines); line 0: the first condition only.
-    function: closed when quality.check reports no "FAIL function <path>::" violation.
-    file: closed when quality.check reports no "FAIL file <path> exceeds its lines allowance".
-    The baseline is verification.quality_state() or {}; limits from quality.limits_of. A missing file, a bad item
-    or an unknown kind: kept."""
-# agentic.py mechanical ITEM...: prints json.dumps(check(items)) on one line, exit 0 whatever happens.
-
-# .claude/bin/findings.py
-def mechanical_kind(item, blocking):
-    """'width' | 'function' | 'file' | None: a reflex item (tier_of) with a string `file` matching PIN_PATH whose
-    `rule` matches, first that holds: width r'character|line length|width'; function r'function' and r'lines?';
-    file r'\\bfile' and r'lines?' (case-insensitive)."""
-def mechanical_key(item, blocking):
-    """'<file>:<line or 0>:<kind>' for an item with a kind, else None: the argument the gate gets and the key its
-    answer names."""
-def mechanical_args(items, blocking):
-    """[mechanical_key(i)] for the items with a kind, each once, in order."""
+# .claude/bin/manifest_check.py
+def scoped_tests_errors(manifest):
+    """scoped_tests, when given: a non-empty string with {files} exactly once as its own token, not first, and not
+       open-ended once {files} is read as *. Messages name 'scoped_tests', as files_command_errors does."""
 ```
 
-- **QA test repair**, both engines: `repair_qa_tests(v)` (Python, `RepairMixin`) and `repairQaTests(v)` (JS). It is called in `failed_verification` when no defect has an owner, right before the `NO_OWNER` stop.
-  - It returns `None`/`null` (the stop goes ahead) when the repair already ran in this run, or when `v.qa_suspects` has no files.
-  - It also returns `None`/`null` when a `max_agent_calls` budget is set and `1 + 1 + (docs ? 1 : 0)` exceeds the calls left (as `fits_test_files`).
-  - Otherwise:
-    1. Set the once-per-run flag.
-    2. `seq(['open-stage qa'])`. On failure: stop `verification`, "the QA stage could not be opened to repair its tests".
-    3. Call QA with label `qa (test repair)`, the prompt `qa_repair` (failing = compact `{files, lines}`, rules) and QA's schema.
-    4. `close-stage qa QA=pass|fail`, `pass` only when the report's status is `PASS`. On failure: stop `verification`, "files changed during the QA test repair outside its zone".
-    5. Append `{files, status, defects}` to `qa_test_repairs`, `defects` being the report's whole defects list. The report does not replace `run.qa` and is not a `qa_passes` entry: QA's own pass still runs after the review.
-    6. Then:
-       - If the report has blocking implementation defects of a package, they go through `split_by_limit` and a fix cycle, as in `failed_verification`. Its other defects (design, no package) stay in the record for the person; QA's own pass reports them again if they hold.
-       - Otherwise, `seq(WAVE_TAIL, 'verify')` runs.
-       - Either way the result is `again` with the new `post`.
-- **`qa_repair` prompt** (the spec and the JS, the same text):
-
-```text
-Repair the tests of your zone that fail at verification, according to architecture.md. The failing files and lines, as JSON:
-{failing}
-If a test is wrong (a limit too tight, a wrong expectation), fix it. If it shows a real defect in the code, leave it red, list it in red_tests and report the defect. Run only these tests and the full suite again; do not repeat the rest of your pass.{rules}
-```
-
-- **Mechanical re-check**, both engines: `closeMechanical()` / `close_mechanical()`, right after `run.pending = pendingNow()` at the end after QA.
-  1. `args = mechanical_args(run.pending, blocking)` (JS: `mechanicalArgs(run.pending)`, with `mechanicalKey`/`mechanicalKind` twins). When it is empty, nothing happens.
-  2. Otherwise one gate call, `mechanical <args joined by spaces>`, is made; its last JSON line is read.
-  3. Items whose `mechanical_key` is in `closed` are removed from the buckets (`limitPending`, `conflictPending`, `newPending`, `qaPending`) and appended to `mechanical_closed`. The JS buckets that are `const` arrays are changed in place (`splice`); `qaPending` is reassigned. Then `run.pending = pendingNow()`.
-  4. A failed or unreadable answer closes nothing.
+- `agentic.py verify [--scope WP-NN ...]`: each id must be a package of the manifest.
+- Both engines:
+  - A module-level `scopeNext` (Python: `self.scope_next`) is set to the sorted ids of the eligible packages right before the fix cycle in `failedVerification` / `failed_verification`. It is `null`/`None` everywhere else.
+  - `verifyTail()` (JS) / `verify_tail()` (Python, `RepairMixin`) reads `scopeNext` and resets it to `null`. When `plan.verify_scoped` is true and the scope is set, it sends `verify --scope <ids joined by spaces>` alone. If that step passes, it sends `WAVE_TAIL` (the full verify, review open, callers) and returns that. If it fails, it returns the scoped step. Otherwise it sends `WAVE_TAIL` as today.
+  - In `failedVerification`, when QA's triage clears every blocking phase of a verify whose command is not exactly `verify` (scoped), the engine does not open the review. It sends `WAVE_TAIL` and returns `{again: true, post: <its steps>}` / `("again", steps)`.
 
 ## 7. Conventions
 - Mirror each module's style.
-- The same texts and behaviour in both engines.
-- Lines of at most 120 characters: no new long line anywhere, and the JS keeps its 64.
-- Tests named `test_ac_0NN_<behaviour>`.
-- Archived by hand as `docs/architecture/0062-verification-costs-less.md`.
+- The same behaviour in both engines.
+- Lines of at most 120 characters, and no new long line in the JS.
+- Tests named `test_ac_00N_<behaviour>`.
+- Archived by hand as `docs/architecture/0063-scoped-verify.md`.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · verify cuts after a blocking phase (#167)
-  - Scenario: `test_agentic.Repo`.
-    - `verify` = `{"lint": <exit 0>, "tests": <exit 1, prints "FAIL src/a.py">}`.
-    - The acceptance command writes `acc-ran.txt` and exits 0.
-    - A baseline was taken while `tests` passed, and `quality --init` was run (as `test_quality.py:372` does), so the quality phase exists.
-  - Action: `agentic.py verify`.
+- AC-001 · verify --scope runs only the touched packages' tests (#167)
+  - Scenario: `test_agentic.Repo`, with:
+    - `scoped_tests` = `<python> runner.py {files}`, where `runner.py` writes its arguments to `ran.txt` and exits 0;
+    - `verify.tests` = `<python> runner.py ALL`;
+    - `tests/test_a.py` (WP-01) and `src/b/test_b.py` (WP-02) exist.
+  - Action: `agentic.py verify --scope WP-01`.
   - Expected:
-    - exit 3;
-    - the `tests` phase has status `regression`;
-    - `acceptance` is `{"name": "acceptance", "skipped": true, "cut_after": "tests"}`;
-    - `acc-ran.txt` does not exist;
-    - `security` and the phases after `tests` are skipped with `cut_after`;
-    - `blocking` is `["tests"]`.
+    - exit 0;
+    - `ran.txt` holds `tests/test_a.py` and not `src/b/test_b.py`;
+    - the JSON's `scope.tests` is `["tests/test_a.py"]` and the `tests` phase has `"scoped": true`.
+  - Also:
+    - `agentic.py verify` (no scope) runs `ALL` and gives `"scope": null`;
+    - `verify --scope WP-01` without `scoped_tests` in the manifest runs `ALL`;
+    - `verify --scope WP-99` exits 1;
+    - `scoped_selection` adds a test file that the `previous` JSON's failing lines name.
   - Must not:
-    - cut after a `pre-existing failure` (same repo, baseline taken while `tests` failed with the same line: acceptance runs);
-    - cut in `baseline`;
-    - drop the `quality` phase.
-  - Check: `test_cycle_w.py`. It fails on `main`, where acceptance runs.
+    - change the full verify;
+    - run the whole `tests` command when the selection is not empty.
+  - Check: `test_cycle_x.py`. It fails on `main`, where `--scope` is ignored.
   - WP: WP-01
 
-- AC-002 · verify names QA's failing tests (#220)
-  - Scenario: `test_agentic.Repo`.
-    - `verify` = `{"tests": <prints "FAIL qa/test_x.py::test_a timeout", exits 1>}`.
-    - `qa/test_x.py` exists.
+- AC-002 · The manifest key and the plan
   - Expected:
-    - `qa_suspects` is `{"phases": ["tests"], "files": ["qa/test_x.py"], "lines": ["tests: FAIL qa/test_x.py::test_a timeout"]}`;
-    - `suspects` is `{}`;
-    - with no line naming a QA file, `qa_suspects` is `{}`.
-  - Must not: put a QA file in `suspects` or in `zone_suspects`.
-  - Check: `test_cycle_w.py`.
+    - `validate` exits 1 for `scoped_tests` without `{files}`, with it twice, or with it as the first token, and 0 for `<python> runner.py {files}`;
+    - `pipeline-plan` gives `verify_scoped` true with the key and false without it;
+    - `test_definitions.MANIFEST_FIELDS` lists `scoped_tests`, and `architect.md` holds a `scoped_tests` bullet.
+  - Must not: change what `verify`'s phases are.
+  - Check: `test_cycle_x.py`.
   - WP: WP-01
 
-- AC-003 · A red test in QA's zone goes back to QA, once (#220)
-  - Scenario: conformance `a red test in QA's zone is repaired by QA`.
-    - The first verification fails with `suspects: {}` and `qa_suspects` naming `qa/test_x.py`.
-    - QA's repair answers PASS.
-    - The next verification is green.
-  - Expected:
-    - both engines agree;
-    - `result` is `OK`;
-    - the agents include `qa:qa (test repair)`;
-    - the repair's prompt holds `qa/test_x.py`;
-    - `qa_test_repairs` has one entry with status `PASS`.
-  - Must not:
-    - repair twice (scenario `the QA test repair runs once per run`: the second failure stops with `NO_OWNER`);
-    - change `verification fails with no owner`.
-  - Check: `test_cycle_w.py`.
+- AC-003 · Fix cycles verify scoped, and a full verify confirms every green
+  - Scenarios (conformance, both engines agree):
+    - `a green scoped verify is confirmed by a full one`:
+      - plan `{"verify_scoped": true}`;
+      - verify answers: full fails with suspect WP-01, scoped passes, full passes;
+      - expected: the gates hold `verify --scope WP-01` followed by `seq verify + open-stage review + callers`; `result` is `OK`; `fix_cycles` is 1.
+    - `a red scoped verify is fixed again with a scoped verify`:
+      - answers: full fails (WP-01), scoped fails (WP-01), scoped passes, full passes;
+      - expected: `verify --scope WP-01` appears twice; `result` is `OK`; `fix_cycles` is 2.
+    - `without scoped tests every verify is full`:
+      - the first scenario without `verify_scoped`;
+      - expected: no gate holds `--scope`.
+  - Must not: change any of the 125 existing scenarios (`test_pipeline.py`'s comparison still passes with their recorded gates).
+  - Check: `test_cycle_x.py`.
   - WP: WP-02
 
-- AC-004 · Mechanical findings that hold are closed before the result (#221)
-  - Scenario: conformance `a mechanical finding that now holds is closed`.
-    - A Standards reflex finding with rule "no line over 120 characters" on `src/b/x.py` line 3 reaches the fix limit.
-    - The `mechanical` gate answers `{"closed": ["src/b/x.py:3:width"], "kept": []}`.
+- AC-004 · Docs and release 2.26.0
   - Expected:
-    - both engines agree;
-    - the gates include `mechanical src/b/x.py:3:width`;
-    - `pending` has no `fix limit reached`;
-    - `mechanical_closed` has the item;
-    - `result` is `OK`.
-  - Also:
-    - `mechanical.check` closes a width item whose line is short, keeps one whose line is long, and keeps an item on a missing file;
-    - `findings.mechanical_kind` gives `width` for "Lines of at most 120 characters" and `None` for "No magic numbers".
-  - Must not: call the gate when no pending item is mechanical (every existing scenario keeps its gates).
-  - Check: `test_cycle_w.py`.
-  - WP: WP-02 (engines), WP-03 (`mechanical.check` and the command)
-
-- AC-005 · Cache writes are counted on their own (#155)
-  - Expected:
-    - `launch.usage_of` and `workflow_usage` give `cache_write` = the sum of `cache_creation_input_tokens`;
-    - `input` keeps its value;
-    - `usage_summary` totals it;
-    - `usage_line` returns `in {input} · cache {cache_read} · write {cache_write} · out {output} · ${cost}`, with
-      `cache_write` read as `r.get("cache_write") or 0` (an older record has none);
-    - `receipt.build_receipt({"usage": {"total": {"cache_read": 5, "cache_write": 7}}})["metrics"]` has `cache_read` 5 and `cache_write` 7.
-  - Must not: change `input`.
-  - Check: `test_cycle_w.py`.
-  - WP: WP-04
-
-- AC-006 · Docs and release 2.25.0
-  - Expected:
-    - the version is at least 2.25.0;
-    - `keys[keys.index("2.25.0") + 1] == "2.24.23"` over `list(upgrade.NOTES)`, and its notes name `167`, `220`, `221` and `155`;
-    - `docs/how-it-works.md` holds `cut_after`, `qa_test_repairs`, `mechanical_closed` and `cache_write`, and does not hold `2.25.0`;
-    - no `plugin[` line in `test_acceptance_v222.py` names `2.24.23`;
+    - the version is at least 2.26.0;
+    - `keys[keys.index("2.26.0") + 1] == "2.25.0"` over `list(upgrade.NOTES)`, and the notes name `167`;
+    - `docs/how-it-works.md` holds `scoped_tests` and `--scope`, and does not hold `2.26.0`;
+    - no `plugin[` line in `test_acceptance_v222.py` names `2.25.0`;
     - `quality` exits 0.
   - Must not: pin the version in the docs.
-  - Check: `test_cycle_w.py`, skipped outside the flow's repo.
-  - WP: WP-05
+  - Check: `test_cycle_x.py`, skipped outside the flow's repo.
+  - WP: WP-03
 
 ### Work packages
 
-#### WP-01 · verify: the cut and qa_suspects
+#### WP-01 · verify --scope, the manifest key and the plan
 
 - Wave: 1.
-- Files: `.claude/bin/verification.py`, `.claude/bin/test_failure_evidence.py`.
-- Contracts: implements `run_phases(classify=)`, the cut and `qa_suspects`. Consumed by signature by WP-02.
+- Files:
+  - `.claude/bin/verification.py`;
+  - `.claude/bin/agentic.py`;
+  - `.claude/bin/manifest_check.py`;
+  - `.claude/bin/launch.py`;
+  - `.claude/bin/test_definitions.py`;
+  - `.claude/commands/architect.md`.
 - ACs: AC-001, AC-002.
-- Patterns to mirror: `.claude/bin/verification.py:398-410`, `.claude/bin/verification.py:464-473`.
+- Patterns to mirror: `.claude/bin/verification.py:168-176`, `.claude/bin/manifest_check.py:205-224`.
 - Gotchas:
-  - `retry_flaky` must run before classification, inside the loop, exactly as today.
-  - The `quality` phase is classified like any phase and never cut. A blocking `quality` cuts nothing: it runs last.
-  - `test_quality.py:366-400` expects `quality` in `blocking` after a regression.
-  - `test_agentic.py:496-498` expects the six names in order: the skipped entries keep the order.
+  - `verification.py` must import `stage` lazily, inside `scoped_selection`.
+  - The cache keys on the argv, so a scoped run never replays a whole run's result.
+  - `agentic.py`'s docstring `Subcommands:` line for `verify` names `[--scope WP...]` (`test_definitions.py:507` reads the names only).
 - Validation:
   - `python3 -m unittest discover -s .claude/bin -p test_agentic.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_quality.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_failure_evidence.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_cycle_w.py -k ac_001 -k ac_002`.
+  - `python3 -m unittest discover -s .claude/bin -p test_definitions.py`;
+  - `python3 -m unittest discover -s .claude/bin -p test_cycle_x.py -k ac_001 -k ac_002`.
 
-#### WP-02 · Engines: the QA test repair and the mechanical re-check
+#### WP-02 · Engines: the scoped post-fix verify and its confirmation
 
 - Wave: 1.
 - Files:
   - `.claude/bin/pipeline.py`;
   - `.claude/bin/pipeline_repair.py`;
-  - `.claude/bin/findings.py`;
   - `.claude/workflows/agentic-implement.js`;
-  - `.claude/workflows/pipeline-spec.json`;
   - `.claude/bin/conformance.json`;
   - `.claude/bin/test_pipeline.py`;
-  - `.claude/bin/test_workflow.mjs`;
-  - `.claude/agents/qa.md`;
-  - `.claude/commands/implement.md`.
-- Contracts: implements the repair, the re-check, `mechanical_kind` and `mechanical_args`. Consumes `qa_suspects` and the `mechanical` command by signature.
-- ACs: AC-003, AC-004.
-- Patterns to mirror: `.claude/bin/pipeline_repair.py:82-112`, `.claude/workflows/agentic-implement.js:1051-1064`.
+  - `.claude/bin/test_workflow.mjs`.
+- ACs: AC-003.
+- Patterns to mirror: `.claude/workflows/agentic-implement.js:697-731`, `.claude/bin/pipeline_repair.py:164-193`.
 - Gotchas:
-  - `.claude/quality-baseline.json` is never owned. Before WP-02 runs, the maintainer sets the JS file's stored `lines` to 1320 by hand (section 10); check: `grep -A2 'agentic-implement.js' .claude/quality-baseline.json` shows `"lines": 1320`. Its `long_lines` stays 64, so WP-02 adds no long line.
-  - Keep the text "security and green acceptance" in the workflow (`test_cycle_p.py:102` checks it).
-  - `implement.md` keeps exactly one line starting `- **Usage` (`test_native_usage.py:243`).
-  - `pipeline.py` has 775 lines against 800, and `Pipeline.judge` 71 against 73. `repair_qa_tests` and `close_mechanical` are `RepairMixin` methods in `pipeline_repair.py`; `failed_verification` gains the repair call and `judge` exactly one line (`self.close_mechanical()`).
-  - `test_pipeline.py` (751 lines) and `test_workflow.mjs` (762) have no stored allowance: each stays at most 800 lines.
-  - In the conformance world, the QA repair and QA's own pass take answers from the same `qa` list, in call order (`test_pipeline.py:129-131`): the AC-003 scenario lists the repair's answer first.
-  - Summaries: `qa_test_repairs` as `[{files, status}]`, and `mechanical_closed` as `[item type]`, both in `test_pipeline.py` (summary and compared keys) and `test_workflow.mjs`.
-  - The test world answers `mechanical` only through `gate_fail` (prefix `mechanical`). Elsewhere it answers nothing usable, which closes nothing.
-  - `qa.md` gains one line on the repair prompt. `implement.md` gains report lines for `qa_test_repairs`, `mechanical_closed` and a phase's `cut_after`.
+  - Precondition: the JS file's stored `lines` is 1340 in `.claude/quality-baseline.json`, set by hand by the maintainer. Check: `grep -A2 'agentic-implement.js' .claude/quality-baseline.json` shows `"lines": 1340`.
+  - `judge` (72 of 73 lines) and `runAfterPlan` do not change: the logic lives in `verify_tail` / `verifyTail` and in `failed_verification`.
+  - `test_workflow.mjs` has hand-written tests that compare `'verify'` exactly (`:150`, `:174`, `:364-376`, `:448-472`). They stay valid because a project without `verify_scoped` never sends `--scope`.
 - Validation:
   - `node .claude/bin/test_workflow.mjs`;
   - `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_cycle_w.py -k ac_003 -k ac_004`.
+  - `python3 -m unittest discover -s .claude/bin -p test_faster_runs.py`;
+  - `python3 -m unittest discover -s .claude/bin -p test_cycle_x.py -k ac_003`.
 
-#### WP-03 · The mechanical gate command
-
-- Wave: 1.
-- Files:
-  - `.claude/bin/mechanical.py`;
-  - `.claude/bin/agentic.py`;
-  - `.claude/bin/installer.py`;
-  - `.claude/bin/test_definitions.py`.
-- Contracts: implements `mechanical.check` and `agentic.py mechanical`.
-- ACs: AC-004 (the checks of `mechanical.check`).
-- Patterns to mirror: `.claude/bin/repo_scan.py:412-421`, `.claude/bin/quality.py:199-262`.
-- Gotchas:
-  - Import `quality` and `verification.quality_state` lazily inside `check`, as `agentic.py` imports its siblings.
-  - Never raise.
-  - Add the command to `agentic.py`'s `COMMANDS` table and to its module docstring's `Subcommands:` list
-    (`test_definitions.py:507` compares them), and move `test_definitions.py:510`'s count from 42 to 43
-    (comment `0062: mechanical`).
-  - `mechanical_args` callers pass at most 40 items (`PIN_MAX_ARGS`, `findings.py`); `check` handles any number.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_w.py -k ac_004`.
-
-#### WP-04 · cache_write
-
-- Wave: 1.
-- Files:
-  - `.claude/bin/launch.py`;
-  - `.claude/bin/core.py`;
-  - `.claude/bin/workflow_usage.py`;
-  - `.claude/bin/receipt.py`;
-  - `.claude/bin/test_launcher.py`;
-  - `.claude/bin/test_native_usage.py`;
-  - `.claude/bin/test_workflow_usage.py`.
-- Contracts: implements AC-005, and adds `"mechanical"` to `SEQ_COMMANDS` for WP-02 and WP-03.
-- ACs: AC-005.
-- Patterns to mirror: `.claude/bin/launch.py:208-218`, `.claude/bin/workflow_usage.py:53-69`.
-- Gotchas: the existing usage tests compare whole dicts, so they gain `cache_write` with the value their fixtures imply (`test_native_usage.py:35-48`, `test_launcher.py:114-124`).
-- Validation:
-  - `python3 -m unittest discover -s .claude/bin -p test_launcher.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_native_usage.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_workflow_usage.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_cycle_w.py -k ac_005`.
-
-#### WP-05 · Docs and release 2.25.0
+#### WP-03 · Docs and release 2.26.0
 
 - Wave: 2.
 - Files:
@@ -380,78 +245,70 @@ If a test is wrong (a limit too tight, a wrong expectation), fix it. If it shows
   - `.claude/bin/upgrade.py`;
   - `.claude/flow-budget.json`;
   - `.claude/bin/test_acceptance_v222.py`.
-- ACs: AC-006.
+- ACs: AC-004.
 - Patterns to mirror: `.claude/bin/upgrade.py:156-161`.
-- `how-it-works.md`: the verification paragraph (cut and `cut_after`, and line 179's "verification still runs the whole command, once per cycle", which becomes "unless an earlier phase blocked"), the fix paragraph (`qa_test_repairs`), the glossary's reflex or pending entry (`mechanical_closed`), and the usage paragraph (`cache_write`).
-- `.claude/flow-budget.json`: measure after every other package and after this package's own `upgrade.py` edit, with a `why` naming 2.25.0.
+- `how-it-works.md`:
+  - the verification paragraph (line 179: "verification still runs the whole command, once per cycle, unless an earlier phase blocked") gains the scoped fix-cycle verify and its confirmation;
+  - the glossary gains a `scoped_tests` entry.
+- `.claude/flow-budget.json`: measured after the other packages and after this package's `upgrade.py` edit, with a `why` naming 2.26.0 and #167.
 - Validation:
   - `python3 -m unittest discover -s .claude/bin -p test_lean.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_cycle_w.py -k ac_006`.
+  - `python3 -m unittest discover -s .claude/bin -p test_cycle_x.py -k ac_004`.
 
 ```json wp-manifest
 {
   "maintainer": true,
   "stack": ["python", "typescript"],
   "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(node .claude/bin/test_workflow.mjs)", "Bash(python3 .claude/bin/agentic.py quality)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_w.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_w.py"},
+  "acceptance": {"files": [".claude/bin/test_cycle_x.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_x.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
   "work_packages": [
-    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/verification.py", ".claude/bin/test_failure_evidence.py"],
-     "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/verification.py:398-410", ".claude/bin/verification.py:464-473"]},
-    {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/bin/pipeline.py", ".claude/bin/pipeline_repair.py", ".claude/bin/findings.py", ".claude/workflows/agentic-implement.js", ".claude/workflows/pipeline-spec.json", ".claude/bin/conformance.json", ".claude/bin/test_pipeline.py", ".claude/bin/test_workflow.mjs", ".claude/agents/qa.md", ".claude/commands/implement.md"],
-     "acs": ["AC-003", "AC-004"], "mirror": [".claude/bin/pipeline_repair.py:82-112", ".claude/workflows/agentic-implement.js:1051-1064"]},
-    {"id": "WP-03", "wave": 1, "depends_on": [], "files": [".claude/bin/mechanical.py", ".claude/bin/agentic.py", ".claude/bin/installer.py", ".claude/bin/test_definitions.py"],
-     "acs": ["AC-004"], "mirror": [".claude/bin/repo_scan.py:412-421", ".claude/bin/quality.py:199-262"]},
-    {"id": "WP-04", "wave": 1, "depends_on": [], "files": [".claude/bin/launch.py", ".claude/bin/core.py", ".claude/bin/workflow_usage.py", ".claude/bin/receipt.py", ".claude/bin/test_launcher.py", ".claude/bin/test_native_usage.py", ".claude/bin/test_workflow_usage.py"],
-     "acs": ["AC-005"], "mirror": [".claude/bin/launch.py:208-218", ".claude/bin/workflow_usage.py:53-69"]},
-    {"id": "WP-05", "wave": 2, "depends_on": ["WP-01", "WP-02", "WP-03", "WP-04"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
-     "acs": ["AC-006"], "mirror": [".claude/bin/upgrade.py:156-161"]}
+    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/verification.py", ".claude/bin/agentic.py", ".claude/bin/manifest_check.py", ".claude/bin/launch.py", ".claude/bin/test_definitions.py", ".claude/commands/architect.md"],
+     "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/verification.py:168-176", ".claude/bin/manifest_check.py:205-224"]},
+    {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/bin/pipeline.py", ".claude/bin/pipeline_repair.py", ".claude/workflows/agentic-implement.js", ".claude/bin/conformance.json", ".claude/bin/test_pipeline.py", ".claude/bin/test_workflow.mjs"],
+     "acs": ["AC-003"], "mirror": [".claude/workflows/agentic-implement.js:697-731", ".claude/bin/pipeline_repair.py:164-193"]},
+    {"id": "WP-03", "wave": 2, "depends_on": ["WP-01", "WP-02"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
+     "acs": ["AC-004"], "mirror": [".claude/bin/upgrade.py:156-161"]}
   ]
 }
 ```
 
 ## 9. Test strategy
-- Before WP-02: the maintainer raises the JS file's stored `lines` to 1320 in `.claude/quality-baseline.json` by hand, and the plan's `baseline` is taken after that.
-- Temporary repos for `verify`, `mechanical` and the usage records.
-- Conformance scenarios run on both engines for the repair and the re-check.
-- `test_cycle_w.py` is written first.
+- Before WP-02: the maintainer raises the JS file's stored `lines` to 1340 by hand, and then takes the plan's baseline.
+- Temporary repos for `verify --scope`, `validate` and `pipeline-plan`.
+- Three conformance scenarios for the engines.
+- `test_cycle_x.py` is written first.
 - The plan is executed by hand.
 
 ## 10. Decisions
 
 | Decision | Discarded | Why |
 |---|---|---|
-| Cut every phase after the first blocking one (user's choice) | Cut only acceptance | The phases are ordered from cheap to expensive; the next verify after the fix runs them all |
-| The cut only in `verify`, never in `baseline` | Both | The baseline must know every phase's state to tell a regression from a pre-existing failure |
-| A pre-existing failure does not cut | Cut on any failure | It does not block, so the later phases still say something new |
-| `quality` never cut | Cut it too | It is cheap, deterministic and runs last |
-| QA repair once per run (user's choice) | Every fix cycle | It bounds the cost and rules out a loop, as the test-file repair does |
-| `qa_suspects`, a new key | Reuse `zone_suspects` | `zone_suspects` means "quality lines over a limit"; mixing them would change what it says |
-| Mechanical = the `quality` limits (user's choice) | Line width only | The same limits the reviewers get in `quality_limits_text`; `quality` already measures all three |
-| Kind deduced from the finding's `rule` text | A new field in Standards' schema | No schema or prompt change; a rule the regex misses stays pending, as today |
-| A missing file keeps the item | Close it | Deleting a file is not evidence that the finding was fixed |
-| The JS file's stored lines raised from 1260 to 1320 by hand | Moving logic out of the workflow file | The workflow is one script, and both engines' new behaviour needs about 35 JS lines; the long-line count stays at 64 |
-| `cache_write` beside `input`, `input` unchanged | Take it out of `input` | Earlier receipts and budgets stay comparable |
-| Version 2.25.0 | 2.24.24 | It changes what verify runs and how a failure is routed |
+| The flow selects the tests and passes `{files}` (user's choice) | The project's own selector | The flow knows which packages it fixed and which tests failed, and can check what it ran |
+| A full verify when a scoped one goes green (user's choice, after the first option was shown to collide with the open QA stage) | One full verify before the result | The review always starts from a full green, with no change around the QA stage |
+| Only verification-driven fix cycles are scoped | Every fix cycle | Review and QA fixes are followed by a full verify, as today, which keeps the change small |
+| Older acceptance tests only in full verifies (user's choice) | All of them in every verify | `files_command` and this run's files already exist (design 0042) |
+| A top-level `scoped_tests` key | `verify.scoped` | Seven readers of `verify` expect phases only; a top-level key changes none of them |
+| An empty selection runs the whole `tests` command | Skip the phase | Never less checking than today |
+| Off unless the manifest declares it | On by default | Every project and every existing scenario keeps its behaviour |
+| The JS file's stored lines raised from 1320 to 1340 by hand | Freeing lines first | About 12 JS lines are needed; the long-line count stays at 64 |
+| Version 2.26.0 | 2.25.1 | A new manifest key and a new verify mode |
 
 Contracts designed twice:
-- **The cut.** A: `run_phases(classify=)` classifies each phase as it runs and cuts in the loop. B: `verify` runs the phases one by one itself, leaving `run_phases` to `baseline`. A is chosen: one loop for both callers, and the baseline path is untouched because it passes no `classify`.
-- **The QA repair's place.** A: in `failed_verification`, right before the `NO_OWNER` stop, then re-verify. B: let the run go on to the review and give QA's own pass the failing lines. A is chosen: B would review and QA-check code whose verification is red, and QA's full pass costs far more than a repair of named tests.
+- **Where the scope lives.** A: a module-level `scopeNext` set by `failedVerification` and consumed by `verifyTail`. B: a new parameter threaded through `fixCycle` and `runWaves`. A is chosen: it touches neither the signatures of those functions nor `runAfterPlan`, which is at its size allowance.
+- **The confirmation.** A: inside `verifyTail`, run the full verify right after a green scoped one. B: at the top of the judge loop. A is chosen: `judge` and `runAfterPlan` stay unchanged, and both engines confirm at the same point.
 
 ## 11. Risks and open questions
-- With the cut, a fix cycle sees the evidence of the first blocking phase only. A package whose failure was in a later phase is found at the next verify, which can cost it one more of its fix attempts. Rollback: install 2.24.23.
-- The rule-text regex can miss a mechanical finding worded differently. It then stays pending, as today.
-- QA's repair can turn a test green by loosening it. The repair runs in QA's zone and the next verify runs the whole suite, but the decision is QA's. The record (`qa_test_repairs`) shows it for the person.
-- How the retro's long-line findings stayed in its result was not reproduced here (#221). The re-check closes them whatever the path.
-- `qa_suspects` needs a failing line that names the file (pytest's `FAILED qa/test_x.py::t`, Pester's script path). A runner that prints only a test's name (unittest's `FAIL: t (test_x.T)`) gives none, and the run stops with `NO_OWNER` as today.
+- A scoped verify can miss a regression in a package not being fixed. The full verify that follows every scoped green catches it before the review.
+- A test that the selection misses, such as a test outside the package that the failing lines do not name, waits for the full verify.
+- The time saved is not measured. It depends on each project's suite; the retro's 936 s acceptance run is the case it targets.
+- Rollback: remove `scoped_tests` from the manifest, or install 2.25.0.
 
 ## Annex A · Conflict scan
 
 | Pair | Shared contract | Conflict |
 |---|---|---|
-| WP-01 · WP-02 | `qa_suspects` in verify's JSON | WP-02 reads `files` and `lines` only; the test world supplies them through `verify` answers |
-| WP-02 · WP-03 | The `mechanical` command's argument and answer format | Fixed in section 6; the conformance scenario supplies the answer |
-| WP-03 · WP-04 | `SEQ_COMMANDS` (WP-04's file) gains `mechanical` | Written by WP-04 only |
-| WP-01's code · existing tests | `test_agentic.py:496-498`, `test_quality.py:366-400` | Kept: order and the quality phase unchanged |
-| WP-04's code · existing tests | The whole-dict usage tests | WP-04 owns and updates them |
+| WP-01 · WP-02 | The gate command `verify --scope <ids>` and the plan's `verify_scoped` | Fixed in section 6; the test worlds supply verify's answers |
+| WP-02's code · existing scenarios | `verify` sent after a fix | Unchanged without `verify_scoped`; the base plan has none |
+| WP-01's code · existing tests | `verify` with no arguments, `MANIFEST_FIELDS` | Unchanged behaviour; WP-01 owns `test_definitions.py` |
