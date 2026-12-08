@@ -19,8 +19,10 @@ Subcommands:
   seq CMD [ARGS] + CMD [ARGS] ...
                       Runs several of the commands above in order, stopping at the first that fails; one JSON line out.
   baseline            Baseline: the verify phases BEFORE touching anything (separates regressions from existing failures).
-  verify              Build/types/lint/tests/security phases + green acceptance, compared with the baseline. JSON,
-                      with the work packages that own what a failure mentions ("suspects").
+  verify [--scope WP...]
+                      Build/types/lint/tests/security phases + green acceptance, compared with the baseline. JSON,
+                      with the work packages that own what a failure mentions ("suspects"). --scope, with the
+                      manifest's scoped_tests: only those packages' tests and this run's acceptance files (0063).
   sync-permissions    Adds to .claude/settings.local.json the permissions the agents need.
   save-result [FILE] [--run RUN_ID]
                       Saves the workflow JSON in .claude/state/runs/workflow-result.json (from FILE, which it
@@ -103,7 +105,7 @@ from core import (  # noqa: E402
     ARCH, ARCHIVE_DIR, LEDGER_MD, LEDGER_STATES, QUALITY_BASELINE, ROOT, SKIP_DIRS, STATE, USAGE,
     ManifestError, die, entities, flow_path_refused, is_flow_repo, ledger_read, ledger_render, ledger_update,
     load_manifest, locked_json, maintainer_mode, never_owned_problem, now_hm, refuse_by_hand_plan, root_drift, sibling,
-    stage_of, status_to_state, stop, usage_records, with_claims,
+    stage_of, status_to_state, stop, usage_records, with_claims, wps,
 )
 from manifest_check import (  # noqa: E402
     complexity_warnings, dirty_files, frontmatter_model, known_packs, moved_mirror_warnings, plan_shape_warnings,
@@ -272,7 +274,14 @@ def cmd_run_pipeline(args):
 
 
 def cmd_verify(args):
-    verify(require_valid())
+    manifest = require_valid()
+    scope = None
+    if args:
+        known = set(wps(manifest))
+        if args[0] != "--scope" or len(args) < 2 or any(a not in known for a in args[1:]):
+            die("Usage: verify [--scope WP-NN ...] (package ids of the manifest)")
+        scope = args[1:]
+    verify(manifest, scope)
 
 
 def cmd_baseline(args):

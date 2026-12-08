@@ -92,8 +92,8 @@ class ScopedVerifyTests(unittest.TestCase):
                                {"name": "acceptance", "failing_lines": ["FAILED acceptance/test_z.py::t"]}]}
         r = repo.run("verify", "--scope", "WP-01", env={"AGENTIC_NO_CACHE": "1"})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        code = ("import json, sys; sys.path.insert(0, %r); import verification as v; "
-                "print(json.dumps(v.scoped_selection(v.load_manifest(), ['WP-01'], %r)[0]))") % (str(BIN), previous)
+        code = ("import json, sys; sys.path.insert(0, %r); import core, verification as v; "
+                "print(json.dumps(v.scoped_selection(core.load_manifest(), ['WP-01'], %r)[0]))") % (str(BIN), previous)
         sel = subprocess.run([sys.executable, "-c", code], cwd=repo.dir, capture_output=True, text=True, env=repo.env)
         self.assertEqual(sel.returncode, 0, sel.stderr)
         self.assertEqual(json.loads(sel.stdout.strip().splitlines()[-1]), ["src/b/test_b.py", "tests/test_a.py"])
