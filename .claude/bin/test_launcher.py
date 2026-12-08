@@ -112,7 +112,7 @@ class UsageTests(LauncherCase):
         records = [json.loads(line) for line in usage.read_text(encoding="utf-8").splitlines()]
         self.assertEqual(len(records), 2)
         self.assertIn({"id": "WP-01", "agent": "implementer", "label": "WP-01", "input": 120, "cache_read": 300,
-                       "output": 50, "cost_usd": 0.01, "turns": 3}, records)
+                       "cache_write": 20, "output": 50, "cost_usd": 0.01, "turns": 3}, records)
         out = self.repo.run("status").stdout
         self.assertIn("## Usage", out)
         self.assertIn("Total: in 240", out)

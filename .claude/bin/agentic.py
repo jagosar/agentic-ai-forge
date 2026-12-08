@@ -45,6 +45,7 @@ Subcommands:
   codemap [PATH]      Generates the code map (files and public symbols) without going through the model.
   callers             JSON: the public symbols of the changed files and their callers outside the diff (for the reviewer).
   pinned FILE:LINE... JSON: which lines an acceptance test pins by reading the file as text.
+  mechanical ITEM...  JSON: which mechanical findings (PATH:LINE:width|function|file) hold now (design 0062).
   docs-check          Checks links, anchors and paths cited in the documentation. JSON.
   install [DIR] [--force] [--dry-run] [--allow-dirty]
                       Installs or upgrades the flow in another repo (used by the plugin). Replaces only intact files,
@@ -365,6 +366,17 @@ def cmd_receipt(args):
     print(json.dumps(data, ensure_ascii=False) if as_json else receipt.render_receipt(data))
 
 
+def cmd_mechanical(args):
+    """Always exits 0: an instrument never stops the run."""
+    try:
+        found = sibling("mechanical").check(args)
+    except Exception as e:  # noqa: BLE001 - the engines keep every item when the answer is missing
+        print(f"[agentic] mechanical skipped: {type(e).__name__}: {e}", file=sys.stderr)
+        found = {"closed": [], "kept": list(args)}
+    print(json.dumps(found, ensure_ascii=False))
+    sys.exit(0)
+
+
 def cmd_debt(args):
     if any(a != "--json" for a in args):
         die("Usage: debt [--json]")
@@ -526,6 +538,7 @@ COMMANDS = {
     "verify": cmd_verify, "baseline": cmd_baseline, "save-result": cmd_save_result,
     "sync-permissions": cmd_sync_permissions, "run-docs": cmd_run_docs, "stack": cmd_stack,
     "rules-sync": cmd_rules_sync, "callers": cmd_callers, "pinned": cmd_pinned, "codemap": cmd_codemap,
+    "mechanical": cmd_mechanical,
     "docs-check": cmd_docs_check,
     "install": cmd_install, "flow-history": cmd_flow_history, "release-notes": cmd_release_notes,
     "run-acceptance": cmd_run_acceptance, "run-review": cmd_run_review, "acceptance": cmd_acceptance,

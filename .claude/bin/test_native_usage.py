@@ -42,10 +42,10 @@ A2 = [{"type": "assistant", "message": {"id": "msg_2", "usage": usage(5, 300, 40
       {"type": "attachment", "attachment": {"type": "instructions"}},
       {"type": "assistant", "message": {"id": "msg_3", "usage": usage(5, 200, 5000, 50)}}]
 AT = {"id": "AT", "agent": "test-author", "label": "test-author", "model": "claude-sonnet-5-5", "input": 1203,
-      "cache_read": 45000, "output": 800, "turns": 1, "cost_usd": None}
+      "cache_read": 45000, "cache_write": 1200, "output": 800, "turns": 1, "cost_usd": None}
 WP2 = {"id": "WP-02", "agent": "implementer", "label": "WP-02 (fix)", "model": "claude-sonnet-5-5", "input": 510,
-       "cache_read": 9000, "output": 150, "turns": 2, "cost_usd": None}
-TOTAL = {"input": 1713, "cache_read": 54000, "output": 950, "turns": 3, "cost_usd": None}
+       "cache_read": 9000, "cache_write": 500, "output": 150, "turns": 2, "cost_usd": None}
+TOTAL = {"input": 1713, "cache_read": 54000, "cache_write": 1700, "output": 950, "turns": 3, "cost_usd": None}
 COMMON_RULE = "No speculative abstractions"
 PRINTED = "\nRules you must follow (common and language). They are printed here, so do not read them from disk:"
 POINTED = ("\nThe common rules are already in your context, as project instructions "
