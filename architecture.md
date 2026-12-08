@@ -58,7 +58,7 @@ docs/how-it-works.md                     WP-03
 | `bounded` / `print_bounded` trim a JSON step by step, mark `trimmed` and `full`, and write the whole JSON under `runs/` | `.claude/bin/verification.py:553-573` | The pattern to mirror | read |
 | `callers` prints `{changed, symbols, callers, truncated}` and always exits 0; on an error it prints `EMPTY_CALLERS` plus `error` | `.claude/bin/repo_scan.py:287-298`, `.claude/bin/repo_scan.py:186` | The success path writes the whole JSON, then prints `bounded_callers`; the error path is unchanged | read |
 | `find_callers` caps at 10 callers per symbol and 80 in total, and sets `truncated` | `.claude/bin/repo_scan.py:242-285` | Unchanged | read |
-| The engines read a step's last line that starts with `{` | `.claude/workflows/agentic-implement.js:111-114`, `.claude/bin/pipeline_parts.py:80-85` | A `"[trimmed]\n"` prefix before the JSON line keeps it parseable | read |
+| The engines read a step's last line that starts with `{` | `.claude/workflows/agentic-implement.js:111-114`, `.claude/bin/pipeline_parts.py:10-16` | A `"[trimmed]\n"` prefix before the JSON line keeps it parseable | read |
 | The reviewer's callers sentence and its truncated suffix | `.claude/bin/pipeline_parts.py:64-68`, `.claude/workflows/agentic-implement.js:929-933`, `.claude/bin/pipeline.py:488-490` | The suffix changes in both, word for word. `pipeline.py` only refers to `CALLERS_TRUNCATED` and is not changed | read |
 | The scenario "callers reach the reviewer" sets the `callers` answer through `gate_fail` | `.claude/bin/conformance.json:979-1006` | The new scenario mirrors it with `"truncated": true` | read |
 | `test_caps_per_symbol_and_in_total_set_truncated` expects 80 printed callers | `.claude/bin/test_agentic.py:948-957` | It must read the 80 from `runs/callers.json`; the printed list is shorter | read |
@@ -80,24 +80,27 @@ docs/how-it-works.md                     WP-03
 ```python
 # .claude/bin/repo_scan.py
 CALLERS_PRINT_MAX = 6000
-def bounded_callers(data, full_path):
-    """The JSON text of a callers answer within CALLERS_PRINT_MAX. When longer, callers are dropped from the end
-    until it fits (the kept ones stay a prefix of the whole list, in order), adding truncated=True, trimmed=True and
-    full=full_path. If none fit, `callers` is []. Pure: it writes nothing."""
+def bounded_callers(data, full_path):  # full_path: str | None
+    """The JSON text of a callers answer within CALLERS_PRINT_MAX, returned unchanged when it fits. When longer:
+    1. trimmed=True is added, and full=full_path unless full_path is None;
+    2. `changed` becomes [] and `symbols` {} (neither engine reads them; the whole answer is on disk);
+    3. if still longer, callers are dropped from the end, keeping at least one, until it fits, and truncated=True.
+       The kept ones stay a prefix of the whole list, in order, and their text is never edited.
+    One caller is at most CALLER_TEXT_MAX characters of text, so a non-empty list never empties. Pure."""
 # .claude/bin/launch.py
 SEQ_PRINT_MAX = 24000
-def bounded_seq(payload, full_path):
+def bounded_seq(payload, full_path):  # full_path: str | None
     """The JSON line of {"ok", "steps"} within SEQ_PRINT_MAX, returned unchanged when it fits. When it does not fit:
     1. each step's output becomes "[trimmed]\n" plus its last line whose strip() starts with "{" (the engines'
        own test, agentic-implement.js:112), or its last 500 characters when it has none;
-    2. trimmed=True and full=full_path are added;
+    2. trimmed=True is added, and full=full_path unless full_path is None;
     3. the line is returned even if still longer: a JSON line is never cut.
     `ok`, `cmd` and `exit_code` never change. Pure."""
 ```
 
 - `callers()` writes `json.dumps(data, ensure_ascii=False, indent=2)` to `STATE / "runs" / "callers.json"` (creating the folder) before it prints `bounded_callers(data, ".claude/state/runs/callers.json")`.
 - `seq()` writes its whole payload, with every step's output as `cap_output` left it, to `STATE / "runs" / "seq.json"` before it prints `bounded_seq(...)`.
-- Each write has its own `try/except OSError`, outside `callers()`'s broad `except Exception`. When the write fails, the bounded line is still printed (`bounded_callers` / `bounded_seq`), with `full` left out, and the command never stops.
+- Each write has its own `try/except OSError`, outside `callers()`'s broad `except Exception`. When the write fails, the bounded line is still printed with `full_path=None` (no `full` key), and the command never stops.
 - Truncated callers sentence, the same text in both engines:
 
 ```text
@@ -126,7 +129,9 @@ def bounded_seq(payload, full_path):
     - the line is at most 24000 characters, and it parses;
     - the last `{` line of each step's output is the original step's JSON;
     - `trimmed` is true and `full` is the path;
-    - a payload under 24000 characters comes back unchanged, with no `trimmed`.
+    - a payload under 24000 characters comes back unchanged, with no `trimmed`;
+    - with `full_path=None`, the trimmed line has no `full` key;
+    - `agentic.py seq callers + callers` in a temporary repo writes `.claude/state/runs/seq.json`, holding both steps.
   - Must not:
     - change `ok`, `cmd` or `exit_code`;
     - cut a JSON line.
@@ -142,8 +147,11 @@ def bounded_seq(payload, full_path):
     - the printed line is at most 6000 characters;
     - its `callers` are a prefix of the 80 in `.claude/state/runs/callers.json`;
     - `truncated` and `trimmed` are true, and `full` is `.claude/state/runs/callers.json`;
-    - `bounded_callers` returns a short answer unchanged.
-  - Must not: exit with anything but 0.
+    - `changed` is `[]` and `symbols` is `{}` in the printed line; the file keeps them;
+    - `bounded_callers` returns a short answer unchanged, and with `full_path=None` a trimmed one has no `full`.
+  - Must not:
+    - exit with anything but 0;
+    - print an empty `callers` list when the whole list has entries.
   - Check: `test_cycle_s.py`. It fails on `main`, where the printed line is longer.
   - WP: WP-01
 
@@ -153,7 +161,8 @@ def bounded_seq(payload, full_path):
     - both engines agree on `prompts`, `result` and `pending`;
     - the reviewer's prompt holds `.claude/state/runs/callers.json`.
   - Must not: name the path when `truncated` is false.
-  - Check: `test_cycle_s.py`.
+  - Check: `test_cycle_s.py`, running `test_pipeline.run_scenario` and `node test_workflow.mjs --dump` and comparing
+    the two, as `.claude/bin/test_cycle_j.py:29-43` does.
   - WP: WP-02
 
 - AC-004 · Docs and release 2.24.20
@@ -213,6 +222,10 @@ def bounded_seq(payload, full_path):
 - ACs: AC-004.
 - Patterns to mirror: `.claude/bin/upgrade.py:156-161`.
 - Precondition: PR #211 (2.24.19) is merged and main is merged into this branch.
+- `.claude/flow-budget.json`: set `code_lines` and `prompt_bytes` to `test_lean.code_lines(ROOT)` and
+  `test_lean.prompt_bytes(ROOT)` after WP-01 and WP-02, with a `why` naming 2.24.20 and issue 212
+  (`.claude/bin/test_lean.py:56-73` checks it).
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_lean.py`, and `test_cycle_s.py -k ac_004`.
 
 ```json wp-manifest
 {
