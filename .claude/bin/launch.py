@@ -703,6 +703,7 @@ def architecture_type():
 
 CALLS_ERROR = "agentic.json: max_agent_calls must be a whole number of agent calls (1 or more), or null"
 ESCALATION_ERROR = "agentic.json: escalation must be true or false"
+VERIFIER_ESCALATION_ERROR = "agentic.json: verifier_escalation must be true or false"
 
 def checked_config():
     """The configuration, with the keys the engines follow checked (exit 1 with the reason)."""
@@ -712,6 +713,8 @@ def checked_config():
         die(CALLS_ERROR)
     if not isinstance(cfg.get("escalation", True), bool):
         die(ESCALATION_ERROR)
+    if not isinstance(cfg.get("verifier_escalation", False), bool):
+        die(VERIFIER_ESCALATION_ERROR)
     command_log.command_timeout_s()  # dies on a bad command_timeout_s, before the run starts
     return cfg
 
@@ -728,6 +731,8 @@ def pipeline_plan(manifest):
             "rules_text": printed, "rules_sum": text_sum(printed), "waivers": manifest.get("waivers") or [],
             "implementer_rules": constants.get("implementer_rules") is not False,
             "escalation_model": constants.get("escalation_model") if cfg.get("escalation", True) else None,
+            # 0061: the verifier on the escalation model, opt-in and independent of `escalation`
+            "verifier_model": constants.get("escalation_model") if cfg.get("verifier_escalation") else None,
             "max_agent_calls": cfg.get("max_agent_calls"),
             "wave_of": {wp["id"]: wp["wave"] for wp in wps(manifest).values()},
             "owners": {wp["id"]: list(wp["files"]) for wp in wps(manifest).values()}, "root": ROOT.as_posix(),

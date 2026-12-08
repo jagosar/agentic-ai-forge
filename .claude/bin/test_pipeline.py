@@ -179,7 +179,7 @@ def summarize(result, state):
             "acceptance_repairs": result.get("acceptance_repairs") or [],
             "test_file_repairs": result.get("test_file_repairs") or [],
             "flaky_claims": [{"wp": c["wp"], "fix_cycle": c["fix_cycle"]} for c in result.get("flaky_claims") or []],
-            "relaunch": result.get("relaunch"),
+            "relaunch": result.get("relaunch"), "verifier_model": result.get("verifier_model"),
             "gate_timeouts": result.get("gate_timeouts") or [],
             "environment_retries": [{"cmd": r["cmd"], "exit_code": r["exit_code"]}
                                     for r in result.get("environment_retries") or []],
@@ -242,7 +242,7 @@ class ConformanceTests(unittest.TestCase):
                 keys = ("result", "failed_stage", "detail", "fix_cycles", "pending", "gates", "gate_calls", "agents",
                         "not_checked", "gate_denials", "review_callers", "verification_failures", "review_axes", "rules",
                         "agent_calls", "models", "re_review", "qa_passes", "acceptance_repairs", "review_wps",
-                        "test_file_repairs", "flaky_claims", "relaunch")
+                        "test_file_repairs", "flaky_claims", "relaunch", "verifier_model")
                 for key in keys:
                     self.assertEqual(mine[key], theirs[key], key)
                 self.assertEqual(mine["prompts"], theirs["prompts"], "the agents must receive the same prompts")

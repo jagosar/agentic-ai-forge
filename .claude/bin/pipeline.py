@@ -73,7 +73,7 @@ class Pipeline(RepairMixin):
                     "review": None, "qa": None, "test_audit": None, "docs": None, "fix_cycles": 0, "pending": [],
                     "not_checked": [], "gate_denials": {}, "verification_failures": [], "agent_calls": 0,
                     "environment_retries": [], "qa_passes": [], "acceptance_repairs": [], "qa_known_failures": [],
-                    "gate_timeouts": [], "test_file_repairs": [], "flaky_claims": []}
+                    "gate_timeouts": [], "test_file_repairs": [], "flaky_claims": [], "verifier_model": None}
 
     # ---------- utilities ----------
     def stop(self, stage, detail, **extra):
@@ -230,6 +230,7 @@ class Pipeline(RepairMixin):
                              gate=plan_step)
         plan = self.plan
         self.rules, self.run["rules"] = rules_of(plan)
+        self.run["verifier_model"] = plan.get("verifier_model")
         short = self.budget_at_start()
         if short:
             return short
@@ -506,7 +507,8 @@ class Pipeline(RepairMixin):
         graves = [f for f in axes["spec"] + axes["standards"] if blocks(f, self.blocking, waivers)]
         verdicts = self.parallel([
             (lambda f=f: self.call("verifier", f"verify {f['file']}",
-                                   render(self.prompts["verifier"], finding=compact(f)), "REVIEW"))
+                                   render(self.prompts["verifier"], finding=compact(f)), "REVIEW",
+                                   model=self.plan.get("verifier_model")))
             for f in graves])
         # A finding is only dismissed if the verifier refutes it with confidence. Uncertainty never downgrades a blocker.
         refuted = [f for f, vd in zip(graves, verdicts)

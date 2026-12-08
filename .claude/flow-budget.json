@@ -1,5 +1,5 @@
 {
-  "code_lines": 11552,
+  "code_lines": 11566,
   "prompt_bytes": 119145,
-  "why": "2.24.22 (design 0060, issues 204 and 206): +50 code lines for wave_reach_warnings and docs_safe in both engines; +349 prompt bytes for the architect's wave-reach check and implement.md's documentation line"
+  "why": "2.24.23 (design 0061, issue 192): +14 code lines for verifier_escalation (its check, the plan's verifier_model, the verifier call's model and the record in both engines, the receipt metric); prompt bytes unchanged"
 }
