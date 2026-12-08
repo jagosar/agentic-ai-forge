@@ -1,216 +1,198 @@
-# Architecture: callers prints a bounded list and seq bounds its whole line, so a green verify is never lost (issue 212; agentic-flow 2.24.20)
+# Architecture: every stop says relaunch, scratch files beside .agentic-tmp/ are ignored, and the git-state check leaves other branches alone (issues 213 and 214; agentic-flow 2.24.21)
 Type: fix · Size: standard
 
 ## 1. Goal
 
-The workflow runs `agentic.py seq verify + open-stage review + callers` through the gatekeeper. In xmm-test-tool nightly cycle 30 (runs `wf_f4301d12-9a8` and `wf_b7be83ea-9e9`), verify passed. Even so, the run stopped with "the gatekeeper returned no usable result".
+Seen in xmm-test-tool nightly cycle 30, on 2.24.9, and still present on main.
 
-The line `seq` prints was about 30 KB, mostly from `callers`. Claude Code saved the output to a file and showed the gatekeeper only a 2 KB preview, so the JSON was lost.
-
-Two outputs have no bound today:
-- `callers` prints up to 80 entries of up to 160 characters of text each (`repo_scan.py:178-182`);
-- `seq` keeps each step's last JSON line whole (`launch.py:466-475`).
+- **#213, resume:** the ownership check of wave 0 failed. The extra file was deleted and the run resumed, but the Workflow cache replayed the stop answer, and the run had to be relaunched with `start_wave`. A resume replays every call that returned, so this holds for any stop, not only a lost answer. The relaunch text exists today only in the lost-answer detail (`pipeline_parts.py:61-64`).
+- **#213, scratch file:** the test-author wrote `.agentic-tmp-at.log` at the root, beside `.agentic-tmp/`, and the ownership check failed on it.
+- **#214:** `git_state` (`stage.py:109-128`) hashes the whole shared `config` and every ref. A VS Code `branch.<other>.vscode-merge-base` entry, or a commit by another session on another branch, stops a green stage with "git state changed during the stage".
 
 After this fix:
-- `callers` writes its whole JSON to `.claude/state/runs/callers.json` and prints a list that fits 6000 characters, and the reviewer is told where the whole list is;
-- `seq` writes its whole JSON to `.claude/state/runs/seq.json` and prints a line of at most 24000 characters whenever its steps' JSON lines fit.
+- every stopped result carries `relaunch`, the existing relaunch text, in both engines, and /implement shows it;
+- `.agentic-tmp*` joins the default ignore list, and the briefs give the exact scratch path;
+- `git_state` hashes the config without other branches' keys, and the refs without other local branches and remote-tracking refs.
 
-Reproduction: on `main`, the `callers` JSON of 80 callers with 160-character lines prints more than 6000 characters (AC-002). On `main`, `seq`'s printed line for a verify JSON of 11900 characters, a callers JSON of 5900 characters and 8000 characters of text before them is longer than 24000 characters (AC-001).
+Reproduction (#214): in a repo whose stage snapshot is taken, `git config branch.other.vscode-merge-base main` makes `check-wave 1` exit 3 on `main`.
 
 ## 2. Scope
 
 ### Included
-- `launch.bounded_seq` and `seq` writing `runs/seq.json`.
-- `repo_scan.bounded_callers` and `callers` writing `runs/callers.json`.
-- The reviewer prompt's truncated sentence, in both engines, with a conformance scenario.
-- Release 2.24.20.
+- `stop()` in both engines and the conformance summaries.
+- `DEFAULT_IGNORE`, the brief's commands text and the test-author's zone rule.
+- `git_state`.
+- /implement's stop paragraph and the release, 2.24.21.
 
 ### Excluded (non-goals)
-- `pipeline-plan`'s line, whose `rules_text` can be long (not measured). Its JSON is kept whole as today.
-- The fallback engine's gate (`launch.py:641-642`), which calls `run_steps` in process. No tool limit applies there, and it does not print.
-- The gatekeeper agent's own handling of a saved output.
+- Changing the Workflow cache. Its replay is Claude Code's behaviour and the script cannot see a resume.
+- The fallback engine's `--resume`, which recomputes the start wave from the ledger and replays nothing.
+- `config.worktree` and other per-worktree files, which are not hashed today.
 
 ## 3. Stack
 Python 3.9+ (standard library only), and the Node.js the CI uses for `test_workflow.mjs`.
 
 ## 4. Repository structure
 ```
-.claude/bin/launch.py                    WP-01  SEQ_PRINT_MAX, bounded_seq, seq writes runs/seq.json
-.claude/bin/repo_scan.py                 WP-01  CALLERS_PRINT_MAX, bounded_callers, callers writes runs/callers.json
-.claude/bin/test_agentic.py              WP-01  the 80-callers test reads the whole list from runs/callers.json
-.claude/bin/pipeline_parts.py            WP-02  CALLERS_TRUNCATED names the whole list's path
-.claude/workflows/agentic-implement.js   WP-02  the same sentence
-.claude/bin/conformance.json             WP-02  scenario "truncated callers name the whole list"
+.claude/bin/stage.py                     WP-01  DEFAULT_IGNORE gains ".agentic-tmp*"; git_state filters
+.claude/bin/brief.py                     WP-01  COMMANDS_TEXT names .agentic-tmp/<file>
+.claude/agents/test-author.md            WP-01  rule 4 names .agentic-tmp/<file>
+.claude/bin/pipeline.py                  WP-02  stop() adds relaunch
+.claude/workflows/agentic-implement.js   WP-02  stop adds relaunch
+.claude/bin/test_pipeline.py             WP-02  summary and compared keys gain relaunch
+.claude/bin/test_workflow.mjs            WP-02  summary gains relaunch
+.claude/commands/implement.md            WP-02  the stop paragraph reads relaunch
 docs/how-it-works.md                     WP-03
-.claude-plugin/plugin.json               WP-03  2.24.20
-.claude/bin/upgrade.py                   WP-03  NOTES["2.24.20"]
+.claude-plugin/plugin.json               WP-03  2.24.21
+.claude/bin/upgrade.py                   WP-03  NOTES["2.24.21"]
 .claude/flow-budget.json                 WP-03
 .claude/bin/test_acceptance_v222.py      WP-03  its version pin
-.claude/bin/test_cycle_s.py              AT
+.claude/bin/test_cycle_t.py              AT
 ```
 
 ## 4b. Existing code context
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| `cap_output` cuts a step's output to `SEQ_OUTPUT_CAP` (12000), but keeps a JSON last line whole | `.claude/bin/launch.py:466-475` | Unchanged; `bounded_seq` works on the result | read |
-| `seq` builds `{"ok", "steps"}` and prints it in one line; its exit code is the first failing step's | `.claude/bin/launch.py:494-511` | It prints `bounded_seq(...)` and writes the whole payload first; exit code unchanged | read |
-| `bounded` / `print_bounded` trim a JSON step by step, mark `trimmed` and `full`, and write the whole JSON under `runs/` | `.claude/bin/verification.py:553-573` | The pattern to mirror | read |
-| `callers` prints `{changed, symbols, callers, truncated}` and always exits 0; on an error it prints `EMPTY_CALLERS` plus `error` | `.claude/bin/repo_scan.py:287-298`, `.claude/bin/repo_scan.py:186` | The success path writes the whole JSON, then prints `bounded_callers`; the error path is unchanged | read |
-| `find_callers` caps at 10 callers per symbol and 80 in total, and sets `truncated` | `.claude/bin/repo_scan.py:242-285` | Unchanged | read |
-| The engines read a step's last line that starts with `{` | `.claude/workflows/agentic-implement.js:111-114`, `.claude/bin/pipeline_parts.py:10-16` | A `"[trimmed]\n"` prefix before the JSON line keeps it parseable | read |
-| The reviewer's callers sentence and its truncated suffix | `.claude/bin/pipeline_parts.py:64-68`, `.claude/workflows/agentic-implement.js:929-933`, `.claude/bin/pipeline.py:488-490` | The suffix changes in both, word for word. `pipeline.py` only refers to `CALLERS_TRUNCATED` and is not changed | read |
-| The scenario "callers reach the reviewer" sets the `callers` answer through `gate_fail` | `.claude/bin/conformance.json:979-1006` | The new scenario mirrors it with `"truncated": true` | read |
-| `test_caps_per_symbol_and_in_total_set_truncated` expects 80 printed callers | `.claude/bin/test_agentic.py:948-957` | It must read the 80 from `runs/callers.json`; the printed list is shorter | read |
-| `STATE` is `.claude/state` under `ROOT`; `launch.py` imports it from `core`, and `repo_scan.py` does not yet | `.claude/bin/core.py:42`, `.claude/bin/launch.py:21-22`, `.claude/bin/repo_scan.py:13-16` | `repo_scan.py` adds `STATE` to its `core` import | read |
+| `stop()` builds every stopped result, in each engine | `.claude/bin/pipeline.py:79-81`, `.claude/workflows/agentic-implement.js:508-510` | Both add `relaunch: RELAUNCH` after `detail`, before `extra` | read |
+| `RELAUNCH` is defined in both engines with the same text | `.claude/bin/pipeline_parts.py:61-62`, `.claude/workflows/agentic-implement.js:417-418` | Unchanged; `pipeline.py` adds it to its `pipeline_parts` import (`.claude/bin/pipeline.py:22-28`) | read |
+| The conformance summaries and the compared keys | `.claude/bin/test_pipeline.py:158-185`, `.claude/bin/test_pipeline.py:241-244`, `.claude/bin/test_workflow.mjs:629` | Add `relaunch` (`result.get("relaunch")` / `result.relaunch \|\| null`) next to `flaky_claims` | read |
+| /implement's paragraph for a lost answer | `.claude/commands/implement.md:35` | It becomes the paragraph for any stop: read `relaunch`, never resume from /workflows | read |
+| `test_cycle_e` pins that paragraph: one line holding "do not resume", "/workflows", "start_wave" and "wave 0" | `.claude/bin/test_cycle_e.py:139-142` | The new paragraph stays one line holding those four phrases | read |
+| `test_cycle_h` pins `.agentic-tmp/` and `go build -o` in `COMMANDS_TEXT` | `.claude/bin/test_cycle_h.py:94` | The build sentence stays; the scratch sentence goes right after it | read |
+| The fallback engine prints only `result`, `failed_stage` and `detail`; the whole result goes to `runs/workflow-result.json` | `.claude/bin/launch.py:692-696` | Unchanged: its `--resume` replays nothing (section 11) | read |
+| `DEFAULT_IGNORE`, shared by `check_stage` and the shell-write guard | `.claude/bin/stage.py:34-36`, `.claude/bin/guardrail.py:425-437` | `".agentic-tmp*"` after `SCRATCH_DIR`; the guard follows by itself | read |
+| `ignored` matches a pattern without `/` against the path and the base name with `fnmatch` | `.claude/bin/core.py:295-303` | `.agentic-tmp*` matches `.agentic-tmp-at.log` and `.agentic-tmp-x/a.log` | read |
+| `COMMANDS_TEXT` names `.agentic-tmp/` only for builds | `.claude/bin/brief.py:84-92` | One sentence: logs and reports under `.agentic-tmp/<file>`, e.g. `.agentic-tmp/at.log` | read |
+| The test-author's zone rule | `.claude/agents/test-author.md:22` | The same sentence | read |
+| `git_state` and the check that compares it | `.claude/bin/stage.py:109-128`, `.claude/bin/stage.py:208-215` | Only the `config` and `refs` values change; the key names stay | read |
+| The tests that a commit, a `core.hooksPath` and a rewritten baseline are caught | `.claude/bin/test_agentic.py:1372-1407` | They must keep passing unchanged | read |
 
 ## 5. Data model
-
-```python
-# callers, printed when its JSON is longer than CALLERS_PRINT_MAX:
-{"changed": [...], "symbols": {...}, "callers": [<the first entries that fit>], "truncated": True,
- "trimmed": True, "full": ".claude/state/runs/callers.json"}
-# seq, printed when its line is longer than SEQ_PRINT_MAX:
-{"ok": ..., "steps": [{"cmd", "exit_code", "output": "[trimmed]\n<the output's last JSON line>"}],
- "trimmed": True, "full": ".claude/state/runs/seq.json"}
-```
+No new data. The stopped result gains `"relaunch": <RELAUNCH>`.
 
 ## 6. Contracts between modules
 
 ```python
-# .claude/bin/repo_scan.py
-CALLERS_PRINT_MAX = 6000
-def bounded_callers(data, full_path):  # full_path: str | None
-    """The JSON text of a callers answer within CALLERS_PRINT_MAX, returned unchanged when it fits. When longer:
-    1. trimmed=True is added, and full=full_path unless full_path is None;
-    2. `changed` becomes [] and `symbols` {} (neither engine reads them; the whole answer is on disk);
-    3. if still longer, callers are dropped from the end, keeping at least one, until it fits, and truncated=True.
-       The kept ones stay a prefix of the whole list, in order, and their text is never edited.
-    One caller is at most CALLER_TEXT_MAX characters of text, so a non-empty list never empties. Pure."""
-# .claude/bin/launch.py
-SEQ_PRINT_MAX = 24000
-def bounded_seq(payload, full_path):  # full_path: str | None
-    """The JSON line of {"ok", "steps"} within SEQ_PRINT_MAX, returned unchanged when it fits. When it does not fit:
-    1. each step's output becomes "[trimmed]\n" plus its last line whose strip() starts with "{" (the engines'
-       own test, agentic-implement.js:112), or its last 500 characters when it has none;
-    2. trimmed=True is added, and full=full_path unless full_path is None;
-    3. the line is returned even if still longer: a JSON line is never cut.
-    `ok`, `cmd` and `exit_code` never change. Pure."""
+# .claude/bin/stage.py
+BRANCH_KEYS = ("remote", "merge", "rebase", "pushremote")  # git lowercases variable names
+def config_lines(entries, branch):  # entries: list[str], each "key\nvalue" or "key" (git config --list --null)
+    """The entries a stage protects: every one except those whose key is branch.<name>.<var>, unless
+    <name> == branch and <var> is in BRANCH_KEYS. The key is what precedes the first newline; the subsection
+    name is everything between "branch." and the key's last ".". Sorted. Pure."""
+def ref_lines(text, branch):
+    """The lines of `git for-each-ref --format=%(refname) %(objectname)` output that a stage protects: every line
+    except refs/remotes/* and refs/heads/<name> for a name other than `branch`. Sorted. Pure."""
+# git_state(): "config" = sha256 of "\n".join(config_lines(git config --file <common>/config --list, branch)),
+#              None when the common dir is unknown; "refs" = sha256 of "\n".join(ref_lines(...)).
+#              branch = `git symbolic-ref -q --short HEAD`, "" when HEAD is detached.
 ```
 
-- `callers()` writes `json.dumps(data, ensure_ascii=False, indent=2)` to `STATE / "runs" / "callers.json"` (creating the folder) before it prints `bounded_callers(data, ".claude/state/runs/callers.json")`.
-- `seq()` writes its whole payload, with every step's output as `cap_output` left it, to `STATE / "runs" / "seq.json"` before it prints `bounded_seq(...)`.
-- Each write has its own `try/except OSError`, outside `callers()`'s broad `except Exception`. When the write fails, the bounded line is still printed with `full_path=None` (no `full` key), and the command never stops.
-- Truncated callers sentence, the same text in both engines:
+- `stop()`: `{**run, "result": "REVIEW", "failed_stage", "detail", "relaunch": RELAUNCH, **extra}`, and the same in the JS, on the existing `stop` lines (no new line in the JS).
+- `implement.md:57` (the Status bullet) names `relaunch` next to `failed_stage` and `detail`, and `implement.md:58` says to relaunch, following `relaunch`, instead of "resume the run".
+- `implement.md:35` becomes one line for any stopped run of the native workflow: read its `relaunch`, do not resume it from `/workflows`, run `agentic.py release`, then relaunch with `args` `{}` when `failed_stage` is `prepare`, `baseline` or `wave 0`, else with `start_wave`. It keeps the phrases "do not resume", "/workflows", "start_wave" and "wave 0" on that line.
+- `git_state` runs `git config --file <common>/config --list --null`, splits the output on NUL (empty entries dropped) and hashes `"\0".join(config_lines(entries, branch))`. When the command fails, the list is empty and the hash is of "".
+- The scratch sentence, added (not replacing) in `COMMANDS_TEXT` right after the build sentence, and at the end of `test-author.md` rule 4:
 
 ```text
-" The list is truncated; the whole list is in .claude/state/runs/callers.json."
+Logs and reports a command writes go under `.agentic-tmp/`, by their exact path (for example `.agentic-tmp/at.log`).
 ```
 
 ## 7. Conventions
-- Mirror `verification.bounded` / `print_bounded`.
+- Mirror each module's style.
 - The same texts in both engines.
 - Lines of at most 120 characters.
 - Tests named `test_ac_00N_<behaviour>`.
-- Archived by hand as `docs/architecture/0058-bounded-callers-and-seq.md`.
+- Archived by hand as `docs/architecture/0059-relaunch-scratch-git-state.md`.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · seq never loses a step's verdict to an oversize line (#212)
-  - Scenario: a payload of three steps:
-    - `verify`: 8000 characters of text, then the JSON line of `{"ok": true, "pad": "x" * N}` with N chosen so the
-      line is 11900 characters;
-    - `open-stage review`: a short text;
-    - `callers`: the JSON line of `{"callers": [], "pad": "y" * M}`, 5900 characters.
-  - Action: `launch.bounded_seq(payload, ".claude/state/runs/seq.json")`.
-  - Expected:
-    - the line is at most 24000 characters, and it parses;
-    - the last `{` line of each step's output is the original step's JSON;
-    - `trimmed` is true and `full` is the path;
-    - a payload under 24000 characters comes back unchanged, with no `trimmed`;
-    - with `full_path=None`, the trimmed line has no `full` key;
-    - `agentic.py seq callers + callers` in a temporary repo writes `.claude/state/runs/seq.json`, holding both steps.
-  - Must not:
-    - change `ok`, `cmd` or `exit_code`;
-    - cut a JSON line.
-  - Check: `test_cycle_s.py`. It fails on `main`, where `bounded_seq` does not exist.
+- AC-001 · Other branches' config and refs do not stop a stage (#214)
+  - Scenario: a temporary repo (`test_agentic.Repo`, which only runs `git init`): the test makes its first commit, reads the branch name with `git symbolic-ref --short HEAD` (never assumes `main`), and takes `snapshot 1`. A second worktree goes in its own `tempfile.mkdtemp()` folder, outside the repo, removed in cleanup.
+  - Action: `check-wave 1` after each change, each on a fresh repo:
+    - `git config branch.other.vscode-merge-base main`;
+    - `git branch other`, then a commit on `other` made from a second worktree (`git worktree add`);
+    - `git update-ref refs/remotes/origin/main HEAD`.
+  - Expected: exit 0 each time.
+  - Must not let through, each on a fresh repo:
+    - `git tag t1`;
+    - `git config branch.<current>.remote evil`;
+    - `git config core.hooksPath /dev/null`.
+    Each exits 3 and prints "git state changed".
+  - Check: `test_cycle_t.py`. It fails on `main`, where the first change exits 3.
   - WP: WP-01
 
-- AC-002 · callers prints a bounded list and keeps the whole one on disk (#212)
-  - Scenario:
-    - a temporary repo (`test_agentic.Repo`) has 9 symbols, each called 11 times;
-    - each calling line is about 150 characters long.
-  - Action: `agentic.py callers`.
+- AC-002 · Scratch files beside `.agentic-tmp/` are ignored and the briefs name the exact path (#213)
   - Expected:
-    - the printed line is at most 6000 characters;
-    - its `callers` are a prefix of the 80 in `.claude/state/runs/callers.json`;
-    - `truncated` and `trimmed` are true, and `full` is `.claude/state/runs/callers.json`;
-    - `changed` is `[]` and `symbols` is `{}` in the printed line; the file keeps them;
-    - `bounded_callers` returns a short answer unchanged, and with `full_path=None` a trimmed one has no `full`.
-  - Must not:
-    - exit with anything but 0;
-    - print an empty `callers` list when the whole list has entries.
-  - Check: `test_cycle_s.py`. It fails on `main`, where the printed line is longer.
+    - `check-wave 1` exits 0 after writing `.agentic-tmp-at.log` at the root;
+    - `stage.DEFAULT_IGNORE` holds `.agentic-tmp*`;
+    - `brief.COMMANDS_TEXT` and `test-author.md` hold `.agentic-tmp/at.log`.
+  - Must not: ignore `src/agentic-tmp.py` (no leading dot), so `check-wave 1` exits 3 when it is written outside every zone. Matching at any depth is intended: `src/.agentic-tmp.log` is ignored too.
+  - Check: `test_cycle_t.py`.
   - WP: WP-01
 
-- AC-003 · The reviewer is told where the whole list is, the same in both engines
-  - Scenario: the conformance scenario `truncated callers name the whole list`, which is "callers reach the reviewer" with `"truncated": true`.
+- AC-003 · Every stopped run says to relaunch, in both engines (#213)
+  - Scenario: the conformance scenarios.
   - Expected:
-    - both engines agree on `prompts`, `result` and `pending`;
-    - the reviewer's prompt holds `.claude/state/runs/callers.json`.
-  - Must not: name the path when `truncated` is false.
-  - Check: `test_cycle_s.py`, running `test_pipeline.run_scenario` and `node test_workflow.mjs --dump` and comparing
-    the two, as `.claude/bin/test_cycle_j.py:29-43` does.
+    - both engines agree on `relaunch` in every scenario (`test_pipeline.py`'s comparison);
+    - every scenario whose `failed_stage` is set has `relaunch` equal to `pipeline_parts.RELAUNCH`;
+    - a scenario that ends without a stop has `relaunch` null;
+    - `implement.md`'s Status line (the one starting `- **Status:**`) holds `relaunch`, and no line of `implement.md` holds "resume the run".
+  - Must not: change `detail`.
+  - Check: `test_cycle_t.py`.
   - WP: WP-02
 
-- AC-004 · Docs and release 2.24.20
+- AC-004 · Docs and release 2.24.21
   - Expected:
-    - the version is at least 2.24.20;
-    - `NOTES["2.24.20"]` sits directly before `"2.24.19"` and names `212`;
-    - `docs/how-it-works.md` holds `callers.json` and does not hold `2.24.20`;
-    - no `plugin[` line in `test_acceptance_v222.py` names `2.24.19`;
+    - the version is at least 2.24.21;
+    - `NOTES["2.24.21"]` sits directly before `"2.24.20"` and names `213` and `214`;
+    - `docs/how-it-works.md` holds `` `relaunch` `` (in backticks), `.agentic-tmp*` and `other branches`, and does not hold `2.24.21`;
+    - no `plugin[` line in `test_acceptance_v222.py` names `2.24.20`;
     - `quality` exits 0.
   - Must not: pin the version in the docs.
-  - Check: `test_cycle_s.py`, skipped outside the flow's repo.
+  - Check: `test_cycle_t.py`, skipped outside the flow's repo.
   - WP: WP-03
 
 ### Work packages
 
-#### WP-01 · callers and seq bounded
+#### WP-01 · git_state, ignore list and scratch path
 
 - Wave: 1.
 - Files:
-  - `.claude/bin/launch.py`;
-  - `.claude/bin/repo_scan.py`;
-  - `.claude/bin/test_agentic.py`.
+  - `.claude/bin/stage.py`;
+  - `.claude/bin/brief.py`;
+  - `.claude/agents/test-author.md`.
 - ACs: AC-001, AC-002.
-- Patterns to mirror: `.claude/bin/verification.py:553-573`, `.claude/bin/launch.py:494-511`.
+- Patterns to mirror: `.claude/bin/stage.py:109-128`, `.claude/bin/brief.py:84-92`.
 - Gotchas:
-  - `bounded_callers` only drops entries; it never edits their text.
-  - `json.dumps` of the step outputs inside `seq` escapes quotes: measure the printed line, not the parts.
+  - `git config --list` lowercases section and variable names but keeps the subsection's case.
+  - Branch names can hold dots and slashes (`fix/a.b`): split the key at its last `.`.
+  - A snapshot taken by the old code compares against the new hash once, at the first stage after the upgrade. Section 11 covers it.
 - Validation:
   - `python3 -m unittest discover -s .claude/bin -p test_agentic.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_cycle_s.py -k ac_001 -k ac_002`.
+  - `python3 -m unittest discover -s .claude/bin -p test_cycle_t.py -k ac_001 -k ac_002`.
 
-#### WP-02 · The reviewer's truncated sentence
+#### WP-02 · relaunch on every stop
 
 - Wave: 1.
 - Files:
-  - `.claude/bin/pipeline_parts.py`;
+  - `.claude/bin/pipeline.py`;
   - `.claude/workflows/agentic-implement.js`;
-  - `.claude/bin/conformance.json`.
+  - `.claude/bin/test_pipeline.py`;
+  - `.claude/bin/test_workflow.mjs`;
+  - `.claude/commands/implement.md`.
 - ACs: AC-003.
-- Patterns to mirror: `.claude/bin/conformance.json:979-1006`.
+- Patterns to mirror: `.claude/bin/test_pipeline.py:158-185`, `.claude/workflows/agentic-implement.js:508-510`.
 - Gotchas:
-  - The conformance comparison checks the prompts word for word.
-  - `quality.py` lets the JS file (over 800 lines) grow by at most 30 lines over its stored size: WP-02 changes one string, so it adds none.
+  - `test_workflow.mjs` and `test_pipeline.py` must summarise `relaunch` the same way: null when absent.
+  - The JS file has 1284 lines against a limit of 1290, and its long lines must not grow: put `relaunch: RELAUNCH,` on line 510, before `...(extra || {})`.
 - Validation:
   - `node .claude/bin/test_workflow.mjs`;
   - `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`.
 
-#### WP-03 · Docs and release 2.24.20
+#### WP-03 · Docs and release 2.24.21
 
 - Wave: 2.
 - Files:
@@ -221,25 +203,23 @@ def bounded_seq(payload, full_path):  # full_path: str | None
   - `.claude/bin/test_acceptance_v222.py`.
 - ACs: AC-004.
 - Patterns to mirror: `.claude/bin/upgrade.py:156-161`.
-- Precondition: PR #211 (2.24.19) is merged and main is merged into this branch.
-- `.claude/flow-budget.json`: set `code_lines` and `prompt_bytes` to `test_lean.code_lines(ROOT)` and
-  `test_lean.prompt_bytes(ROOT)` after WP-01 and WP-02, with a `why` naming 2.24.20 and issue 212
-  (`.claude/bin/test_lean.py:56-73` checks it).
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_lean.py`, and `test_cycle_s.py -k ac_004`.
+- Precondition: PR #216 (2.24.20) is merged and main is merged into this branch. Check with `grep -c '"2.24.20"' .claude/bin/upgrade.py`, which must print 1.
+- `.claude/flow-budget.json`: set `code_lines` and `prompt_bytes` to `test_lean.code_lines(ROOT)` and `test_lean.prompt_bytes(ROOT)` after WP-01 and WP-02, with a `why` naming 2.24.21 and issues 213 and 214.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_lean.py`, and `test_cycle_t.py -k ac_004`.
 
 ```json wp-manifest
 {
   "maintainer": true,
   "stack": ["python", "typescript"],
   "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(node .claude/bin/test_workflow.mjs)", "Bash(python3 .claude/bin/agentic.py quality)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_s.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_s.py"},
+  "acceptance": {"files": [".claude/bin/test_cycle_t.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_t.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
   "work_packages": [
-    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/launch.py", ".claude/bin/repo_scan.py", ".claude/bin/test_agentic.py"],
-     "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/verification.py:553-573", ".claude/bin/launch.py:494-511"]},
-    {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/bin/pipeline_parts.py", ".claude/workflows/agentic-implement.js", ".claude/bin/conformance.json"],
-     "acs": ["AC-003"], "mirror": [".claude/bin/conformance.json:979-1006"]},
+    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/stage.py", ".claude/bin/brief.py", ".claude/agents/test-author.md"],
+     "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/stage.py:109-128", ".claude/bin/brief.py:84-92"]},
+    {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/bin/pipeline.py", ".claude/workflows/agentic-implement.js", ".claude/bin/test_pipeline.py", ".claude/bin/test_workflow.mjs", ".claude/commands/implement.md"],
+     "acs": ["AC-003"], "mirror": [".claude/bin/test_pipeline.py:158-185", ".claude/workflows/agentic-implement.js:508-510"]},
     {"id": "WP-03", "wave": 2, "depends_on": ["WP-01", "WP-02"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
      "acs": ["AC-004"], "mirror": [".claude/bin/upgrade.py:156-161"]}
   ]
@@ -247,28 +227,29 @@ def bounded_seq(payload, full_path):  # full_path: str | None
 ```
 
 ## 9. Test strategy
-The pure functions and a temporary repo for `callers`, the conformance scenario, and the release checks. `test_cycle_s.py` is written first. The plan is executed by hand.
+Temporary repos for `check-wave`, the conformance comparison for `relaunch`, and the release checks. `test_cycle_t.py` is written first. The plan is executed by hand.
 
 ## 10. Decisions
 
 | Decision | Discarded | Why |
 |---|---|---|
-| Bound `callers` itself and the total `seq` line (the user's choice) | Only a total `seq` bound | Without the first, `seq` would have to cut callers without telling the reviewer |
-| `CALLERS_PRINT_MAX` 6000, `SEQ_PRINT_MAX` 24000 | 25 KB total, as the report suggests | Verify is at most 12000 and escaping grows it. 12000 + 6000, both escaped, plus short steps stays under 24000, below the report's 25 KB |
-| Keep each step's last JSON line whole | Cut JSON | A cut JSON is the lost verdict this fixes |
-| The reviewer reads the whole list from `runs/callers.json` | Only "the list is truncated" | Read-only agents can read `.claude/state/` |
-| Always write `runs/seq.json` and `runs/callers.json` | Write only when over the bound | Simpler, and the last answer is always on disk |
-| Version 2.24.20 | 2.25.0 | A fix |
+| `relaunch` on every stop (user's choice) | Only on gate failures | A resume replays any answer that returned, an agent's BLOCKER included |
+| A field, `detail` untouched | A suffix to every `detail` | Details are compared and quoted; one field is read once by /implement |
+| The same field in the fallback engine | Python without it | The engines stay comparable; the text is still right for the fallback, where a relaunch is the way back |
+| `.agentic-tmp*` ignored, plus the exact path in the briefs (user's choice) | Only the brief | An agent that still misses the folder does not stop the wave |
+| config without other branches' keys; refs without other local branches and remote refs (user's choice) | Only HEAD and the current branch | A new tag or stash is still caught |
+| The current branch keeps remote, merge, rebase and pushRemote | All its keys | VS Code writes `branch.<current>.vscode-merge-base` too |
+| Version 2.24.21 | 2.25.0 | A fix |
 
 ## 11. Risks and open questions
-- `pipeline-plan`'s line in the prepare `seq` can still be long (not measured). If a project's rules push it past the tool's limit, the same loss can happen at start. That stays a follow-up if it shows up.
-- WP-03 is blocked until PR #211 (2.24.19) is merged and main is merged into this branch. Check before WP-03:
-  `grep -c '"2.24.19"' .claude/bin/upgrade.py` prints 1.
-- Rollback: install 2.24.19.
+- A stage opened by 2.24.20 and closed by 2.24.21 compares an old hash against a new one and stops once with "git state changed: config, refs". Upgrading between stages avoids it, as for any `.claude/` change in mid-run.
+- `remote.*` and other repo-wide keys are still protected: a session that adds a remote during a stage stops it, which is wanted.
+- The fallback engine carries the same `relaunch` text, but its `--resume` recomputes the start wave and replays nothing: /implement's line speaks of the native workflow, and the fallback's printed summary is unchanged.
+- Rollback: install 2.24.20.
 
 ## Annex A · Conflict scan
 
 | Pair | Shared contract | Conflict |
 |---|---|---|
-| WP-01 · WP-02 | The `callers` JSON's `truncated` key: WP-01 sets it, and WP-02's sentence reads it | None: the key and its meaning are unchanged; WP-01 only adds `trimmed` and `full`, which the engines ignore |
-| WP-01's tests · its code | `test_agentic.py:948-957` pins the printed count of 80 | WP-01 owns both and moves the count to `runs/callers.json` |
+| WP-01 · WP-02 | None: WP-01 changes what a stage protects, WP-02 the stopped result | None |
+| WP-01's code · existing tests | `test_agentic.py:1372-1407` pins that a commit, `core.hooksPath` and the baseline are caught | Kept: HEAD, repo-wide config keys and the baseline are still hashed |

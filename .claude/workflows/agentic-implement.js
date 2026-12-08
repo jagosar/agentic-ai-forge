@@ -507,7 +507,7 @@ const gateTimeoutNote = labels => (labels.length
   : '')
 const stop = (stage, detail, extra) =>
   ({ ...run, result: 'REVIEW', failed_stage: stage, detail: detail + gateTimeoutNote(run.gate_timeouts),
-    ...(extra || {}) })
+    relaunch: RELAUNCH, ...(extra || {}) })
 
 // Fix attempts are counted per work package: a package that used up its attempts is left pending, the others go on.
 const fixCount = {}

@@ -153,6 +153,12 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.24.21": [
+        "Every stopped run carries `relaunch` (issue 213): a Workflow resume replays the answer that stopped it, "
+        "whatever the cause, so the run is relaunched, never resumed. A scratch file beside .agentic-tmp/ "
+        "(`.agentic-tmp*`) is ignored and the briefs name `.agentic-tmp/<file>`. The git state a stage protects "
+        "leaves other branches' config keys, other local branches and remote refs out (issue 214).",
+    ],
     "2.24.20": [
         "A green verify is no longer lost to the gatekeeper's output limit (issue 212): `callers` prints at most "
         "6000 characters and writes its whole list to .claude/state/runs/callers.json, which the reviewer is told "

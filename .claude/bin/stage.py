@@ -33,6 +33,7 @@ SCRATCH_DIR = ".agentic-tmp/"
 # libraries a build leaves are artefacts too, unless git tracks them (design 0048, issue 183).
 DEFAULT_IGNORE = ["__pycache__/", "*.pyc", ".pytest_cache/", ".mypy_cache/", ".ruff_cache/",
                   "node_modules/", ".coverage", "coverage/", ".nyc_output/", ".DS_Store", ".tsbuildinfo", SCRATCH_DIR,
+                  ".agentic-tmp*",  # a scratch file written beside the folder (design 0059)
                   "*.exe", "*.dll", "*.so", "*.dylib", "*.o", "*.obj", "*.a", "*.lib"]
 # The magic numbers of native executables: ELF, PE (MZ) and Mach-O (both byte orders, 32/64 bits, universal).
 EXECUTABLE_MAGICS = (b"\x7fELF", b"MZ", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe",
@@ -106,6 +107,32 @@ def snapshot(label):
     ledger_stage(label, "in progress")
     print(f"Snapshot of stage {label} saved.")
 
+# The current branch's own keys a stage protects: VS Code and other sessions write the rest (design 0059, issue 214).
+BRANCH_KEYS = ("remote", "merge", "rebase", "pushremote")
+
+
+def config_lines(entries, branch):
+    """The `git config --list --null` entries ("key\nvalue" or "key") a stage protects: all but other branches'
+    keys and the current branch's keys outside BRANCH_KEYS. Sorted. Pure."""
+    kept = []
+    for entry in entries:
+        key = entry.split("\n", 1)[0]
+        if key.startswith("branch."):
+            name, _, var = key[len("branch."):].rpartition(".")
+            if name != branch or var not in BRANCH_KEYS:
+                continue
+        kept.append(entry)
+    return sorted(kept)
+
+
+def ref_lines(text, branch):
+    """The `git for-each-ref` lines a stage protects: all but remote-tracking refs and other local branches. Pure."""
+    own = f"refs/heads/{branch}"
+    return sorted(line for line in text.splitlines() if line
+                  and not line.startswith("refs/remotes/")
+                  and not (line.startswith("refs/heads/") and line.split(" ", 1)[0] != own))
+
+
 def git_state():
     """What no agent may change during a stage, whatever tool it uses: the commit and the refs, git's own configuration,
     hooks and excludes, and the baseline that verification compares against."""
@@ -120,9 +147,16 @@ def git_state():
     git_dir = (ROOT / common) if common else None
     hooks = (sorted(p for p in (git_dir / "hooks").glob("*") if p.is_file())
              if git_dir and (git_dir / "hooks").is_dir() else [])
+    branch = git("symbolic-ref", "-q", "--short", "HEAD").decode().strip()
+    refs = ref_lines(git("for-each-ref", "--format=%(refname) %(objectname)").decode(errors="replace"), branch)
+    config = None
+    if git_dir:
+        listed = git("config", "--file", str(git_dir / "config"), "--list", "--null").decode(errors="replace")
+        config = hashlib.sha256("\0".join(config_lines([e for e in listed.split("\0") if e], branch))
+                                .encode()).hexdigest()
     return {"HEAD": git("rev-parse", "-q", "--verify", "HEAD").decode().strip() or None,
-            "refs": hashlib.sha256(git("for-each-ref")).hexdigest(),
-            "config": file_hash(git_dir / "config") if git_dir else None,
+            "refs": hashlib.sha256("\n".join(refs).encode()).hexdigest(),
+            "config": config,
             "hooks": hashlib.sha256(b"".join(p.name.encode() + p.read_bytes() for p in hooks)).hexdigest(),
             "info/exclude": file_hash(git_dir / "info" / "exclude") if git_dir else None,
             "baseline": file_hash(BASELINE)}

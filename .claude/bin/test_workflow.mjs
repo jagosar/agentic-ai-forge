@@ -627,6 +627,7 @@ const summarize = ({ result, calls, gates, gateCalls }) => {
     acceptance_repairs: result.acceptance_repairs || [],
     test_file_repairs: result.test_file_repairs || [],
     flaky_claims: (result.flaky_claims || []).map(c => ({ wp: c.wp, fix_cycle: c.fix_cycle })),
+    relaunch: result.relaunch || null,
     qa_known_failures: result.qa_known_failures || [],
     gate_timeouts: result.gate_timeouts || [],
     environment_retries: (result.environment_retries || []).map(r => ({ cmd: r.cmd, exit_code: r.exit_code })),
