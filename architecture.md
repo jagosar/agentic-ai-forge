@@ -62,13 +62,14 @@ No new data.
 ```python
 # .claude/bin/manifest_check.py
 def wave_reach_warnings(manifest, text):
-    """validate's advice (design 0060, issue 204): for each criterion block of section 8 (a line '- AC-NNN' up to the
-    next '- AC-', '### ' or '#### ' line, cut with brief.subsections), each path written in backticks that a package owns (owns(), the manifest's files) whose wave is later
+    """validate's advice (design 0060, issue 204). Criteria blocks: blocks(chunk, AC_LINE_RE) on each
+    subsections(body) chunk of section 8 whose heading holds "Acceptance criteria". In each block, each path written in backticks that a package owns (owns(), the manifest's files) whose wave is later
     than the latest wave of the criterion's owners (the packages of wps(manifest) whose `acs` list it; AT, QA and
     DOCS have no wave and never count) gives one warning, naming the owner with the latest wave (the first in
     manifest order on a tie):
     "AC-NNN (WP-NN, wave N) names <path>, a file of WP-MM in wave M: its owner cannot pass it before wave M".
-    A path token is a backticked text without spaces that holds a '/' or a '.'. A criterion with no owner, a path
+    A path token is a backticked text without spaces that holds a '/' or a '.'; a ':N' or ':N-M' suffix is
+    dropped before owns(). A criterion with no owner, a path
     owned by no package or by one of the criterion's owners, and fenced lines give nothing. One warning per
     (criterion, path), in order. [] when text is empty or has no section 8. Pure."""
 # .claude/bin/findings.py
@@ -142,7 +143,8 @@ const docsSafe = (implDefects, qaStatus, pending) => qaStatus !== 'BLOCKER' &&
     - `NOTES["2.24.22"]` sits directly before `"2.24.21"` and names `204` and `206`;
     - `docs/how-it-works.md` holds `reflex` next to "doc-updater" on one line, and does not hold `2.24.22`;
     - no `plugin[` line in `test_acceptance_v222.py` names `2.24.21`;
-    - `architect.md` and `implement.md` each hold one line naming the new behaviour (`later wave`, `reflex`);
+    - `architect.md`'s Self-validation section holds a line with `later wave`, and `implement.md`'s line starting
+      `- **Documentation` holds `reflex`;
     - `quality` exits 0.
   - Must not: pin the version in the docs.
   - Check: `test_cycle_u.py`, skipped outside the flow's repo.
@@ -161,6 +163,10 @@ const docsSafe = (implDefects, qaStatus, pending) => qaStatus !== 'BLOCKER' &&
 - Patterns to mirror: `.claude/bin/manifest_check.py:139-158`, `.claude/bin/brief.py:18-54`.
 - Gotchas:
   - `split` keys sections by number (`"8"`); a plan without one gives no warning.
+  - `manifest_check.py:34` already has its own `AC_RE` (`AC-\d+`, used with `fullmatch` on `acs`): import brief's as
+    `from brief import AC_RE as AC_LINE_RE, blocks, split, subsections` and keep the local one.
+  - `manifest_check.py` has no long-line allowance: wrap the docstring at 120 characters. `agentic.py:108`, the
+    `from manifest_check import` line, is near 120: reflow it when adding `wave_reach_warnings`.
   - `architect.md` gains one sentence in its self-validation list: a criterion should not name files of a later wave.
 - Validation:
   - `python3 -m unittest discover -s .claude/bin -p test_agentic.py`;
@@ -178,7 +184,10 @@ const docsSafe = (implDefects, qaStatus, pending) => qaStatus !== 'BLOCKER' &&
 - ACs: AC-002.
 - Patterns to mirror: `.claude/bin/findings.py:72-77`, `.claude/bin/conformance.json:1067-1093`.
 - Gotchas:
-  - `Pipeline.judge` is stored at its size in `.claude/quality-baseline.json` and may not grow: the change replaces the existing `docs = ...` line.
+  - `Pipeline.judge` may be at most 73 lines (`.claude/quality-baseline.json`); the two-line replacement makes it 71.
+    `pipeline.py:18-21` imports `docs_safe` from `findings`, within 120 characters.
+  - The JS comment at `.claude/workflows/agentic-implement.js:584` ("only with accepted code") is reworded in place.
+  - Python's `docs_safe` takes `blocking` and the JS twin does not: each mirrors its engine's `tier_of`/`blocks`.
   - The JS file has 1284 lines against a limit of 1290 (6 left) and no room for a new long line: use the wrapped forms of section 6.
   - `implement.md:70` (the documentation summary line) says the docs also run when only reflex findings are left.
 - Validation:
@@ -236,6 +245,8 @@ A temporary repo for `validate`, two conformance scenarios and `docs_safe` cases
 ## 11. Risks and open questions
 - The warning only sees paths in backticks. A criterion that names a later file in plain words is not caught.
 - A waived reflex item does not block, so it never prevents the docs, as today.
+- `.claude/agents/doc-updater.md` still says "code that has just been accepted": the behaviour it documents is
+  accepted; only style findings are open. Left as is.
 - Rollback: install 2.24.21.
 
 ## Annex A · Conflict scan
