@@ -63,6 +63,7 @@ class Pipeline(RepairMixin):
         self.context_given = set()  # packages already re-dispatched once with the whole document
         self.repaired = False  # the acceptance repair runs once per run (design 0032)
         self.test_files_repaired = False  # the test-file repair runs once per run (design 0046)
+        self.qa_tests_repaired = False  # the QA test repair runs once per run (design 0062)
         # The review after the first full one is scoped: the confirmed findings of the packages fixed since then.
         self.reviewed, self.fixed_since_review, self.fix_count_at_review = False, set(), {}
         # QA after its first pass re-checks the packages fixed since, unless only Standards findings were fixed.
@@ -73,7 +74,8 @@ class Pipeline(RepairMixin):
                     "review": None, "qa": None, "test_audit": None, "docs": None, "fix_cycles": 0, "pending": [],
                     "not_checked": [], "gate_denials": {}, "verification_failures": [], "agent_calls": 0,
                     "environment_retries": [], "qa_passes": [], "acceptance_repairs": [], "qa_known_failures": [],
-                    "gate_timeouts": [], "test_file_repairs": [], "flaky_claims": [], "verifier_model": None}
+                    "gate_timeouts": [], "test_file_repairs": [], "flaky_claims": [], "verifier_model": None,
+                    "qa_test_repairs": [], "mechanical_closed": []}
 
     # ---------- utilities ----------
     def stop(self, stage, detail, **extra):
@@ -636,7 +638,9 @@ class Pipeline(RepairMixin):
         owned = {d["wp"] for d in defects}
         defects += [d for d in triage["defects"] if d["wp"] in self.plan["wave_of"] and d["wp"] not in owned]
         if not defects:
-            return "end", self.stop("verification", verification_stop_detail(run["verification"], triage["open"]))
+            repaired = self.repair_qa_tests(run["verification"])
+            return repaired or ("end", self.stop("verification", verification_stop_detail(run["verification"],
+                                                                                          triage["open"])))
         eligible = self.split_by_limit(defects)
         run["pending"] = self.pending_now()
         if not eligible:
@@ -690,6 +694,7 @@ class Pipeline(RepairMixin):
             self.qa_pending = baseline
             run["pending"] = self.pending_now()
             if not eligible:
+                impl = self.close_mechanical(impl)  # design 0062
                 run["detail"] = QA_NOT_RUN_DETAIL if qa_environment_blocked(qa) else run.get("detail")
                 run["result"] = ("REVIEW" if impl or qa["status"] == "BLOCKER"
                                  or any(blocks(p, self.blocking) for p in run["pending"]) else "OK")

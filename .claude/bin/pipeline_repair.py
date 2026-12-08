@@ -6,15 +6,18 @@ fix it, once per run; the acceptance suite must stay green and a clean-context r
 the test-author's diff. Both mirror agentic-implement.js. The mixin uses Pipeline's step, ok, seq, seq_retry,
 close_seq, call, stop, launch_wave and add_gate_denials; it never imports pipeline (no cycle).
 """
-from findings import owned
+from findings import blocks, mechanical_args, mechanical_key, owned
 from pipeline_parts import (
-    AXES, AXIS_NAMES, LOST, RE_REVIEW_SCHEMA, REVIEW_SOURCES, acceptance_blocked, brief, compact, pending_key, render
+    AXES, AXIS_NAMES, LOST, RE_REVIEW_SCHEMA, REVIEW_SOURCES, WAVE_TAIL, acceptance_blocked, brief, compact,
+    lines_json, pending_key, render
 )
 
 AT_DIFF = ".claude/state/runs/AT.fix-1.diff"  # the test-author's changes, written by close-stage acceptance --fix
 NOT_REOPENED = "the acceptance stage could not be reopened to fix its findings"
 FIX_FAILED_CLOSE = "the test-author's fix did not pass the close of the acceptance stage (see stages)"
 REVIEW_WROTE = "files changed during the review stage (the reviewer must not write)"
+QA_NOT_OPENED = "the QA stage could not be opened to repair its tests"
+QA_REPAIR_WROTE = "files changed during the QA test repair outside its zone"
 
 
 class RepairMixin:
@@ -155,3 +158,57 @@ class RepairMixin:
                     review[axis]["confirmed"] = [f for f in review[axis]["confirmed"] if f not in addressed]
             if isinstance(review.get("confirmed"), list):
                 review["confirmed"] = [f for f in review["confirmed"] if f not in addressed]
+
+    def fits_qa_repair(self):
+        most = self.plan.get("max_agent_calls")
+        return most is None or 2 + (1 if self.plan.get("docs") else 0) <= most - self.run["agent_calls"]
+
+    def repair_qa_tests(self, verification):
+        """A failing test of QA's zone goes back to QA once per run (design 0062, issue 220): ("again", post) after
+        the repair, a fix cycle of its defects or a new verify; ("end", result) when the stage fails; None when the
+        repair does not apply, so the caller stops as before."""
+        found = (verification or {}).get("qa_suspects") if isinstance(verification, dict) else None
+        files = found.get("files") if isinstance(found, dict) else None
+        if self.qa_tests_repaired or not isinstance(files, list) or not files or not self.fits_qa_repair():
+            return None
+        self.qa_tests_repaired = True
+        if not self.ok(self.step(self.seq(["open-stage qa"], "open-stage qa"), 0)):
+            return "end", self.stop("verification", QA_NOT_OPENED)
+        failing = compact({"files": files, "lines": found.get("lines") or []})
+        prompt = render(self.prompts["qa_repair"], failing=failing, rules=self.rules)
+        report = self.call("qa", "qa (test repair)", prompt, "QA")
+        status = report.get("status") if isinstance(report, dict) else None
+        if not self.ok(self.step(self.close_seq([f"close-stage qa QA={'pass' if status == 'PASS' else 'fail'}"],
+                                                "close-stage qa"), 0)):
+            return "end", self.stop("verification", QA_REPAIR_WROTE)
+        defects = report.get("defects") if isinstance(report, dict) and isinstance(report.get("defects"), list) else []
+        self.run["qa_test_repairs"].append({"files": files, "status": status, "defects": defects})
+        impl = [{"source": "qa", **d} for d in defects if isinstance(d, dict) and d.get("kind") == "implementation"
+                and blocks(d, self.blocking) and d.get("wp") in self.plan["wave_of"]]
+        eligible = self.split_by_limit(impl) if impl else []
+        if eligible:
+            fixed = self.fix_cycle(eligible, False)
+            return ("end", fixed["stopped"]) if fixed.get("stopped") else ("again", fixed["post"])
+        tail = self.seq(WAVE_TAIL, "verify")
+        return "again", (tail or {}).get("steps") or []
+
+    def close_mechanical(self, impl):
+        """Pending reflex findings on a quality limit that hold now are closed (design 0062, issue 221): removed
+        from pending and from `impl`, and recorded in mechanical_closed. A missing answer closes nothing."""
+        args = mechanical_args(self.run["pending"], self.blocking)
+        if not args:
+            return impl
+        answer = self.step(self.seq([f"mechanical {' '.join(args)}"], "mechanical"), 0)
+        found = lines_json(answer["output"]) if self.ok(answer) else None
+        closed = {k for k in (found or {}).get("closed") or [] if k in args} if isinstance(found, dict) else set()
+        if not closed:
+            return impl
+
+        def shut(item):
+            return mechanical_key(item, self.blocking) in closed
+
+        self.run["mechanical_closed"] += [p for p in self.run["pending"] if shut(p)]
+        for bucket in (self.limit_pending, self.conflict_pending, self.new_pending, self.qa_pending):
+            bucket[:] = [p for p in bucket if not shut(p)]
+        self.run["pending"] = self.pending_now()
+        return [d for d in impl if not shut(d)]
