@@ -3833,6 +3833,42 @@
           }
         ]
       }
+    },
+    {
+      "name": "the verifier runs on the escalation model",
+      "plan": {
+        "escalation_model": "opus",
+        "max_fix_cycles": 2,
+        "verifier_model": "opus"
+      },
+      "review": [
+        {
+          "status": "FAIL",
+          "findings": [
+            {
+              "tier": "floor",
+              "severity": "high",
+              "provenance": "read",
+              "wp": "WP-03",
+              "file": "src/c.py",
+              "line": 3,
+              "problem": "OPEN-PROBLEM",
+              "evidence": "e",
+              "fix": "f",
+              "if_skipped": "s"
+            }
+          ],
+          "needs_validation": [],
+          "not_checked": []
+        }
+      ],
+      "re_review": {
+        "reviewer": [
+          {
+            "verdict": "NOT_ADDRESSED"
+          }
+        ]
+      }
     }
   ]
 }

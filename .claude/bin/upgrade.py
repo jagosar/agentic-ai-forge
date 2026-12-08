@@ -153,6 +153,11 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.24.23": [
+        "The verifier can run on another model (issue 192): `verifier_escalation: true` in .claude/agentic.json "
+        "runs it on the escalation model (Opus), off by default and independent of `escalation`. The run's result "
+        "and the receipt record `verifier_model`, so runs with and without it can be compared.",
+    ],
     "2.24.22": [
         "`validate` warns when a criterion names a file of a package in a later wave than every package that "
         "answers for it (issue 204). The doc-updater also runs when the only blocking items left are reflex "

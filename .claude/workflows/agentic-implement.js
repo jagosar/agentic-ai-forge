@@ -438,7 +438,7 @@ const unchangedClaims = (report, out, id) => {
   const seen = changedBy(out, id)
   return report && Array.isArray(report.files) && seen ? claimsUnseen(report.files, seen, str(plan.root)) : []
 }
-const run = { result: 'REVIEW', stages: [], baseline: null, work_packages: {}, verification: null, review: null, qa: null, test_audit: null, docs: null, fix_cycles: 0, pending: [], not_checked: [], gate_denials: {}, verification_failures: [], agent_calls: 0, environment_retries: [], qa_passes: [], acceptance_repairs: [], qa_known_failures: [], gate_timeouts: [], test_file_repairs: [], flaky_claims: [] }
+const run = { result: 'REVIEW', stages: [], baseline: null, work_packages: {}, verification: null, review: null, qa: null, test_audit: null, docs: null, fix_cycles: 0, pending: [], not_checked: [], gate_denials: {}, verification_failures: [], agent_calls: 0, environment_retries: [], qa_passes: [], acceptance_repairs: [], qa_known_failures: [], gate_timeouts: [], test_file_repairs: [], flaky_claims: [], verifier_model: null }
 // Keeps each report's not_checked per call; passes `model` only when set (escalation); counts every call, failed too.
 const report = async (prompt, opts) => {
   const { model, ...rest } = opts
@@ -933,6 +933,7 @@ if (!first) return stop('prepare', LOST)
 const refused = planStep && planStep.exit_code === 1
 if (!plan) return stop('prepare', refused ? 'pipeline-plan failed: the manifest is not valid'
   : 'pipeline-plan produced no readable output', { gate: planStep })
+run.verifier_model = plan.verifier_model || null  // design 0061
 // The rules reach every agent that writes or judges code: printed when the checksum holds, else as their paths.
 const rulesIntact = typeof plan.rules_text === 'string' && plan.rules_text !== '' &&
   textSum(plan.rules_text) === plan.rules_sum
@@ -969,7 +970,7 @@ const fullReview = async post => {
     .map(f => ({ ...f, waiver: waiverFor(f, WAIVERS).reason })))
   const graves = [...axes.spec, ...axes.standards].filter(f => blocks(f, WAIVERS))
   const verdicts = await parallel(graves.map(f => () =>
-    report(`Try to refute this finding from the reviewer, as JSON:\n${JSON.stringify(f)}`, { agentType: 'verifier', label: `verify ${f.file}`, schema: VERDICT_SCHEMA })))
+    report(`Try to refute this finding from the reviewer, as JSON:\n${JSON.stringify(f)}`, { agentType: 'verifier', label: `verify ${f.file}`, schema: VERDICT_SCHEMA, model: plan.verifier_model })))
   // A finding is only dismissed if the verifier refutes it with confidence. Uncertainty never downgrades a blocker.
   const refuted = graves.filter((f, i) =>
     verdicts[i] && verdicts[i].is_real === false && verdicts[i].confidence >= REFUTE_CONFIDENCE)

@@ -50,6 +50,7 @@ def _metrics(result):
     if isinstance(total.get("input"), int) and isinstance(total.get("output"), int):
         tokens = total["input"] + total["output"]
     return {"agent_calls": result.get("agent_calls"), "fix_cycles": result.get("fix_cycles"),
+            "verifier_model": result.get("verifier_model"),
             "verifications": len(_list(result.get("verification_failures"))) + 1, "accepted_packages": accepted,
             "tokens": tokens, "tokens_per_accepted_package": tokens // accepted if tokens is not None and accepted
             else None}
