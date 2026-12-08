@@ -167,6 +167,9 @@ const blocks = (f, waivers) => {
   const tier = tierOf(f)
   return tier === 'reflex' ? !waiverFor(f, waivers) : tier === 'floor'
 }
+// findings.py's docs_safe: only reflex items keep the run from OK, so the docs run and it stays REVIEW (design 0060).
+const docsSafe = (implDefects, qaStatus, pending) => qaStatus !== 'BLOCKER' &&
+  implDefects.every(d => tierOf(d) === 'reflex') && pending.every(p => !blocks(p) || tierOf(p) === 'reflex')
 const textSum = text => {
   let sum = 0
   for (const ch of text) sum = (sum + ch.codePointAt(0)) % 1000000007
@@ -581,7 +584,7 @@ const verificationDefects = v => Object.entries((v && v.suspects) || {}).filter(
   evidence: verificationEvidence(v, wp),
 }))
 
-// Living documentation, only with accepted code: codemap (deterministic), the doc-updater in its zone, docs-check.
+// Living documentation, only with accepted behaviour (reflex items may stay open): codemap, doc-updater, docs-check.
 // A documentation problem becomes pending unless a write left its zone. `steps`: [codemap, open-stage docs] results.
 async function documentStage(steps) {
   phase('Documentation')
@@ -1261,7 +1264,7 @@ while (true) {
   if (eligible.length === 0) {
     if (qaEnvironmentBlocked(qa)) run.detail = QA_NOT_RUN_DETAIL
     run.result = implDefects.length || qa.status === 'BLOCKER' || run.pending.some(p => blocks(p)) ? 'REVIEW' : 'OK'
-    const docs = run.result === 'OK' && plan.docs
+    const docs = plan.docs && (run.result === 'OK' || docsSafe(implDefects, qa.status, run.pending))
     const fin = await closeSeq([closeQa, ...(docs ? [...(plan.codemap ? ['codemap'] : []), 'open-stage docs'] : [])], 'close-stage qa')
     if (!ok(step(fin, 0))) return stop('qa', 'files changed during the QA stage outside its zone')
     if (docs) {

@@ -241,7 +241,8 @@ Check and fix until everything holds:
 5. The blind-implementer test: for each WP, can it be finished with only this document, without searching the code? If not, something is missing in 4b or in its patterns to mirror.
 6. **Conflict scan**, when packages share a wave: an annex headed `Conflict scan` with one row per pair of packages that share a contract of section 6 (what each assumes of the other, and the ruling) and one row per package (its tests against its code: what could make them disagree). The rulings are recorded there, before wave 1.
 7. **Design it twice**, in a large plan only: for each contested contract of section 6 (two reasonable shapes, or one the user questioned), sketch a second design and say in section 10 which one won and why, with the words "designed twice".
-8. Run `python3 .claude/bin/agentic.py validate` until it says "Manifest valid". It warns when a fix plan has no `Reproduction:` line, when packages share a wave without a conflict scan, and when a large plan has no contract designed twice.
+8. **Wave reach:** a criterion should not name a file of a package in a later wave than every package that answers for it, since its owner cannot pass it before that wave; `validate` warns when one does.
+9. Run `python3 .claude/bin/agentic.py validate` until it says "Manifest valid". It warns when a fix plan has no `Reproduction:` line, when packages share a wave without a conflict scan, and when a large plan has no contract designed twice.
 
 ## 5. Independent review
 

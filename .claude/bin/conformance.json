@@ -3765,6 +3765,74 @@
           }
         }
       ]
+    },
+    {
+      "name": "reflex findings at the fix limit still get documentation",
+      "plan": {
+        "docs": true,
+        "codemap": "docs/CODEMAP.md"
+      },
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "findings": [
+            {
+              "wp": "WP-02",
+              "file": "src/b/x.py",
+              "line": 3,
+              "problem": "STANDARDS-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "severity": "low",
+              "rule": "No magic numbers"
+            }
+          ],
+          "not_checked": []
+        }
+      ],
+      "re_review": {
+        "standards-reviewer": [
+          {
+            "verdict": "NOT_ADDRESSED"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a floor finding at the fix limit gets no documentation",
+      "plan": {
+        "docs": true,
+        "codemap": "docs/CODEMAP.md"
+      },
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "findings": [
+            {
+              "wp": "WP-02",
+              "file": "src/b/x.py",
+              "line": 3,
+              "problem": "STANDARDS-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "floor",
+              "severity": "high",
+              "rule": "No magic numbers"
+            }
+          ],
+          "not_checked": []
+        }
+      ],
+      "re_review": {
+        "standards-reviewer": [
+          {
+            "verdict": "NOT_ADDRESSED"
+          }
+        ]
+      }
     }
   ]
 }
