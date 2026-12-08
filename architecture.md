@@ -62,21 +62,40 @@ No new data.
 ```python
 # .claude/bin/manifest_check.py
 def wave_reach_warnings(manifest, text):
-    """validate's advice (design 0060, issue 204): for each criterion block of section 8 ('- AC-NNN' up to the next
-    one), each path written in backticks that a package owns (owns(), the manifest's files) whose wave is later
-    than the latest wave of the criterion's owners (the packages whose `acs` list it) gives one warning:
+    """validate's advice (design 0060, issue 204): for each criterion block of section 8 (a line '- AC-NNN' up to the
+    next '- AC-', '### ' or '#### ' line, cut with brief.subsections), each path written in backticks that a package owns (owns(), the manifest's files) whose wave is later
+    than the latest wave of the criterion's owners (the packages of wps(manifest) whose `acs` list it; AT, QA and
+    DOCS have no wave and never count) gives one warning, naming the owner with the latest wave (the first in
+    manifest order on a tie):
     "AC-NNN (WP-NN, wave N) names <path>, a file of WP-MM in wave M: its owner cannot pass it before wave M".
     A path token is a backticked text without spaces that holds a '/' or a '.'. A criterion with no owner, a path
     owned by no package or by one of the criterion's owners, and fenced lines give nothing. One warning per
     (criterion, path), in order. [] when text is empty or has no section 8. Pure."""
 # .claude/bin/findings.py
-def docs_safe(impl_defects, qa_status, pending, blocking, waivers=()):
+def docs_safe(impl_defects, qa_status, pending, blocking):  # blocking: Pipeline.blocking
     """True when only reflex items keep a run from OK (design 0060, issue 206): qa_status is not "BLOCKER",
     every impl defect has tier "reflex", and every pending item that blocks has tier "reflex"."""
 ```
 
-- JS: `const docsSafe = (implDefects, qa, pending) => qa.status !== 'BLOCKER' && implDefects.every(d => tierOf(d) === 'reflex') && pending.every(p => !blocks(p) || tierOf(p) === 'reflex')`, next to `blocks`.
-- Both engines: `docs = plan.docs and (run.result == "OK" or docs_safe(...))`. When the docs run on a `REVIEW` run, the result stays `REVIEW`.
+- JS, next to `blocks`, wrapped at 120 characters (`blocks` is called without waivers, as at the decision point today):
+
+```js
+const docsSafe = (implDefects, qaStatus, pending) => qaStatus !== 'BLOCKER' &&
+  implDefects.every(d => tierOf(d) === 'reflex') && pending.every(p => !blocks(p) || tierOf(p) === 'reflex')
+```
+
+- The decision, replacing the existing `docs` line in each engine:
+
+```python
+                docs = plan.get("docs") and (run["result"] == "OK" or docs_safe(
+                    impl, qa["status"], run["pending"], self.blocking))
+```
+
+```js
+    const docs = plan.docs && (run.result === 'OK' || docsSafe(implDefects, qa.status, run.pending))
+```
+
+  When the docs run on a `REVIEW` run, the result stays `REVIEW`.
 
 ## 7. Conventions
 - Mirror each module's style.
@@ -96,7 +115,10 @@ def docs_safe(impl_defects, qa_status, pending, blocking, waivers=()):
     - exit 0;
     - a line `warning: AC-001 (WP-01, wave 1) names src/c.py, a file of WP-03 in wave 2: ...`;
     - no such warning when the criterion names `src/a.py`, or when WP-03 is in wave 1.
-  - Must not: be an error.
+  - Must not:
+    - be an error;
+    - warn about a path that appears only in a later `#### WP-NN` section of the plan (a second fixture puts
+      `src/c.py` only in WP-03's work-package block).
   - Check: `test_cycle_u.py`. It fails on `main`, where no such warning exists.
   - WP: WP-01
 
@@ -110,8 +132,8 @@ def docs_safe(impl_defects, qa_status, pending, blocking, waivers=()):
     - `result` is `REVIEW`;
     - the agents include `doc-updater:doc-updater`;
     - `pending` holds `fix limit reached`.
-  - Must not: document the run of the scenario `a floor finding at the fix limit gets no documentation`, which is the same with a `floor` finding.
-  - Check: `test_cycle_u.py`, plus `findings.docs_safe` cases: a reflex-only list is true; a floor item, a QA `BLOCKER` or a floor impl defect each make it false.
+  - Must not: document the run of the second new scenario, `a floor finding at the fix limit gets no documentation`, which is the same with a `floor` finding (`high` severity, `tier: "floor"`).
+  - Check: `test_cycle_u.py`, running both engines as `.claude/bin/test_cycle_t.py:128-135` does, plus `findings.docs_safe` cases: a reflex-only list is true; a floor item, a QA `BLOCKER` or a floor impl defect each make it false.
   - WP: WP-02
 
 - AC-003 · Docs and release 2.24.22
@@ -157,7 +179,8 @@ def docs_safe(impl_defects, qa_status, pending, blocking, waivers=()):
 - Patterns to mirror: `.claude/bin/findings.py:72-77`, `.claude/bin/conformance.json:1067-1093`.
 - Gotchas:
   - `Pipeline.judge` is stored at its size in `.claude/quality-baseline.json` and may not grow: the change replaces the existing `docs = ...` line.
-  - The JS file may grow by at most 30 lines over its stored size, and its long lines must not grow.
+  - The JS file has 1284 lines against a limit of 1290 (6 left) and no room for a new long line: use the wrapped forms of section 6.
+  - `implement.md:70` (the documentation summary line) says the docs also run when only reflex findings are left.
 - Validation:
   - `node .claude/bin/test_workflow.mjs`;
   - `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`.
@@ -174,7 +197,8 @@ def docs_safe(impl_defects, qa_status, pending, blocking, waivers=()):
 - ACs: AC-003.
 - Patterns to mirror: `.claude/bin/upgrade.py:156-161`.
 - `.claude/flow-budget.json`: `code_lines` and `prompt_bytes` from `test_lean.code_lines(ROOT)` and `test_lean.prompt_bytes(ROOT)` after the other packages, with a `why` naming 2.24.22 and issues 204 and 206.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_lean.py`, and `test_cycle_u.py -k ac_003`.
+- `docs/how-it-works.md:442` ("only with accepted code") is rewritten: the docs also run when only reflex findings are left, naming `reflex` and the doc-updater on that line.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_lean.py`, and `python3 -m unittest discover -s .claude/bin -p test_cycle_u.py -k ac_003`.
 
 ```json wp-manifest
 {
@@ -206,6 +230,7 @@ A temporary repo for `validate`, two conformance scenarios and `docs_safe` cases
 | A warning, never an error | An error | A test can name a later file and still pass (it may only check it is absent) |
 | Docs when every blocking item is reflex (user's choice) | Any `REVIEW`; a list of "safe" item types | Reflex findings are style; behaviour is accepted. Floor items, design defects and a QA BLOCKER may mean the behaviour is wrong |
 | The result stays `REVIEW` | `OK` | The reflex findings are still open for a person |
+| `acceptance conflict` items (a reflex finding an acceptance test pins) allow the docs too | Excluding them | They are reflex findings; the conflict is about style text, not behaviour |
 | Version 2.24.22 | 2.25.0 | Advice and a narrower gate |
 
 ## 11. Risks and open questions
