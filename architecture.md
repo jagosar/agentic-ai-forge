@@ -60,10 +60,11 @@ docs/how-it-works.md                     WP-02
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| `qa_entity` reads `manifest["qa"]`: its `files` and `allow_bash` | `.claude/bin/core.py:253-255` | `guides` is read next to them | read |
-| `pipeline_plan` builds the plan JSON; `at_files` is the most recent design's added key | `.claude/bin/launch.py:689-707` | Gains `"qa_guides"` | read |
+| `qa_entity` reads `manifest["qa"]`: its `files` and `allow_bash` | `.claude/bin/core.py:253-255` | Not changed: `launch.py` reads `manifest.get("qa", {}).get("guides", [])` itself | read |
+| `pipeline_plan` builds the plan JSON; `at_files` is the most recent design's added key | `.claude/bin/launch.py:689-707` | Gains `"qa_guides"`. A plan without the key means `[]` in both engines (`self.plan.get("qa_guides") or []`, `plan.qa_guides \|\| []`): older conformance scenarios lack it | read |
+| `validate(references=False)` runs during a run; `mirror_errors` looks files up only when `references` is true | `.claude/bin/manifest_check.py:87-95`, `.claude/bin/manifest_check.py:414-416` | `qa_guide_errors(manifest, references)` checks the shape always and existence only when `references` is true | read |
 | The QA prompt in full mode: Python renders `prompts["qa"]` with `rules`, and the JS writes the same text inline | `.claude/bin/pipeline.py:596-602`, `.claude/workflows/pipeline-spec.json:24`, `.claude/workflows/agentic-implement.js:1064-1071` | A `{guides}` placeholder goes before `{rules}`: either "" or the guides sentence of section 6 | read |
-| QA's report schema, with `red_tests` and `needs_validation` | `.claude/workflows/agentic-implement.js:84`, `.claude/workflows/pipeline-spec.json:529-560` | Gains `guide_steps`, not required | read |
+| QA's report schema, with `red_tests` and `needs_validation` | `.claude/workflows/agentic-implement.js:84`, `.claude/workflows/pipeline-spec.json:529-690` (`red_tests` at 673-689) | Gains `guide_steps` after `red_tests`, not required; `test_workflow.mjs` deep-compares the JS and the spec schemas | read |
 | `red_test_items(qa)` builds pending items from a QA report, and the baseline lists join it in both engines | `.claude/bin/findings.py:331-350`, `.claude/bin/pipeline.py:680-683`, `.claude/workflows/agentic-implement.js:1229-1231` | `guide_step_items(qa)` mirrors it and is joined right after it | read |
 | `needs_item` / `needsItem` shape a `needs validation` item, which never blocks | `.claude/bin/pipeline.py:144-150`, `.claude/workflows/agentic-implement.js:428` | The guide items use the same keys | read |
 | QA's report section in `qa.md` | `.claude/agents/qa.md:64-72` | Gains a `guide_steps` line | read |
@@ -73,20 +74,43 @@ docs/how-it-works.md                     WP-02
 ```python
 # QA report, a new optional field
 "guide_steps": [{"guide": "docs/verify/ui.md", "step": "2. click the new control", "ran": True, "passed": True,
-                 "evidence": "the state changed; screenshot at qa/shots/2.png", "defect": None}]
+                 "evidence": "the state changed; screenshot at qa/shots/2.png"}]   # "defect": "D1" when it failed
 # one pending item per step not run, reported without evidence, or failed without a defect
 {"type": "needs validation", "source": "qa", "wp": None, "file": "<guide>", "kind": "guide step",
- "claim": "<guide>: <step>", "fact": "not run" | "no evidence" | "failed without a defect",
+ "problem": "<guide>: <step>", "claim": "<guide>: <step>", "fact": "not run" | "no evidence" | "failed without a defect",
  "how_to_check": "follow <guide>, step <step>"}
 ```
 
 ## 6. Contracts between modules
 
+The guides sentence. One line, no line break, paths joined by `", "`, ending in `"."`. It fills `{guides}` (placed
+right before `{rules}` in `prompts["qa"]`); Python builds it in `pipeline.py` from the plan's `qa_guides`, the JS
+builds the same text inline; `""` when the list is empty:
+
 ```text
-The guides sentence, the same text in pipeline-spec.json's rendering and in the JS, when qa_guides is not empty:
-" Follow each of these verification guides step by step and report every step in guide_steps, with its evidence:
-<path>, <path>."
+" Follow each of these verification guides step by step and report every step in guide_steps, with its evidence: docs/verify/ui.md, docs/verify/api.md."
 ```
+
+QA's schema, the item added after `red_tests` (JS `obj` form; the spec carries the same JSON):
+
+```js
+guide_steps: { type: 'array', items: obj(['step', 'ran'], { guide: { type: 'string' }, step: { type: 'string' },
+  ran: { type: 'boolean' }, passed: { type: 'boolean' }, evidence: { type: 'string' }, defect: { type: 'string' } }) },
+```
+
+`guide_step_items(qa)` (Python, `findings.py`) and `guideStepItems(qa)` (JS, next to `redTestItems`) give the same
+items, with the same keys in the same order:
+- `[]` when `qa` is not a dict or `qa["guide_steps"]` is not a list; entries that are not dicts are skipped.
+- `guide` = the entry's `guide` when a non-empty string, else `"unnamed guide"`; `step` = the entry's `step` when a
+  non-empty string, else `"step <N>"` with N its 1-based position in the list.
+- At most one item per entry, the first fact that holds, in this order:
+  1. `ran` is not `true` → `"not run"`;
+  2. `evidence` is missing, not a string, or only whitespace → `"no evidence"`;
+  3. `passed` is not `true` and `defect` is not a non-empty string → `"failed without a defect"`. The defect id is
+     not cross-checked against `qa["defects"]`.
+- The item: `{"type": "needs validation", "source": "qa", "wp": None, "file": <entry's guide or None>,
+  "kind": "guide step", "problem": "<guide>: <step>", "claim": "<guide>: <step>", "fact": <fact>,
+  "how_to_check": "follow <guide>, step <step>"}` (JS: `null` for `None`).
 
 ```python
 # .claude/bin/findings.py
@@ -94,8 +118,9 @@ def guide_step_items(qa):
     """One `needs validation` item per guide step that QA did not run, reported without evidence, or reported as
     failed without a defect id. [] for a report that is not a dict or has no list."""
 # .claude/bin/manifest_check.py
-def qa_guide_errors(manifest):
-    """qa.guides is optional: a list of relative paths to existing files inside the repo, with no ".."."""
+def qa_guide_errors(manifest, references=True):
+    """qa.guides is optional: a list of non-empty relative strings with no ".." part and not absolute; with
+    references, each must be an existing file under ROOT. Returns a list of error strings, as the other checks."""
 ```
 
 ## 7. Conventions
@@ -120,7 +145,8 @@ def qa_guide_errors(manifest):
   - Expected:
     - both engines agree on `prompts`, `pending` and `result`;
     - QA's prompt holds `docs/verify/ui.md` and `guide_steps`;
-    - `pending` holds two `needs validation` items;
+    - `pending` holds two `needs validation` items: step 2 `"not run"`, step 3 `"no evidence"`; `test_cycle_r.py`
+      compares both items key by key against section 6, since conformance compares only pending types;
     - `result` is `OK`, because these items never block.
   - Must not:
     - block the run;
@@ -165,8 +191,9 @@ def qa_guide_errors(manifest):
 - Patterns to mirror: `.claude/bin/findings.py:331-350`, `.claude/bin/launch.py:689-707`.
 - Gotchas:
   - The conformance `prompts` comparison checks the QA prompt word for word.
-  - The JS file is close to its stored size (1260 lines): keep the new lines short.
-  - Do not touch `.claude/flow-budget.json`: WP-02 owns it.
+  - `quality.py:19`: a file over 800 lines may grow by at most 30 lines over its stored size (the JS file: 1260).
+  - Do not touch `.claude/flow-budget.json`: WP-02 owns it. `test_lean.py` fails between the waves; WP-02 fixes it.
+  - `README.md` does not describe the manifest's `qa` field (only the `qa` agent row): nothing to change there.
 - Validation:
   - `node .claude/bin/test_workflow.mjs`;
   - `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`;
@@ -209,8 +236,11 @@ The conformance scenarios and the AC-002 checks. `test_cycle_r.py` is written fi
 | `needs validation` items, which never block | Blocking items | QA may be unable to run a step for environmental reasons (no browser); the person decides |
 | Guides only in the full QA pass | Also in the re-check | A re-check is limited to the fixes' diffs |
 | Version 2.24.19 | 2.25.0 | Additive |
+| A failed step only needs a non-empty `defect` | Cross-checking it against `defects` | Simpler; a person sees the id |
 
 ## 11. Risks and open questions
 
 - QA can still claim a step with weak evidence. The person sees that evidence in the result.
+- This branch builds on PR #209 (2.24.18, design 0056). Main is merged into it once #209 is merged and before
+  WP-02 runs; until then `plugin.json` here reads 2.24.17.
 - Rollback: install 2.24.18.
