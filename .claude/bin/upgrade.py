@@ -153,6 +153,14 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.26.1": [
+        "An old acceptance test no package owns goes to the test-author (#226, design 0064). When verification fails "
+        "on acceptance tests no package of the run owns (`at_suspects`), both engines send the test-author one repair "
+        "per run: it changes a test only where the plan changed the behaviour it reads, naming the section, or answers "
+        "BLOCKED and the run stops as before. Each repair is recorded in `at_test_repairs`.",
+        "The close of the test-file repair (`close-stage acceptance --expect green --fix`) runs only this run's "
+        "acceptance files when the manifest has `files_command`, not the whole suite (#227).",
+    ],
     "2.26.0": [
         "Fix cycles verify only what they touched (#167, design 0063). With the manifest's `scoped_tests` (the tests "
         "command with {files}), the verify after a fix cycle that follows a failed verification runs `agentic.py "

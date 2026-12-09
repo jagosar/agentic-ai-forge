@@ -1,5 +1,5 @@
 {
-  "code_lines": 11963,
-  "prompt_bytes": 120539,
-  "why": "2.26.0 (design 0063, issue 167): +102 code lines for verify --scope (scoped_selection, the scoped tests and acceptance argv), scoped_tests' check, the plan's verify_scoped and verify_tail in both engines; +625 prompt bytes for the architect's scoped_tests bullet"
+  "code_lines": 12026,
+  "prompt_bytes": 121246,
+  "why": "2.26.1 (design 0064, issues 226 and 227): +63 code lines for at_suspects, the test-author's repair of old tests in both engines and the scoped green close; +707 prompt bytes for the at_repair prompt and the test-author's paragraph on old tests"
 }
