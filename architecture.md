@@ -57,9 +57,9 @@ docs/how-it-works.md                     WP-03
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| The claim pattern; the hook reads a claim by `fullmatch` | `.claude/bin/guardrail.py:34`, `.claude/bin/guardrail.py:310-320` | The script part also matches `[\w./\\:-]*` and a quoted path ending in `agentic.py` | read |
-| The checks for everyone, before the claim | `.claude/bin/guardrail.py:296-308` | The background refusal goes here, after the `release` refusal, for `agent_id or owner_id` | read |
-| The claim requirement | `.claude/bin/guardrail.py:358-363` | Its block text gains `outside_repo_hint(data.get("cwd"))` at the end | read |
+| The claim pattern; the hook reads a claim by `fullmatch` | `.claude/bin/guardrail.py:34`, `.claude/bin/guardrail.py:311-322` | The script part also matches `[\w./\\:-]*` and a quoted path ending in `agentic.py` | read |
+| The checks for everyone, before the claim | `.claude/bin/guardrail.py:297-309` | The background refusal goes here, after the `release` refusal, for `agent_id or owner_id` | read |
+| The claim requirement | `.claude/bin/guardrail.py:364-369` | Its block text gains `outside_repo_hint(data.get("cwd"))` at the end | read |
 | `guard` passes the hook's input `data` (with `cwd`) | `.claude/bin/guardrail.py:475-497` | Unchanged | read |
 | `guardrail.py` has 791 lines (limit 800) and is not in the quality baseline | `.claude/bin/guardrail.py:1-791` | At most 9 lines more; the hint lives in `core.py` | read |
 | The command log: one JSON line per run, with `command`, `seconds`, `exit`, `cached` and `by` | `.claude/bin/command_log.py:144-149`, `.claude/bin/command_log.py:150-178`, `.claude/bin/command_log.py:213-227` | `suite_time_warnings` reads `_lines()` | read |
@@ -78,11 +78,12 @@ No new data. The warnings read `.claude/state/commands.jsonl` as it is.
 ```python
 # .claude/bin/core.py
 def outside_repo_hint(cwd):
-    """Design 0066 (issue 231): "" when cwd is empty, cannot be resolved, or is inside ROOT (both resolved).
+    """Design 0066 (issue 231): "" when cwd is empty, cannot be resolved (OSError, RuntimeError, ValueError), or is
+    inside ROOT (both resolved).
     Otherwise, with <cwd> as given and <ROOT> resolved:
     " Your shell is in <cwd>, outside the repository: run `cd \"<ROOT>\"` first, then the claim." """
 
-FLOW_COMMAND_RE = re.compile(r"(?<![\w.-])agentic(?:\.py)?(?![\w.-])")  # not .agentic-tmp/ nor agentic-ai-forge
+FLOW_COMMAND_RE = re.compile(r"(?<![\w.-])agentic\.py(?![\w.-])")  # not .agentic-tmp/, agentic-ai-forge, agentic/
 BACKGROUND_REFUSAL = ("run the flow's commands (agentic.py) in the foreground: a subagent cannot stop a background "
                       "task. Run it again without run_in_background.")
 
@@ -92,8 +93,8 @@ NEAR_TIMEOUT_SHARE = 0.8  # a starting value, not measured
 def suite_time_warnings():
     """Design 0066 (issue 228): one warning per command of the last run's log whose longest non-cached run took at
     least NEAR_TIMEOUT_SHARE of its limit (GATE_TIMEOUT_S when `by` starts with "gate:", else
-    min(command_timeout_s(), budget_s()), the cut a command really gets), in the order of each command's first
-    line. Only lines with a string `command` and a number in `seconds` count (step lines have no `command`, raw
+    min(command_timeout_s(), budget_s()), the cut a command really gets). Runs are grouped by (command, limit); each
+    group gives at most one warning, from its longest run, in the order of the group's first line. Only lines with a string `command` and a number in `seconds` count (step lines have no `command`, raw
     agent runs have `seconds` null); `by` defaults to "". The warning:
     "<command> took <s> s in the last run (<by>), <p> % of its <limit> s limit: raise command_timeout_s in
     .claude/agentic.json, or scope the suite (acceptance.files_command, scoped_tests)"
@@ -109,7 +110,7 @@ def suite_time_warnings():
 - Mirror each module's style.
 - Lines of at most 120 characters.
 - Tests named `test_ac_00N_<behaviour>`.
-- Archived by hand as `docs/architecture/0066-agent-cwd-background-and-suite-time.md`.
+- Archived by hand as `docs/architecture/0066-agent-cwd-background-and-suite-time.md`, with its line in `docs/architecture/README.md`.
 
 ## 8. Work packages and acceptance criteria
 
@@ -141,17 +142,17 @@ def suite_time_warnings():
   - WP: WP-01
 
 - AC-003 · validate warns when the last run's suite neared its timeout (#228)
-  - Scenario: a temporary repo with the manifest (`test_agentic.Repo(MANIFEST)`), defaults for `command_timeout_s` (900) and `BASH_MAX_TIMEOUT_MS` (600000 ms, so `budget_s()` is 540), whose `.claude/state/commands.jsonl` holds:
-    - an acceptance run `{"command": "python3 acc.py", "seconds": 500, "by": "verify", "cached": false}`;
+  - Scenario: a temporary repo with the manifest (`test_agentic.Repo(MANIFEST)`, which copies the flow's `.claude/settings.json`: `BASH_MAX_TIMEOUT_MS` 1800000, so `budget_s()` is 1740), `command_timeout_s` at its default of 900 (so the limit is 900), whose `.claude/state/commands.jsonl` holds:
+    - an acceptance run `{"command": "python3 acc.py", "seconds": 850, "by": "verify", "cached": false}`;
     - a step line `{"step": "verify", "seconds": 600}`;
     - a raw agent run `{"command": "python3 acc.py x", "seconds": null, "by": "raw:WP-01"}`;
     - a gate run `{"command": "python3 acc.py a.py", "seconds": 700, "by": "gate:WP-01", "cached": false}`;
-    - a cached line of 0 s;
-    - a run of 100 s.
+    - a cached line `{"command": "python3 acc.py", "seconds": 0.0, "by": "agent", "cached": true}`;
+    - a run `{"command": "python3 t.py", "seconds": 100, "by": "verify", "cached": false}`.
   - Action: `agentic.py validate`.
   - Expected:
     - exit 0;
-    - one line `warning: python3 acc.py took 500 s in the last run (verify), 93 % of its 540 s limit: ...`;
+    - one line `warning: python3 acc.py took 850 s in the last run (verify), 94 % of its 900 s limit: ...`;
     - one line `warning: python3 acc.py a.py took 700 s in the last run (gate:WP-01), 83 % of its 840 s limit: ...`;
     - no line for the 100 s run.
   - Must not:
@@ -179,7 +180,7 @@ def suite_time_warnings():
 - Wave: 1.
 - Files: `.claude/bin/guardrail.py`, `.claude/bin/core.py`.
 - ACs: AC-001, AC-002.
-- Patterns to mirror: `.claude/bin/guardrail.py:296-308`, `.claude/bin/guardrail.py:358-363`.
+- Patterns to mirror: `.claude/bin/guardrail.py:297-309`, `.claude/bin/guardrail.py:364-369`.
 - Gotchas:
   - `guardrail.py` may grow by 9 lines at most (800): the regex and the text live in `core.py`; the check is 2 lines, the claim pattern 1 more, the hint 1, the import 0 to 1.
   - The background check reads the raw command (`tinput["command"]`) and uses `re.search`.
@@ -232,7 +233,7 @@ def suite_time_warnings():
   "docs": {"files": ["docs/assets/"], "codemap": null},
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/guardrail.py", ".claude/bin/core.py"],
-     "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/guardrail.py:296-308", ".claude/bin/guardrail.py:358-363"]},
+     "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/guardrail.py:297-309", ".claude/bin/guardrail.py:364-369"]},
     {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/bin/command_log.py", ".claude/bin/agentic.py"],
      "acs": ["AC-003"], "mirror": [".claude/bin/command_log.py:78-85", ".claude/bin/agentic.py:221-231"]},
     {"id": "WP-03", "wave": 2, "depends_on": ["WP-01", "WP-02"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
@@ -260,6 +261,7 @@ def suite_time_warnings():
 | Version 2.27.1 | 2.28.0 | Fixes and one warning, no new key |
 
 ## 11. Risks and open questions
+- Between waves 1 and 2, `test_lean.py` fails on the code budget that WP-03 raises: not a regression.
 - An agent in a linked worktree has a `cwd` outside `ROOT` and is told to `cd` to the main checkout; the hook already treats a worktree's writes through the main checkout's root (`hook.py`). Accepted.
 - A run interrupted before verification leaves only short runs in the log: no warning. That is accepted.
 - The warning reads the commands as the last run displayed them; a renamed command warns once more under its old text.
