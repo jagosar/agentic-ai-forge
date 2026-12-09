@@ -18,6 +18,8 @@ FIX_FAILED_CLOSE = "the test-author's fix did not pass the close of the acceptan
 REVIEW_WROTE = "files changed during the review stage (the reviewer must not write)"
 QA_NOT_OPENED = "the QA stage could not be opened to repair its tests"
 QA_REPAIR_WROTE = "files changed during the QA test repair outside its zone"
+AT_NOT_OPENED = "the acceptance stage could not be opened to repair its tests"
+AT_REPAIR_FAILED = "the test-author's repair of old tests did not pass the close of the acceptance stage"
 
 
 class RepairMixin:
@@ -189,6 +191,32 @@ class RepairMixin:
         if eligible:
             fixed = self.fix_cycle(eligible, False)
             return ("end", fixed["stopped"]) if fixed.get("stopped") else ("again", fixed["post"])
+        tail = self.seq(WAVE_TAIL, "verify")
+        return "again", (tail or {}).get("steps") or []
+
+    def repair_at_tests(self, verification):
+        """A failing acceptance test no package owns goes back to the test-author once per run (design 0064, issue
+        226): ("again", steps) after its repair, ("end", result) when the close fails, None when the repair does not
+        apply or the test-author keeps the test, so the caller stops as before."""
+        found = (verification or {}).get("at_suspects") if isinstance(verification, dict) else None
+        files = found.get("files") if isinstance(found, dict) else None
+        if self.at_tests_repaired or not isinstance(files, list) or not files or not self.fits_qa_repair():
+            return None
+        self.at_tests_repaired = True
+        if not self.ok(self.step(self.seq_retry(["open-stage acceptance"], "open-stage acceptance"), 0)):
+            return "end", self.stop("verification", AT_NOT_OPENED)
+        failing = compact({"files": files, "lines": found.get("lines") or []})
+        prompt = render(self.prompts["at_repair"], brief=brief("AT"), failing=failing)
+        at = self.call("test-author", "test-author (old tests)", prompt, "AT")
+        status = at.get("status") if isinstance(at, dict) else None
+        cmd = ("close-stage acceptance AT=done@1 --expect green --fix" if status == "DONE"
+               else "close-stage acceptance AT=blocker")
+        closed = self.ok(self.step(self.close_seq([cmd], "close-stage acceptance"), 0))
+        self.run["at_test_repairs"].append({"files": files, "status": status})
+        if status != "DONE":
+            return None
+        if not closed:
+            return "end", self.stop("verification", AT_REPAIR_FAILED)
         tail = self.seq(WAVE_TAIL, "verify")
         return "again", (tail or {}).get("steps") or []
 

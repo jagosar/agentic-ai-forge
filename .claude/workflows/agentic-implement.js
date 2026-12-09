@@ -451,7 +451,7 @@ const unchangedClaims = (report, out, id) => {
   return report && Array.isArray(report.files) && seen ? claimsUnseen(report.files, seen, str(plan.root)) : []
 }
 const run = { result: 'REVIEW', stages: [], baseline: null, work_packages: {}, verification: null, review: null, qa: null, test_audit: null, docs: null, fix_cycles: 0, pending: [], not_checked: [], gate_denials: {}, verification_failures: [], agent_calls: 0, environment_retries: [], qa_passes: [], acceptance_repairs: [], qa_known_failures: [], gate_timeouts: [], test_file_repairs: [], flaky_claims: [], verifier_model: null,
-  qa_test_repairs: [], mechanical_closed: [] }
+  qa_test_repairs: [], mechanical_closed: [], at_test_repairs: [] }
 // Keeps each report's not_checked per call; passes `model` only when set (escalation); counts every call, failed too.
 const report = async (prompt, opts) => {
   const { model, ...rest } = opts
@@ -1188,6 +1188,30 @@ const repairQaTests = async v => {
   const tail = await seq(WAVE_TAIL, 'verify')
   return { again: true, post: tail ? tail.steps : [] }
 }
+let atTestsRepaired = false // pipeline_repair.repair_at_tests: an old acceptance test no package owns (0064)
+const AT_REPAIR = failing => 'Some acceptance tests of your zone that no package of this run owns fail at ' +
+  `verification (your brief is ${brief('AT')}), as JSON:\n${failing}\nChange a test only where architecture.md ` +
+  'changed the behaviour it reads, and name that section in the test or its docstring. If the test still describes ' +
+  'what the plan wants, do not change it: report BLOCKED with the behaviour it shows. Do not touch production code. ' +
+  'Run the acceptance command on these tests before you report: they must pass.'
+const repairAtTests = async v => {
+  const found = (v && v.at_suspects) || {}, files = Array.isArray(found.files) ? found.files : []
+  if (atTestsRepaired || !files.length || !fitsQaRepair()) return null
+  atTestsRepaired = true
+  const opened = step(await seqRetry(['open-stage acceptance'], 'open-stage acceptance'), 0)
+  if (!ok(opened)) return { end: stop('verification', 'the acceptance stage could not be opened to repair its tests') }
+  const failing = JSON.stringify({ files, lines: found.lines || [] })
+  const at = await report(AT_REPAIR(failing), { agentType: 'test-author', label: 'test-author (old tests)',
+    schema: AT_SCHEMA }), status = at ? at.status : null
+  const cmd = `close-stage acceptance AT=${status === 'DONE' ? 'done@1 --expect green --fix' : 'blocker'}`
+  const closed = ok(step(await closeSeq([cmd], 'close-stage acceptance'), 0))
+  run.at_test_repairs.push({ files, status })
+  if (status !== 'DONE') return null
+  const failed = "the test-author's repair of old tests did not pass the close of the acceptance stage"
+  if (!closed) return { end: stop('verification', failed) }
+  const tail = await seq(WAVE_TAIL, 'verify')
+  return { again: true, post: tail ? tail.steps : [] }
+}
 // pipeline_repair.close_mechanical: pending reflex findings on a quality limit that hold now are closed (0062).
 const closeMechanical = async impl => {
   const args = mechanicalArgs(run.pending)
@@ -1231,7 +1255,7 @@ async function failedVerification(v) {
   const named = t.open.map(d => `${d.id} (${typeof d.wp === 'string' ? d.wp : 'no WP'})`).join(', ')
   const note = t.open.length ? `; QA's open defects: ${named}` : ''
   if (!defects.length) {
-    const repaired = await repairQaTests(run.verification)
+    const repaired = await repairQaTests(run.verification) || await repairAtTests(run.verification)
     return repaired || { end: stop('verification', verificationStopDetail(run.verification, note)) }
   }
   const eligible = splitByLimit(defects)

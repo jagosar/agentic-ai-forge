@@ -33,6 +33,8 @@ You write the acceptance tests **before** anyone implements anything. You are th
 2. Write the tests in your zone, following the conventions of section 7 and the tests part of the rules at the end of your brief, the language's known traps included.
 3. Run `python3 .claude/bin/agentic.py acceptance` and check that everything is red for the right reason. It runs the acceptance files you wrote in this run (the whole command if the manifest cannot scope it); the hook refuses the whole acceptance command typed by hand.
 
+**Repairing old tests.** When verification fails on acceptance tests of your zone that no package of this run owns, the flow may send you to them once per run. Those old tests are the judge of earlier plans: change one only where `architecture.md` changed the behaviour it reads, and name that section in the test or its docstring. If it still describes what the plan wants, leave it as it is and report `BLOCKED` with the behaviour it shows; a person decides.
+
 # Report (final answer, under 300 words)
 
 JSON that follows the schema your launcher gives you: `status` (`DONE` or `BLOCKER`), `coverage` (for each AC-NNN, the names of its tests), `not_checked` (what you did not check, skipped, or see as a risk; `[]` when nothing) and, only for a `BLOCKER`, `blocker`: which criterion cannot be tested and what is missing in architecture.md.

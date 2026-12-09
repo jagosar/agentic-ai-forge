@@ -64,6 +64,7 @@ class Pipeline(RepairMixin):
         self.repaired = False  # the acceptance repair runs once per run (design 0032)
         self.test_files_repaired = False  # the test-file repair runs once per run (design 0046)
         self.qa_tests_repaired = False  # the QA test repair runs once per run (design 0062)
+        self.at_tests_repaired = False  # the repair of old acceptance tests, once per run (design 0064)
         self.scope_next = None  # the packages the next post-fix verify is scoped to (design 0063)
         # The review after the first full one is scoped: the confirmed findings of the packages fixed since then.
         self.reviewed, self.fixed_since_review, self.fix_count_at_review = False, set(), {}
@@ -76,7 +77,7 @@ class Pipeline(RepairMixin):
                     "not_checked": [], "gate_denials": {}, "verification_failures": [], "agent_calls": 0,
                     "environment_retries": [], "qa_passes": [], "acceptance_repairs": [], "qa_known_failures": [],
                     "gate_timeouts": [], "test_file_repairs": [], "flaky_claims": [], "verifier_model": None,
-                    "qa_test_repairs": [], "mechanical_closed": []}
+                    "qa_test_repairs": [], "mechanical_closed": [], "at_test_repairs": []}
 
     # ---------- utilities ----------
     def stop(self, stage, detail, **extra):
@@ -641,7 +642,7 @@ class Pipeline(RepairMixin):
         owned = {d["wp"] for d in defects}
         defects += [d for d in triage["defects"] if d["wp"] in self.plan["wave_of"] and d["wp"] not in owned]
         if not defects:
-            repaired = self.repair_qa_tests(run["verification"])
+            repaired = self.repair_qa_tests(run["verification"]) or self.repair_at_tests(run["verification"])
             return repaired or ("end", self.stop("verification", verification_stop_detail(run["verification"],
                                                                                           triage["open"])))
         eligible = self.split_by_limit(defects)
