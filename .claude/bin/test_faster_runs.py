@@ -384,8 +384,9 @@ class SuiteStepTests(unittest.TestCase):
         for name, run in runs.items():
             with self.subTest(scenario=name):
                 verify, baseline, expect = suite_steps(run["gates"])
-                # design 0062: a QA test repair verifies once more, at most once per run
-                self.assertLessEqual(verify, 1 + run["fix_cycles"] + len(run.get("qa_test_repairs") or []))
+                # designs 0062 and 0064: a QA or acceptance test repair verifies once more, at most once per run
+                repairs = len(run.get("qa_test_repairs") or []) + len(run.get("at_test_repairs") or [])
+                self.assertLessEqual(verify, 1 + run["fix_cycles"] + repairs)
                 self.assertLessEqual(baseline, 1)
                 self.assertLessEqual(expect, 2)
 

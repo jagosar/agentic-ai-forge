@@ -182,6 +182,7 @@ def summarize(result, state):
             "relaunch": result.get("relaunch"), "verifier_model": result.get("verifier_model"),
             "qa_test_repairs": [{"files": r["files"], "status": r["status"]}
                                 for r in result.get("qa_test_repairs") or []],
+            "at_test_repairs": result.get("at_test_repairs") or [],
             "mechanical_closed": [p.get("type") for p in result.get("mechanical_closed") or []],
             "gate_timeouts": result.get("gate_timeouts") or [],
             "environment_retries": [{"cmd": r["cmd"], "exit_code": r["exit_code"]}
@@ -246,7 +247,7 @@ class ConformanceTests(unittest.TestCase):
                         "not_checked", "gate_denials", "review_callers", "verification_failures", "review_axes", "rules",
                         "agent_calls", "models", "re_review", "qa_passes", "acceptance_repairs", "review_wps",
                         "test_file_repairs", "flaky_claims", "relaunch", "verifier_model",
-                        "qa_test_repairs", "mechanical_closed")
+                        "qa_test_repairs", "mechanical_closed", "at_test_repairs")
                 for key in keys:
                     self.assertEqual(mine[key], theirs[key], key)
                 self.assertEqual(mine["prompts"], theirs["prompts"], "the agents must receive the same prompts")
@@ -256,7 +257,7 @@ class ConformanceTests(unittest.TestCase):
             self.assertIn(name, SPEC["schemas"])
         for name, text in SPEC["prompts"].items():
             briefed = ("implement", "fix", "test_author", "test_author_revision", "test_auditor",
-                       "test_author_findings")
+                       "test_author_findings", "at_repair")
             if name in briefed:
                 self.assertIn("{brief}", text, f"{name} must point to the agent's brief")
         for name in ("implement", "fix", "fix_retry", "test_author", "test_author_revision", "test_auditor", "reviewer",

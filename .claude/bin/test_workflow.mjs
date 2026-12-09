@@ -630,6 +630,7 @@ const summarize = ({ result, calls, gates, gateCalls }) => {
     relaunch: result.relaunch || null,
     verifier_model: result.verifier_model || null,
     qa_test_repairs: (result.qa_test_repairs || []).map(r => ({ files: r.files, status: r.status })),
+    at_test_repairs: result.at_test_repairs || [],
     mechanical_closed: (result.mechanical_closed || []).map(p => p.type),
     qa_known_failures: result.qa_known_failures || [],
     gate_timeouts: result.gate_timeouts || [],

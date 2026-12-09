@@ -658,14 +658,14 @@ def verify(manifest, scope=None):
         phases.append({"name": "acceptance", "skipped": True, "cut_after": cut} if cut
                       else dict(phase, scoped=True) if scoped_acc else phase)
     blocking = [p["name"] for p in phases if p.get("status") in ("regression", "fails")]
-    suspects, zone_suspects, qa_suspects = _suspects(manifest, phases)
+    suspects, zone_suspects, qa_suspects, at_suspects = _suspects(manifest, phases)
     preexisting = [p["name"] for p in phases if p.get("status") == "pre-existing failure"]
     ok = not blocking
     mark = " (scoped)" if scoped else ""
     ledger_stage("verification", f"OK{mark}" if ok else f"REVIEW{mark}: " + ", ".join(blocking))
     print_bounded({"ok": ok, "blocking": blocking, "preexisting_failures": preexisting, "suspects": suspects,
                    "scope": {"wps": scoped, "tests": tests, "acceptance": acceptance} if scoped else None,
-                   "zone_suspects": zone_suspects, "qa_suspects": qa_suspects,
+                   "zone_suspects": zone_suspects, "qa_suspects": qa_suspects, "at_suspects": at_suspects,
                    "timed_out": [p["name"] for p in phases if p.get("timed_out")],
                    "flaky": [{"phase": p["name"], "tests": p["flaky"]} for p in phases if p.get("flaky")],
                    "phases": phases}, "verify.json")
@@ -696,8 +696,8 @@ def _classify(ph, base):
 
 
 def _suspects(manifest, phases):
-    """(suspects, zone_suspects, qa_suspects) of the blocking phases; pops each phase's _scan."""
-    suspects, zone_suspects, qa_suspects = {}, {}, {}
+    """(suspects, zone_suspects, qa_suspects, at_suspects) of the blocking phases; pops each phase's _scan."""
+    suspects, zone_suspects, qa_suspects, at_suspects = {}, {}, {}, {}
     for ph in phases:
         scan = ph.pop("_scan", [])
         if ph.get("status") in ("regression", "fails"):
@@ -712,14 +712,15 @@ def _suspects(manifest, phases):
                 entry["acs"] = sorted(set(entry["acs"]) | set(info["acs"]))
             own_lines(manifest, suspects, ph["name"], scan, not quality)
             if not quality:
-                qa_lines(manifest, qa_suspects, ph["name"], scan)
-    return suspects, zone_suspects, qa_suspects
+                zone_lines(qa_suspects, ph["name"], scan, qa_entity(manifest)["files"])
+                zone_lines(at_suspects, ph["name"], scan, at_entity(manifest)["files"])
+    return suspects, zone_suspects, qa_suspects, at_suspects
 
 
-def qa_lines(manifest, found, phase, scan):
-    """Adds to `found` the failing lines of a phase that name a file of QA's zone (design 0062, issue 220):
-    {"phases", "files", "lines"}, each "<phase>: <line>", at most SUSPECT_MAX_LINES lines."""
-    zone = qa_entity(manifest)["files"]
+def zone_lines(found, phase, scan, zone):
+    """Adds to `found` the failing lines of a phase that name a file of `zone`, QA's (design 0062, issue 220) or the
+    acceptance tests' (design 0064, issue 226): {"phases", "files", "lines"}, each "<phase>: <line>", at most
+    SUSPECT_MAX_LINES lines."""
     for line in failure_lines(scan, phase == SECURITY_PHASE):
         text = line.replace("\\", "/").replace(ROOT.as_posix() + "/", "")
         files = sorted({m.group(0) for m in FINDING_PATH_RE.finditer(text) if any(owns(z, m.group(0)) for z in zone)})

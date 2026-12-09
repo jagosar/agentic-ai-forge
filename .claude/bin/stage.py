@@ -411,7 +411,8 @@ def close_stage(manifest, label, items):
     ok = check_stage(manifest, label) and (judged or all(state in ("done", "pass") for _, state in marks))
     files = record_run_files(manifest) if label == "acceptance" else []
     if expect:
-        argv = acceptance_argv(manifest, files) if expect == "red" else None
+        # wave 0 and the test-file repair (--fix, design 0064) run only this run's files; a plain green close, all
+        argv = acceptance_argv(manifest, files) if expect == "red" or fix else None
         result = acceptance_result(manifest, expect, argv)
         scope = f" ({len(files)} acceptance file(s) of this run)" if argv else ""
         print(f"ACCEPTANCE ({expect}): {result['verdict']}{scope}")

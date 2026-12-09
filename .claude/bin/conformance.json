@@ -3980,6 +3980,140 @@
       ]
     },
     {
+      "name": "an old acceptance test is repaired by the test-author",
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {},
+            "at_suspects": {
+              "phases": [
+                "tests"
+              ],
+              "files": [
+                "acceptance/test_old.py"
+              ],
+              "lines": [
+                "tests: FAILED acceptance/test_old.py::test_x"
+              ]
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "FAILED acceptance/test_old.py::test_x"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "exit_code": 0,
+          "output": {
+            "ok": true,
+            "blocking": [],
+            "preexisting_failures": [],
+            "suspects": {},
+            "phases": [
+              {
+                "name": "tests",
+                "passed": true
+              }
+            ]
+          }
+        }
+      ],
+      "test_author": [
+        {
+          "status": "DONE",
+          "coverage": [
+            {
+              "ac": "AC-001",
+              "tests": [
+                "test_ac_001"
+              ]
+            }
+          ],
+          "blocker": null
+        },
+        {
+          "status": "DONE",
+          "coverage": [
+            {
+              "ac": "AC-001",
+              "tests": [
+                "test_ac_001"
+              ]
+            }
+          ],
+          "blocker": null
+        }
+      ]
+    },
+    {
+      "name": "the test-author keeps an old test that still holds",
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {},
+            "at_suspects": {
+              "phases": [
+                "tests"
+              ],
+              "files": [
+                "acceptance/test_old.py"
+              ],
+              "lines": [
+                "tests: FAILED acceptance/test_old.py::test_x"
+              ]
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "FAILED acceptance/test_old.py::test_x"
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "test_author": [
+        {
+          "status": "DONE",
+          "coverage": [
+            {
+              "ac": "AC-001",
+              "tests": [
+                "test_ac_001"
+              ]
+            }
+          ],
+          "blocker": null
+        },
+        {
+          "status": "BLOCKED",
+          "coverage": [],
+          "blocker": "test_x still describes what the plan wants"
+        }
+      ]
+    },
+    {
       "name": "a mechanical finding that now holds is closed",
       "standards": [
         {
