@@ -14,11 +14,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compat  # noqa: E402  - the operating-system layer, next to this file
 from core import (  # noqa: E402
-    ARCHIVE_DIR, GATE_MAX_DENIALS, HOOK_SEEN, HOOK_SEEN_COMMAND_CHARS, HOOK_SEEN_MAX_AGE_S, ManifestError,
-    SESSION_SHOWN_CHARS, SESSION_WINDOW_S,
+    ARCHIVE_DIR, BACKGROUND_REFUSAL, FLOW_COMMAND_RE, GATE_MAX_DENIALS, HOOK_SEEN, HOOK_SEEN_COMMAND_CHARS,
+    HOOK_SEEN_MAX_AGE_S, ManifestError, SESSION_SHOWN_CHARS, SESSION_WINDOW_S,
     PROTECTED_CONFIG_RE, READ_ONLY_AGENTS, ROOT, SECRET_RES, SKIP_MARKER_RE, TEST_PATH_RE, WP_ID_RE, at_entity,
     codemap_path, entities, flow_hooks, flow_path_refused, ledger_update, load_manifest, locked_json,
-    ignored, now_hm, owns, shortcut_problems, stage_of, with_claims, wps
+    ignored, now_hm, outside_repo_hint, owns, shortcut_problems, stage_of, with_claims, wps
 )
 import command_log  # noqa: E402
 from reports import report_paths  # noqa: E402
@@ -31,7 +31,8 @@ NOBODY_WRITES = ("is not written by any agent of the flow (plan, configuration, 
                  "BLOCKER for the others).")
 AGENT_SEEN_KEEP_S = 86400  # an agent's last call older than a day belongs to an old run (design 0043)
 # A claim is the whole command, never part of one: `claim WP-01 && git push` must still meet the Bash rules.
-CLAIM_RE = re.compile(r"\s*(?:(?:python3?|sh)\s+)?[\w./-]*agentic(?:\.py)?\s+claim\s+(WP-\d+|QA|AT|REVIEW|DOCS)\s*")
+CLAIM_RE = re.compile(r"\s*(?:(?:python3?|sh)\s+)?(?:\"[^\"]*agentic(?:\.py)?\"|'[^']*agentic(?:\.py)?'|"
+                      r"[\w./\\:-]*agentic(?:\.py)?)\s+claim\s+(WP-\d+|QA|AT|REVIEW|DOCS)\s*")
 
 # A write subcommand in the same command as `git`, even with options in front (`git -C . commit`)
 # or inside quotes (`sh -c "git commit"`). Requires a space before it so `src/add.py` is not mistaken.
@@ -307,6 +308,8 @@ def universal_checks(tool, tinput, agent_id, owner_id):
     if bash_cmd and (agent_id or owner_id) and runs_release(bash_cmd):
         block("freeing a claim is for the main thread (a person, or /implement when it resumes a run): report "
               "BLOCKER and name the claim; agents never run agentic.py release.")
+    if bash_cmd and (agent_id or owner_id) and tinput.get("run_in_background") and FLOW_COMMAND_RE.search(bash_cmd):
+        block(BACKGROUND_REFUSAL)  # design 0066: no subagent can stop a background task
 
 def resolve_owner(data, tool, tinput, agent_id, owner_id):
     """(claimed, owner_id): a claim command claims and ends the call; otherwise the owner from the environment or
@@ -366,7 +369,7 @@ def require_claim(data, agent_id, owner_id):
     if not owner_id and agent_id:
         if data.get("agent_type") in claim_required_types():
             block("First of all, run `python3 .claude/bin/agentic.py claim <ID>` with your WP-ID "
-                  "(or QA, AT, REVIEW, DOCS).")
+                  "(or QA, AT, REVIEW, DOCS)." + outside_repo_hint(data.get("cwd")))
 
 def whole_commands(cmd):
     """(the command's arguments up to its first shell operator, the manifest's acceptance command, its verify

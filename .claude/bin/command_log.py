@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compat  # noqa: E402
-from core import ROOT, STATE, die, load_config  # noqa: E402
+from core import GATE_TIMEOUT_S, ROOT, STATE, die, load_config  # noqa: E402
 from reports import clear_report  # noqa: E402
 
 COMMAND_LOG = STATE / "commands.jsonl"
@@ -30,6 +30,7 @@ DEFAULT_BASH_LIMIT_MS = 600000  # Claude Code's documented default for BASH_MAX_
 BASH_MARGIN_S = 60  # what one Bash call keeps for the steps after verify (quality, open-stage review, callers)
 SETTINGS_FILES = (".claude/settings.local.json", ".claude/settings.json")
 NO_TIME_LEFT = "timed out after 0 s: no time left in this Bash call"
+NEAR_TIMEOUT_SHARE = 0.8  # the share of its limit a command may take before validate warns; not measured
 
 
 def command_timeout_s():
@@ -83,6 +84,25 @@ def timeout_warnings():
     return [f"command_timeout_s is {limit} s but one Bash call of the flow has {budget} s (BASH_MAX_TIMEOUT_MS "
             f"{bash_limit_ms()} ms minus {BASH_MARGIN_S} s): commands are cut at {budget} s; raise "
             "BASH_MAX_TIMEOUT_MS in .claude/settings.json"]
+
+
+def suite_time_warnings():
+    """Design 0066 (issue 228): one warning per (command, limit) of the last run's log whose longest timed run took at
+    least NEAR_TIMEOUT_SHARE of the limit it was cut at (the gate's for a gate's run), before the next run starts."""
+    normal = min(command_timeout_s(), budget_s())
+    longest = {}
+    for line in _lines():
+        seconds, command = line.get("seconds"), line.get("command")
+        if not isinstance(command, str) or isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
+            continue
+        by = line.get("by") if isinstance(line.get("by"), str) else ""
+        key = (command, GATE_TIMEOUT_S if by.startswith("gate:") else normal)
+        if key not in longest or seconds > longest[key][0]:
+            longest[key] = (seconds, by)
+    return [f"{command} took {round(seconds)} s in the last run ({by}), {round(100 * seconds / limit)} % of its "
+            f"{limit} s limit: raise command_timeout_s in .claude/agentic.json, or scope the suite "
+            "(acceptance.files_command, scoped_tests)"
+            for (command, limit), (seconds, by) in longest.items() if seconds >= NEAR_TIMEOUT_SHARE * limit]
 
 
 def tree_key():

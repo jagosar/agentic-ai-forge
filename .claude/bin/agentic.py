@@ -227,7 +227,7 @@ def cmd_validate(args):
     for warning in (complexity_warnings(manifest) + plan_shape_warnings(manifest, text)
                     + wave_reach_warnings(manifest, text) + warnings
                     + reused_criteria(manifest, text)
-                    + command_log.timeout_warnings()):
+                    + command_log.timeout_warnings() + command_log.suite_time_warnings()):
         print(f"warning: {warning}")
 
 
