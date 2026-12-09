@@ -1,5 +1,5 @@
 {
-  "code_lines": 12155,
-  "prompt_bytes": 121960,
-  "why": "2.27.2 (design 0067, issue 224): +5 code lines for the release note; the flow's own tests are not counted"
+  "code_lines": 12201,
+  "prompt_bytes": 122203,
+  "why": "2.27.3 (design 0068, issues 237 and 118): +46 code lines for the run id, the run files kept by it and the gate's skip of an unchanged package; +243 prompt bytes for the architect's toolchain rule"
 }

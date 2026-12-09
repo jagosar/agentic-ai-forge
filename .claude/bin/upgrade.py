@@ -153,6 +153,13 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.27.3": [
+        "The stop gate stops rerunning the whole suite (#237, design 0068): the run's acceptance files are kept with a "
+        "run id that pipeline-plan writes, so a plan revised during the run keeps them, and a package that changed no "
+        "file since its stage opened is let through without a run; the next verification runs the suite.",
+        "A toolchain the repository carries is named in section 3 by its path, and verify and allow_bash call it by "
+        "that path (#118): /architect says so, since every brief carries section 3.",
+    ],
     "2.27.2": [
         "The flow's own suite checks the release generics once (#224, design 0067): test_releases.py checks the "
         "notes' order, that the docs pin no version and that no test pins a stale one; the per-release tests keep "
