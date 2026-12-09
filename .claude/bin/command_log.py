@@ -9,11 +9,12 @@ import shutil
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compat  # noqa: E402
-from core import GATE_TIMEOUT_S, ROOT, STATE, die, load_config  # noqa: E402
+from core import GATE_TIMEOUT_S, ROOT, RUN_ID, STATE, die, load_config  # noqa: E402
 from reports import clear_report  # noqa: E402
 
 COMMAND_LOG = STATE / "commands.jsonl"
@@ -217,6 +218,20 @@ def reset():
     shutil.rmtree(CACHE_DIR, ignore_errors=True)
     from outputs import OUTPUTS_DIR
     shutil.rmtree(STATE.parent.parent / OUTPUTS_DIR, ignore_errors=True)  # the outputs a run's agents saw cut
+    try:  # design 0068: the run's acceptance files survive a plan revised during the run
+        STATE.mkdir(parents=True, exist_ok=True)
+        RUN_ID.write_text(uuid.uuid4().hex, encoding="utf-8")
+    except OSError:
+        pass
+
+
+def run_id():
+    """Design 0068 (issue 237): the current run's id, or None when no run wrote one or it cannot be read."""
+    try:
+        value = RUN_ID.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    return value or None
 
 
 def log_output(state_dir, owner, event, lines, chars, kept_chars, cut):

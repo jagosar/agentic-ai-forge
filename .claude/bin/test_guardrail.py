@@ -236,6 +236,7 @@ class GateMessageTests(RepoCase):
         self.assertEqual(self.gate()["WP-01"]["denials"], 2)
         self.assertEqual(self.repo.run("open-stage", "1").returncode, 0)
         self.assertNotIn("WP-01", self.gate())
+        self.repo.write("src/a.py", "changed")  # design 0068: a package that changed nothing is not gated
         self.assertIn("denial 1 of 2", self.report().stderr)
 
     def test_close_stage_reports_the_denials_of_a_wave_only(self):
