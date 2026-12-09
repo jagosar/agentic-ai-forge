@@ -153,6 +153,11 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.27.2": [
+        "The flow's own suite checks the release generics once (#224, design 0067): test_releases.py checks the "
+        "notes' order, that the docs pin no version and that no test pins a stale one; the per-release tests keep "
+        "only their own checks, and only test_definitions runs quality on the repository.",
+    ],
     "2.27.1": [
         "Agents are told where to claim from (#231, design 0066): the claim is read from an absolute path to "
         "agentic.py, a Windows one included, and an agent whose shell is outside the repository is told its directory "

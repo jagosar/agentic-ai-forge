@@ -1,5 +1,5 @@
 {
-  "code_lines": 12150,
+  "code_lines": 12155,
   "prompt_bytes": 121960,
-  "why": "2.27.1 (design 0066, issues 231 and 228): +49 code lines for the claim from an absolute path, the cwd hint, the background refusal and the suite-time warning; no prompt bytes"
+  "why": "2.27.2 (design 0067, issue 224): +5 code lines for the release note; the flow's own tests are not counted"
 }
