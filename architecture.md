@@ -46,8 +46,10 @@ Python 3.9+ (standard library only), and the Node.js the CI uses for `test_workf
 .claude/bin/conformance.json             WP-02  two scenarios
 .claude/bin/test_pipeline.py             WP-02  summary: at_test_repairs
 .claude/bin/test_workflow.mjs            WP-02  the same
+.claude/bin/test_faster_runs.py          WP-02  the verify bound counts at_test_repairs
 .claude/agents/test-author.md            WP-02  the repair of old tests
 docs/how-it-works.md                     WP-03
+.claude/commands/implement.md            WP-03  at_test_repairs in the run record
 .claude-plugin/plugin.json               WP-03  2.26.1
 .claude/bin/upgrade.py                   WP-03  NOTES["2.26.1"]
 .claude/flow-budget.json                 WP-03
@@ -87,7 +89,7 @@ def zone_lines(manifest, found, phase, scan, zone):
 ```
 
 - **The AT repair**, in both engines: `repairAtTests(v)` (JS) and `repair_at_tests(verification)` (Python, `RepairMixin`).
-  - It returns `null`/`None` (the stop goes ahead) when the repair already ran in this run, when `v.at_suspects` has no files, or when a `max_agent_calls` budget cannot pay 2 calls plus the docs (as `fits_qa_repair`).
+  - It returns `null`/`None` (the stop goes ahead) when the repair already ran in this run, when `v.at_suspects` has no files, or when a `max_agent_calls` budget cannot pay 2 calls plus the docs: it reuses `fits_qa_repair` / `fitsQaRepair` as they are (the same cost).
   - Otherwise:
     1. Set the once-per-run flag (`atTestsRepaired` / `self.at_tests_repaired`).
     2. `open-stage acceptance` (with retry, as the test-file repair). On failure: stop `verification`, "the acceptance stage could not be opened to repair its tests".
@@ -99,7 +101,7 @@ def zone_lines(manifest, found, phase, scan, zone):
     8. Otherwise (`BLOCKED`, or no report): return `null`/`None`, so the caller stops with `NO_OWNER` as today.
   - Return shapes, as `repair_qa_tests` / `repairQaTests`: Python `("again", steps)`, `("end", self.stop(...))` or `None`; JS `{again: true, post}`, `{end}` or `null`.
   - It adds no `run.stages` entry (as the QA repair).
-  - The two stop texts are module constants, the same in both engines: `AT_NOT_OPENED` = "the acceptance stage could not be opened to repair its tests" and `AT_REPAIR_FAILED` = "the test-author's repair of old tests did not pass the close of the acceptance stage".
+  - The two stop texts are the same in both engines; in Python they are constants in `pipeline_repair.py` beside `QA_NOT_OPENED` (line 19), in the JS they are written as the QA repair writes its own: `AT_NOT_OPENED` = "the acceptance stage could not be opened to repair its tests" and `AT_REPAIR_FAILED` = "the test-author's repair of old tests did not pass the close of the acceptance stage".
 - **`at_repair` prompt** (the spec and the JS, the same text):
 
 ```text
@@ -184,6 +186,8 @@ Change a test only where architecture.md changed the behaviour it reads, and nam
   - `verification.py` is not in `quality-baseline.json`: no new line over 120 characters.
 - Validation:
   - `python3 -m unittest discover -s .claude/bin -p test_cycle_w.py`;
+  - `python3 -m unittest discover -s .claude/bin -p test_faster_runs.py`;
+  - `python3 -m unittest discover -s .claude/bin -p test_quality_limits.py`;
   - `python3 -m unittest discover -s .claude/bin -p test_cycle_y.py -k ac_001 -k ac_002`.
 
 #### WP-02 · The test-author's repair of old tests, in both engines
@@ -208,6 +212,9 @@ Change a test only where architecture.md changed the behaviour it reads, and nam
   - `test_faster_runs.py:388`: the bound gains `+ len(run.get("at_test_repairs") or [])`, or the new DONE scenario fails it.
   - `test_pipeline.py:258`: add `at_repair` to the `briefed` tuple.
   - `test_workflow.mjs` is not in `quality-baseline.json`: no new line over 120 characters.
+  - `test_faster_runs.py:417` fails if a line of `test-author.md` holds `Run the acceptance command` or `` `acceptance.command` ``: do not copy the `at_repair` prompt into the paragraph.
+  - `test_faster_runs.py:390` allows at most 2 `--expect` steps per scenario; the DONE scenario uses exactly 2 (the red close of wave 0 and the AT green close). Add no other test-file repair to it.
+  - The JS room is about 25 lines (limit 1390 once stored is 1360): the function, the prompt, the flag, the record key and the `||` call must fit.
 - Validation:
   - `node .claude/bin/test_workflow.mjs`;
   - `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`;
@@ -253,7 +260,7 @@ Change a test only where architecture.md changed the behaviour it reads, and nam
 ```
 
 ## 9. Test strategy
-- Before WP-02: the maintainer raises the JS file's stored lines to 1360 by hand.
+- Wave 0, before any package: the maintainer raises the JS file's stored lines to 1360 by hand; check: `grep -A2 'agentic-implement.js' .claude/quality-baseline.json` shows 1360. WP-02 does not start before it.
 - Temporary repos for `at_suspects` and the close.
 - Two conformance scenarios for the engines.
 - `test_cycle_y.py` is written first.
