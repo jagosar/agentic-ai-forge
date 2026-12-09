@@ -12,8 +12,8 @@ Three agent-environment problems from xmm-test-tool nightly cycles 32-33 (batch 
 After this change (the user's choices):
 - The claim pattern accepts an absolute path to `agentic.py`, including a Windows one or a quoted one.
 - When the agent's shell (`cwd` in the hook's input) is outside the repository, the "claim first" refusal names that directory and the repository root to `cd` to.
-- The hook refuses, for any flow agent, a Bash call with `run_in_background` that runs `agentic.py`.
-- `validate`, which `/implement` runs before launching, reads the last run's command log and warns for each command that took at least 80 % of its limit. The limit is `command_timeout_s`, or `GATE_TIMEOUT_S` for a gate's run.
+- The hook refuses a Bash call with `run_in_background` that runs `agentic.py`, from any subagent (`agent_id`) or package (`AGENTIC_WP`), not only the flow's agent types: no subagent can stop a background task.
+- `validate`, which `/implement` runs before launching, reads the last run's command log and warns for each command that took at least 80 % of its limit. The limit is the one the command was really cut at: `min(command_timeout_s, budget_s())`, or `GATE_TIMEOUT_S` for a gate's run.
 
 Reproduction: on `main` (2.27.0), run through the hook (`Repo.run("hook")`, a QA agent `q1`):
 - `python3 C:\repo\.claude\bin\agentic.py claim QA` exits 2 with `First of all, run ... claim <ID>` and leaves no claim: the hook did not read it as a claim.
@@ -25,7 +25,7 @@ Reproduction: on `main` (2.27.0), run through the hook (`Repo.run("hook")`, a QA
 
 ### Included
 - `guardrail.py`: `CLAIM_RE`, the background refusal, and the cwd hint in `require_claim`.
-- `core.py`: `outside_repo_hint(cwd)`.
+- `core.py`: `outside_repo_hint(cwd)`, `FLOW_COMMAND_RE` and `BACKGROUND_REFUSAL`.
 - `command_log.py`: `suite_time_warnings()`.
 - `agentic.py`: `validate` prints those warnings.
 - Docs and release 2.27.1.
@@ -42,7 +42,7 @@ Python 3.9+ (standard library only).
 ## 4. Repository structure
 ```
 .claude/bin/guardrail.py                 WP-01  CLAIM_RE, the background refusal, the cwd hint in require_claim
-.claude/bin/core.py                      WP-01  outside_repo_hint
+.claude/bin/core.py                      WP-01  outside_repo_hint, FLOW_COMMAND_RE, BACKGROUND_REFUSAL
 .claude/bin/command_log.py               WP-02  suite_time_warnings, NEAR_TIMEOUT_SHARE
 .claude/bin/agentic.py                   WP-02  validate prints suite_time_warnings
 docs/how-it-works.md                     WP-03
@@ -78,27 +78,30 @@ No new data. The warnings read `.claude/state/commands.jsonl` as it is.
 ```python
 # .claude/bin/core.py
 def outside_repo_hint(cwd):
-    """Design 0066 (issue 231): "" when cwd is empty or inside ROOT (resolved). Otherwise:
+    """Design 0066 (issue 231): "" when cwd is empty, cannot be resolved, or is inside ROOT (both resolved).
+    Otherwise, with <cwd> as given and <ROOT> resolved:
     " Your shell is in <cwd>, outside the repository: run `cd \"<ROOT>\"` first, then the claim." """
+
+FLOW_COMMAND_RE = re.compile(r"(?<![\w.-])agentic(?:\.py)?(?![\w.-])")  # not .agentic-tmp/ nor agentic-ai-forge
+BACKGROUND_REFUSAL = ("run the flow's commands (agentic.py) in the foreground: a subagent cannot stop a background "
+                      "task. Run it again without run_in_background.")
 
 # .claude/bin/command_log.py
 NEAR_TIMEOUT_SHARE = 0.8  # a starting value, not measured
 
 def suite_time_warnings():
     """Design 0066 (issue 228): one warning per command of the last run's log whose longest non-cached run took at
-    least NEAR_TIMEOUT_SHARE of its limit (GATE_TIMEOUT_S when `by` starts with "gate:", else command_timeout_s()),
-    in the log's order:
+    least NEAR_TIMEOUT_SHARE of its limit (GATE_TIMEOUT_S when `by` starts with "gate:", else
+    min(command_timeout_s(), budget_s()), the cut a command really gets), in the order of each command's first
+    line. Only lines with a string `command` and a number in `seconds` count (step lines have no `command`, raw
+    agent runs have `seconds` null); `by` defaults to "". The warning:
     "<command> took <s> s in the last run (<by>), <p> % of its <limit> s limit: raise command_timeout_s in
     .claude/agentic.json, or scope the suite (acceptance.files_command, scoped_tests)"
-    <s> and <limit> are whole seconds, <p> a whole percent. No log, or lines without a number in `seconds`: []."""
+    <s>, <limit> and <p> are rounded with round(); <p> is 100 * s / limit. No log, or no line that counts: []."""
 ```
 
-- `CLAIM_RE` (guardrail): the script part becomes `(?:"[^"]*agentic(?:\.py)?"|'[^']*agentic(?:\.py)?'|[\w./\\:-]*agentic(?:\.py)?)`. The rest of the pattern is unchanged.
-- The background refusal (guardrail, `universal_checks`): when `tool == "Bash"`, `agent_id or owner_id`, `tinput.get("run_in_background")` is true and the command matches `\bagentic(?:\.py)?\b`, block with:
-
-```text
-run the flow's commands (agentic.py) in the foreground: a subagent cannot stop a background task. Run it again without run_in_background.
-```
+- `CLAIM_RE` (guardrail), split over two lines to stay within 120 characters: the script part becomes `(?:"[^"]*agentic(?:\.py)?"|'[^']*agentic(?:\.py)?'|[\w./\\:-]*agentic(?:\.py)?)`. The rest of the pattern is unchanged.
+- The background refusal (guardrail, `universal_checks`): when `tool == "Bash"`, `agent_id or owner_id`, `tinput.get("run_in_background")` is true and `FLOW_COMMAND_RE.search(command)`, `block(BACKGROUND_REFUSAL)`.
 
 - `require_claim`'s text: today's sentence followed by `outside_repo_hint(data.get("cwd"))`.
 
@@ -133,21 +136,23 @@ run the flow's commands (agentic.py) in the foreground: a subagent cannot stop a
   - Must not:
     - refuse the same call without `run_in_background`;
     - refuse it from the main thread (no `agent_id`, no `AGENTIC_WP`);
-    - refuse another command in the background (`python3 server.py`).
+    - refuse another command in the background (`python3 server.py`, and `python3 server.py > .agentic-tmp/server.log 2>&1`).
   - Check: `test_cycle_za.py`. It fails on `main`.
   - WP: WP-01
 
 - AC-003 · validate warns when the last run's suite neared its timeout (#228)
-  - Scenario: a temporary repo whose `.claude/state/commands.jsonl` holds, with `command_timeout_s` at its default of 900:
-    - an acceptance run `{"command": "python3 acc.py", "seconds": 850, "by": "verify", "cached": false}`;
+  - Scenario: a temporary repo with the manifest (`test_agentic.Repo(MANIFEST)`), defaults for `command_timeout_s` (900) and `BASH_MAX_TIMEOUT_MS` (600000 ms, so `budget_s()` is 540), whose `.claude/state/commands.jsonl` holds:
+    - an acceptance run `{"command": "python3 acc.py", "seconds": 500, "by": "verify", "cached": false}`;
+    - a step line `{"step": "verify", "seconds": 600}`;
+    - a raw agent run `{"command": "python3 acc.py x", "seconds": null, "by": "raw:WP-01"}`;
     - a gate run `{"command": "python3 acc.py a.py", "seconds": 700, "by": "gate:WP-01", "cached": false}`;
     - a cached line of 0 s;
     - a run of 100 s.
   - Action: `agentic.py validate`.
   - Expected:
     - exit 0;
-    - one line `warning: python3 acc.py took 850 s in the last run (verify), 94 % of its 900 s limit: ...`;
-    - one line for the gate run with `840 s limit`;
+    - one line `warning: python3 acc.py took 500 s in the last run (verify), 93 % of its 540 s limit: ...`;
+    - one line `warning: python3 acc.py a.py took 700 s in the last run (gate:WP-01), 83 % of its 840 s limit: ...`;
     - no line for the 100 s run.
   - Must not:
     - warn without a log;
@@ -176,7 +181,7 @@ run the flow's commands (agentic.py) in the foreground: a subagent cannot stop a
 - ACs: AC-001, AC-002.
 - Patterns to mirror: `.claude/bin/guardrail.py:296-308`, `.claude/bin/guardrail.py:358-363`.
 - Gotchas:
-  - `guardrail.py` may grow by 9 lines at most (800).
+  - `guardrail.py` may grow by 9 lines at most (800): the regex and the text live in `core.py`; the check is 2 lines, the claim pattern 1 more, the hint 1, the import 0 to 1.
   - The background check reads the raw command (`tinput["command"]`) and uses `re.search`.
   - `outside_repo_hint` resolves both paths, with `Path(cwd).resolve()` inside a `try` (`OSError` gives "").
   - Neither file is in the quality baseline: no new line over 120 characters.
@@ -255,6 +260,7 @@ run the flow's commands (agentic.py) in the foreground: a subagent cannot stop a
 | Version 2.27.1 | 2.28.0 | Fixes and one warning, no new key |
 
 ## 11. Risks and open questions
+- An agent in a linked worktree has a `cwd` outside `ROOT` and is told to `cd` to the main checkout; the hook already treats a worktree's writes through the main checkout's root (`hook.py`). Accepted.
 - A run interrupted before verification leaves only short runs in the log: no warning. That is accepted.
 - The warning reads the commands as the last run displayed them; a renamed command warns once more under its old text.
 - Rollback: install 2.27.0.
