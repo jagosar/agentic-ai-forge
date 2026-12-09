@@ -375,6 +375,7 @@ The two engines are kept identical on purpose. The schemas, prompts and limits l
 │   ├── test_agentic.py     tests of agentic.py, the hook and the installer
 │   ├── test_definitions.py tests of the definitions: agents, rules, plugin, CI and documentation
 │   ├── test_pipeline.py    tests of the Python engine and of its parity with the workflow
+│   ├── test_releases.py    the checks every release shares, once: the notes' order, no version in the docs or a stale pin
 │   └── test_workflow.mjs   tests of the workflow logic with simulated agents
 ├── settings.json           hooks (guardrails, waiting notice) + permissions
 ├── agentic.json            timeout_s · command_timeout_s · auth · max_fix_cycles

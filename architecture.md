@@ -1,275 +1,192 @@
-# Architecture: agents are told where to claim from and never run the flow in the background, and validate warns when a suite nears its timeout (issues 231 and 228; agentic-flow 2.27.1)
-Type: fix · Size: standard
+# Architecture: the flow's own suite checks each release once, and calls quality once (issue 224; agentic-flow 2.27.2)
+Type: refactor · Size: standard
 
 ## 1. Goal
 
-Three agent-environment problems from xmm-test-tool nightly cycles 32-33 (batch #232).
+The flow's own test suite repeats the same release boilerplate in every per-cycle file (#224). Measured on this branch (2.27.1):
+- 39 files in `.claude/bin` have a release test; 37 carry generic lines, plus the v222 pin (`test_lean_hook.py` and `test_upgrade.py` have none).
+- 34 of them run `agentic.py quality` on the repository (`cwd=ROOT`), although `test_definitions.test_quality_is_green` already does.
+- 32 read `test_acceptance_v222.py` to check that no stale version is pinned.
+- `test_acceptance_v222.py:229` pins the current version, so every release edits that file.
 
-- **#231, part 1:** an agent whose shell starts outside the repository cannot claim its zone. Running `python3 .claude/bin/agentic.py claim X` fails, because the file is not found from that directory. The hook does not recognise an absolute Windows path (`C:\...\agentic.py claim X`) as a claim either (`CLAIM_RE`, `guardrail.py:34`). The agent's next write is then refused with "First of all, run ... claim", which gives no hint about the working directory.
-- **#231, part 2:** QA started `agentic.py suite` in the background and could not stop it, because subagents have no `TaskStop`.
-- **#228:** nothing warns that a suite is getting close to its timeout. In cycle 33 the acceptance suite took about 5500 s against a 1400 s worker timeout and a 1500 s gate. A worker was killed, and the run ended `REVIEW` after the time was already spent.
+After this change:
+- One new file, `.claude/bin/test_releases.py`, holds the generic checks once:
+  - the 2.x tail of `upgrade.NOTES` (from the newest key to the end) is strictly descending, and from 2.13.0 upward each key is directly above its predecessor: a patch `X.Y.Z` with `Z > 0` above `X.Y.(Z-1)`, a `X.Y.0` above some `X.(Y-1).N`. This keeps what the `keys[keys.index(...) + 1]` lines checked, a dropped note included;
+  - `docs/how-it-works.md` holds no `upgrade.NOTES` key from 2.12.0 upward (it legitimately names `1.1.4`, an old baseline format); this replaces each release test's `assertNotIn("<its version>", works)` for every version at once;
+  - no `plugin[` line of a test pins a version older than the current one.
+- In each release test, the generic lines go and the release's own checks stay: the issues its note names, and the doc text it asserts.
+- `test_acceptance_v222.py` compares the version with the newest note, so no release edits it again.
+- Only `test_definitions` runs `quality` on the repository.
 
-After this change (the user's choices):
-- The claim pattern accepts an absolute path to `agentic.py`, including a Windows one or a quoted one.
-- When the agent's shell (`cwd` in the hook's input) is outside the repository, the "claim first" refusal names that directory and the repository root to `cd` to.
-- The hook refuses a Bash call with `run_in_background` that runs `agentic.py`, from any subagent (`agent_id`) or package (`AGENTIC_WP`), not only the flow's agent types: no subagent can stop a background task.
-- `validate`, which `/implement` runs before launching, reads the last run's command log and warns for each command that took at least 80 % of its limit. The limit is the one the command was really cut at: `min(command_timeout_s, budget_s())`, or `GATE_TIMEOUT_S` for a gate's run.
-
-Reproduction: on `main` (2.27.0), run through the hook (`Repo.run("hook")`, a QA agent `q1`):
-- `python3 C:\repo\.claude\bin\agentic.py claim QA` exits 2 with `First of all, run ... claim <ID>` and leaves no claim: the hook did not read it as a claim.
-- The same refusal names no directory.
-- A Bash call `agentic.py suite` with `run_in_background: true` from QA passes.
-- `validate` prints no warning after a logged acceptance run of 850 s with `command_timeout_s` at 900.
+Behaviour does not change, and the existing suite is the acceptance.
 
 ## 2. Scope
 
 ### Included
-- `guardrail.py`: `CLAIM_RE`, the background refusal, and the cwd hint in `require_claim`.
-- `core.py`: `outside_repo_hint(cwd)`, `FLOW_COMMAND_RE` and `BACKGROUND_REFUSAL`.
-- `command_log.py`: `suite_time_warnings()`.
-- `agentic.py`: `validate` prints those warnings.
-- Docs and release 2.27.1.
+- `.claude/bin/test_releases.py` (new).
+- The release tests of the files listed in section 4, with the generic lines removed.
+- `test_acceptance_v222.py`: its version pin follows the newest note.
+- Docs and release 2.27.2.
 
 ### Excluded (non-goals)
-- Projecting times from per-file timings: the flow does not record them.
-- Refusing other commands run in the background (a test server the agent stops itself).
-- Changing the worker timeout of the fallback engine.
-- #224, which gets its own plan.
+- Moving each `test_cycle_*.py` into its module's test file (the user's choice).
+- `quality` calls on temporary repos (`test_quality_limits.py`, `test_quality.py`), which test quality itself.
+- `acceptance/` and `qa/` at the repository root.
+- Any production code.
 
 ## 3. Stack
 Python 3.9+ (standard library only).
 
 ## 4. Repository structure
 ```
-.claude/bin/guardrail.py                 WP-01  CLAIM_RE, the background refusal, the cwd hint in require_claim
-.claude/bin/core.py                      WP-01  outside_repo_hint, FLOW_COMMAND_RE, BACKGROUND_REFUSAL
-.claude/bin/command_log.py               WP-02  suite_time_warnings, NEAR_TIMEOUT_SHARE
-.claude/bin/agentic.py                   WP-02  validate prints suite_time_warnings
-docs/how-it-works.md                     WP-03
-.claude-plugin/plugin.json               WP-03  2.27.1
-.claude/bin/upgrade.py                   WP-03  NOTES["2.27.1"]
-.claude/flow-budget.json                 WP-03
-.claude/bin/test_acceptance_v222.py      WP-03  its version pin
-.claude/bin/test_cycle_za.py             AT
+.claude/bin/test_releases.py             AT     the generic release checks (new)
+.claude/bin/test_acceptance_v222.py      WP-01  the version pin follows the newest note
+.claude/bin/test_cycle_b.py .. test_cycle_m.py (12 files)            WP-02  generic lines removed
+.claude/bin/test_cycle_n.py, test_cycle_p.py .. test_cycle_za.py (13 files)   WP-03  generic lines removed
+.claude/bin/test_failure_evidence.py, test_faster_runs.py, test_fix_cycle4.py, test_fix_routing.py,
+  test_outside_zone.py, test_owner_split_v2.py, test_pinned_conflict.py, test_qa_baseline.py,
+  test_quality_limits.py, test_release_claims.py, test_short_outputs.py, test_upgrade.py, test_worktree_hook.py
+                                         WP-04  generic lines removed
+docs/how-it-works.md                     WP-05  the release checks, one sentence
+.claude-plugin/plugin.json               WP-05  2.27.2
+.claude/bin/upgrade.py                   WP-05  NOTES["2.27.2"]
+.claude/flow-budget.json                 WP-05
 ```
 
 ## 4b. Existing code context
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| The claim pattern; the hook reads a claim by `fullmatch` | `.claude/bin/guardrail.py:34`, `.claude/bin/guardrail.py:311-322` | The script part also matches `[\w./\\:-]*` and a quoted path ending in `agentic.py` | read |
-| The checks for everyone, before the claim | `.claude/bin/guardrail.py:297-309` | The background refusal goes here, after the `release` refusal, for `agent_id or owner_id` | read |
-| The claim requirement | `.claude/bin/guardrail.py:364-369` | Its block text gains `outside_repo_hint(data.get("cwd"))` at the end | read |
-| `guard` passes the hook's input `data` (with `cwd`) | `.claude/bin/guardrail.py:475-497` | Unchanged | read |
-| `guardrail.py` has 791 lines (limit 800) and is not in the quality baseline | `.claude/bin/guardrail.py:1-791` | At most 9 lines more; the hint lives in `core.py` | read |
-| The command log: one JSON line per run, with `command`, `seconds`, `exit`, `cached` and `by` | `.claude/bin/command_log.py:144-149`, `.claude/bin/command_log.py:150-178`, `.claude/bin/command_log.py:213-227` | `suite_time_warnings` reads `_lines()` | read |
-| The log is emptied when a run starts (`pipeline-plan`), after `/implement`'s validate | `.claude/bin/command_log.py:189-197`, `.claude/bin/agentic.py:238-244`, `.claude/commands/implement.md:21` | So validate still sees the last run's log | read |
-| `command_timeout_s` and the existing timeout warning | `.claude/bin/command_log.py:35-41`, `.claude/bin/command_log.py:78-85` | Mirror `timeout_warnings` | read |
-| `validate` prints warnings | `.claude/bin/agentic.py:221-231` | Add `+ command_log.suite_time_warnings()` | read |
-| The gate's timeout | `.claude/bin/core.py:58` | `GATE_TIMEOUT_S` for callers starting with `gate:` | read |
-| Hook tests: `bash_payload`, `Repo.run("hook", stdin=...)` | `.claude/bin/test_agentic.py:96-100`, `.claude/bin/test_release_claims.py:23-36` | The AT tests mirror them | read |
-| The release notes, 2.x newest first | `.claude/bin/upgrade.py:156-170` | `NOTES["2.27.1"]` before `"2.27.0"` | read |
+| A typical release test: version `>=`, key order, issues in the note, doc text, no version in the docs, the stale v222 pin, `quality` | `.claude/bin/test_cycle_b.py:213-230`, `.claude/bin/test_fix_cycle4.py:199-216` | Remove the version `>=` (and the `plugin =` read when nothing else uses it), the `keys[keys.index(...) + 1]` line, the `assertNotIn("<version>", works)` line, the `stale`/`old` lines and the `quality` call; keep the rest | read |
+| The one repository-wide quality check | `.claude/bin/test_definitions.py:490-493` | Stays the only `quality` on ROOT | read |
+| The version equals the newest note | `.claude/bin/test_definitions.py:442-447` | Unchanged; `test_releases` does not repeat it | read |
+| The v222 pin | `.claude/bin/test_acceptance_v222.py:225-231` | `assertEqual(plugin["version"], <the newest note>)` | read |
+| The notes: 1.1.0 .. 2.11.0 ascending, then the newest down to 2.12.0 and 2.2.0 .. 2.0.0 | `.claude/bin/upgrade.py:147-160`, `.claude/bin/upgrade.py:555-600` | The tail from the newest key to the end is strictly descending | read |
+| Release tests carry `@FLOW_REPO_ONLY` | `.claude/bin/test_cycle_za.py:111-112` | `test_releases.py` too | read |
 
 ## 5. Data model
-No new data. The warnings read `.claude/state/commands.jsonl` as it is.
+None.
 
 ## 6. Contracts between modules
-
-```python
-# .claude/bin/core.py
-def outside_repo_hint(cwd):
-    """Design 0066 (issue 231): "" when cwd is empty, cannot be resolved (OSError, RuntimeError, ValueError), or is
-    inside ROOT (both resolved).
-    Otherwise, with <cwd> as given and <ROOT> resolved:
-    " Your shell is in <cwd>, outside the repository: run `cd \"<ROOT>\"` first, then the claim." """
-
-FLOW_COMMAND_RE = re.compile(r"(?<![\w.-])agentic\.py(?![\w.-])")  # not .agentic-tmp/, agentic-ai-forge, agentic/
-BACKGROUND_REFUSAL = ("run the flow's commands (agentic.py) in the foreground: a subagent cannot stop a background "
-                      "task. Run it again without run_in_background.")
-
-# .claude/bin/command_log.py
-NEAR_TIMEOUT_SHARE = 0.8  # a starting value, not measured
-
-def suite_time_warnings():
-    """Design 0066 (issue 228): one warning per command of the last run's log whose longest non-cached run took at
-    least NEAR_TIMEOUT_SHARE of its limit (GATE_TIMEOUT_S when `by` starts with "gate:", else
-    min(command_timeout_s(), budget_s()), the cut a command really gets). Runs are grouped by (command, limit); each
-    group gives at most one warning, from its longest run, in the order of the group's first line. Only lines with a string `command` and a number in `seconds` count (step lines have no `command`, raw
-    agent runs have `seconds` null); `by` defaults to "". The warning:
-    "<command> took <s> s in the last run (<by>), <p> % of its <limit> s limit: raise command_timeout_s in
-    .claude/agentic.json, or scope the suite (acceptance.files_command, scoped_tests)"
-    <s>, <limit> and <p> are rounded with round(); <p> is 100 * s / limit. No log, or no line that counts: []."""
-```
-
-- `CLAIM_RE` (guardrail), split over two lines to stay within 120 characters: the script part becomes `(?:"[^"]*agentic(?:\.py)?"|'[^']*agentic(?:\.py)?'|[\w./\\:-]*agentic(?:\.py)?)`. The rest of the pattern is unchanged.
-- The background refusal (guardrail, `universal_checks`): when `tool == "Bash"`, `agent_id or owner_id`, `tinput.get("run_in_background")` is true and `FLOW_COMMAND_RE.search(command)`, `block(BACKGROUND_REFUSAL)`.
-
-- `require_claim`'s text: today's sentence followed by `outside_repo_hint(data.get("cwd"))`.
+None cross a package boundary. `test_releases.py` reads `upgrade.NOTES`, `docs/how-it-works.md` and the `test_*.py` files of `.claude/bin`.
 
 ## 7. Conventions
-- Mirror each module's style.
+- A release test left with no assertion of its own is removed whole, with its class if the class is left empty, and with imports no longer used.
+- Never weaken a remaining assertion.
 - Lines of at most 120 characters.
-- Tests named `test_ac_00N_<behaviour>`.
-- Archived by hand as `docs/architecture/0066-agent-cwd-background-and-suite-time.md`, with its line in `docs/architecture/README.md`.
+- Archived by the maintainer (this session), after implementation and before the PR, as `docs/architecture/0067-release-checks-once.md`, with its line in `docs/architecture/README.md`.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · An absolute path to agentic.py claims, and the claim refusal names the directory (#231)
-  - Scenario: `test_release_claims.Case`.
-  - Action:
-    - an agent (`q1`, qa) runs `python3 C:\repo\.claude\bin\agentic.py claim QA`;
-    - an agent (`q2`, qa) runs `python3 "C:\my repo\.claude\bin\agentic.py" claim QA`;
-    - an agent (`i1`, implementer) with no claim writes a file, with `cwd` `/elsewhere`.
+- AC-001 · The suite is green before and after, with the generic checks in one place
   - Expected:
-    - `q1` holds `QA`;
-    - `q2` is refused with `was already claimed` (its claim was read);
-    - `i1` is refused with `First of all, run`, `Your shell is in /elsewhere` and the repository's root.
-  - Must not: add the hint when `cwd` is inside the repository, or when it is missing.
-  - Check: `test_cycle_za.py`. It fails on `main`.
+    - `python3 -m unittest discover -s .claude/bin -p "test_*.py"` passes;
+    - `test_releases.py` exposes its checks as functions that return a list of problem strings (empty when fine): `notes_out_of_order(keys) -> list[str]`, `pinned_versions(doc_text, keys) -> list[str]`, `stale_pins(texts_by_file, current) -> list[str]`, where `current` is the newest `upgrade.NOTES` key by version tuple (as `test_definitions.py:445`);
+    - its own tests run them on crafted inputs: a tail out of order, a dropped note (2.24.5 missing between 2.24.6 and 2.24.4), docs holding `2.27.2` or `2.24.4`, and a `plugin[` line pinning a version older than `current` each give a non-empty result; the real repository gives empty results;
+    - crafted versions in `test_releases.py` are never written whole (`"2.24." + "4"`), and `stale_pins` on the real repository skips `test_releases.py`, so a version bump never makes it flag itself;
+    - `grep -l 'agentic.py"), "quality"], cwd=ROOT' .claude/bin/test_*.py` lists nothing (the one check left in `test_definitions` uses `AGENTIC`);
+    - `grep -l '"test_acceptance_v222.py").read_text' .claude/bin/test_*.py` lists only `test_releases.py`.
+  - Must not: remove an assertion that names an issue or a doc text.
+  - Check: the existing suite and `test_releases.py`.
   - WP: WP-01
-
-- AC-002 · A flow command in the background is refused to the flow's agents (#231)
-  - Scenario: a temporary repo with the manifest.
-  - Action: QA (`q1`) claims `QA`, then makes a Bash call `python3 .claude/bin/agentic.py suite` with `run_in_background: true`.
-  - Expected: exit 2, stderr holds `in the foreground` and `run_in_background`.
-  - Must not:
-    - refuse the same call without `run_in_background`;
-    - refuse it from the main thread (no `agent_id`, no `AGENTIC_WP`);
-    - refuse another command in the background (`python3 server.py`, and `python3 server.py > .agentic-tmp/server.log 2>&1`).
-  - Check: `test_cycle_za.py`. It fails on `main`.
-  - WP: WP-01
-
-- AC-003 · validate warns when the last run's suite neared its timeout (#228)
-  - Scenario: a temporary repo with the manifest (`test_agentic.Repo(MANIFEST)`, which copies the flow's `.claude/settings.json`: `BASH_MAX_TIMEOUT_MS` 1800000, so `budget_s()` is 1740), `command_timeout_s` at its default of 900 (so the limit is 900), whose `.claude/state/commands.jsonl` holds:
-    - an acceptance run `{"command": "python3 acc.py", "seconds": 850, "by": "verify", "cached": false}`;
-    - a step line `{"step": "verify", "seconds": 600}`;
-    - a raw agent run `{"command": "python3 acc.py x", "seconds": null, "by": "raw:WP-01"}`;
-    - a gate run `{"command": "python3 acc.py a.py", "seconds": 700, "by": "gate:WP-01", "cached": false}`;
-    - a cached line `{"command": "python3 acc.py", "seconds": 0.0, "by": "agent", "cached": true}`;
-    - a run `{"command": "python3 t.py", "seconds": 100, "by": "verify", "cached": false}`.
-  - Action: `agentic.py validate`.
-  - Expected:
-    - exit 0;
-    - one line `warning: python3 acc.py took 850 s in the last run (verify), 94 % of its 900 s limit: ...`;
-    - one line `warning: python3 acc.py a.py took 700 s in the last run (gate:WP-01), 83 % of its 840 s limit: ...`;
-    - no line for the 100 s run.
-  - Must not:
-    - warn without a log;
-    - warn on a line whose `seconds` is `null` (a raw agent run);
-    - make validate fail.
-  - Check: `test_cycle_za.py`. It fails on `main`.
-  - WP: WP-02
-
-- AC-004 · Docs and release 2.27.1
-  - Expected:
-    - the version is at least 2.27.1;
-    - `keys[keys.index("2.27.1") + 1] == "2.27.0"` over `list(upgrade.NOTES)`, and the notes name `231` and `228`;
-    - `docs/how-it-works.md` holds `run_in_background` and `80 %`, and does not hold `2.27.1`;
-    - no `plugin[` line in `test_acceptance_v222.py` names `2.27.0` (written `"2.27." + "0"` in the test);
-    - `quality` exits 0.
-  - Must not: pin the version in the docs.
-  - Check: `test_cycle_za.py`, skipped outside the flow's repo.
-  - WP: WP-03
 
 ### Work packages
 
-#### WP-01 · Claims from anywhere, and no flow command in the background
+#### WP-01 · The v222 pin follows the newest note
 
 - Wave: 1.
-- Files: `.claude/bin/guardrail.py`, `.claude/bin/core.py`.
-- ACs: AC-001, AC-002.
-- Patterns to mirror: `.claude/bin/guardrail.py:297-309`, `.claude/bin/guardrail.py:364-369`.
-- Gotchas:
-  - `guardrail.py` may grow by 9 lines at most (800): the regex and the text live in `core.py`; the check is 2 lines, the claim pattern 1 more, the hint 1, the import 0 to 1.
-  - The background check reads the raw command (`tinput["command"]`) and uses `re.search`.
-  - `outside_repo_hint` resolves both paths, with `Path(cwd).resolve()` inside a `try` (`OSError` gives "").
-  - Neither file is in the quality baseline: no new line over 120 characters.
-- Validation:
-  - `python3 -m unittest discover -s .claude/bin -p test_guardrail.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_release_claims.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_cycle_za.py -k ac_001 -k ac_002`.
+- Files: `.claude/bin/test_acceptance_v222.py`.
+- ACs: AC-001.
+- Patterns to mirror: `.claude/bin/test_definitions.py:442-447`.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_acceptance_v222.py`.
 
-#### WP-02 · The suite-time warning
+#### WP-02 · Generic lines out of test_cycle_b .. test_cycle_m
 
 - Wave: 1.
-- Files: `.claude/bin/command_log.py`, `.claude/bin/agentic.py`.
-- ACs: AC-003.
-- Patterns to mirror: `.claude/bin/command_log.py:78-85`, `.claude/bin/agentic.py:221-231`.
-- Gotchas:
-  - Import `GATE_TIMEOUT_S` from `core`.
-  - A bad `command_timeout_s` already dies in `command_timeout_s()`. Call it once.
-  - `agentic.py` is in the quality baseline: no new long line.
-- Validation:
-  - `python3 -m unittest discover -s .claude/bin -p test_command_log.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_cycle_za.py -k ac_003`.
+- Files: `test_cycle_b.py` to `test_cycle_m.py` (12 files, `.claude/bin/`).
+- ACs: AC-001.
+- Patterns to mirror: `.claude/bin/test_cycle_b.py:213-230`.
+- Validation: `python3 -m unittest discover -s .claude/bin -p "test_cycle_*.py"`.
 
-#### WP-03 · Docs and release 2.27.1
+#### WP-03 · Generic lines out of test_cycle_n .. test_cycle_za
+
+- Wave: 1.
+- Files: `test_cycle_n.py`, `test_cycle_p.py` to `test_cycle_z.py`, `test_cycle_za.py` (13 files, `.claude/bin/`).
+- ACs: AC-001.
+- Patterns to mirror: `.claude/bin/test_cycle_b.py:213-230`.
+- Validation: `python3 -m unittest discover -s .claude/bin -p "test_cycle_*.py"`.
+
+#### WP-04 · Generic lines out of the other release tests
+
+- Wave: 1.
+- Files: the 13 files of WP-04's line in section 4.
+- ACs: AC-001.
+- Patterns to mirror: `.claude/bin/test_fix_cycle4.py:199-216`.
+- Gotchas:
+  - `test_quality_limits.py` and `test_upgrade.py` also test quality and upgrade on temporary repos; touch only their release tests. `test_upgrade.py` has nothing to remove: no edit expected. `test_failure_evidence.py`, `test_fix_routing.py`, `test_quality_limits.py` and `test_release_claims.py` have the `keys[...] + 1` line and the `assertNotIn("<version>", works)` line: remove both.
+  - In `test_release_claims.py`, `class ReleaseTests` is about releasing claims: the version test is `ReleaseFileTests`.
+- Validation: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`.
+
+#### WP-05 · Docs and release 2.27.2
 
 - Wave: 2.
-- Files:
-  - `docs/how-it-works.md`;
-  - `.claude-plugin/plugin.json`;
-  - `.claude/bin/upgrade.py`;
-  - `.claude/flow-budget.json`;
-  - `.claude/bin/test_acceptance_v222.py`.
-- ACs: AC-004.
-- Patterns to mirror: `.claude/bin/upgrade.py:156-170`.
+- Files: `docs/how-it-works.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`.
+- ACs: AC-001.
+- Patterns to mirror: `.claude/bin/upgrade.py:150-160`.
 - Edits:
-  - `how-it-works.md`: the background refusal and the claim hint next to the hook's rules, and the 80 % warning next to `command_timeout_s`.
-  - `.claude/flow-budget.json`: measured after the other packages, with a `why` naming 2.27.1.
-- Validation:
-  - `python3 -m unittest discover -s .claude/bin -p test_lean.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_cycle_za.py -k ac_004`.
+  - `NOTES["2.27.2"]`: one entry naming #224 and design 0067: the flow's own suite checks the release generics once (`test_releases.py`) and runs `quality` once.
+  - `how-it-works.md`: one sentence where the repository's own tests are described, naming `test_releases.py`.
+  - `.claude/flow-budget.json`: `code_lines` measured after the other packages (`test_lean.py` counts `upgrade.py`), with a `why` naming 2.27.2.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_lean.py`.
 
 ```json wp-manifest
 {
   "maintainer": true,
   "stack": ["python"],
   "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(python3 .claude/bin/agentic.py quality)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_za.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_za.py"},
+  "acceptance": {"files": [".claude/bin/test_releases.py"], "command": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
   "work_packages": [
-    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/guardrail.py", ".claude/bin/core.py"],
-     "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/guardrail.py:297-309", ".claude/bin/guardrail.py:364-369"]},
-    {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/bin/command_log.py", ".claude/bin/agentic.py"],
-     "acs": ["AC-003"], "mirror": [".claude/bin/command_log.py:78-85", ".claude/bin/agentic.py:221-231"]},
-    {"id": "WP-03", "wave": 2, "depends_on": ["WP-01", "WP-02"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
-     "acs": ["AC-004"], "mirror": [".claude/bin/upgrade.py:156-170"]}
+    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/test_acceptance_v222.py"],
+     "acs": ["AC-001"], "mirror": [".claude/bin/test_definitions.py:442-447"]},
+    {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/bin/test_cycle_b.py", ".claude/bin/test_cycle_c.py", ".claude/bin/test_cycle_d.py", ".claude/bin/test_cycle_e.py", ".claude/bin/test_cycle_f.py", ".claude/bin/test_cycle_g.py", ".claude/bin/test_cycle_h.py", ".claude/bin/test_cycle_i.py", ".claude/bin/test_cycle_j.py", ".claude/bin/test_cycle_k.py", ".claude/bin/test_cycle_l.py", ".claude/bin/test_cycle_m.py"],
+     "acs": ["AC-001"], "mirror": [".claude/bin/test_cycle_b.py:213-230"]},
+    {"id": "WP-03", "wave": 1, "depends_on": [], "files": [".claude/bin/test_cycle_n.py", ".claude/bin/test_cycle_p.py", ".claude/bin/test_cycle_q.py", ".claude/bin/test_cycle_r.py", ".claude/bin/test_cycle_s.py", ".claude/bin/test_cycle_t.py", ".claude/bin/test_cycle_u.py", ".claude/bin/test_cycle_v.py", ".claude/bin/test_cycle_w.py", ".claude/bin/test_cycle_x.py", ".claude/bin/test_cycle_y.py", ".claude/bin/test_cycle_z.py", ".claude/bin/test_cycle_za.py"],
+     "acs": ["AC-001"], "mirror": [".claude/bin/test_cycle_b.py:213-230"]},
+    {"id": "WP-04", "wave": 1, "depends_on": [], "files": [".claude/bin/test_failure_evidence.py", ".claude/bin/test_faster_runs.py", ".claude/bin/test_fix_cycle4.py", ".claude/bin/test_fix_routing.py", ".claude/bin/test_outside_zone.py", ".claude/bin/test_owner_split_v2.py", ".claude/bin/test_pinned_conflict.py", ".claude/bin/test_qa_baseline.py", ".claude/bin/test_quality_limits.py", ".claude/bin/test_release_claims.py", ".claude/bin/test_short_outputs.py", ".claude/bin/test_upgrade.py", ".claude/bin/test_worktree_hook.py"],
+     "acs": ["AC-001"], "mirror": [".claude/bin/test_fix_cycle4.py:199-216"]},
+    {"id": "WP-05", "wave": 2, "depends_on": ["WP-01"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json"],
+     "acs": ["AC-001"], "mirror": [".claude/bin/upgrade.py:150-160"]}
   ]
 }
 ```
 
 ## 9. Test strategy
-- Hook tests through `Repo.run("hook")` with crafted payloads (`cwd`, `run_in_background`).
-- A hand-written `commands.jsonl` for the warning.
-- `test_cycle_za.py` is written first.
+- Refactor: the existing suite is green before and after.
+- `test_releases.py` tests its own check functions on crafted inputs (AC-001).
+- The full suite's time is measured before and after (`time python3 -m unittest discover -s .claude/bin -p "test_*.py"`).
 - The plan is executed by hand.
 
 ## 10. Decisions
 
 | Decision | Discarded | Why |
 |---|---|---|
-| The hook refuses a flow command in the background (user's choice) | Instructions only | A subagent cannot stop the task once started; a rule in a prompt can be ignored |
-| The refusal covers `agentic.py` only | Every background command | An agent may start and stop a server of its own; the flow's commands are the ones it waits on |
-| A cwd hint plus absolute paths in the claim pattern (user's choice) | Hint only | On Windows the agent's natural fix is an absolute path, which the hook did not read as a claim |
-| The hint lives in `core.py` | In `guardrail.py` | `guardrail.py` is at 791 of 800 lines |
-| Warn at 80 % of the limit, from the last run's log (user's choice) | Projecting from per-file times | The flow does not record per-file times; 80 % is a starting value, not measured |
-| The warning is printed by `validate` | `pipeline-plan` | `pipeline-plan` empties the log first; `/implement` runs validate before launching |
-| Version 2.27.1 | 2.28.0 | Fixes and one warning, no new key |
+| Keep the per-cycle files; remove only the generic lines (user's choice) | Move each cycle's tests into its module's test file | A much larger diff, and the archived designs name the cycle files as their checks |
+| Keep each release's issue and doc assertions | One check that every note names some issue | 16 older notes name no issue number; the per-release assertions are the precise ones |
+| The v222 pin follows the newest note | Keep a pinned version | Every release edited that file only to move the pin |
+| Version 2.27.2 | No release | The repository releases on every merge to main |
 
 ## 11. Risks and open questions
-- Between waves 1 and 2, `test_lean.py` fails on the code budget that WP-03 raises: not a regression.
-- An agent in a linked worktree has a `cwd` outside `ROOT` and is told to `cd` to the main checkout; the hook already treats a worktree's writes through the main checkout's root (`hook.py`). Accepted.
-- A run interrupted before verification leaves only short runs in the log: no warning. That is accepted.
-- The warning reads the commands as the last run displayed them; a renamed command warns once more under its old text.
-- Rollback: install 2.27.0.
+- A removed generic line could have been the only check of something. `test_releases.py` covers the order, the docs pin and stale pins, and `test_definitions` covers the version and quality.
+- The time saved is not measured yet; it will be measured before and after.
+- Rollback: revert the merge.
 
 ## Annex A · Conflict scan
 
 | Pair | Shared contract | Conflict |
 |---|---|---|
-| WP-01 · WP-02 | None | Disjoint files |
-| WP-01 · existing tests | "First of all, run", "was already claimed" | Kept as prefixes |
+| WP-01 .. WP-04 | None: each owns disjoint test files | None |
+| Each package's tests · its code | The remaining assertions of each release test | Kept unchanged |

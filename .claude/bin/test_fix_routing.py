@@ -265,8 +265,6 @@ class ReleaseTests(unittest.TestCase):
         notes = upgrade.NOTES["2.21.2"]
         for word in ("@N", "scope", "qa not run", "-File"):
             self.assertTrue(any(word in n for n in notes), (word, notes))
-        keys = list(upgrade.NOTES)
-        self.assertEqual(keys[keys.index("2.21.2") + 1], "2.21.1", "right above the release it fixes")
 
     def test_ac_011_agents_and_docs(self):
         qa = self.read(".claude/agents/qa.md")
@@ -279,7 +277,6 @@ class ReleaseTests(unittest.TestCase):
             self.assertIn(word, works)
         attempt = next(line for line in works.splitlines() if line.startswith("- **Fix attempt:**"))
         self.assertIn("in this run", attempt)
-        self.assertNotIn("2.21.2", works)
         line = next(x for x in self.read(".claude/commands/implement.md").splitlines() if "`qa_passes`" in x)
         self.assertIn("environment", line)
 

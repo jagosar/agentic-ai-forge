@@ -3,8 +3,6 @@ AC-001 .. AC-003 of docs/architecture/0053-reproduce-conflicts-design-twice.md.
 
 Run: python3 -m unittest discover -s .claude/bin -p test_cycle_m.py
 """
-import json
-import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -53,17 +51,11 @@ class TextTests(unittest.TestCase):
 @FLOW_REPO_ONLY  # it reads this repository's docs and release files
 class ReleaseTests(unittest.TestCase):
     def test_ac_003_release_2_24_15(self):
-        plugin = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
-        self.assertGreaterEqual(tuple(int(n) for n in plugin["version"].split(".")), (2, 24, 15))
         import upgrade
-        keys = list(upgrade.NOTES)
-        self.assertEqual(keys[keys.index("2.24.15") + 1], "2.24.14")
         note = " ".join(upgrade.NOTES["2.24.15"])
         for issue in ("61", "62", "63"):
             self.assertIn(issue, note)
         self.assertIn("Conflict scan", (ROOT / "docs/how-it-works.md").read_text(encoding="utf-8"))
-        q = subprocess.run([sys.executable, str(BIN / "agentic.py"), "quality"], cwd=ROOT, capture_output=True)
-        self.assertEqual(q.returncode, 0, q.stdout.decode()[-400:])
 
 
 if __name__ == "__main__":

@@ -233,13 +233,10 @@ class ReleaseTests(unittest.TestCase):
         notes = upgrade.NOTES["2.21.1"]
         for word in ("Describing", "failing_lines", "gate_denials"):
             self.assertTrue(any(word in n for n in notes), (word, notes))
-        keys = list(upgrade.NOTES)
-        self.assertEqual(keys[keys.index("2.21.1") + 1], "2.21.0", "right above the release it fixes")
         works = (ROOT / "docs/how-it-works.md").read_text(encoding="utf-8")
         gate = next(line for line in works.splitlines() if line.startswith("- **Stop gate:**"))
         self.assertIn("AT=1", gate)
         self.assertIn("failing_lines", works)
-        self.assertNotIn("2.21.1", works)
         implement = (ROOT / ".claude/commands/implement.md").read_text(encoding="utf-8")
         line = next(line for line in implement.splitlines() if "`gate_denials`" in line)
         self.assertIn("`AT`", line)
