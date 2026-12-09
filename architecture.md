@@ -4,7 +4,7 @@ Type: refactor · Size: standard
 ## 1. Goal
 
 The flow's own test suite repeats the same release boilerplate in every per-cycle file (#224). Measured on this branch (2.27.1):
-- 39 files in `.claude/bin` have a release test.
+- 39 files in `.claude/bin` have a release test; 38 carry generic lines (`test_lean_hook.py` has none).
 - 34 of them run `agentic.py quality` on the repository (`cwd=ROOT`), although `test_definitions.test_quality_is_green` already does.
 - 32 read `test_acceptance_v222.py` to check that no stale version is pinned.
 - `test_acceptance_v222.py:229` pins the current version, so every release edits that file.
@@ -12,7 +12,7 @@ The flow's own test suite repeats the same release boilerplate in every per-cycl
 After this change:
 - One new file, `.claude/bin/test_releases.py`, holds the generic checks once:
   - the 2.x tail of `upgrade.NOTES` is in strictly descending order;
-  - `docs/how-it-works.md` pins no version;
+  - `docs/how-it-works.md` holds no `upgrade.NOTES` key from 2.12.0 upward (it legitimately names `1.1.4`, an old baseline format); this replaces each release test's `assertNotIn("<its version>", works)` for every version at once;
   - no `plugin[` line of a test pins a version older than the current one.
 - In each release test, the generic lines go and the release's own checks stay: the issues its note names, and the doc text it asserts.
 - `test_acceptance_v222.py` compares the version with the newest note, so no release edits it again.
@@ -61,7 +61,7 @@ docs/how-it-works.md                     WP-05  the release checks, one sentence
 | The one repository-wide quality check | `.claude/bin/test_definitions.py:490-493` | Stays the only `quality` on ROOT | read |
 | The version equals the newest note | `.claude/bin/test_definitions.py:442-447` | Unchanged; `test_releases` does not repeat it | read |
 | The v222 pin | `.claude/bin/test_acceptance_v222.py:225-231` | `assertEqual(plugin["version"], <the newest note>)` | read |
-| The notes: 1.1.0 .. 2.11.0 ascending, then the newest down to 2.12.0 and 2.2.0 .. 2.0.0 | `.claude/bin/upgrade.py:23-30` | The tail from the newest key to the end is strictly descending | read |
+| The notes: 1.1.0 .. 2.11.0 ascending, then the newest down to 2.12.0 and 2.2.0 .. 2.0.0 | `.claude/bin/upgrade.py:147-160`, `.claude/bin/upgrade.py:555-600` | The tail from the newest key to the end is strictly descending | read |
 | Release tests carry `@FLOW_REPO_ONLY` | `.claude/bin/test_cycle_za.py:111-112` | `test_releases.py` too | read |
 
 ## 5. Data model
@@ -74,7 +74,7 @@ None cross a package boundary. `test_releases.py` reads `upgrade.NOTES`, `docs/h
 - A release test left with no assertion of its own is removed whole, with its class if the class is left empty, and with imports no longer used.
 - Never weaken a remaining assertion.
 - Lines of at most 120 characters.
-- Archived by hand as `docs/architecture/0067-release-checks-once.md`, with its line in `docs/architecture/README.md`.
+- Archived by the maintainer (this session), after implementation and before the PR, as `docs/architecture/0067-release-checks-once.md`, with its line in `docs/architecture/README.md`.
 
 ## 8. Work packages and acceptance criteria
 
@@ -83,7 +83,7 @@ None cross a package boundary. `test_releases.py` reads `upgrade.NOTES`, `docs/h
 - AC-001 · The suite is green before and after, with the generic checks in one place
   - Expected:
     - `python3 -m unittest discover -s .claude/bin -p "test_*.py"` passes;
-    - `test_releases.py` fails when the notes' tail is out of order, when `docs/how-it-works.md` holds `2.27.2`, or when a `plugin[` line pins `"2.27.1"` (checked by hand, then reverted);
+    - `test_releases.py` exposes its checks as functions over text (`notes_out_of_order(keys)`, `pinned_versions(doc_text, keys)`, `stale_pins(test_texts, current)`), and its own tests run them on crafted inputs: a tail out of order, docs holding `2.27.2` or `2.24.4`, and a `plugin[` line pinning `"2.27.1"` each give a non-empty result; the real repository gives empty results;
     - `grep -l 'agentic.py"), "quality"], cwd=ROOT' .claude/bin/test_*.py` lists nothing (the one check left in `test_definitions` uses `AGENTIC`);
     - no file of `.claude/bin` other than `test_releases.py` reads `test_acceptance_v222.py`.
   - Must not: remove an assertion that names an issue or a doc text.
@@ -122,7 +122,9 @@ None cross a package boundary. `test_releases.py` reads `upgrade.NOTES`, `docs/h
 - Files: the 13 files of WP-04's line in section 4.
 - ACs: AC-001.
 - Patterns to mirror: `.claude/bin/test_fix_cycle4.py:199-216`.
-- Gotchas: `test_quality_limits.py` and `test_upgrade.py` also test quality and upgrade on temporary repos; touch only their release tests.
+- Gotchas:
+  - `test_quality_limits.py` and `test_upgrade.py` also test quality and upgrade on temporary repos; touch only their release tests. `test_upgrade.py` may have nothing to remove; `test_failure_evidence.py`, `test_fix_routing.py` and `test_quality_limits.py` only have the `keys[...] + 1` line.
+  - In `test_release_claims.py`, `class ReleaseTests` is about releasing claims: the version test is `ReleaseFileTests`.
 - Validation: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`.
 
 #### WP-05 · Docs and release 2.27.2
@@ -131,6 +133,10 @@ None cross a package boundary. `test_releases.py` reads `upgrade.NOTES`, `docs/h
 - Files: `docs/how-it-works.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`.
 - ACs: AC-001.
 - Patterns to mirror: `.claude/bin/upgrade.py:150-160`.
+- Edits:
+  - `NOTES["2.27.2"]`: one entry naming #224 and design 0067: the flow's own suite checks the release generics once (`test_releases.py`) and runs `quality` once.
+  - `how-it-works.md`: one sentence where the repository's own tests are described, naming `test_releases.py`.
+  - `.claude/flow-budget.json`: `code_lines` measured after the other packages (`test_lean.py` counts `upgrade.py`), with a `why` naming 2.27.2.
 - Validation: `python3 -m unittest discover -s .claude/bin -p test_lean.py`.
 
 ```json wp-manifest
@@ -150,7 +156,7 @@ None cross a package boundary. `test_releases.py` reads `upgrade.NOTES`, `docs/h
      "acs": ["AC-001"], "mirror": [".claude/bin/test_cycle_b.py:213-230"]},
     {"id": "WP-04", "wave": 1, "depends_on": [], "files": [".claude/bin/test_failure_evidence.py", ".claude/bin/test_faster_runs.py", ".claude/bin/test_fix_cycle4.py", ".claude/bin/test_fix_routing.py", ".claude/bin/test_outside_zone.py", ".claude/bin/test_owner_split_v2.py", ".claude/bin/test_pinned_conflict.py", ".claude/bin/test_qa_baseline.py", ".claude/bin/test_quality_limits.py", ".claude/bin/test_release_claims.py", ".claude/bin/test_short_outputs.py", ".claude/bin/test_upgrade.py", ".claude/bin/test_worktree_hook.py"],
      "acs": ["AC-001"], "mirror": [".claude/bin/test_fix_cycle4.py:199-216"]},
-    {"id": "WP-05", "wave": 2, "depends_on": ["WP-01", "WP-02", "WP-03", "WP-04"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json"],
+    {"id": "WP-05", "wave": 2, "depends_on": ["WP-01"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json"],
      "acs": ["AC-001"], "mirror": [".claude/bin/upgrade.py:150-160"]}
   ]
 }
@@ -158,7 +164,7 @@ None cross a package boundary. `test_releases.py` reads `upgrade.NOTES`, `docs/h
 
 ## 9. Test strategy
 - Refactor: the existing suite is green before and after.
-- `test_releases.py` is checked against the three mutations of AC-001 by hand, then reverted.
+- `test_releases.py` tests its own check functions on crafted inputs (AC-001).
 - The full suite's time is measured before and after (`time python3 -m unittest discover -s .claude/bin -p "test_*.py"`).
 - The plan is executed by hand.
 
