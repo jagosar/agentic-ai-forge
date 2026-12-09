@@ -9,7 +9,7 @@ Type: fix · Size: standard
 - **#118 (toolchain case):** an implementer could not find the repository's own Go toolchain (`tools/go/bin/go.exe`, which only appears inside a project script) and skipped compiling. The implementer's brief already carries section 3, Stack (`brief.py:14`), but the architect did not write the toolchain there.
 
 After this change (the user's choices):
-- `pipeline-plan`, which starts a native run, writes a run id; `run-pipeline`, which starts a fallback run, removes it, so a fallback run keeps the plan hash. The run's acceptance files are recorded with it, and they stay valid while the run id matches, even if the plan changes. Without a run id, or when it differs, the plan hash still decides, as today.
+- `pipeline-plan`, which starts every run (the native engine calls it, and so does the fallback engine's prepare step, `pipeline.py:222`), writes a new run id. The run's acceptance files are recorded with it, and they stay valid while the run id matches, even if the plan changes. Without a run id, or when it differs, the plan hash still decides, as today.
 - The stop gate lets a finished report through without running anything when none of the package's files changed since its stage opened. The next verification still runs the suite.
 - `/architect` says: a toolchain the repository carries is named in section 3 by its path, and the `verify` and `allow_bash` commands call it by that path.
 
@@ -27,7 +27,7 @@ Reproduction:
 
 ### Excluded (non-goals)
 - Leaving `architecture.md` out of the cache key: the flow's own tests read it.
-- A run id for the fallback engine (`run-pipeline`): it removes any leftover id and keeps the plan hash.
+- Keeping the run id across a resume: a resumed run calls `pipeline-plan` again and gets a new id.
 - A `toolchain` manifest key (the user chose the architect rule).
 - The classifier's refusals of allowed commands (#118's other cases).
 
@@ -38,10 +38,9 @@ Python 3.9+ (standard library only).
 ```
 .claude/bin/command_log.py               WP-01  reset writes the run id; run_id()
 .claude/bin/core.py                      WP-01  RUN_ID path
-.claude/bin/launch.py                    WP-01  run_pipeline clears the run id
-.claude/bin/stage.py                     WP-02  run files keyed by run id; the gate's skip
-.claude/bin/test_faster_runs.py          WP-02  the stored record's check ignores "run"
-.claude/bin/test_guardrail.py            WP-02  the cap test changes a file of WP-01 after open-stage 1
+.claude/bin/stage.py                     WP-01  run files keyed by run id; the gate's skip
+.claude/bin/test_faster_runs.py          WP-01  the stored record's check ignores "run"
+.claude/bin/test_guardrail.py            WP-01  the cap test changes a file of WP-01 after open-stage 1
 .claude/commands/architect.md            WP-03  the toolchain rule
 docs/how-it-works.md                     WP-03
 .claude-plugin/plugin.json               WP-03  2.27.3
@@ -62,7 +61,8 @@ docs/how-it-works.md                     WP-03
 | A package's stage label | `.claude/bin/core.py:448-452` | `stage_of(owner_id)` | read |
 | The gate's tests | `.claude/bin/test_faster_runs.py:48-91`, `.claude/bin/test_faster_runs.py:238-252` | `Case`, `wave_zero`, `counter`, `report` | read |
 | Tests that pin the old behaviour | `.claude/bin/test_faster_runs.py:214-215`, `.claude/bin/test_guardrail.py:228-240` | The first compares `plan` and `files` only; the second writes `src/a.py` after `open-stage 1`, so the gate runs and counts `denial 1 of 2` | read |
-| The fallback run's start | `.claude/bin/launch.py:645-660` | `command_log.clear_run_id()` first | read |
+| Both engines start a run with `pipeline-plan` | `.claude/bin/agentic.py:238-244`, `.claude/bin/pipeline.py:222` | One run id per run, in both engines | read |
+| `check_stage` leaves out ignored and build-output paths when it compares snapshots | `.claude/bin/stage.py:213-219` | `unchanged_since_stage` filters the same way | read |
 | The architect's `allow_bash` and `verify` bullets | `.claude/commands/architect.md:221-222` | The toolchain rule goes after them | read |
 | The release notes, 2.x newest first | `.claude/bin/upgrade.py:150-160` | `NOTES["2.27.3"]` before `"2.27.2"` | read |
 
@@ -82,9 +82,6 @@ def run_id():
 # reset() also writes a new id: STATE.mkdir(parents=True, exist_ok=True); RUN_ID.write_text(uuid.uuid4().hex),
 # in its own try (OSError is ignored).
 
-def clear_run_id():
-    """Removes RUN_ID (missing_ok; OSError ignored). run_pipeline calls it first: a fallback run has no run id."""
-
 # .claude/bin/stage.py
 def stored_run_files():
     """The files recorded for this run, or None. Kept when the record's run id equals run_id() (both not None),
@@ -92,8 +89,10 @@ def stored_run_files():
 
 def unchanged_since_stage(manifest, owner_id):
     """Design 0068 (issue 237): True when the package's files (its manifest `files`, matched with owns) have the
-    same content as in its stage's snapshot (snapshot-<stage_of(owner_id)>.json), paths added or removed included.
-    False when the snapshot cannot be read."""
+    same content as in its stage's snapshot (snapshot-<stage_of(owner_id)>.json), paths added or removed included,
+    leaving out the paths check_stage leaves out (DEFAULT_IGNORE plus the manifest's ignore, and build outputs,
+    unless the path is tracked). False when the snapshot cannot be read or digest() fails (OSError, ValueError,
+    subprocess.CalledProcessError)."""
 ```
 
 - `write_run_files(files)` writes `{"plan": plan_hash(), "run": run_id(), "files": files}`; both callers (`record_run_files` and `open_stage`) get it unchanged.
@@ -120,16 +119,13 @@ def unchanged_since_stage(manifest, owner_id):
   - Expected: `acc.py` receives `acceptance/test_new.py`, and the output holds `of this run`.
   - Must not:
     - keep the list for a stored record whose run id differs from the current one and whose plan hash differs: the whole command runs;
-    - change the behaviour without a run id: a revised plan with no `run-id` file (or after `clear_run_id()`) runs the whole command, as today.
+    - change the behaviour without a run id: a revised plan with no `run-id` file runs the whole command, as today.
   - Check: `test_cycle_zb.py`. It fails on `main`.
-  - WP: WP-02
+  - WP: WP-01
 
 - AC-002 · `reset` writes a new run id each time (#237)
-  - Action: in a `test_faster_runs.Case` repo, through `Case.py(...)` (the flow's modules imported against the temporary repo): `command_log.reset()` twice, then `command_log.clear_run_id()`.
-  - Expected:
-    - `run_id()` returns a 32-character hex id after each reset, and the two ids differ;
-    - after `clear_run_id()`, `run_id()` is None;
-    - `launch.run_pipeline`'s source calls `clear_run_id` (a fallback run keeps the plan hash).
+  - Action: in a `test_faster_runs.Case` repo, through `Case.py(...)` (the flow's modules imported against the temporary repo): `command_log.reset()` twice.
+  - Expected: `run_id()` returns a 32-character hex id after each reset, and the two ids differ.
   - Must not: fail when no state folder exists yet (`reset` creates it).
   - Check: `test_cycle_zb.py`.
   - WP: WP-01
@@ -144,9 +140,9 @@ def unchanged_since_stage(manifest, owner_id):
   - Must not:
     - skip after WP-01 changed one of its files: the gate runs and refuses (exit 2);
     - skip because another package's file changed: only WP-01's own files decide;
-    - skip when the snapshot is missing.
+    - skip when the snapshot is missing (the test deletes `.claude/state/snapshot-1.json`).
   - Check: `test_cycle_zb.py`. It fails on `main`.
-  - WP: WP-02
+  - WP: WP-01
 
 - AC-004 · Docs and release 2.27.3
   - Expected:
@@ -160,31 +156,22 @@ def unchanged_since_stage(manifest, owner_id):
 
 ### Work packages
 
-#### WP-01 · The run id
+#### WP-01 · The run id, run files by run id, and the gate's skip
 
 - Wave: 1.
-- Files: `.claude/bin/command_log.py`, `.claude/bin/core.py`, `.claude/bin/launch.py`.
-- ACs: AC-002.
-- Patterns to mirror: `.claude/bin/command_log.py:211-220`.
-- Gotchas: neither file is in the quality baseline, so add no new line over 120 characters.
-- Validation:
-  - `python3 -m unittest discover -s .claude/bin -p test_command_log.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_cycle_zb.py -k ac_002`.
-
-#### WP-02 · Run files by run id, and the gate's skip
-
-- Wave: 1.
-- Files: `.claude/bin/stage.py`, `.claude/bin/test_faster_runs.py`, `.claude/bin/test_guardrail.py`.
-- ACs: AC-001, AC-003.
-- Contracts consumed by signature: `run_id()` and `RUN_ID` (WP-01).
-- Patterns to mirror: `.claude/bin/stage.py:285-322`, `.claude/bin/stage.py:525-560`.
+- Files: `.claude/bin/command_log.py`, `.claude/bin/core.py`, `.claude/bin/stage.py`, `.claude/bin/test_faster_runs.py`, `.claude/bin/test_guardrail.py`.
+- ACs: AC-001, AC-002, AC-003.
+- Patterns to mirror: `.claude/bin/command_log.py:211-220`, `.claude/bin/stage.py:285-322`, `.claude/bin/stage.py:525-560`.
 - Gotchas:
-  - `stage.py` has 576 lines (limit 800), and is not in the quality baseline.
+  - `stage.py` has 576 lines (limit 800); none of the three modules is in the quality baseline: no new line over 120 characters.
   - `digest()` hashes the tracked files; compare only the package's paths.
   - Keep `unchanged_since_stage` inside the gate's `try`.
+  - `test_faster_runs.py:214-215` compares `plan` and `files` only; `test_guardrail.py:228-240` writes `src/a.py` after `open-stage 1`.
 - Validation:
+  - `python3 -m unittest discover -s .claude/bin -p test_command_log.py`;
   - `python3 -m unittest discover -s .claude/bin -p test_faster_runs.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_cycle_zb.py -k ac_001 -k ac_003`.
+  - `python3 -m unittest discover -s .claude/bin -p test_guardrail.py`;
+  - `python3 -m unittest discover -s .claude/bin -p test_cycle_zb.py -k ac_001 -k ac_002 -k ac_003`.
 
 #### WP-03 · The toolchain rule, docs and release 2.27.3
 
@@ -196,7 +183,7 @@ def unchanged_since_stage(manifest, owner_id):
   - `architect.md`, after the `verify` bullet: "A toolchain the repository carries (for example `tools/go/bin/go`) is named in section 3 by its path, and the `verify` and `allow_bash` commands call it by that path: the implementers' brief carries section 3, not the project's scripts."
   - `how-it-works.md`, next to the stop gate: the run id that keeps the run's files across a plan revision, and the gate that lets a report through when the package changed no file since its stage opened.
   - `NOTES["2.27.3"]`: two entries, naming #237 and #118.
-  - `.claude/flow-budget.json`: measured after the other packages, with a `why` naming 2.27.3.
+  - `.claude/flow-budget.json`: `code_lines` and `prompt_bytes` as `test_lean.py` prints them in its failure message once the other edits are in, with a `why` naming 2.27.3.
 - Validation:
   - `python3 -m unittest discover -s .claude/bin -p test_lean.py`;
   - `python3 -m unittest discover -s .claude/bin -p test_cycle_zb.py -k ac_004`.
@@ -210,11 +197,9 @@ def unchanged_since_stage(manifest, owner_id):
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
   "work_packages": [
-    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/command_log.py", ".claude/bin/core.py", ".claude/bin/launch.py"],
-     "acs": ["AC-002"], "mirror": [".claude/bin/command_log.py:211-220"]},
-    {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/bin/stage.py", ".claude/bin/test_faster_runs.py", ".claude/bin/test_guardrail.py"],
-     "acs": ["AC-001", "AC-003"], "mirror": [".claude/bin/stage.py:285-322", ".claude/bin/stage.py:525-560"]},
-    {"id": "WP-03", "wave": 2, "depends_on": ["WP-01", "WP-02"], "files": [".claude/commands/architect.md", "docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json"],
+    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/command_log.py", ".claude/bin/core.py", ".claude/bin/stage.py", ".claude/bin/test_faster_runs.py", ".claude/bin/test_guardrail.py"],
+     "acs": ["AC-001", "AC-002", "AC-003"], "mirror": [".claude/bin/command_log.py:211-220", ".claude/bin/stage.py:285-322", ".claude/bin/stage.py:525-560"]},
+    {"id": "WP-03", "wave": 2, "depends_on": ["WP-01"], "files": [".claude/commands/architect.md", "docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json"],
      "acs": ["AC-004"], "mirror": [".claude/bin/upgrade.py:150-160", ".claude/commands/architect.md:221-222"]}
   ]
 }
@@ -233,11 +218,12 @@ def unchanged_since_stage(manifest, owner_id):
 | The gate skips a package whose files are unchanged since its stage opened (user's choice, simple rule) | Skip only in fix attempts | Telling a fix attempt from a first one needs new state; a first attempt that changes nothing is rare, and the next verification catches it |
 | A rule in `/architect` for a repository's own toolchain (user's choice) | A `toolchain` manifest key | Section 3 is already in every brief |
 | `architecture.md` stays in the cache key | Leave it out | The flow's own tests read it; a skipped gate already avoids the rerun |
+| One package for the run id and its readers, then the docs | Two packages in one wave | The readers need the run id's code, not only its signature (plan review); the chain is two waves on purpose |
 | Version 2.27.3 | 2.28.0 | Fixes and one rule, no new key |
 
 ## 11. Risks and open questions
 - A package that reports `DONE` on a first attempt without changing any file passes the gate. Its failures reach the next verification and a fix cycle. This is accepted.
-- The fallback engine keeps the plan hash: a revision during a fallback run still drops the list.
+- A resumed run gets a new run id, so a resume after a plan revision (stop, revise, resume) still drops the list. This is accepted.
 - An unchanged package now passes before the stale-build check of design 0065: nothing it did could have made the build stale, and the next verification builds first.
 - Rollback: install 2.27.2.
 
@@ -245,5 +231,5 @@ def unchanged_since_stage(manifest, owner_id):
 
 | Pair | Shared contract | Conflict |
 |---|---|---|
-| WP-01 · WP-02 | `run_id()` and `RUN_ID` | Fixed in section 6 |
-| WP-02 · existing tests | The scoped gate and the stored list (`test_faster_runs.py`) | Unchanged when the run id is absent or the files changed |
+| WP-01 · WP-03 | None (WP-03 writes docs and release files) | None |
+| WP-01 · existing tests | The scoped gate and the stored list (`test_faster_runs.py`) | Unchanged when the run id is absent or the files changed |
