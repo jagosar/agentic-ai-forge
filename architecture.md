@@ -67,6 +67,9 @@ docs/how-it-works.md                     WP-03
 | The run record and the summaries of `qa_test_repairs` | `.claude/workflows/agentic-implement.js:454`, `.claude/bin/pipeline.py:76-79`, `.claude/bin/test_pipeline.py:183-184`, `.claude/bin/test_pipeline.py:249`, `.claude/bin/test_workflow.mjs:632` | `at_test_repairs` goes beside it, with `{files, status}` in the summaries and the compared keys | read |
 | The spec's prompts; `test_pipeline` checks that the briefed prompts carry `{brief}` | `.claude/workflows/pipeline-spec.json:20-26`, `.claude/bin/test_pipeline.py:258-264` | `at_repair` carries `{brief}`, `{failing}` and no `{rules}` (the test-author's prompts carry none) | read |
 | The QA repair's scenario, and the world's test-author answers (`decl["test_author"]`, a list picks per call) | `.claude/bin/conformance.json:3874-3900`, `.claude/bin/test_pipeline.py:103-107` | The two new scenarios mirror it | read |
+| `test_faster_runs` bounds the verify steps of every conformance scenario by `1 + fix_cycles + len(qa_test_repairs)` | `.claude/bin/test_faster_runs.py:381-400` | The bound gains `+ len(run.get("at_test_repairs") or [])`: an AT repair verifies once more | read |
+| `/implement` documents every run-record key | `.claude/commands/implement.md:80` | `at_test_repairs` gets its line beside `qa_test_repairs` | read |
+| The scoped close reaches the edited old test through the files changed since the stage opened | `.claude/bin/stage.py:302-310` | `live_run_files` picks up `acceptance/test_old.py`; it is then written into this run's files | read |
 | Line budgets: the JS file has 1365 lines against 1370 (stored 1340); `pipeline.py` 784 of 800 | `.claude/quality-baseline.json:54-57` | The maintainer raises the JS file's stored lines to 1360 by hand before WP-02 (section 10) | read |
 
 ## 5. Data model
@@ -94,6 +97,9 @@ def zone_lines(manifest, found, phase, scan, zone):
     6. When `DONE` and the close is ok: `seq(WAVE_TAIL, 'verify')` and `again` with its steps.
     7. When `DONE` and the close fails: stop `verification`, "the test-author's repair of old tests did not pass the close of the acceptance stage".
     8. Otherwise (`BLOCKED`, or no report): return `null`/`None`, so the caller stops with `NO_OWNER` as today.
+  - Return shapes, as `repair_qa_tests` / `repairQaTests`: Python `("again", steps)`, `("end", self.stop(...))` or `None`; JS `{again: true, post}`, `{end}` or `null`.
+  - It adds no `run.stages` entry (as the QA repair).
+  - The two stop texts are module constants, the same in both engines: `AT_NOT_OPENED` = "the acceptance stage could not be opened to repair its tests" and `AT_REPAIR_FAILED` = "the test-author's repair of old tests did not pass the close of the acceptance stage".
 - **`at_repair` prompt** (the spec and the JS, the same text):
 
 ```text
@@ -143,6 +149,7 @@ Change a test only where architecture.md changed the behaviour it reads, and nam
       - expected: `result` `OK`; the agents include `test-author:test-author (old tests)`; its prompt holds `acceptance/test_old.py`; the gates hold `close-stage acceptance AT=done@1 --expect green --fix`; `at_test_repairs` is `[{"files": ["acceptance/test_old.py"], "status": "DONE"}]`.
     - `the test-author keeps an old test that still holds`:
       - the same, with the test-author answering `BLOCKED`;
+      - `decl["test_author"]` is a list in both scenarios: `DONE` first (the wave-0 writer), then the repair's answer;
       - expected: `failed_stage` `verification`, `detail` starting with the `NO_OWNER` text, the gates hold `close-stage acceptance AT=blocker`, and there is one test-author (old tests) call.
   - Must not:
     - change the scenarios `verification fails with no owner` or `a red test in QA's zone is repaired by QA`;
@@ -173,9 +180,10 @@ Change a test only where architecture.md changed the behaviour it reads, and nam
 - Gotchas:
   - `stage.close_stage` already has the `fix` flag from `--fix`; reuse it.
   - The wave-0 `--expect red` close keeps its behaviour.
+  - The scoped green close reaches the edited old test only through `live_run_files` (`stage.py:302-310`), which also writes it into this run's files. Keep it so.
+  - `verification.py` is not in `quality-baseline.json`: no new line over 120 characters.
 - Validation:
   - `python3 -m unittest discover -s .claude/bin -p test_cycle_w.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_faster_runs.py`;
   - `python3 -m unittest discover -s .claude/bin -p test_cycle_y.py -k ac_001 -k ac_002`.
 
 #### WP-02 · The test-author's repair of old tests, in both engines
@@ -189,6 +197,7 @@ Change a test only where architecture.md changed the behaviour it reads, and nam
   - `.claude/bin/conformance.json`;
   - `.claude/bin/test_pipeline.py`;
   - `.claude/bin/test_workflow.mjs`;
+  - `.claude/bin/test_faster_runs.py`;
   - `.claude/agents/test-author.md`.
 - ACs: AC-003.
 - Patterns to mirror: `.claude/bin/pipeline_repair.py:162-196`, `.claude/workflows/agentic-implement.js:855-870`.
@@ -196,9 +205,13 @@ Change a test only where architecture.md changed the behaviour it reads, and nam
   - Precondition: the JS file's stored lines is 1360 (`grep -A2 'agentic-implement.js' .claude/quality-baseline.json` shows it).
   - `pipeline.py` has 16 lines left (784 of 800): the method goes in `pipeline_repair.py`; `pipeline.py` gains the flag, the record key and the `or` call only.
   - `test-author.md` gains one paragraph on the repair of old tests, holding "old tests".
+  - `test_faster_runs.py:388`: the bound gains `+ len(run.get("at_test_repairs") or [])`, or the new DONE scenario fails it.
+  - `test_pipeline.py:258`: add `at_repair` to the `briefed` tuple.
+  - `test_workflow.mjs` is not in `quality-baseline.json`: no new line over 120 characters.
 - Validation:
   - `node .claude/bin/test_workflow.mjs`;
   - `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`;
+  - `python3 -m unittest discover -s .claude/bin -p test_faster_runs.py`;
   - `python3 -m unittest discover -s .claude/bin -p test_cycle_y.py -k ac_003`.
 
 #### WP-03 · Docs and release 2.26.1
@@ -206,6 +219,7 @@ Change a test only where architecture.md changed the behaviour it reads, and nam
 - Wave: 2.
 - Files:
   - `docs/how-it-works.md`;
+  - `.claude/commands/implement.md`;
   - `.claude-plugin/plugin.json`;
   - `.claude/bin/upgrade.py`;
   - `.claude/flow-budget.json`;
@@ -213,6 +227,7 @@ Change a test only where architecture.md changed the behaviour it reads, and nam
 - ACs: AC-004.
 - Patterns to mirror: `.claude/bin/upgrade.py:156-161`.
 - `how-it-works.md`: the paragraph on QA's red tests gains the AT repair (`at_suspects`, `at_test_repairs`) and the scoped green close.
+- `implement.md`: a line for `at_test_repairs` after the `qa_test_repairs` one (line 80).
 - `.claude/flow-budget.json`: measured after the other packages and this package's `upgrade.py` edit, with a `why` naming 2.26.1.
 - Validation:
   - `python3 -m unittest discover -s .claude/bin -p test_lean.py`;
@@ -229,9 +244,9 @@ Change a test only where architecture.md changed the behaviour it reads, and nam
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/verification.py", ".claude/bin/stage.py"],
      "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/verification.py:698-736", ".claude/bin/stage.py:412-418"]},
-    {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/bin/pipeline.py", ".claude/bin/pipeline_repair.py", ".claude/workflows/agentic-implement.js", ".claude/workflows/pipeline-spec.json", ".claude/bin/conformance.json", ".claude/bin/test_pipeline.py", ".claude/bin/test_workflow.mjs", ".claude/agents/test-author.md"],
+    {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/bin/pipeline.py", ".claude/bin/pipeline_repair.py", ".claude/workflows/agentic-implement.js", ".claude/workflows/pipeline-spec.json", ".claude/bin/conformance.json", ".claude/bin/test_pipeline.py", ".claude/bin/test_workflow.mjs", ".claude/bin/test_faster_runs.py", ".claude/agents/test-author.md"],
      "acs": ["AC-003"], "mirror": [".claude/bin/pipeline_repair.py:162-196", ".claude/workflows/agentic-implement.js:855-870"]},
-    {"id": "WP-03", "wave": 2, "depends_on": ["WP-01", "WP-02"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
+    {"id": "WP-03", "wave": 2, "depends_on": ["WP-01", "WP-02"], "files": ["docs/how-it-works.md", ".claude/commands/implement.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
      "acs": ["AC-004"], "mirror": [".claude/bin/upgrade.py:156-161"]}
   ]
 }
