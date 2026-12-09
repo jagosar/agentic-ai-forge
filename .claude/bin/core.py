@@ -254,6 +254,24 @@ def qa_entity(manifest):
     qa = manifest.get("qa", {})
     return {"id": "QA", "files": qa.get("files", QA_DEFAULT_FILES), "allow_bash": qa.get("allow_bash", [])}
 
+FLOW_COMMAND_RE = re.compile(r"(?<![\w.-])agentic\.py(?![\w.-])")  # not .agentic-tmp/, agentic-ai-forge, agentic/
+BACKGROUND_REFUSAL = ("run the flow's commands (agentic.py) in the foreground: a subagent cannot stop a background "
+                      "task. Run it again without run_in_background.")
+
+
+def outside_repo_hint(cwd):
+    """Design 0066 (issue 231): the hint for an agent whose shell is outside the repository, or ""."""
+    if not cwd:
+        return ""
+    try:
+        root, here = ROOT.resolve(), Path(cwd).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return ""
+    if here == root or root in here.parents:
+        return ""
+    return f" Your shell is in {cwd}, outside the repository: run `cd \"{root}\"` first, then the claim."
+
+
 def at_entity(manifest):
     at = manifest.get("acceptance", {})
     return {"id": "AT", "files": at.get("files", AT_DEFAULT_FILES), "allow_bash": at.get("allow_bash", []),
