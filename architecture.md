@@ -4,14 +4,14 @@ Type: refactor · Size: standard
 ## 1. Goal
 
 The flow's own test suite repeats the same release boilerplate in every per-cycle file (#224). Measured on this branch (2.27.1):
-- 39 files in `.claude/bin` have a release test; 38 carry generic lines (`test_lean_hook.py` has none).
+- 39 files in `.claude/bin` have a release test; 37 carry generic lines, plus the v222 pin (`test_lean_hook.py` and `test_upgrade.py` have none).
 - 34 of them run `agentic.py quality` on the repository (`cwd=ROOT`), although `test_definitions.test_quality_is_green` already does.
 - 32 read `test_acceptance_v222.py` to check that no stale version is pinned.
 - `test_acceptance_v222.py:229` pins the current version, so every release edits that file.
 
 After this change:
 - One new file, `.claude/bin/test_releases.py`, holds the generic checks once:
-  - the 2.x tail of `upgrade.NOTES` is in strictly descending order;
+  - the 2.x tail of `upgrade.NOTES` (from the newest key to the end) is strictly descending, and from 2.13.0 upward each key is directly above its predecessor: a patch `X.Y.Z` with `Z > 0` above `X.Y.(Z-1)`, a `X.Y.0` above some `X.(Y-1).N`. This keeps what the `keys[keys.index(...) + 1]` lines checked, a dropped note included;
   - `docs/how-it-works.md` holds no `upgrade.NOTES` key from 2.12.0 upward (it legitimately names `1.1.4`, an old baseline format); this replaces each release test's `assertNotIn("<its version>", works)` for every version at once;
   - no `plugin[` line of a test pins a version older than the current one.
 - In each release test, the generic lines go and the release's own checks stay: the issues its note names, and the doc text it asserts.
@@ -83,9 +83,11 @@ None cross a package boundary. `test_releases.py` reads `upgrade.NOTES`, `docs/h
 - AC-001 · The suite is green before and after, with the generic checks in one place
   - Expected:
     - `python3 -m unittest discover -s .claude/bin -p "test_*.py"` passes;
-    - `test_releases.py` exposes its checks as functions over text (`notes_out_of_order(keys)`, `pinned_versions(doc_text, keys)`, `stale_pins(test_texts, current)`), and its own tests run them on crafted inputs: a tail out of order, docs holding `2.27.2` or `2.24.4`, and a `plugin[` line pinning `"2.27.1"` each give a non-empty result; the real repository gives empty results;
+    - `test_releases.py` exposes its checks as functions that return a list of problem strings (empty when fine): `notes_out_of_order(keys) -> list[str]`, `pinned_versions(doc_text, keys) -> list[str]`, `stale_pins(texts_by_file, current) -> list[str]`, where `current` is the newest `upgrade.NOTES` key by version tuple (as `test_definitions.py:445`);
+    - its own tests run them on crafted inputs: a tail out of order, a dropped note (2.24.5 missing between 2.24.6 and 2.24.4), docs holding `2.27.2` or `2.24.4`, and a `plugin[` line pinning a version older than `current` each give a non-empty result; the real repository gives empty results;
+    - crafted versions in `test_releases.py` are never written whole (`"2.24." + "4"`), and `stale_pins` on the real repository skips `test_releases.py`, so a version bump never makes it flag itself;
     - `grep -l 'agentic.py"), "quality"], cwd=ROOT' .claude/bin/test_*.py` lists nothing (the one check left in `test_definitions` uses `AGENTIC`);
-    - no file of `.claude/bin` other than `test_releases.py` reads `test_acceptance_v222.py`.
+    - `grep -l '"test_acceptance_v222.py").read_text' .claude/bin/test_*.py` lists only `test_releases.py`.
   - Must not: remove an assertion that names an issue or a doc text.
   - Check: the existing suite and `test_releases.py`.
   - WP: WP-01
@@ -123,7 +125,7 @@ None cross a package boundary. `test_releases.py` reads `upgrade.NOTES`, `docs/h
 - ACs: AC-001.
 - Patterns to mirror: `.claude/bin/test_fix_cycle4.py:199-216`.
 - Gotchas:
-  - `test_quality_limits.py` and `test_upgrade.py` also test quality and upgrade on temporary repos; touch only their release tests. `test_upgrade.py` may have nothing to remove; `test_failure_evidence.py`, `test_fix_routing.py` and `test_quality_limits.py` only have the `keys[...] + 1` line.
+  - `test_quality_limits.py` and `test_upgrade.py` also test quality and upgrade on temporary repos; touch only their release tests. `test_upgrade.py` has nothing to remove: no edit expected. `test_failure_evidence.py`, `test_fix_routing.py`, `test_quality_limits.py` and `test_release_claims.py` have the `keys[...] + 1` line and the `assertNotIn("<version>", works)` line: remove both.
   - In `test_release_claims.py`, `class ReleaseTests` is about releasing claims: the version test is `ReleaseFileTests`.
 - Validation: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`.
 
