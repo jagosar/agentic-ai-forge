@@ -153,6 +153,14 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.27.1": [
+        "Agents are told where to claim from (#231, design 0066): the claim is read from an absolute path to "
+        "agentic.py, a Windows one included, and an agent whose shell is outside the repository is told its directory "
+        "and the root to cd to. The hook refuses an agentic.py command a subagent runs with run_in_background, "
+        "since no subagent can stop a background task.",
+        "validate warns before a run when the last run's log shows a command that took 80 % or more of the limit it "
+        "was cut at, command_timeout_s or the Bash budget, or the gate's 840 s (#228).",
+    ],
     "2.27.0": [
         "Acceptance refuses a stale build output (#230, design 0065). A manifest may add `acceptance.build`, "
         "`{\"outputs\": [...], \"sources\": [...]}`: when the newest source is newer than the newest output, or "
