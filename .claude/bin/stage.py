@@ -290,12 +290,17 @@ def plan_hash():
         return None
 
 def stored_run_files():
-    """The files recorded for this plan, or None: nothing recorded, unreadable, or another plan's."""
+    """The files recorded for this run, or None: nothing recorded, unreadable, or another run's. The same run id
+    keeps them across a revised plan (design 0068); without one, the plan's hash decides."""
     try:
         data = json.loads(RUN_FILES.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if not isinstance(data, dict) or data.get("plan") != plan_hash() or not isinstance(data.get("files"), list):
+    if not isinstance(data, dict) or not isinstance(data.get("files"), list):
+        return None
+    current = command_log.run_id()
+    same_run = current is not None and data.get("run") == current
+    if not same_run and data.get("plan") != plan_hash():
         return None
     return [f for f in data["files"] if isinstance(f, str)]
 
@@ -319,7 +324,8 @@ def run_files(manifest, stored=None):
 
 def write_run_files(files):
     STATE.mkdir(parents=True, exist_ok=True)
-    RUN_FILES.write_text(json.dumps({"plan": plan_hash(), "files": files}), encoding="utf-8")
+    RUN_FILES.write_text(json.dumps({"plan": plan_hash(), "run": command_log.run_id(), "files": files}),
+                         encoding="utf-8")
 
 def record_run_files(manifest):
     """At the close of the acceptance stage (a repair's close too): the run's files, kept for the gate."""
@@ -522,6 +528,21 @@ def own_failure(manifest, owner_id, lines):
     own = [line for line in text.splitlines() if any(m in line for m in markers)]
     return own or lines[-3:]
 
+def unchanged_since_stage(manifest, owner_id):
+    """Design 0068 (issue 237): True when the package's files are as its stage's snapshot left them (added and removed
+    paths included, ignored paths and build outputs left out as check_stage does); False when unknown."""
+    try:
+        before = json.loads((STATE / f"snapshot-{stage_of(owner_id)}.json").read_text(encoding="utf-8"))
+        after = digest()
+        tracked = index_files()
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return False
+    mine = wps(manifest).get(owner_id, {}).get("files", [])
+    patterns = DEFAULT_IGNORE + manifest.get("ignore", [])
+    changed = [p for p in before.keys() | after.keys() if before.get(p) != after.get(p)
+               and (p in tracked or not (ignored(p, patterns) or is_build_output(p)))]
+    return not [p for p in changed if any(owns(f, p) for f in mine)]
+
 def gate_check(owner_id, status):
     """The stop gate. None lets the report through; a list of lines refuses it (the agent reads them and goes on).
     Lets through when the report is not finished, there is no acceptance command, the package used up its denials,
@@ -533,6 +554,8 @@ def gate_check(owner_id, status):
         manifest = load_manifest()
         cmd = at_entity(manifest)["command"]
         if not cmd or gate_denials(lambda d: None).get(owner_id, {}).get("denials", 0) >= GATE_MAX_DENIALS:
+            return None
+        if unchanged_since_stage(manifest, owner_id):  # design 0068: nothing of the package changed since its stage
             return None
         stale = stale_build(manifest)
         if stale:  # design 0065: the tests would read an old build output

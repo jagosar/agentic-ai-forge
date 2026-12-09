@@ -53,6 +53,7 @@ SESSION_WINDOW_S = 600  # sessions-check: another session's hook call newer than
 SESSION_SHOWN_CHARS = 8  # how much of a session id sessions-check shows
 GATE_MAX_DENIALS = 2  # per WP and stage; afterwards the report is let through
 GATE_MAX_LINES = 40  # lines shown to the agent in a denial
+RUN_ID = STATE / "run-id"  # the current run's id, written when pipeline-plan starts it (design 0068)
 RUN_FILES = STATE / "acceptance-files.json"  # the acceptance files this run wrote, with its plan's hash
 FILES_TOKEN = "{files}"  # where they go in the manifest's acceptance.files_command
 GATE_TIMEOUT_S = 840  # below the hook's 900 s, so the gate times out before the CLI kills the hook

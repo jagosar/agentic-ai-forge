@@ -212,7 +212,8 @@ class ScopedCloseTests(Case):
         self.assertIn("RED", close.stdout)
         self.assertIn("(1 acceptance file(s) of this run)", close.stdout)
         plan = hashlib.sha256((self.repo.dir / "architecture.md").read_bytes()).hexdigest()
-        self.assertEqual(self.stored(), {"plan": plan, "files": ["acceptance/test_new.py"]})
+        stored = self.stored()  # design 0068 adds the run id beside them
+        self.assertEqual((stored["plan"], stored["files"]), (plan, ["acceptance/test_new.py"]))
 
     def test_ac_004_without_the_field_the_whole_command_runs(self):
         self.repo = Repo(dict(MANIFEST, acceptance={"files": ["acceptance/"], "command": A}))
