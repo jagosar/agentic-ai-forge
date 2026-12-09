@@ -36,6 +36,7 @@ Reproduction:
 - Running the build from the flow (the user chose the check).
 - The classifier's refusal of an allowed command (#118).
 - The close of a stage (`--expect red|green`) and the verification: verification runs `verify.build` before acceptance.
+- `agentic.py suite` (QA's whole-suite run): QA runs after verification, which builds first.
 - Taking over a claim by heuristic (the holder's inactivity).
 - #228, #231 and #224 of the batch.
 
@@ -76,7 +77,7 @@ docs/how-it-works.md                     WP-03
 | `files_command` validation tests | `.claude/bin/test_faster_runs.py:177-200` | AC-003 mirrors them | read |
 | The `files_command` bullet of the architect | `.claude/commands/architect.md:218` | The `build` bullet goes after it | read |
 | `/implement` on a claim that is still held | `.claude/commands/implement.md:58` | Add the repair launched by hand | read |
-| The release notes, newest first | `.claude/bin/upgrade.py:156-166` | `NOTES["2.27.0"]` before `"2.26.1"` | read |
+| The release notes (2.x entries newest first; `"2.11.0"` sits out of order before them) | `.claude/bin/upgrade.py:156-166` | `NOTES["2.27.0"]` before `"2.26.1"` | read |
 
 ## 5. Data model
 ```json
@@ -96,7 +97,8 @@ def stale_build(manifest):  # unannotated, like the module (Python 3.9)
       "STALE BUILD: next/src/app.ts is newer than the newest build output (next/bin/main.js); run the build
        (<build>) before acceptance."
     <build> is the manifest's verify.build, or "the project's build" when it has none. Paths are relative, with
-    "/", the outputs' entries joined with ", ". Times are st_mtime."""
+    "/", relative to the repo root (ROOT), the outputs' entries joined with ", ". Times are st_mtime. A `build` that
+    is not a dict with list values gives None (the gate must not crash on an unvalidated manifest)."""
 
 # .claude/bin/manifest_check.py
 def build_errors(at):
@@ -150,12 +152,20 @@ def build_errors(at):
   - Action: a `DONE` report of WP-01 through the hook.
   - Expected:
     - exit 2;
-    - stderr holds `STALE BUILD` and `the build output is older than its sources`, and not `fix your files`;
+    - stderr holds `STALE BUILD`;
     - `.claude/state/gate.json` counts 1 denial for WP-01;
     - after two denials, a third report passes (the cap).
   - Must not: refuse a fresh build for that reason.
   - Check: `test_cycle_z.py`. It fails on `main`.
   - WP: WP-01
+
+- AC-006 · The hook's refusal of a stale build says to run the build, not to fix the files (#230)
+  - Scenario: the AC-001 repo, stale.
+  - Action: a `DONE` report of WP-01 through the hook.
+  - Expected: stderr holds `the build output is older than its sources` and `Run the build`, and does not hold `fix your files`.
+  - Must not: change the text of any other gate refusal (a failing test still gets `fix your files`).
+  - Check: `test_cycle_z.py`. It fails on `main`.
+  - WP: WP-02
 
 - AC-003 · `validate` checks `acceptance.build` (#230)
   - Expected:
@@ -169,7 +179,7 @@ def build_errors(at):
   - Scenario: `test_release_claims.Case`.
   - Action:
     1. agent `t1` (test-author) claims `AT`;
-    2. agent `t2` claims `AT` and is refused;
+    2. agent `t2` (test-author) claims `AT` and is refused;
     3. `open-stage acceptance`;
     4. `t2` claims `AT` again.
   - Expected:
@@ -184,7 +194,7 @@ def build_errors(at):
     - the version is at least 2.27.0;
     - `keys[keys.index("2.27.0") + 1] == "2.26.1"` over `list(upgrade.NOTES)`, and the notes name `229` and `230`;
     - `architect.md` has a line holding `acceptance.build`, `outputs` and `sources`;
-    - `implement.md` holds `open-stage` on the claim line;
+    - the line of `implement.md` that holds `was already claimed` also holds `open-stage` and `agentic.py release`;
     - `docs/how-it-works.md` holds `STALE BUILD` and not `2.27.0`;
     - no `plugin[` line in `test_acceptance_v222.py` names `2.26.1`;
     - `quality` exits 0.
@@ -212,7 +222,7 @@ def build_errors(at):
 
 - Wave: 1.
 - Files: `.claude/bin/guardrail.py`.
-- ACs: AC-004, and AC-002's refusal text.
+- ACs: AC-004, AC-006.
 - Patterns to mirror: `.claude/bin/guardrail.py:182-185`.
 - Gotchas:
   - The claim text keeps `was already claimed` and `agentic.py release {wanted}`.
@@ -221,7 +231,7 @@ def build_errors(at):
 - Validation:
   - `python3 -m unittest discover -s .claude/bin -p test_release_claims.py`;
   - `python3 -m unittest discover -s .claude/bin -p test_guardrail.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_cycle_z.py -k ac_004`.
+  - `python3 -m unittest discover -s .claude/bin -p test_cycle_z.py -k ac_004 -k ac_006`.
 
 #### WP-03 · Docs and release 2.27.0
 
@@ -241,6 +251,9 @@ def build_errors(at):
   - `implement.md:58`: a repair launched by hand runs `open-stage acceptance` first, which frees the claims.
   - `how-it-works.md`: next to the stop gate (line 414), the `STALE BUILD` refusal.
   - `.claude/flow-budget.json`: measured after the other packages, with a `why` naming 2.27.0.
+- Gotchas:
+  - `implement.md:58` keeps `agentic.py release` (pinned by `test_release_claims.py:110`).
+  - `upgrade.py` has 746 lines (limit 800).
 - Validation:
   - `python3 -m unittest discover -s .claude/bin -p test_lean.py`;
   - `python3 -m unittest discover -s .claude/bin -p test_cycle_z.py -k ac_005`.
@@ -257,7 +270,7 @@ def build_errors(at):
     {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/core.py", ".claude/bin/stage.py", ".claude/bin/manifest_check.py"],
      "acs": ["AC-001", "AC-002", "AC-003"], "mirror": [".claude/bin/stage.py:338-350", ".claude/bin/stage.py:488-512", ".claude/bin/manifest_check.py:226-245"]},
     {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/bin/guardrail.py"],
-     "acs": ["AC-002", "AC-004"], "mirror": [".claude/bin/guardrail.py:182-185"]},
+     "acs": ["AC-004", "AC-006"], "mirror": [".claude/bin/guardrail.py:182-185"]},
     {"id": "WP-03", "wave": 2, "depends_on": ["WP-01", "WP-02"], "files": [".claude/commands/architect.md", ".claude/commands/implement.md", "docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
      "acs": ["AC-005"], "mirror": [".claude/bin/upgrade.py:156-166", ".claude/commands/architect.md:218"]}
   ]
