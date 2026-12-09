@@ -69,8 +69,11 @@ docs/how-it-works.md                     WP-03
 | `files_command` validation, called from `package_errors` | `.claude/bin/manifest_check.py:226-245`, `.claude/bin/manifest_check.py:255-258` | `build_errors(at)` mirrors it and is called next to it | read |
 | The claim refusal | `.claude/bin/guardrail.py:182-185` | The new text keeps "was already claimed" and `agentic.py release {wanted}` (pinned by `.claude/bin/test_release_claims.py:45-46` and `.claude/bin/test_guardrail.py:338`) | read |
 | Repo-based stage tests: `Case`, `wave_zero`, `counter`, `report` | `.claude/bin/test_faster_runs.py:44-91`, `.claude/bin/test_faster_runs.py:238-252` | The AC-001/AC-002 tests reuse them | read |
+| The hook wraps the gate's lines in a refusal that says the package's tests fail | `.claude/bin/guardrail.py:337-344` | A stale build gets its own text (section 6) | read |
+| Agent and gate runs replay a cached result on the same git tree, which ignores mtimes | `.claude/bin/command_log.py:27`, `.claude/bin/stage.py:75-92` | Tests that change only mtimes set `AGENTIC_NO_CACHE=1` | read |
 | Claim tests through the hook | `.claude/bin/test_release_claims.py:23-47` | AC-004 mirrors them | read |
-| `files_command` validation tests | `.claude/bin/test_faster_runs.py:176-200` | AC-003 mirrors them | read |
+| Release tests write an old version by concatenation, so pin scanners do not trip | `.claude/bin/test_release_claims.py:127` | AC-005 writes `"2.26." + "1"` | read |
+| `files_command` validation tests | `.claude/bin/test_faster_runs.py:177-200` | AC-003 mirrors them | read |
 | The `files_command` bullet of the architect | `.claude/commands/architect.md:218` | The `build` bullet goes after it | read |
 | `/implement` on a claim that is still held | `.claude/commands/implement.md:58` | Add the repair launched by hand | read |
 | The release notes, newest first | `.claude/bin/upgrade.py:156-166` | `NOTES["2.27.0"]` before `"2.26.1"` | read |
@@ -86,9 +89,9 @@ docs/how-it-works.md                     WP-03
 
 ```python
 # .claude/bin/stage.py
-def stale_build(manifest) -> str | None:
+def stale_build(manifest):  # unannotated, like the module (Python 3.9)
     """Design 0065 (issue 230): None when the manifest has no acceptance.build, or when the newest file of its
-    outputs is at least as new as the newest file of its sources. Otherwise one line:
+    outputs is at least as new as the newest file of its sources, or when no source file exists. Otherwise one line:
       "STALE BUILD: no build output in next/bin/; run the build (<build>) before acceptance."
       "STALE BUILD: next/src/app.ts is newer than the newest build output (next/bin/main.js); run the build
        (<build>) before acceptance."
@@ -96,7 +99,7 @@ def stale_build(manifest) -> str | None:
     "/", the outputs' entries joined with ", ". Times are st_mtime."""
 
 # .claude/bin/manifest_check.py
-def build_errors(at) -> list[str]:
+def build_errors(at):
     """acceptance.build, when given: a dict with "outputs" and "sources", each a non-empty list of relative paths
     (not absolute, no ".." part). The one error:
     "acceptance: 'build' needs 'outputs' and 'sources', non-empty lists of relative paths (a folder ends in /)." """
@@ -104,6 +107,9 @@ def build_errors(at) -> list[str]:
 
 - `agent_acceptance(manifest, whole)`: when `stale_build` returns a line, print it and return 3. The command does not run and nothing is logged.
 - `gate_check(owner_id, status)`: when the report is a finished one, the denials are under the cap and `stale_build` returns a line, count one denial (`{"denials": n + 1, "last": [line]}`) and return `[line]`.
+- The gate's refusal in the hook (`guardrail.py:337-344`): when the first failing line starts with `STALE BUILD`, the block text is
+  `{owner_id}: the report says {status} but the build output is older than its sources (denial {n} of {max}):\n  {line}\nRun the build, then `{AGENT_ACCEPTANCE}`, and submit the report again. If the build is refused, return BLOCKED and say so.`
+  Any other refusal keeps today's text.
 - The claim refusal (`guardrail.claim`):
 
 ```text
@@ -124,7 +130,8 @@ def build_errors(at) -> list[str]:
   - Scenario: a `test_faster_runs.Case` repo whose manifest adds `"build": {"outputs": ["out/"], "sources": ["src/"]}`:
     - `out/app.js` has mtime 1000;
     - `src/a.py` has mtime 2000 (set with `os.utime`);
-    - wave 0 is closed.
+    - wave 0 is closed;
+    - every `acceptance` run of the test sets `AGENTIC_NO_CACHE=1` (the cache key is the git tree, which ignores mtimes).
   - Action: `agentic.py acceptance`.
   - Expected:
     - exit 3;
@@ -143,7 +150,7 @@ def build_errors(at) -> list[str]:
   - Action: a `DONE` report of WP-01 through the hook.
   - Expected:
     - exit 2;
-    - stderr holds `STALE BUILD`;
+    - stderr holds `STALE BUILD` and `the build output is older than its sources`, and not `fix your files`;
     - `.claude/state/gate.json` counts 1 denial for WP-01;
     - after two denials, a third report passes (the cap).
   - Must not: refuse a fresh build for that reason.
@@ -207,7 +214,10 @@ def build_errors(at) -> list[str]:
 - Files: `.claude/bin/guardrail.py`.
 - ACs: AC-004.
 - Patterns to mirror: `.claude/bin/guardrail.py:182-185`.
-- Gotchas: the text keeps `was already claimed` and `agentic.py release {wanted}`.
+- Gotchas:
+  - The claim text keeps `was already claimed` and `agentic.py release {wanted}`.
+  - The gate's refusal text for a stale build is in section 6; WP-01's `gate_check` returns the `STALE BUILD` line as the first failing line.
+  - `guardrail.py` has 785 lines (limit 800) and is not in `quality-baseline.json`: no new line over 120 characters.
 - Validation:
   - `python3 -m unittest discover -s .claude/bin -p test_release_claims.py`;
   - `python3 -m unittest discover -s .claude/bin -p test_guardrail.py`;
@@ -274,6 +284,7 @@ def build_errors(at) -> list[str]:
 ## 11. Risks and open questions
 - A clock skew between the build tool and the files would give a wrong verdict. Not measured; the line names both files.
 - A large `sources` folder costs one walk per acceptance run. Not measured; the architect picks narrow paths.
+- Build outputs that git ignores do not change the cache key: an acceptance result recorded on the same tree before a rebuild (the wave-0 close, a verification) can be replayed after it. The check runs before any replay, so a stale output is still refused; a fresh output may replay a result from a stale one. Not measured; out of scope.
 - #229's real path in cycle 32 is not known (the run's file was not attached).
 - Rollback: install 2.26.1.
 
