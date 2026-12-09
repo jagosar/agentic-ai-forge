@@ -1,192 +1,234 @@
-# Architecture: the flow's own suite checks each release once, and calls quality once (issue 224; agentic-flow 2.27.2)
-Type: refactor · Size: standard
+# Architecture: a plan revision keeps the run's acceptance files, the gate skips a package that changed nothing, and a repository's own toolchain is named in the plan (issues 237 and 118; agentic-flow 2.27.3)
+Type: fix · Size: standard
 
 ## 1. Goal
 
-The flow's own test suite repeats the same release boilerplate in every per-cycle file (#224). Measured on this branch (2.27.1):
-- 39 files in `.claude/bin` have a release test; 37 carry generic lines, plus the v222 pin (`test_lean_hook.py` and `test_upgrade.py` have none).
-- 34 of them run `agentic.py quality` on the repository (`cwd=ROOT`), although `test_definitions.test_quality_is_green` already does.
-- 32 read `test_acceptance_v222.py` to check that no stale version is pinned.
-- `test_acceptance_v222.py:229` pins the current version, so every release edits that file.
+- **#237:** in an xmm-test-tool nightly, fix-cycle stop gates reran the whole acceptance suite three times (2720 s), although the fix packages had changed no file. There are two causes, confirmed by reading:
+  - `stored_run_files` (`stage.py:292-300`) ties the run's acceptance files to the hash of `architecture.md`. A design revision during the run drops the list, so `run_files` returns `[]` and the gate runs the whole command.
+  - The result cache's key includes `architecture.md`, so the same revision also stops the gate from replaying verification's stored result.
+- **#118 (toolchain case):** an implementer could not find the repository's own Go toolchain (`tools/go/bin/go.exe`, which only appears inside a project script) and skipped compiling. The implementer's brief already carries section 3, Stack (`brief.py:14`), but the architect did not write the toolchain there.
 
-After this change:
-- One new file, `.claude/bin/test_releases.py`, holds the generic checks once:
-  - the 2.x tail of `upgrade.NOTES` (from the newest key to the end) is strictly descending, and from 2.13.0 upward each key is directly above its predecessor: a patch `X.Y.Z` with `Z > 0` above `X.Y.(Z-1)`, a `X.Y.0` above some `X.(Y-1).N`. This keeps what the `keys[keys.index(...) + 1]` lines checked, a dropped note included;
-  - `docs/how-it-works.md` holds no `upgrade.NOTES` key from 2.12.0 upward (it legitimately names `1.1.4`, an old baseline format); this replaces each release test's `assertNotIn("<its version>", works)` for every version at once;
-  - no `plugin[` line of a test pins a version older than the current one.
-- In each release test, the generic lines go and the release's own checks stay: the issues its note names, and the doc text it asserts.
-- `test_acceptance_v222.py` compares the version with the newest note, so no release edits it again.
-- Only `test_definitions` runs `quality` on the repository.
+After this change (the user's choices):
+- `pipeline-plan`, which starts a native run, writes a run id. The run's acceptance files are recorded with it, and they stay valid while the run id matches, even if the plan changes. Without a run id, or when it differs, the plan hash still decides, as today.
+- The stop gate lets a finished report through without running anything when none of the package's files changed since its stage opened. The next verification still runs the suite.
+- `/architect` says: a toolchain the repository carries is named in section 3 by its path, and the `verify` and `allow_bash` commands call it by that path.
 
-Behaviour does not change, and the existing suite is the acceptance.
+Reproduction:
+- **#237:** on `main` (2.27.2), in a temporary repo with `files_command`, close wave 0, append a line to `architecture.md`, then run `agentic.py acceptance`. Run on this branch: `acc.py` received `''` (no file arguments) and the output did not say `of this run`: the whole command ran.
+- **#237:** a `DONE` report of WP-01 whose files are unchanged since `open-stage 1` runs the acceptance command through the gate.
 
 ## 2. Scope
 
 ### Included
-- `.claude/bin/test_releases.py` (new).
-- The release tests of the files listed in section 4, with the generic lines removed.
-- `test_acceptance_v222.py`: its version pin follows the newest note.
-- Docs and release 2.27.2.
+- `command_log.reset`: writes the run id.
+- `stage.py`: run files keyed by run id, and the gate's skip.
+- `architect.md`: the toolchain rule.
+- Docs and release 2.27.3.
 
 ### Excluded (non-goals)
-- Moving each `test_cycle_*.py` into its module's test file (the user's choice).
-- `quality` calls on temporary repos (`test_quality_limits.py`, `test_quality.py`), which test quality itself.
-- `acceptance/` and `qa/` at the repository root.
-- Any production code.
+- Leaving `architecture.md` out of the cache key: the flow's own tests read it.
+- The fallback engine (`run-pipeline`): it does not call `pipeline-plan`, so its runs keep the plan hash.
+- A `toolchain` manifest key (the user chose the architect rule).
+- The classifier's refusals of allowed commands (#118's other cases).
 
 ## 3. Stack
 Python 3.9+ (standard library only).
 
 ## 4. Repository structure
 ```
-.claude/bin/test_releases.py             AT     the generic release checks (new)
-.claude/bin/test_acceptance_v222.py      WP-01  the version pin follows the newest note
-.claude/bin/test_cycle_b.py .. test_cycle_m.py (12 files)            WP-02  generic lines removed
-.claude/bin/test_cycle_n.py, test_cycle_p.py .. test_cycle_za.py (13 files)   WP-03  generic lines removed
-.claude/bin/test_failure_evidence.py, test_faster_runs.py, test_fix_cycle4.py, test_fix_routing.py,
-  test_outside_zone.py, test_owner_split_v2.py, test_pinned_conflict.py, test_qa_baseline.py,
-  test_quality_limits.py, test_release_claims.py, test_short_outputs.py, test_upgrade.py, test_worktree_hook.py
-                                         WP-04  generic lines removed
-docs/how-it-works.md                     WP-05  the release checks, one sentence
-.claude-plugin/plugin.json               WP-05  2.27.2
-.claude/bin/upgrade.py                   WP-05  NOTES["2.27.2"]
-.claude/flow-budget.json                 WP-05
+.claude/bin/command_log.py               WP-01  reset writes the run id; run_id()
+.claude/bin/core.py                      WP-01  RUN_ID path
+.claude/bin/stage.py                     WP-02  run files keyed by run id; the gate's skip
+.claude/commands/architect.md            WP-03  the toolchain rule
+docs/how-it-works.md                     WP-03
+.claude-plugin/plugin.json               WP-03  2.27.3
+.claude/bin/upgrade.py                   WP-03  NOTES["2.27.3"]
+.claude/flow-budget.json                 WP-03
+.claude/bin/test_cycle_zb.py             AT
 ```
 
 ## 4b. Existing code context
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| A typical release test: version `>=`, key order, issues in the note, doc text, no version in the docs, the stale v222 pin, `quality` | `.claude/bin/test_cycle_b.py:213-230`, `.claude/bin/test_fix_cycle4.py:199-216` | Remove the version `>=` (and the `plugin =` read when nothing else uses it), the `keys[keys.index(...) + 1]` line, the `assertNotIn("<version>", works)` line, the `stale`/`old` lines and the `quality` call; keep the rest | read |
-| The one repository-wide quality check | `.claude/bin/test_definitions.py:490-493` | Stays the only `quality` on ROOT | read |
-| The version equals the newest note | `.claude/bin/test_definitions.py:442-447` | Unchanged; `test_releases` does not repeat it | read |
-| The v222 pin | `.claude/bin/test_acceptance_v222.py:225-231` | `assertEqual(plugin["version"], <the newest note>)` | read |
-| The notes: 1.1.0 .. 2.11.0 ascending, then the newest down to 2.12.0 and 2.2.0 .. 2.0.0 | `.claude/bin/upgrade.py:147-160`, `.claude/bin/upgrade.py:555-600` | The tail from the newest key to the end is strictly descending | read |
-| Release tests carry `@FLOW_REPO_ONLY` | `.claude/bin/test_cycle_za.py:111-112` | `test_releases.py` too | read |
+| The run's acceptance files are stored with the plan's hash and dropped for another plan | `.claude/bin/stage.py:285-300`, `.claude/bin/stage.py:320-322` | Add `"run": run_id()`; accept the stored list when its run id equals the current one (both non-empty), else compare the plan hash as today | read |
+| `run_files` returns `[]` for another plan, and the gate then runs the whole command | `.claude/bin/stage.py:312-318`, `.claude/bin/stage.py:525-545` | Unchanged | read |
+| A run starts in `pipeline-plan`, which calls `command_log.reset()` | `.claude/bin/agentic.py:238-244`, `.claude/bin/command_log.py:211-220` | `reset` also writes a new run id (`uuid.uuid4().hex`) to `STATE / "run-id"` | read |
+| The stop gate | `.claude/bin/stage.py:525-560` | After the denial cap and before the stale-build check: when the package's files are unchanged since its stage's snapshot, return None | read |
+| The stage snapshot: `snapshot-<label>.json`, `{path: sha1}` from `digest()` at `open-stage` | `.claude/bin/stage.py:62-68`, `.claude/bin/stage.py:94-104` | Compare the package's owned paths (`owns(f, p)` over the package's `files`) in the snapshot and in `digest()` now | read |
+| A package's stage label | `.claude/bin/core.py:448-452` | `stage_of(owner_id)` | read |
+| The gate's tests | `.claude/bin/test_faster_runs.py:48-91`, `.claude/bin/test_faster_runs.py:238-252` | `Case`, `wave_zero`, `counter`, `report` | read |
+| The architect's `allow_bash` and `verify` bullets | `.claude/commands/architect.md:221-222` | The toolchain rule goes after them | read |
+| The release notes, 2.x newest first | `.claude/bin/upgrade.py:150-160` | `NOTES["2.27.3"]` before `"2.27.2"` | read |
 
 ## 5. Data model
-None.
+- `.claude/state/run-id`: one line, a hex id.
+- `.claude/state/acceptance-files.json`: `{"plan": <sha256>, "run": <run id or null>, "files": [...]}`.
 
 ## 6. Contracts between modules
-None cross a package boundary. `test_releases.py` reads `upgrade.NOTES`, `docs/how-it-works.md` and the `test_*.py` files of `.claude/bin`.
+
+```python
+# .claude/bin/core.py
+RUN_ID = STATE / "run-id"  # the current native run's id, written when pipeline-plan starts it (design 0068)
+
+# .claude/bin/command_log.py
+def run_id():
+    """Design 0068 (issue 237): the current run's id, or None when no run wrote one or it cannot be read."""
+# reset() also writes a new id: RUN_ID.write_text(uuid.uuid4().hex), in its own try (OSError is ignored).
+
+# .claude/bin/stage.py
+def stored_run_files():
+    """The files recorded for this run, or None. Kept when the record's run id equals run_id() (both not None),
+    so a plan revised during the run keeps them; otherwise only when the plan's hash matches, as before."""
+
+def unchanged_since_stage(manifest, owner_id):
+    """Design 0068 (issue 237): True when the package's files (its manifest `files`, matched with owns) have the
+    same content as in its stage's snapshot (snapshot-<stage_of(owner_id)>.json), paths added or removed included.
+    False when the snapshot cannot be read."""
+```
+
+- `gate_check`: after the denial cap check, `if unchanged_since_stage(manifest, owner_id): return None`, before `stale_build`. Nothing runs and no denial is counted.
 
 ## 7. Conventions
-- A release test left with no assertion of its own is removed whole, with its class if the class is left empty, and with imports no longer used.
-- Never weaken a remaining assertion.
+- Mirror each module's style.
 - Lines of at most 120 characters.
-- Archived by the maintainer (this session), after implementation and before the PR, as `docs/architecture/0067-release-checks-once.md`, with its line in `docs/architecture/README.md`.
+- Tests named `test_ac_00N_<behaviour>`.
+- Archived by the maintainer (this session) after implementation and before the PR, as `docs/architecture/0068-run-id-gate-skip-and-toolchain.md`, with its line in `docs/architecture/README.md`.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · The suite is green before and after, with the generic checks in one place
-  - Expected:
-    - `python3 -m unittest discover -s .claude/bin -p "test_*.py"` passes;
-    - `test_releases.py` exposes its checks as functions that return a list of problem strings (empty when fine): `notes_out_of_order(keys) -> list[str]`, `pinned_versions(doc_text, keys) -> list[str]`, `stale_pins(texts_by_file, current) -> list[str]`, where `current` is the newest `upgrade.NOTES` key by version tuple (as `test_definitions.py:445`);
-    - its own tests run them on crafted inputs: a tail out of order, a dropped note (2.24.5 missing between 2.24.6 and 2.24.4), docs holding `2.27.2` or `2.24.4`, and a `plugin[` line pinning a version older than `current` each give a non-empty result; the real repository gives empty results;
-    - crafted versions in `test_releases.py` are never written whole (`"2.24." + "4"`), and `stale_pins` on the real repository skips `test_releases.py`, so a version bump never makes it flag itself;
-    - `grep -l 'agentic.py"), "quality"], cwd=ROOT' .claude/bin/test_*.py` lists nothing (the one check left in `test_definitions` uses `AGENTIC`);
-    - `grep -l '"test_acceptance_v222.py").read_text' .claude/bin/test_*.py` lists only `test_releases.py`.
-  - Must not: remove an assertion that names an issue or a doc text.
-  - Check: the existing suite and `test_releases.py`.
+- AC-001 · A plan revision during a run keeps the run's acceptance files (#237)
+  - Scenario: `test_faster_runs.Case` (a repo with `files_command`).
+    1. `agentic.py pipeline-plan` (a run id is written);
+    2. wave 0 closed with `acceptance/test_new.py`;
+    3. a line appended to `architecture.md`;
+    4. `AGENTIC_NO_CACHE=1`.
+  - Action: `agentic.py acceptance`.
+  - Expected: `acc.py` receives `acceptance/test_new.py`, and the output holds `of this run`.
+  - Must not:
+    - keep the list for a stored record whose run id differs from the current one and whose plan hash differs: the whole command runs;
+    - change the behaviour without a run id: a revised plan with no `run-id` file runs the whole command, as today.
+  - Check: `test_cycle_zb.py`. It fails on `main`.
+  - WP: WP-02
+
+- AC-002 · `reset` writes a new run id each time (#237)
+  - Action: `command_log.reset()` twice, in a temporary state folder.
+  - Expected: `run_id()` returns a 32-character hex id after each call, and the two ids differ.
+  - Must not: fail when the state folder cannot be written (`run_id()` is then None).
+  - Check: `test_cycle_zb.py`.
   - WP: WP-01
+
+- AC-003 · The gate skips a package whose files did not change since its stage opened (#237)
+  - Scenario: the `Case` repo, wave 0 closed (red), `open-stage 1`.
+  - Action: a `DONE` report of WP-01 through the hook, with WP-01's files unchanged.
+  - Expected:
+    - exit 0;
+    - no acceptance run was logged by `gate:WP-01` (`commands.jsonl`);
+    - no denial was counted.
+  - Must not:
+    - skip after WP-01 changed one of its files: the gate runs and refuses (exit 2);
+    - skip because another package's file changed: only WP-01's own files decide;
+    - skip when the snapshot is missing.
+  - Check: `test_cycle_zb.py`. It fails on `main`.
+  - WP: WP-02
+
+- AC-004 · Docs and release 2.27.3
+  - Expected:
+    - the version is at least 2.27.3, and the notes of 2.27.3 name `237` and `118`;
+    - `architect.md` has a line holding `toolchain`, `section 3` and `allow_bash`;
+    - `docs/how-it-works.md` holds `run id` and `changed no file`, and not `2.27.3`;
+    - `quality` exits 0.
+  - Must not: pin the version in the docs.
+  - Check: `test_cycle_zb.py`, skipped outside the flow's repo (no `quality` call: `test_definitions` runs it).
+  - WP: WP-03
 
 ### Work packages
 
-#### WP-01 · The v222 pin follows the newest note
+#### WP-01 · The run id
 
 - Wave: 1.
-- Files: `.claude/bin/test_acceptance_v222.py`.
-- ACs: AC-001.
-- Patterns to mirror: `.claude/bin/test_definitions.py:442-447`.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_acceptance_v222.py`.
+- Files: `.claude/bin/command_log.py`, `.claude/bin/core.py`.
+- ACs: AC-002.
+- Patterns to mirror: `.claude/bin/command_log.py:211-220`.
+- Gotchas: neither file is in the quality baseline, so add no new line over 120 characters.
+- Validation:
+  - `python3 -m unittest discover -s .claude/bin -p test_command_log.py`;
+  - `python3 -m unittest discover -s .claude/bin -p test_cycle_zb.py -k ac_002`.
 
-#### WP-02 · Generic lines out of test_cycle_b .. test_cycle_m
-
-- Wave: 1.
-- Files: `test_cycle_b.py` to `test_cycle_m.py` (12 files, `.claude/bin/`).
-- ACs: AC-001.
-- Patterns to mirror: `.claude/bin/test_cycle_b.py:213-230`.
-- Validation: `python3 -m unittest discover -s .claude/bin -p "test_cycle_*.py"`.
-
-#### WP-03 · Generic lines out of test_cycle_n .. test_cycle_za
+#### WP-02 · Run files by run id, and the gate's skip
 
 - Wave: 1.
-- Files: `test_cycle_n.py`, `test_cycle_p.py` to `test_cycle_z.py`, `test_cycle_za.py` (13 files, `.claude/bin/`).
-- ACs: AC-001.
-- Patterns to mirror: `.claude/bin/test_cycle_b.py:213-230`.
-- Validation: `python3 -m unittest discover -s .claude/bin -p "test_cycle_*.py"`.
-
-#### WP-04 · Generic lines out of the other release tests
-
-- Wave: 1.
-- Files: the 13 files of WP-04's line in section 4.
-- ACs: AC-001.
-- Patterns to mirror: `.claude/bin/test_fix_cycle4.py:199-216`.
+- Files: `.claude/bin/stage.py`.
+- ACs: AC-001, AC-003.
+- Contracts consumed by signature: `run_id()` and `RUN_ID` (WP-01).
+- Patterns to mirror: `.claude/bin/stage.py:285-322`, `.claude/bin/stage.py:525-560`.
 - Gotchas:
-  - `test_quality_limits.py` and `test_upgrade.py` also test quality and upgrade on temporary repos; touch only their release tests. `test_upgrade.py` has nothing to remove: no edit expected. `test_failure_evidence.py`, `test_fix_routing.py`, `test_quality_limits.py` and `test_release_claims.py` have the `keys[...] + 1` line and the `assertNotIn("<version>", works)` line: remove both.
-  - In `test_release_claims.py`, `class ReleaseTests` is about releasing claims: the version test is `ReleaseFileTests`.
-- Validation: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`.
+  - `stage.py` has 576 lines (limit 800), and is not in the quality baseline.
+  - `digest()` hashes the tracked files; compare only the package's paths.
+  - Keep `unchanged_since_stage` inside the gate's `try`.
+- Validation:
+  - `python3 -m unittest discover -s .claude/bin -p test_faster_runs.py`;
+  - `python3 -m unittest discover -s .claude/bin -p test_cycle_zb.py -k ac_001 -k ac_003`.
 
-#### WP-05 · Docs and release 2.27.2
+#### WP-03 · The toolchain rule, docs and release 2.27.3
 
 - Wave: 2.
-- Files: `docs/how-it-works.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`.
-- ACs: AC-001.
-- Patterns to mirror: `.claude/bin/upgrade.py:150-160`.
+- Files: `.claude/commands/architect.md`, `docs/how-it-works.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`.
+- ACs: AC-004.
+- Patterns to mirror: `.claude/bin/upgrade.py:150-160`, `.claude/commands/architect.md:221-222`.
 - Edits:
-  - `NOTES["2.27.2"]`: one entry naming #224 and design 0067: the flow's own suite checks the release generics once (`test_releases.py`) and runs `quality` once.
-  - `how-it-works.md`: one sentence where the repository's own tests are described, naming `test_releases.py`.
-  - `.claude/flow-budget.json`: `code_lines` measured after the other packages (`test_lean.py` counts `upgrade.py`), with a `why` naming 2.27.2.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_lean.py`.
+  - `architect.md`, after the `verify` bullet: "A toolchain the repository carries (for example `tools/go/bin/go`) is named in section 3 by its path, and the `verify` and `allow_bash` commands call it by that path: the implementers' brief carries section 3, not the project's scripts."
+  - `how-it-works.md`, next to the stop gate: the run id that keeps the run's files across a plan revision, and the gate that lets a report through when the package changed no file since its stage opened.
+  - `NOTES["2.27.3"]`: two entries, naming #237 and #118.
+  - `.claude/flow-budget.json`: measured after the other packages, with a `why` naming 2.27.3.
+- Validation:
+  - `python3 -m unittest discover -s .claude/bin -p test_lean.py`;
+  - `python3 -m unittest discover -s .claude/bin -p test_cycle_zb.py -k ac_004`.
 
 ```json wp-manifest
 {
   "maintainer": true,
   "stack": ["python"],
   "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(python3 .claude/bin/agentic.py quality)"],
-  "acceptance": {"files": [".claude/bin/test_releases.py"], "command": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
+  "acceptance": {"files": [".claude/bin/test_cycle_zb.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zb.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
   "work_packages": [
-    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/test_acceptance_v222.py"],
-     "acs": ["AC-001"], "mirror": [".claude/bin/test_definitions.py:442-447"]},
-    {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/bin/test_cycle_b.py", ".claude/bin/test_cycle_c.py", ".claude/bin/test_cycle_d.py", ".claude/bin/test_cycle_e.py", ".claude/bin/test_cycle_f.py", ".claude/bin/test_cycle_g.py", ".claude/bin/test_cycle_h.py", ".claude/bin/test_cycle_i.py", ".claude/bin/test_cycle_j.py", ".claude/bin/test_cycle_k.py", ".claude/bin/test_cycle_l.py", ".claude/bin/test_cycle_m.py"],
-     "acs": ["AC-001"], "mirror": [".claude/bin/test_cycle_b.py:213-230"]},
-    {"id": "WP-03", "wave": 1, "depends_on": [], "files": [".claude/bin/test_cycle_n.py", ".claude/bin/test_cycle_p.py", ".claude/bin/test_cycle_q.py", ".claude/bin/test_cycle_r.py", ".claude/bin/test_cycle_s.py", ".claude/bin/test_cycle_t.py", ".claude/bin/test_cycle_u.py", ".claude/bin/test_cycle_v.py", ".claude/bin/test_cycle_w.py", ".claude/bin/test_cycle_x.py", ".claude/bin/test_cycle_y.py", ".claude/bin/test_cycle_z.py", ".claude/bin/test_cycle_za.py"],
-     "acs": ["AC-001"], "mirror": [".claude/bin/test_cycle_b.py:213-230"]},
-    {"id": "WP-04", "wave": 1, "depends_on": [], "files": [".claude/bin/test_failure_evidence.py", ".claude/bin/test_faster_runs.py", ".claude/bin/test_fix_cycle4.py", ".claude/bin/test_fix_routing.py", ".claude/bin/test_outside_zone.py", ".claude/bin/test_owner_split_v2.py", ".claude/bin/test_pinned_conflict.py", ".claude/bin/test_qa_baseline.py", ".claude/bin/test_quality_limits.py", ".claude/bin/test_release_claims.py", ".claude/bin/test_short_outputs.py", ".claude/bin/test_upgrade.py", ".claude/bin/test_worktree_hook.py"],
-     "acs": ["AC-001"], "mirror": [".claude/bin/test_fix_cycle4.py:199-216"]},
-    {"id": "WP-05", "wave": 2, "depends_on": ["WP-01"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json"],
-     "acs": ["AC-001"], "mirror": [".claude/bin/upgrade.py:150-160"]}
+    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/command_log.py", ".claude/bin/core.py"],
+     "acs": ["AC-002"], "mirror": [".claude/bin/command_log.py:211-220"]},
+    {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/bin/stage.py"],
+     "acs": ["AC-001", "AC-003"], "mirror": [".claude/bin/stage.py:285-322", ".claude/bin/stage.py:525-560"]},
+    {"id": "WP-03", "wave": 2, "depends_on": ["WP-01", "WP-02"], "files": [".claude/commands/architect.md", "docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json"],
+     "acs": ["AC-004"], "mirror": [".claude/bin/upgrade.py:150-160", ".claude/commands/architect.md:221-222"]}
   ]
 }
 ```
 
 ## 9. Test strategy
-- Refactor: the existing suite is green before and after.
-- `test_releases.py` tests its own check functions on crafted inputs (AC-001).
-- The full suite's time is measured before and after (`time python3 -m unittest discover -s .claude/bin -p "test_*.py"`).
+- Temporary repos through `test_faster_runs.Case` for the run files and the gate.
+- `test_cycle_zb.py` is written first.
 - The plan is executed by hand.
 
 ## 10. Decisions
 
 | Decision | Discarded | Why |
 |---|---|---|
-| Keep the per-cycle files; remove only the generic lines (user's choice) | Move each cycle's tests into its module's test file | A much larger diff, and the archived designs name the cycle files as their checks |
-| Keep each release's issue and doc assertions | One check that every note names some issue | 16 older notes name no issue number; the per-release assertions are the precise ones |
-| The v222 pin follows the newest note | Keep a pinned version | Every release edited that file only to move the pin |
-| Version 2.27.2 | No release | The repository releases on every merge to main |
+| A run id written by `pipeline-plan` (user's choice) | Ignore the hash during a run | A run id still tells two runs apart |
+| The gate skips a package whose files are unchanged since its stage opened (user's choice, simple rule) | Skip only in fix attempts | Telling a fix attempt from a first one needs new state; a first attempt that changes nothing is rare, and the next verification catches it |
+| A rule in `/architect` for a repository's own toolchain (user's choice) | A `toolchain` manifest key | Section 3 is already in every brief |
+| `architecture.md` stays in the cache key | Leave it out | The flow's own tests read it; a skipped gate already avoids the rerun |
+| Version 2.27.3 | 2.28.0 | Fixes and one rule, no new key |
 
 ## 11. Risks and open questions
-- A removed generic line could have been the only check of something. `test_releases.py` covers the order, the docs pin and stale pins, and `test_definitions` covers the version and quality.
-- The time saved is not measured yet; it will be measured before and after.
-- Rollback: revert the merge.
+- A package that reports `DONE` on a first attempt without changing any file passes the gate. Its failures reach the next verification and a fix cycle. This is accepted.
+- The fallback engine keeps the plan hash: a revision during a fallback run still drops the list.
+- Rollback: install 2.27.2.
 
 ## Annex A · Conflict scan
 
 | Pair | Shared contract | Conflict |
 |---|---|---|
-| WP-01 .. WP-04 | None: each owns disjoint test files | None |
-| Each package's tests · its code | The remaining assertions of each release test | Kept unchanged |
+| WP-01 · WP-02 | `run_id()` and `RUN_ID` | Fixed in section 6 |
+| WP-02 · existing tests | The scoped gate and the stored list (`test_faster_runs.py`) | Unchanged when the run id is absent or the files changed |
