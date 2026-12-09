@@ -32,7 +32,7 @@ async function simulate(scenario = {}, args = {}) {
     const forced = scenario.gate && scenario.gate(cmd)
     if (forced) return forced
     if (cmd.startsWith('pipeline-plan')) return { exit_code: 0, output: JSON.stringify({ ...PLAN, ...(scenario.plan || {}) }) }
-    if (cmd === 'verify') return { exit_code: 0, output: JSON.stringify({ ok: true, blocking: [], preexisting_failures: [], suspects: {}, phases: [{ name: 'tests', passed: true }] }) }
+    if (cmd.split(' ')[0] === 'verify') return { exit_code: 0, output: JSON.stringify({ ok: true, blocking: [], preexisting_failures: [], suspects: {}, phases: [{ name: 'tests', passed: true }] }) }
     if (cmd === 'baseline') return { exit_code: 0, output: JSON.stringify({ phases: [{ name: 'tests', passed: true }], preexisting_failures: [] }) }
     if (cmd === 'codemap') return { exit_code: 0, output: JSON.stringify({ path: 'docs/CODEMAP.md', files: 3, changed: true }) }
     if (cmd === 'docs-check') return { exit_code: 0, output: JSON.stringify({ ok: true, checked: 2, broken: [] }) }
@@ -556,7 +556,7 @@ function fromDecl(d) {
     plan: d.plan,
     gate: cmd => {
       for (const [i, f] of (d.gate_fail || []).entries()) if (applies('fail', i, f, [cmd])) return { exit_code: f.exit_code, output: text(f.output) }
-      if (cmd === 'verify' && d.verify) {
+      if (cmd.split(' ')[0] === 'verify' && d.verify) {  // verify --scope too (design 0063)
         const v = pickRound(d.verify, verifies + 1)
         verifies += 1
         if (v) return { exit_code: v.exit_code, output: text(v.output) }

@@ -17,7 +17,7 @@ import compat  # noqa: E402  - the operating-system layer, next to this file
 from reports import failed_tests, failure_text, report_path  # noqa: E402
 from core import (  # noqa: E402
     BASELINE, ENTRY, FILES_TOKEN, QUALITY_BASELINE, ROOT, STATE, VERIFY_PHASES, at_entity, child_env, die, is_flow_repo,
-    ledger_stage, load_config, owns, qa_entity, sibling, source_files, symbol_re, wps
+    TEST_PATH_RE, ledger_stage, load_config, owns, qa_entity, sibling, source_files, symbol_re, wps
 )
 
 # A phase that already failed at baseline is compared failure by failure: the lines that name a failure, without the
@@ -168,12 +168,7 @@ def retry_flaky(manifest, phase, started):
 def acceptance_argv(manifest, files):
     """The scoped acceptance command for those files, or None: no files_command in the manifest, or no files."""
     template = at_entity(manifest).get("files_command")
-    if not template or not files:
-        return None
-    argv = []
-    for token in compat.split(template):
-        argv += list(files) if token == FILES_TOKEN else [token]
-    return argv
+    return _scope_argv(template, files) if template and files else None
 
 def acceptance_result(manifest, expect, argv=None, by="acceptance", timeout=None):
     """Runs the acceptance command (argv: the scoped one). red: it must fail (wave 0); green: it must pass. Returns
@@ -395,7 +390,7 @@ def run_phase(manifest, name, cmd, by, started):
     phase = timed(phase, r["code"], timeout)
     return dict(phase, report=r["report"]) if r["report"] else phase
 
-def run_phases(manifest, by, started, classify=None):
+def run_phases(manifest, by, started, classify=None, overrides=None):
     """The verify phases, in order, sharing one Bash call's time from `started` (design 0042). classify(phase) ->
     (phase, blocks), given by verify only (design 0062): after the first blocking phase the rest are skipped with
     `cut_after`; the quality phase always runs. The baseline passes none and is never cut."""
@@ -409,7 +404,8 @@ def run_phases(manifest, by, started, classify=None):
         elif classify is None:
             phases.append(run_phase(manifest, name, cfg[name], by, started))
         else:
-            phase, blocks = classify(run_phase(manifest, name, cfg[name], by, started))
+            ran = run_phase(manifest, name, (overrides or {}).get(name) or cfg[name], by, started)
+            phase, blocks = classify(dict(ran, scoped=True) if name in (overrides or {}) else ran)
             phases.append(phase)
             cut = name if blocks else None
     extra = quality_phase()
@@ -421,11 +417,12 @@ def timed(phase, code, timeout):
     """A phase cut by time says so: timed_out and the timeout it was given."""
     return dict(phase, timed_out=True, timeout_s=max(timeout, 0)) if code == 124 else phase
 
-def acceptance_phase(manifest, started):
-    """verify's green acceptance: the whole command, always, within the same Bash call."""
+def acceptance_phase(manifest, started, argv=None):
+    """verify's green acceptance within the same Bash call: the whole command, or `argv` (a scoped verify's
+    files_command on this run's files, design 0063)."""
     timeout = command_log.timeout_for(time.monotonic() - started)
-    r = acceptance_result(manifest, "green", by="verify", timeout=timeout)
-    phase = {"name": "acceptance", "command": at_entity(manifest)["command"], "passed": r["ok"],
+    r = acceptance_result(manifest, "green", argv=argv, by="verify", timeout=timeout)
+    phase = {"name": "acceptance", "command": r["display"], "passed": r["ok"],
              "verdict": r["verdict"], "status": "ok" if r["ok"] else "fails", "_scan": r["scan"],
              "seconds": r["seconds"], "cached": r["cached"]}
     phase = timed(phase, r["code"], timeout)
@@ -605,10 +602,46 @@ def baseline(manifest):
     errored = [p["name"] for p in phases if p.get("exit") in (124, 126, 127)]
     sys.exit(1 if errored or environment else 0)
 
-def verify(manifest):
+def scoped_selection(manifest, wps_ids, previous=None):
+    """(tests, acceptance) of a scoped verify (design 0063): the test files the packages own and those the last
+    verify's tests phase names in its failures; this run's acceptance files when files_command is set."""
+    owned = [f for wid, wp in wps(manifest).items() if wid in wps_ids for f in wp.get("files", [])]
+    tests = {f for f in source_files() if TEST_PATH_RE.search(f) and any(owns(o, f) for o in owned)}
+    if previous is None:
+        try:
+            previous = json.loads((STATE / "runs" / "verify.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            previous = {}
+    phase = next((p for p in (previous or {}).get("phases") or [] if isinstance(p, dict) and p.get("name") == "tests"),
+                 {})
+    zones = at_entity(manifest)["files"] + qa_entity(manifest)["files"]
+    for line in phase.get("new_failures") or phase.get("failing_lines") or []:
+        text = str(line).replace("\\", "/").replace(ROOT.as_posix() + "/", "")
+        tests |= {m.group(0) for m in FINDING_PATH_RE.finditer(text) if TEST_PATH_RE.search(m.group(0))
+                  and (ROOT / m.group(0)).is_file() and not any(owns(z, m.group(0)) for z in zones)}
+    acceptance = []
+    if at_entity(manifest).get("files_command"):
+        import stage  # stage imports this module: a lazy import breaks the cycle
+        acceptance = stage.run_files(manifest)
+    return sorted(tests), acceptance
+
+
+def _scope_argv(template, files):
+    """The command `template` with {files} replaced by `files`, each an argument of its own."""
+    argv = []
+    for token in compat.split(template):
+        argv += list(files) if token == FILES_TOKEN else [token]
+    return argv
+
+
+def verify(manifest, scope=None):
     """The verify phases and green acceptance. With a baseline, a phase that already failed is a 'pre-existing failure'
-    (reported, does not block) and one that passed and now fails is a 'regression' (blocks). JSON output."""
+    (reported, does not block) and one that passed and now fails is a 'regression' (blocks). JSON output. scope: the
+    packages a fix cycle touched; with the manifest's scoped_tests, a scoped verify (design 0063)."""
     started = time.monotonic()
+    scoped = sorted(set(scope)) if scope and manifest.get("scoped_tests") else None
+    tests, acceptance = scoped_selection(manifest, scoped) if scoped else ([], [])
+    overrides = {"tests": _scope_argv(manifest["scoped_tests"], tests)} if scoped and tests else {}
     saved = json.loads(BASELINE.read_text(encoding="utf-8")).get("phases", []) if BASELINE.exists() else []
     base = {p["name"]: p for p in saved}
 
@@ -617,17 +650,21 @@ def verify(manifest):
         _classify(phase, base)
         return phase, phase["status"] in ("regression", "fails")
 
-    phases = run_phases(manifest, "verify", started, classify)
+    phases = run_phases(manifest, "verify", started, classify, overrides)
     cut = next((p["cut_after"] for p in phases if p.get("cut_after")), None)
     if at_entity(manifest)["command"]:
+        scoped_acc = acceptance_argv(manifest, acceptance) if scoped else None
+        phase = None if cut else acceptance_phase(manifest, started, scoped_acc)
         phases.append({"name": "acceptance", "skipped": True, "cut_after": cut} if cut
-                      else acceptance_phase(manifest, started))
+                      else dict(phase, scoped=True) if scoped_acc else phase)
     blocking = [p["name"] for p in phases if p.get("status") in ("regression", "fails")]
     suspects, zone_suspects, qa_suspects = _suspects(manifest, phases)
     preexisting = [p["name"] for p in phases if p.get("status") == "pre-existing failure"]
     ok = not blocking
-    ledger_stage("verification", "OK" if ok else "REVIEW: " + ", ".join(blocking))
+    mark = " (scoped)" if scoped else ""
+    ledger_stage("verification", f"OK{mark}" if ok else f"REVIEW{mark}: " + ", ".join(blocking))
     print_bounded({"ok": ok, "blocking": blocking, "preexisting_failures": preexisting, "suspects": suspects,
+                   "scope": {"wps": scoped, "tests": tests, "acceptance": acceptance} if scoped else None,
                    "zone_suspects": zone_suspects, "qa_suspects": qa_suspects,
                    "timed_out": [p["name"] for p in phases if p.get("timed_out")],
                    "flaky": [{"phase": p["name"], "tests": p["flaky"]} for p in phases if p.get("flaky")],

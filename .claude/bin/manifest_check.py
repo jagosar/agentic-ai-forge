@@ -96,7 +96,7 @@ def validate(manifest, references=True, dirty=None):
     errors += ownership_errors(manifest, maintainer)
     errors += command_errors(manifest) + shape_errors(manifest) + report_errors(manifest) + retry_errors(manifest)
     errors += stack_errors(manifest) + docs_errors(manifest) + qa_guide_errors(manifest, references)
-    errors += agent_model_errors(manifest) + waiver_errors(manifest)
+    errors += agent_model_errors(manifest) + waiver_errors(manifest) + scoped_tests_errors(manifest)
     return errors
 
 # Advice from validate, never errors (issue 60): just above the largest values of the 17 archived plans (14 files,
@@ -189,6 +189,27 @@ def wave_reach_warnings(manifest, text):
             warnings.append(f"{ac} ({owner['id']}, wave {owner['wave']}) names {path}, a file of {other['id']} in "
                             f"wave {other['wave']}: its owner cannot pass it before wave {other['wave']}")
     return warnings
+
+def scoped_tests_errors(manifest):
+    """scoped_tests, when given (design 0063): the tests command with {files} once, as an argument of its own, after
+    a fixed program, as acceptance.files_command."""
+    if "scoped_tests" not in manifest:
+        return []
+    value = manifest["scoped_tests"]
+    if not isinstance(value, str) or not value.strip():
+        return ["scoped_tests: must be the tests command with {files} where the test files go."]
+    try:
+        tokens = shlex.split(value)
+    except ValueError:
+        tokens = value.split()
+    if tokens.count(FILES_TOKEN) != 1:
+        return ["scoped_tests: needs {files} exactly once, as an argument of its own."]
+    if tokens[0] == FILES_TOKEN:
+        return ["scoped_tests: cannot start with {files}."]
+    if open_ended_command(value.replace(FILES_TOKEN, "*")):
+        return ["scoped_tests: is too broad: the program and its script must be fixed before {files} "
+                "(e.g. python3 -m pytest -q {files})."]
+    return []
 
 def maintainer_errors(manifest):
     """The maintainer flag (a plan for the flow itself, run by hand): a boolean, and true only in the flow's repo."""

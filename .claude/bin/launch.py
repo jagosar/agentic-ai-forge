@@ -739,6 +739,7 @@ def pipeline_plan(manifest):
             "owners": {wp["id"]: list(wp["files"]) for wp in wps(manifest).values()}, "root": ROOT.as_posix(),
             "at_files": list(at_entity(manifest)["files"]) if at_entity(manifest)["command"] else [],  # 0046
             "qa_guides": qa_guides(manifest),  # 0057
+            "verify_scoped": bool(manifest.get("scoped_tests")),  # 0063
             "bash_timeout_ms": command_log.bash_limit_ms(),
             "work_packages": {str(w): sorted(wp["id"] for wp in stage_owners(manifest, str(w))) for w in waves}}
     print(json.dumps(plan))

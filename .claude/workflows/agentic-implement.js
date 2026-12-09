@@ -694,10 +694,20 @@ async function withWholeDocument(wpIds, reports, fixing) {
 
 // Runs waves in order; each close-stage travels with the next open-stage, the last with nothing (verify and open-stage
 // review follow alone). `opened`: the first wave is open. Returns { post: [verify, open-stage review] } or { stopped }.
+// pipeline_repair.verify_tail (design 0063): after a fix cycle that follows a failed verification, a scoped verify
+// of the fixed packages; when it passes, the full verify with the review's opening, as always.
+let scopeNext = null
+const verifyTail = async () => {
+  const wps = scopeNext
+  scopeNext = null
+  if (!plan.verify_scoped || !wps) return seq(WAVE_TAIL, 'verify')
+  const scoped = await seq([`verify --scope ${wps.join(' ')}`], 'verify')
+  return ok(step(scoped, 0)) ? seq(WAVE_TAIL, 'verify') : scoped
+}
 async function runWaves(waves, byWave, defectsByWp, opened) {
   const fixing = !!defectsByWp
   if (!waves.length) {
-    const t = await seq(WAVE_TAIL, 'verify')
+    const t = await verifyTail()
     return { post: (t && t.steps) || [] }
   }
   for (let i = 0; i < waves.length; i += 1) {
@@ -726,7 +736,7 @@ async function runWaves(waves, byWave, defectsByWp, opened) {
         : 'the wave ended with blockers, missing reports or writes outside ownership') }
     }
     if (last) {
-      const t = await seq(WAVE_TAIL, 'verify')
+      const t = await verifyTail()
       return { post: (t && t.steps) || [] }
     }
     if (again) { opened = false; continue }  // the failed close carried the next open-stage: it did not run
@@ -1206,6 +1216,10 @@ async function failedVerification(v) {
     const seen = run.qa_known_failures.some(x => x.phase === k.phase && x.line === k.line)
     if (!seen) run.qa_known_failures.push({ fix_cycle: run.fix_cycles, ...k })
   }
+  if (t.all_cleared && v.cmd !== 'verify') {  // design 0063: a scoped verify is confirmed by a full one first
+    const full = await seq(WAVE_TAIL, 'verify')
+    return { again: true, post: (full && full.steps) || [] }
+  }
   if (t.all_cleared) {
     const res = await seq(['open-stage review', 'callers'], 'open-stage review')
     if (!ok(step(res, 0))) return { end: stop('verification', 'the review stage could not be opened') }
@@ -1223,6 +1237,7 @@ async function failedVerification(v) {
   const eligible = splitByLimit(defects)
   run.pending = pendingNow()
   if (!eligible.length) return { end: run }
+  scopeNext = [...new Set(eligible.map(d => d.wp))].sort()
   const fixed = await fixCycle(eligible, false)
   if (fixed.stopped) return { end: fixed.stopped }
   return { again: true, post: fixed.post }

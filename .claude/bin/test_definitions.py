@@ -47,7 +47,8 @@ AGENTS = {
 COMMANDS = {"architect": "opus", "implement": "sonnet", "retro": "sonnet"}
 # Manifest fields agentic.py understands: all must be documented in /architect.
 MANIFEST_FIELDS = ["work_packages", "id", "wave", "depends_on", "files", "allow_bash", "acceptance", "verify",
-                   "qa", "ignore", "agent", "mirror", "config_edit", "stack", "docs", "codemap", "waivers", "reports"]
+                   "qa", "ignore", "agent", "mirror", "config_edit", "stack", "docs", "codemap", "waivers", "reports",
+                   "scoped_tests"]
 RULES_LIBRARY = CLAUDE / "rules-library"
 RULE_SECTIONS = ["## Style", "## Errors", "## Tests", "## Security", "## Common commands"]
 OWN_PACK = "<!-- Written for agentic-flow. -->"  # a pack with no ECC source (PowerShell)

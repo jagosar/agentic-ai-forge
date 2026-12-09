@@ -212,3 +212,12 @@ class RepairMixin:
             bucket[:] = [p for p in bucket if not shut(p)]
         self.run["pending"] = self.pending_now()
         return [d for d in impl if not shut(d)]
+
+    def verify_tail(self):
+        """The verify after a stage (design 0063): after a fix cycle that follows a failed verification, a scoped
+        verify of the fixed packages; when it passes, the full verify with the review's opening, as always."""
+        wps, self.scope_next = self.scope_next, None
+        if not self.plan.get("verify_scoped") or not wps:
+            return self.seq(WAVE_TAIL, "verify")
+        scoped = self.seq([f"verify --scope {' '.join(wps)}"], "verify")
+        return self.seq(WAVE_TAIL, "verify") if self.ok(self.step(scoped, 0)) else scoped

@@ -1,5 +1,5 @@
 {
-  "code_lines": 11861,
-  "prompt_bytes": 119914,
-  "why": "2.25.0 (design 0062, issues 167, 220, 221, 155): +295 code lines for verify's cut and qa_suspects, the QA test repair and the mechanical re-check in both engines, the mechanical gate command, and cache_write in usage and the receipt; +769 prompt bytes for the qa_repair prompt and the qa.md and implement.md lines"
+  "code_lines": 11963,
+  "prompt_bytes": 120539,
+  "why": "2.26.0 (design 0063, issue 167): +102 code lines for verify --scope (scoped_selection, the scoped tests and acceptance argv), scoped_tests' check, the plan's verify_scoped and verify_tail in both engines; +625 prompt bytes for the architect's scoped_tests bullet"
 }
