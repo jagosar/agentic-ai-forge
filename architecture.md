@@ -212,7 +212,7 @@ def build_errors(at):
 
 - Wave: 1.
 - Files: `.claude/bin/guardrail.py`.
-- ACs: AC-004.
+- ACs: AC-004, and AC-002's refusal text.
 - Patterns to mirror: `.claude/bin/guardrail.py:182-185`.
 - Gotchas:
   - The claim text keeps `was already claimed` and `agentic.py release {wanted}`.
@@ -257,7 +257,7 @@ def build_errors(at):
     {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/core.py", ".claude/bin/stage.py", ".claude/bin/manifest_check.py"],
      "acs": ["AC-001", "AC-002", "AC-003"], "mirror": [".claude/bin/stage.py:338-350", ".claude/bin/stage.py:488-512", ".claude/bin/manifest_check.py:226-245"]},
     {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/bin/guardrail.py"],
-     "acs": ["AC-004"], "mirror": [".claude/bin/guardrail.py:182-185"]},
+     "acs": ["AC-002", "AC-004"], "mirror": [".claude/bin/guardrail.py:182-185"]},
     {"id": "WP-03", "wave": 2, "depends_on": ["WP-01", "WP-02"], "files": [".claude/commands/architect.md", ".claude/commands/implement.md", "docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_acceptance_v222.py"],
      "acs": ["AC-005"], "mirror": [".claude/bin/upgrade.py:156-166", ".claude/commands/architect.md:218"]}
   ]
