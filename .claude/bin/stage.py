@@ -335,12 +335,49 @@ def show_run(shown, result):
     for line in failing or result["tail"]:
         print("  " + line)
 
+def newest_file(entries):
+    """(mtime, relative path) of the newest file under those entries (a folder ends in /), or None."""
+    found = []
+    for entry in (e for e in entries if isinstance(e, str)):
+        path = ROOT / entry
+        files = [f for f in path.rglob("*") if ".git" not in f.relative_to(path).parts] if entry.endswith("/") \
+            else [path]
+        for f in files:
+            try:
+                if f.is_file():
+                    found.append((f.stat().st_mtime, f.relative_to(ROOT).as_posix()))
+            except OSError:
+                continue
+    return max(found) if found else None
+
+def stale_build(manifest):
+    """Design 0065 (issue 230): the line saying the build output acceptance reads is older than its sources, or
+    None: no acceptance.build (or not a dict of lists), no source file, or an output at least as new."""
+    build = at_entity(manifest).get("build")
+    if not isinstance(build, dict) or not all(isinstance(build.get(k), list) for k in ("outputs", "sources")):
+        return None
+    source = newest_file(build["sources"])
+    if source is None:
+        return None
+    output = newest_file(build["outputs"])
+    command = (manifest.get("verify") or {}).get("build") or "the project's build"
+    how = f"run the build ({command}) before acceptance."
+    if output is None:
+        return f"STALE BUILD: no build output in {', '.join(build['outputs'])}; {how}"
+    if source[0] > output[0]:
+        return f"STALE BUILD: {source[1]} is newer than the newest build output ({output[1]}); {how}"
+    return None
+
 def agent_acceptance(manifest, whole=False):
     """`acceptance` without --expect: the run's acceptance tests (the whole command with --all, or when the manifest
     cannot scope it), reused on an unchanged tree. Returns the command's exit code; no ledger line."""
     cmd = at_entity(manifest)["command"]
     if not cmd:
         die("The manifest has no 'acceptance' section.")
+    stale = stale_build(manifest)
+    if stale:
+        print(stale)
+        return 3
     files = [] if whole else run_files(manifest)
     argv = acceptance_argv(manifest, files)
     result = command_log.run_logged(manifest, "acceptance", argv or cmd, "agent")
@@ -497,6 +534,11 @@ def gate_check(owner_id, status):
         cmd = at_entity(manifest)["command"]
         if not cmd or gate_denials(lambda d: None).get(owner_id, {}).get("denials", 0) >= GATE_MAX_DENIALS:
             return None
+        stale = stale_build(manifest)
+        if stale:  # design 0065: the tests would read an old build output
+            gate_denials(lambda d: {**d, owner_id: {"denials": d.get(owner_id, {}).get("denials", 0) + 1,
+                                                    "last": [stale]}})
+            return [stale]
         argv = acceptance_argv(manifest, run_files(manifest))  # the run's tests; the whole suite is verify's
         result = command_log.run_logged(manifest, "acceptance", argv or cmd, f"gate:{owner_id}", GATE_TIMEOUT_S)
         if result["code"] == 0 or result["code"] in (124, 126, 127):

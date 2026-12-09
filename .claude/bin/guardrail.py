@@ -181,8 +181,9 @@ def claim(agent_id, wanted, agent_type=None):
             conflict["msg"] = f"this agent already claimed {current}; it cannot also claim {wanted}."
         elif holder:
             conflict["msg"] = (f"{wanted} was already claimed by another agent in this stage. If that agent was "
-                               "stopped (a resumed run), /implement frees it when it resumes, or a person runs "
-                               f"`python3 .claude/bin/agentic.py release {wanted}`: report BLOCKER and say so.")
+                               "stopped, reopening the stage (`python3 .claude/bin/agentic.py open-stage <stage>`) "
+                               f"or `python3 .claude/bin/agentic.py release {wanted}` from the main thread frees it: "
+                               "report BLOCKER and say so.")
         else:
             return dict(claims, **{agent_id: wanted})
         return None
@@ -338,6 +339,11 @@ def report_gate(owner_id, tinput):
         failing = gate_check(owner_id, tinput.get("status"))
         if failing:
             denials = gate_denials(lambda d: None).get(owner_id, {}).get("denials", 0)
+            if failing[0].startswith("STALE BUILD"):  # design 0065: the tests would read an old build output
+                block(f"{owner_id}: the report says {tinput.get('status')} but the build output is older than its "
+                      f"sources (denial {denials} of {GATE_MAX_DENIALS}):\n  {failing[0]}\nRun the build, then "
+                      f"`{AGENT_ACCEPTANCE}`, and submit the report again. If the build is refused, return BLOCKED "
+                      "and say so.")
             block(f"{owner_id}: the report says {tinput.get('status')} but the acceptance tests of your package fail "
                   f"(denial {denials} of {GATE_MAX_DENIALS}). Failing lines:\n  " + "\n  ".join(failing)
                   + f"\nRun `{AGENT_ACCEPTANCE}`, fix your files and submit the report again. If a test contradicts "

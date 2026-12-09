@@ -257,7 +257,7 @@ def qa_entity(manifest):
 def at_entity(manifest):
     at = manifest.get("acceptance", {})
     return {"id": "AT", "files": at.get("files", AT_DEFAULT_FILES), "allow_bash": at.get("allow_bash", []),
-            "command": at.get("command"), "files_command": at.get("files_command")}
+            "command": at.get("command"), "files_command": at.get("files_command"), "build": at.get("build")}
 
 def review_entity(manifest):
     return {"id": "REVIEW", "files": [], "allow_bash": []}  # read-only: the hook blocks any write

@@ -153,6 +153,15 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.27.0": [
+        "Acceptance refuses a stale build output (#230, design 0065). A manifest may add `acceptance.build`, "
+        "`{\"outputs\": [...], \"sources\": [...]}`: when the newest source is newer than the newest output, or "
+        "there is no output, `agentic.py acceptance` prints `STALE BUILD` and does not run, and the stop gate refuses "
+        "the report with that line and a text that says to run the build. The flow never builds.",
+        "A stopped agent's claim (#229): the claim refusal names both ways to free it, reopening the stage "
+        "(`open-stage`) or `release` from the main thread, and /implement says a repair launched by hand opens the "
+        "stage first.",
+    ],
     "2.26.1": [
         "An old acceptance test no package owns goes to the test-author (#226, design 0064). When verification fails "
         "on acceptance tests no package of the run owns (`at_suspects`), both engines send the test-author one repair "

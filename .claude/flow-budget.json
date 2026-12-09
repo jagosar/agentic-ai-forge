@@ -1,5 +1,5 @@
 {
-  "code_lines": 12026,
-  "prompt_bytes": 121246,
-  "why": "2.26.1 (design 0064, issues 226 and 227): +63 code lines for at_suspects, the test-author's repair of old tests in both engines and the scoped green close; +707 prompt bytes for the at_repair prompt and the test-author's paragraph on old tests"
+  "code_lines": 12101,
+  "prompt_bytes": 121960,
+  "why": "2.27.0 (design 0065, issues 230 and 229): +75 code lines for acceptance.build (stale_build, its gate refusal and validation) and the claim refusal; +714 prompt bytes for the architect's acceptance.build bullet and /implement's repair by hand"
 }
