@@ -244,6 +244,24 @@ def files_command_errors(at):
                 "(e.g. python3 -m pytest {files})."]
     return []
 
+def build_errors(at):
+    """acceptance.build, when given (design 0065): "outputs" and "sources", non-empty lists of relative paths."""
+    if not isinstance(at, dict) or "build" not in at:
+        return []
+    build = at["build"]
+    lists = [build.get(k) for k in ("outputs", "sources")] if isinstance(build, dict) else [None]
+    if all(isinstance(v, list) and v and all(relative_path(p) for p in v) for v in lists):
+        return []
+    return ["acceptance: 'build' needs 'outputs' and 'sources', non-empty lists of relative paths "
+            "(a folder ends in /)."]
+
+def relative_path(value):
+    """A non-empty relative path, without a ".." part."""
+    if not isinstance(value, str) or not value.strip():
+        return False
+    parts = value.replace("\\", "/").split("/")
+    return not value.startswith(("/", "\\")) and ":" not in value and ".." not in parts
+
 def package_errors(manifest, table, references=True, dirty=frozenset()):
     """The work packages: at least one, no reserved or duplicate IDs, the acceptance command, each WP's fields,
     its mirror references and its dependencies."""
@@ -255,7 +273,7 @@ def package_errors(manifest, table, references=True, dirty=frozenset()):
     at = manifest.get("acceptance")
     if at is not None and not (isinstance(at, dict) and isinstance(at.get("command"), str) and at["command"].strip()):
         errors.append("acceptance: needs 'command', the command that runs the acceptance tests.")
-    errors += files_command_errors(at)
+    errors += files_command_errors(at) + build_errors(at)
     seen = set()
     for wp in manifest.get("work_packages", []):
         if not isinstance(wp, dict) or "id" not in wp:
