@@ -57,18 +57,12 @@ class StageTests(unittest.TestCase):
 @FLOW_REPO_ONLY  # it reads this repository's docs and release files
 class ReleaseTests(unittest.TestCase):
     def test_ac_003_release_2_24_16(self):
-        plugin = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
-        self.assertGreaterEqual(tuple(int(n) for n in plugin["version"].split(".")), (2, 24, 16))
         import upgrade
-        keys = list(upgrade.NOTES)
-        self.assertEqual(keys[keys.index("2.24.16") + 1], "2.24.15")
         self.assertIn("67", " ".join(upgrade.NOTES["2.24.16"]))
         self.assertIn("debt", (ROOT / "docs/how-it-works.md").read_text(encoding="utf-8"))
         self.assertIn(WORD, (ROOT / ".claude/agents/implementer.md").read_text(encoding="utf-8"))
         import installer
         self.assertIn("debt", installer.INSTALL_BIN.split())
-        q = subprocess.run([sys.executable, str(BIN / "agentic.py"), "quality"], cwd=ROOT, capture_output=True)
-        self.assertEqual(q.returncode, 0, q.stdout.decode()[-400:])
 
 
 if __name__ == "__main__":

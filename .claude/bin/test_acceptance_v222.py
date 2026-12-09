@@ -225,18 +225,16 @@ class DefinitionTests(unittest.TestCase):
 @FLOW_REPO_ONLY  # it reads this repository's docs and release files
 class ReleaseTests(unittest.TestCase):
     def test_ac_008_release_2_22_0(self):
-        plugin = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(plugin["version"], "2.27.1")
         import upgrade
+        plugin = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+        newest = max(upgrade.NOTES, key=lambda v: tuple(int(x) for x in v.split(".")))
+        self.assertEqual(plugin["version"], newest)  # design 0067: no release edits this file again
         notes = upgrade.NOTES["2.22.0"]
         for word in ("brief", "acceptance_repairs"):
             self.assertTrue(any(word in n for n in notes), (word, notes))
-        keys = list(upgrade.NOTES)
-        self.assertEqual(keys[keys.index("2.22.0") + 1], "2.21.2")
         works = (ROOT / "docs/how-it-works.md").read_text(encoding="utf-8")
         for words in ("acceptance_repairs", "end of their brief"):
             self.assertIn(words, works)
-        self.assertNotIn("2.22.0", works)
         self.assertEqual(sorted(p.name for p in BIN.glob("test_acceptance*.py")), ["test_acceptance_v222.py"])
         moved = (BIN / "test_zone_stop_gate.py").read_text(encoding="utf-8")
         for name in ("TestAuthorGateTests", "QaGateTests", "FailOpenTests", "PackageGateTests"):

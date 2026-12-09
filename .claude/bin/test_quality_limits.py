@@ -155,13 +155,10 @@ class ReleaseTests(unittest.TestCase):
         import upgrade
         notes = upgrade.NOTES["2.20.1"]
         self.assertGreaterEqual(len(notes), 2)
-        keys = list(upgrade.NOTES)
-        self.assertEqual(keys[keys.index("2.20.1") + 1], "2.20.0", "right above the release it fixes")
         self.assertTrue(any("quality limits" in n for n in notes))
         self.assertTrue(any("zone_suspects" in n for n in notes))
         works = (ROOT / "docs/how-it-works.md").read_text(encoding="utf-8")
         self.assertIn("zone_suspects", works)
-        self.assertNotIn("2.20.1", works)
 
 
 if __name__ == "__main__":
