@@ -67,7 +67,7 @@ docs/how-it-works.md                     WP-03
 | The stop gate: a list of lines refuses, and each refusal counts in `gate_denials` | `.claude/bin/stage.py:488-512` | After the denial cap check and before the run: when stale, count a denial and return `[line]` | read |
 | Every stage opening empties the claims | `.claude/bin/stage.py:94-104` | Unchanged; AC-004 pins it | read |
 | `files_command` validation, called from `package_errors` | `.claude/bin/manifest_check.py:226-245`, `.claude/bin/manifest_check.py:255-258` | `build_errors(at)` mirrors it and is called next to it | read |
-| The claim refusal | `.claude/bin/guardrail.py:182-185` | The new text keeps "was already claimed" and `agentic.py release {wanted}` (pinned by `test_release_claims.py:45-46` and `test_guardrail.py:338`) | read |
+| The claim refusal | `.claude/bin/guardrail.py:182-185` | The new text keeps "was already claimed" and `agentic.py release {wanted}` (pinned by `.claude/bin/test_release_claims.py:45-46` and `.claude/bin/test_guardrail.py:338`) | read |
 | Repo-based stage tests: `Case`, `wave_zero`, `counter`, `report` | `.claude/bin/test_faster_runs.py:44-91`, `.claude/bin/test_faster_runs.py:238-252` | The AC-001/AC-002 tests reuse them | read |
 | Claim tests through the hook | `.claude/bin/test_release_claims.py:23-47` | AC-004 mirrors them | read |
 | `files_command` validation tests | `.claude/bin/test_faster_runs.py:176-200` | AC-003 mirrors them | read |
