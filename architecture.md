@@ -61,7 +61,7 @@ docs/how-it-works.md                     WP-03
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| `_suspects` builds `qa_suspects` with `qa_lines`, for every blocking phase but quality; verify prints them | `.claude/bin/verification.py:698-736`, `.claude/bin/verification.py:661-668` | `qa_lines(manifest, found, phase, scan)` becomes `zone_lines(manifest, found, phase, scan, zone)`; `_suspects` also fills `at_suspects` with `at_entity(manifest)["files"]`; verify's JSON gains `"at_suspects"` | read |
+| `_suspects` builds `qa_suspects` with `qa_lines`, for every blocking phase but quality; verify prints them | `.claude/bin/verification.py:698-736`, `.claude/bin/verification.py:661-668` | `qa_lines(manifest, found, phase, scan)` becomes `zone_lines(found, phase, scan, zone)`; `_suspects` also fills `at_suspects` with `at_entity(manifest)["files"]`; verify's JSON gains `"at_suspects"` | read |
 | The close of the acceptance stage runs acceptance with `files_command` only for `--expect red` | `.claude/bin/stage.py:412-418` | `argv = acceptance_argv(manifest, files) if expect == "red" or fix else None` (`fix` is the `--fix` flag `close_stage` already reads) | read |
 | QA's test repair, once per run, in both engines | `.claude/workflows/agentic-implement.js:1161-1190`, `.claude/bin/pipeline_repair.py:162-196` | `repairAtTests` / `repair_at_tests` mirror its shape: flag, budget check, open the stage, one call, close, record, verify again | read |
 | The test-file repair: `open-stage acceptance` with `seqRetry`, the test-author call with `AT_SCHEMA`, the close by status | `.claude/workflows/agentic-implement.js:855-870`, `.claude/bin/pipeline_repair.py:82-100` | The AT repair opens, calls and closes the same way (`AT=done@1 --expect green --fix`, or `AT=blocker`) | read |
@@ -82,7 +82,7 @@ docs/how-it-works.md                     WP-03
 
 ```python
 # .claude/bin/verification.py
-def zone_lines(manifest, found, phase, scan, zone):
+def zone_lines(found, phase, scan, zone):
     """qa_lines generalised: adds to `found` the failing lines of a phase that name a file of `zone` (a list of
     file patterns), {"phases", "files", "lines"}, at most SUSPECT_MAX_LINES lines. qa_lines is removed."""
 # _suspects returns (suspects, zone_suspects, qa_suspects, at_suspects); at_suspects uses at_entity(manifest)["files"].
