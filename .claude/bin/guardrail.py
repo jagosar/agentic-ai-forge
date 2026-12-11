@@ -21,6 +21,7 @@ from core import (  # noqa: E402
     ignored, now_hm, outside_repo_hint, owns, shortcut_problems, stage_of, with_claims, wps
 )
 import command_log  # noqa: E402
+import gate_guard  # noqa: E402
 from reports import report_paths  # noqa: E402
 from inline_code import inline_refusal  # noqa: E402
 from shell_writes import write_targets  # noqa: E402
@@ -295,7 +296,7 @@ def content_checks(owner_id, ent, rel, abs_path, tool, tinput):
 
 # ---------- the guard ----------
 
-def universal_checks(tool, tinput, agent_id, owner_id):
+def universal_checks(tool, tinput, agent_id, owner_id, cwd=None):
     """What no agent may do, claimed or not: unverifiable commands and git hook bypasses."""
     # A backslash at the end of a line continues the command on the next one.
     bash_cmd = tinput.get("command", "").replace("\\\n", " ") if tool == "Bash" else ""
@@ -310,6 +311,9 @@ def universal_checks(tool, tinput, agent_id, owner_id):
               "BLOCKER and name the claim; agents never run agentic.py release.")
     if bash_cmd and (agent_id or owner_id) and tinput.get("run_in_background") and FLOW_COMMAND_RE.search(bash_cmd):
         block(BACKGROUND_REFUSAL)  # design 0066: no subagent can stop a background task
+    stop = bash_cmd and gate_guard.refusal(bash_cmd, cwd, agent_id)  # design 0069: misplaced or repeated agentic.py
+    if stop:
+        block(stop)
 
 def resolve_owner(data, tool, tinput, agent_id, owner_id):
     """(claimed, owner_id): a claim command claims and ends the call; otherwise the owner from the environment or
@@ -482,7 +486,7 @@ def guard(data):
     tinput = data.get("tool_input", {}) or {}
     agent_id = data.get("agent_id")
     owner_id = os.environ.get("AGENTIC_WP")
-    universal_checks(tool, tinput, agent_id, owner_id)
+    universal_checks(tool, tinput, agent_id, owner_id, data.get("cwd"))
     claimed, owner_id = resolve_owner(data, tool, tinput, agent_id, owner_id)
     if claimed:
         return
