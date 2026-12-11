@@ -1,237 +1,201 @@
-# Architecture: a type-checker's file positions reach attribution when a phase reads a report, and validate warns when TypeScript or Svelte packages have no type phase (issue 246; agentic-flow 2.27.5)
-Type: fix · Size: small
+# Architecture: the reviewers read the diff per package from files, and the result records what they read (issue 249; lot 257; agentic-flow 2.28.0)
+Type: fix · Size: standard
 
 ## 1. Goal
 
-#246 is the first P1 item of roadmap #244. In xmm-next nightly cycle 38 (`wf_14b9d938-8ef`, 2.27.3), a verify failure whose failing line was `nightly-next checks.svelte-check passes npm run check failed` named no file. It got no suspect, no fix cycle ran, and the run ended `REVIEW`. Yet the svelte-check output named the files (`src/…/SavedColumns.svelte`).
+In xmm-next cycle 38 (`wf_a88a28be-ea0`, 2.27.3), the reviewer's `git diff` output was cut 17 times (about 202 k characters) on a 124-file diff, and most of it went unread: long Bash outputs are cut for flow agents since 2.24.0 (#156). After this change:
+- `open-stage review` writes one diff file per package, `.claude/state/runs/review/<WP>.diff` (its files against `HEAD`, new files included), and `.claude/state/runs/review/index.json` listing them with their line counts.
+- Both reviewers read those files with the Read tool in parts, instead of `git diff`, and report the diff files they read whole in a new optional `diffs_read`.
+- Both engines record `review.diffs_read` (`{"spec": [...], "standards": [...]}`) in the result, and the receipt lists, per axis, the package diffs that axis did not read, so a thin review is visible.
 
-**Cause (read in the code, not confirmed against that run's data):**
-- When the manifest declares a report for a phase (`reports`), `verification.scan_lines` (`verification.py:351-359`) reads the failing tests from the report instead of the console.
-- `reports._message` (`reports.py:63-73`) keeps only the **first line** of each failure's message, at most 200 characters.
-- The line in the run fits that pattern: a test name followed by the message's first line. The type-checker's paths sit further down the message, or only in the console, so attribution never sees them.
-- Without a report, the console already keeps them.
-- Whether xmm-next declares `reports` is not known. If it does not, this plan does not cover that run.
+Hypotheses:
+1. The reviewer's diff reads go through Bash and are cut by the output limit: confirmed by the report (17 cuts) and `reviewer.md:24` ("`git diff`").
+2. No file holds the review diff, so the Read tool cannot page it: confirmed, only fix diffs exist (`write_fix_diffs` in stage.py).
+3. Nothing records how much a reviewer read: confirmed, the review record has no such field.
 
-**After this change (the user's choices):**
-- When a phase reads a report, the lines attribution reads also hold one line per file position:
-  - each failing test's own positions, from its whole failure text (message attribute, text and the case's `stack-trace`, `system-out`, `system-err` and `output` children), written right after that test's `FAILED` line;
-  - and, **before** the first `FAILED` line, the positions of the console lines that are not a passing test's.
-  - A position is `<path>:<line>[:<col>]` or `<path>(<line>,<col>)`; the line written is `at <path>:<line>`, with `\` turned into `/`.
-- A phase that already failed at baseline keeps, for attribution, only its new failures (`_classify`). It now also keeps the position lines that follow a kept new failure, until the next `FAILED` line. The console's positions are dropped in that case: they cannot be tied to a new failure.
-- The stop gate reads the same scan (`own_failure`), so a position line can name a package's file there too. That is intended: it is a failing test's own text.
-- A position line carries no failure word, so `failure_lines`, the baseline comparison, ignores it. It changes which package is blamed, never which failures count.
-- `validate` warns, without blocking, when packages own `.ts`, `.tsx` or `.svelte` files and the manifest's `verify` has no `types` phase.
-
-Reproduction: on `main` (2.27.4), `scan_lines` with an NUnit report whose only failure has the message `npm run check failed` followed by `src/lib/Saved.svelte:12:5 Type error`, and a console holding `src/lib/Other.svelte:3:1`, returns one line, `FAILED nightly-next checks > svelte-check passes npm run check failed`, with no path (read in `reports._message` and `scan_lines`; re-run as AC-001's test first).
+Reproduction: a 124-file diff of more than 200 k characters; the reviewer runs `git diff`, its output is cut, and the result says nothing about what was read.
 
 ## 2. Scope
 
 ### Included
-- `reports.failure_positions(path)`: new.
-- `verification.scan_lines`: adds the position lines in report mode.
-- `manifest_check.type_check_warnings`: called by `complexity_warnings`.
-- Docs and release 2.27.5.
+- `stage.open_stage` for `review`: `write_review_diffs`.
+- `reviewer.md`, `standards-reviewer.md` step 2.
+- The reviewer and standards-reviewer schemas (JS and `pipeline-spec.json`): optional `diffs_read`.
+- Both engines' full review record: `diffs_read`. The conformance harnesses summarise it.
+- `receipt.py`: the unread diffs per axis.
+- Docs, a note, the budget and the JS quality allowance.
 
 ### Excluded (non-goals)
-- Changing `failed_tests` or `failure_text`, whose shape `test_reports.py` pins.
-- Console mode: it already keeps those lines.
-- Requiring a type phase (the user chose a warning).
-- Parsing a type-checker's message text.
+- One reviewer per package (the user chose one reviewer per axis with files).
+- The scoped re-review: it already reads the fix diffs from files.
+- Failing a run on a thin review: it is reported, not blocking.
 
 ## 3. Stack
-Python 3.9+ (standard library only).
+Python 3.9+ (standard library, no annotations: the flow's code has none, against `.claude/rules/agentic/python.md`; the plan wins) and Node for the native workflow.
 
 ## 4. Repository structure
 ```
-.claude/bin/reports.py                   WP-01  failure_positions
-.claude/bin/verification.py              WP-01  scan_lines adds position lines when a report is read
-.claude/bin/manifest_check.py            WP-02  type_check_warnings
+.claude/bin/stage.py                     WP-01  write_review_diffs; open_stage calls it for review
+.claude/bin/receipt.py                   WP-01  risks.review_unread
+.claude/agents/reviewer.md               WP-02  step 2
+.claude/agents/standards-reviewer.md     WP-02  step 2
+.claude/workflows/agentic-implement.js   WP-02  DIFFS_READ in both schemas; run.review.diffs_read
+.claude/workflows/pipeline-spec.json     WP-02  diffs_read in both schemas
+.claude/bin/pipeline.py                  WP-02  run["review"]["diffs_read"]
+.claude/bin/pipeline_parts.py            WP-02  diffs_read(spec_r, std_r)
+.claude/bin/test_pipeline.py             WP-02  summarize: review_diffs_read
+.claude/bin/test_workflow.mjs            WP-02  summarize: review_diffs_read
+.claude/bin/conformance.json             WP-02  a scenario
+.claude/quality-baseline.json            maintainer  the JS allowance (lines 1390 → 1400), never owned by a package
 docs/how-it-works.md                     WP-03
-.claude-plugin/plugin.json               WP-03  2.27.5
-.claude/bin/upgrade.py                   WP-03  NOTES["2.27.5"]
+.claude/bin/upgrade.py                   WP-03
 .claude/flow-budget.json                 WP-03
-.claude/bin/test_cycle_zd.py             AT
+.claude/bin/test_cycle_zl.py             AT
 ```
 
 ## 4b. Existing code context
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| Report or console: what attribution and comparison read | `.claude/bin/verification.py:351-359` | In report mode, return `failure_text(tests) + position_lines` | read |
-| The console lines kept when no report is read (passing lines dropped) | `.claude/bin/verification.py:361-382` | The same `PASS_LINE_RE` filter applies to the console's position lines | read |
-| Comparison reads only lines with a failure word | `.claude/bin/verification.py:336-344` | Position lines (`at <path>:<line>`) do not match `FAILURE_LINE_RE` unless the path holds such a word | read |
-| Attribution reads every scan line, strips the repo's absolute prefix and backslashes | `.claude/bin/verification.py:431-449` | Positions may be absolute or Windows paths | read |
-| The report parser: first line of the message only | `.claude/bin/reports.py:63-73`, `.claude/bin/reports.py:76-98`, `.claude/bin/reports.py:99-113` | `failure_positions` walks the same failing cases but reads their whole text | read |
-| Report tests pin `failed_tests`' shape and the baseline's `failures` | `.claude/bin/test_reports.py:30-35`, `.claude/bin/test_reports.py:107-131` | Unchanged; the baseline test has no position, so its `failures` stay the same | read |
-| A phase that failed at baseline keeps only its new failure lines for attribution | `.claude/bin/verification.py:673-695` | Also keep the `at …` lines that follow a kept new failure, up to the next `FAILED` line | read |
-| The stop gate reads the scan for a package's own failures | `.claude/bin/stage.py:565-575` | Position lines reach it too (intended) | read |
-| validate's warnings | `.claude/bin/manifest_check.py:108-131`, `.claude/bin/agentic.py:221-231` | `complexity_warnings` appends `type_check_warnings(manifest)` | read |
-| The release notes, 2.x newest first | `.claude/bin/upgrade.py:150-160` | `NOTES["2.27.5"]` directly above `"2.27.4"` | read |
+| Fix diffs written per package from two trees | `.claude/bin/stage.py:523-549` | `git diff --no-color --no-ext-diff <before> <after> -- <files>` | read |
+| The working tree as a git tree, new files included | `.claude/bin/stage.py:77-95` | `git_tree()` → a tree hash or None | read |
+| open_stage | `.claude/bin/stage.py:436-455` | Snapshot under a quiet stdout; prints `{"stage", "owners"}` | read |
+| Reviewer step 2 | `.claude/agents/reviewer.md:24`, `.claude/agents/standards-reviewer.md:21` | Today: "Review the integrated diff (`git diff`, `git status`)…" | read |
+| The schemas | `.claude/workflows/agentic-implement.js:68-80`, `.claude/workflows/pipeline-spec.json:295-300`, `.claude/workflows/pipeline-spec.json:423-428` | `.claude/bin/test_workflow.mjs:689-701` checks the JS schemas equal the spec's | read |
+| The full review record | `.claude/workflows/agentic-implement.js:1040-1050`, `.claude/bin/pipeline.py:538-545` | `opened`, `callers` keys at the end; add `diffs_read` there | read |
+| Harness summaries | `.claude/bin/test_pipeline.py:160-200`, `.claude/bin/test_workflow.mjs:683-690` | Keys compared across engines in `.claude/bin/test_pipeline.py:246` | read |
+| Receipt | `.claude/bin/receipt.py:60-82` | `risks` dict; never raises on missing keys | read |
+| JS allowance | `.claude/quality-baseline.json:54-57` | `lines` 1390 (+30 growth = 1420; the file is at 1420) | read |
+| Release notes | `.claude/bin/upgrade.py:156-166` | 800 lines: shorten a note to make room | read |
 
 ## 5. Data model
-None.
+
+```
+.claude/state/runs/review/index.json: [{"wp": "WP-01", "path": ".claude/state/runs/review/WP-01.diff", "lines": 412}, ...]
+reviewer report: + "diffs_read": [".claude/state/runs/review/WP-01.diff", ...]   (optional)
+result.review: + "diffs_read": {"spec": [...], "standards": [...]}
+receipt.risks: + "review_unread": {"spec": [paths not read], "standards": [...]}   (only axes with some)
+```
 
 ## 6. Contracts between modules
 
 ```python
-# .claude/bin/reports.py
-POSITION_TEXT_RE = re.compile(r"([\w./\\:-]*[\w-]\.[A-Za-z]\w*)(?::(\d+)(?::\d+)?|\((\d+),\d+\))")
-def failure_positions(path):
-    """Design 0070 (issue 246): {test name: ["<path>:<line>", ...]} for every failing test of the report at `path`,
-    the name as failed_tests writes it, the positions from the whole failure text (each failure or error child's
-    message attribute and text, and the case's stack-trace, system-out, system-err and output children), in order,
-    without repeats, "\\" turned into "/". Two failing tests with the same name share one entry (their positions
-    merged). {} when the report is missing, larger than MAX_REPORT_BYTES or unreadable
-    (the checks failed_tests makes)."""
+# .claude/bin/stage.py
+REVIEW_DIFFS = STATE / "runs" / "review"
+def write_review_diffs(manifest):  # -> list of index entries
+    """Empties REVIEW_DIFFS, then for each package whose files differ from HEAD (git_tree() of the working state),
+    writes <WP>.diff and index.json (section 5). No git, or git failing → an empty index, never an exception."""
+# open_stage(manifest, "review") calls it inside its quiet block.
 
-# .claude/bin/verification.py
-MAX_POSITION_LINES = 40  # position lines added to a report's scan
-def position_lines(texts):
-    """The positions in those lines (POSITION_TEXT_RE), as "at <path>:<line>", without repeats, in order."""
-# scan_lines, report read: first position_lines(console lines that are not PASS_LINE_RE), then for each failing test
-#   its failure_text line followed by "at <p>" for its positions (de-duplicated per test, not across tests); at most
-#   MAX_POSITION_LINES position lines in all. The console's lines come before any FAILED line, so the regression rule
-#   (keep the "at" lines after a kept new failure, up to the next FAILED line) drops them by itself.
+# .claude/bin/pipeline_parts.py (and in JS)
+def diffs_read(spec_r, std_r):  # -> {"spec": list, "standards": list}: each report's diffs_read, [] when not a list
 
-# .claude/bin/manifest_check.py
-TYPED_SUFFIXES = (".ts", ".tsx", ".svelte")
-def type_check_warnings(manifest):
-    """One warning, or []: packages own a file entry ending in TYPED_SUFFIXES (a `files` that is not a list, or
-    entries that are not strings, are skipped; a `verify` that is missing or not a dict counts as having no "types"),
-    and `verify` has no "types" command:
-    "<ids, sorted, joined by ', '>: own TypeScript or Svelte files and verify has no 'types' phase: a type error is
-     then attributed only when the tests' output names the file (add verify.types, e.g. npm run check)"
-    A folder entry counts when a file under it (ROOT / entry, rglob) ends in TYPED_SUFFIXES.""" 
+# .claude/bin/receipt.py
+# risks["review_unread"]: for each axis, index paths not in result.review.diffs_read[axis]; {} when no index, no
+# review record, or a record without diffs_read (a scoped re-review overwrites the full one without it). The index is
+# read from core.STATE / "runs/review/index.json" inside receipt.py; build_receipt keeps its signature.
 ```
 
 ## 7. Conventions
-- Mirror each module's style.
-- Lines of at most 120 characters.
+- Mirror the modules' style; lines ≤120, functions ≤60, files ≤800.
 - Tests named `test_ac_00N_<behaviour>`.
-- Archived by the maintainer after implementation as `docs/architecture/0070-type-check-positions.md`, with its line in `docs/architecture/README.md`.
+- Release on `release/2.28`; archived as `docs/architecture/0078-review-diffs.md`.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · A report-reading phase gives attribution the type-checker's positions (#246)
-  - Scenario: a `test_agentic.Repo` whose manifest has `verify.tests` writing `r.xml` and `reports: {"tests": "r.xml"}`. WP-01 owns `src/lib/`.
-    - The report's only failure is NUnit `test-case` `svelte-check passes` (suite `nightly-next checks`), with `<message>npm run check failed\nsrc/lib/Saved.svelte:12:5 Type error</message>`.
-    - The console prints `C:\repo\src\lib\Other.svelte(3,1): error TS2322` and `PASSED src/lib/ok.svelte:1`.
-  - Action: `agentic.py verify`.
-  - Expected:
-    - `suspects` holds `WP-01`, with `src/lib/` among its files;
-    - the tests phase's failure lines (`failing_lines`) do not hold `at src/lib/Saved.svelte:12`;
-    - `verification.scan_lines` holds `at src/lib/Saved.svelte:12`, and a line naming `src/lib/Other.svelte` with `3`;
-    - it holds nothing from the `PASSED` line.
-  - Must not:
-    - change `scan_lines` in console mode;
-    - add more than `MAX_POSITION_LINES` position lines: a report with 60 positions gives 40.
-  - Also: a baseline whose tests phase already failed with another test, then the same verify: `suspects` still holds `WP-01` (the regression keeps the new failure's position lines), and the regression's scan holds no line naming `src/lib/Other.svelte`.
-  - Check: `test_cycle_zd.py`. It fails on `main`.
+- AC-001 · open-stage review writes the diffs per package
+  - Scenario: a `Repo` (MANIFEST) with a commit, then `src/a.py` changed and a new `src/b/x.py`.
+  - Action: `open-stage review`.
+  - Expected: `index.json` lists WP-01 and WP-02 with their paths and line counts; `WP-01.diff` holds `src/a.py`; `WP-02.diff` holds `src/b/x.py` (a new file); no entry for WP-03.
+  - Must not: keep a diff from an earlier open; fail without git.
+  - Check: `test_cycle_zl.py`. Fails before the change.
   - WP: WP-01
 
-- AC-002 · validate warns when TypeScript or Svelte packages have no type phase (#246)
-  - Expected:
-    - a manifest whose WP-01 owns `src/app.ts` and whose `verify` has `tests` but no `types` prints one `warning:` line naming `WP-01` and `'types' phase`, and exits 0;
-    - with `verify.types` set, no such warning appears;
-    - a package that owns only `.py` files gets no such warning.
-  - Must not: make validate fail.
-  - Check: `test_cycle_zd.py`. It fails on `main`.
+- AC-002 · The receipt shows what a reviewer did not read
+  - Expected: with an index of WP-01 and WP-02 and `review.diffs_read = {"spec": [WP-01's path], "standards": [both]}`, `risks.review_unread` is `{"spec": [WP-02's path]}`.
+  - Must not: raise without an index or a review; report every diff as unread after a scoped re-review (`review.scoped`, no `diffs_read`).
+  - Check: `test_cycle_zl.py`.
+  - WP: WP-01
+
+- AC-003 · Both engines record diffs_read, and the reviewers are told to read the files
+  - Scenario: conformance `the reviewers' diff reads are recorded`: the reviewer reports `diffs_read: ["a.diff"]`.
+  - Expected: both engines agree, and their `review_diffs_read` is `{"spec": ["a.diff"], "standards": []}`. Both agent files' step 2 names `.claude/state/runs/review/index.json` and `diffs_read`. The JS schemas equal the spec's.
+  - Must not: make `diffs_read` required.
+  - Check: `test_cycle_zl.py`; `node .claude/bin/test_workflow.mjs`.
   - WP: WP-02
 
-- AC-003 · Docs and release 2.27.5
-  - Expected:
-    - the version is at least 2.27.5, and the notes of 2.27.5 name `246`;
-    - `docs/how-it-works.md` has a line holding `reports` and `position`.
-  - Check: `test_cycle_zd.py`, skipped outside the flow's repo.
+- AC-004 · Docs and note
+  - Expected: `docs/how-it-works.md` holds `runs/review/index.json`; `NOTES["2.28.0"]` names 249 and keeps 239-242, 252, 255, 256.
+  - Must not: drop older notes.
+  - Check: `test_cycle_zl.py`, skipped outside the flow's repo.
   - WP: WP-03
 
 ### Work packages
 
-#### WP-01 · Positions in a report's scan
+#### WP-01 · The diff files and the receipt
 
-- Wave: 1.
-- Files: `.claude/bin/reports.py`, `.claude/bin/verification.py`.
-- ACs: AC-001.
-- Patterns to mirror: `.claude/bin/reports.py:63-98`, `.claude/bin/verification.py:351-359`.
-- Gotchas:
-  - `verification.py` has 737 lines (limit 800); neither file is in the quality baseline, so no new line over 120 characters.
-  - Strip `ROOT` from absolute positions is not needed: `attribute` does it.
-  - `failure_positions` returns `{}` on any parse error (`ET.ParseError`, `OSError`, `ValueError`).
-  - `reports.py` imports `re` for `POSITION_TEXT_RE`; `verification.py` imports `POSITION_TEXT_RE` and `failure_positions` from `reports`.
-- Validation:
-  - `python3 -m unittest discover -s .claude/bin -p test_reports.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_cycle_zd.py -k ac_001`.
+- Wave: 1. Files: `.claude/bin/stage.py`, `.claude/bin/receipt.py`. ACs: AC-001, AC-002.
+- Patterns to mirror: `.claude/bin/stage.py:523-549`, `.claude/bin/receipt.py:60-82`.
+- Gotchas: `subprocess.run([...], cwd=ROOT, capture_output=True)` with `errors="replace"`; the package files come from `wps(manifest)`, a folder entry ending in `/` passes to git as is; the receipt reads the index from `STATE`.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zl.py -k ac_001 -k ac_002`; `python3 -m unittest discover -s .claude/bin -p test_receipt*.py`.
 
-#### WP-02 · The validate warning
+#### WP-02 · Reviewers, schemas and engines
 
-- Wave: 1.
-- Files: `.claude/bin/manifest_check.py`.
-- ACs: AC-002.
-- Patterns to mirror: `.claude/bin/manifest_check.py:108-131`.
-- Gotchas: `manifest_check.py` has 761 lines (limit 800).
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zd.py -k ac_002`.
+- Wave: 1. Files: the agent files, the JS, `pipeline-spec.json`, `pipeline.py`, `pipeline_parts.py`, both harnesses, `conformance.json`. ACs: AC-003.
+- Patterns to mirror: `.claude/workflows/agentic-implement.js:1040-1050`, `.claude/bin/pipeline.py:538-545`.
+- Gotchas: `"review_diffs_read"` joins the compared keys of `test_pipeline.py:247-251`; the JS is at its 1420-line allowance, so before wave 1 the maintainer raises `quality-baseline.json` `lines` for it from 1390 to 1400 by hand (no package may own that file; the user approved such raises in design 0069) and keep long lines ≤64; pipeline.py at 798 of 800: no new line there (extend the record's last line).
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`; `node .claude/bin/test_workflow.mjs`; `python3 -m unittest discover -s .claude/bin -p test_cycle_zl.py -k ac_003`; `python3 .claude/bin/agentic.py quality`.
 
-#### WP-03 · Docs and release 2.27.5
+#### WP-03 · Docs and note
 
-- Wave: 2.
-- Files: `docs/how-it-works.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`.
-- ACs: AC-003.
-- Patterns to mirror: `.claude/bin/upgrade.py:150-160`.
-- Edits:
-  - **`how-it-works.md`:** next to the paragraph on `reports`, one sentence on the position lines; next to validate's warnings, the type-phase warning.
-  - **`NOTES["2.27.5"]`:** one entry naming #246.
-  - **`flow-budget.json`:** the values `test_lean.py` prints, with a `why` naming 2.27.5.
-- Validation:
-  - `python3 -m unittest discover -s .claude/bin -p test_lean.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_cycle_zd.py -k ac_003`.
+- Wave: 2. Files: `docs/how-it-works.md`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`. ACs: AC-004.
+- Patterns to mirror: `.claude/bin/upgrade.py:156-166`.
+- Gotchas: upgrade.py at 800 lines; budget from `test_lean.py`, appending "; 0078 (issue 249: …)".
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_lean.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_zl.py -k ac_004`.
 
 ```json wp-manifest
 {
   "maintainer": true,
-  "stack": ["python"],
-  "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(python3 .claude/bin/agentic.py quality)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_zd.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zd.py"},
+  "stack": ["python", "typescript"],
+  "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(node .claude/bin/test_workflow.mjs)", "Bash(python3 .claude/bin/agentic.py quality)"],
+  "acceptance": {"files": [".claude/bin/test_cycle_zl.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zl.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
+  "pins": {"untouched": [{"file": "acceptance/test_docs.py", "reason": "it checks only that README links docs/how-it-works.md, which stays"}]},
   "work_packages": [
-    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/reports.py", ".claude/bin/verification.py"],
-     "acs": ["AC-001"], "mirror": [".claude/bin/reports.py:63-98", ".claude/bin/verification.py:351-359"]},
-    {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/bin/manifest_check.py"],
-     "acs": ["AC-002"], "mirror": [".claude/bin/manifest_check.py:108-131"]},
-    {"id": "WP-03", "wave": 2, "depends_on": ["WP-01", "WP-02"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json"],
-     "acs": ["AC-003"], "mirror": [".claude/bin/upgrade.py:150-160"]}
+    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/stage.py", ".claude/bin/receipt.py"],
+     "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/stage.py:523-549", ".claude/bin/receipt.py:60-82"]},
+    {"id": "WP-02", "wave": 1, "depends_on": [],
+     "files": [".claude/agents/reviewer.md", ".claude/agents/standards-reviewer.md", ".claude/workflows/agentic-implement.js", ".claude/workflows/pipeline-spec.json", ".claude/bin/pipeline.py", ".claude/bin/pipeline_parts.py", ".claude/bin/test_pipeline.py", ".claude/bin/test_workflow.mjs", ".claude/bin/conformance.json"],
+     "acs": ["AC-003"], "mirror": [".claude/workflows/agentic-implement.js:1040-1050", ".claude/bin/pipeline.py:538-545"]},
+    {"id": "WP-03", "wave": 2, "depends_on": ["WP-01", "WP-02"],
+     "files": ["docs/how-it-works.md", ".claude/bin/upgrade.py", ".claude/flow-budget.json"],
+     "acs": ["AC-004"], "mirror": [".claude/bin/upgrade.py:156-166"]}
   ]
 }
 ```
 
 ## 9. Test strategy
-- Temporary repos with a written report for the scan.
-- A temporary manifest for validate.
-- `test_cycle_zd.py` is written first.
-- The plan is executed by hand.
+- `test_cycle_zl.py` first: a `Repo` with git for the diffs, `receipt.build_receipt` with a temp index, the conformance helper, the agent files.
+- Executed by hand by the maintainer.
 
 ## 10. Decisions
 
 | Decision | Discarded | Why |
 |---|---|---|
-| Position lines added to a report's scan (user's choice) | Keep the whole message | The whole message would change the failure lines the baseline compares |
-| Positions from the report's whole failure text and the console | Only the report | The type-checker's output may reach only the console |
-| A warning in validate (user's choice) | An error | xmm-next runs its type check inside `verify.tests` |
-| Version 2.27.5 | 2.28.0 | A fix and a warning |
+| Per-package diff files, one reviewer per axis (user) | One reviewer per package | Same agent calls; cross-package problems stay visible |
+| Written at `open-stage review` | A new command | The engines already open the review stage before the reviewers run; no new gate |
+| The receipt computes the unread diffs from the index | The engines read the index | The engines cannot read disk; the receipt runs where the index is |
+| JS allowance 1390 → 1400 | Compress unrelated code | The JS is at its limit; the user approved this kind of raise in design 0069 |
 
 ## 11. Risks and open questions
-- The cause is read in the code, not confirmed with the run's data. If xmm-next has no report declared, this fix does not cover that run.
-- A path that holds a failure word (`src/errors.ts`) makes its position line count as a failure in the comparison. A baseline taken on 2.27.5 reads the same way, so it is stable; a baseline taken on 2.27.4 is re-taken at the next run's start.
-- Python's `File "x.py", line 12` traceback form is not matched; pytest and most runners also print `path:line`.
-- `POSITION_TEXT_RE` also matches `host.name:8080`; such a line names no package's file, so it changes nothing.
-- An absolute path outside this repo's root (another checkout) is not matched by `attribute`.
-- Rollback: install 2.27.4.
+- A reviewer that does not report `diffs_read` shows every diff as unread in the receipt: a visible signal, never a stop.
+- Rollback: install 2.27.5.
 
 ## Annex A · Conflict scan
 
 | Pair | Shared contract | Conflict |
 |---|---|---|
-| WP-01 · WP-02 | None | Disjoint files |
-| WP-01 · existing tests | `failed_tests` and the baseline's `failures` (`test_reports.py`) | Unchanged |
+| WP-01 · WP-02 | the index path and `diffs_read` (section 5) | None: WP-01 writes and reads the files, WP-02 names them in prompts and records the field |

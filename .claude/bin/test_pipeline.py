@@ -171,6 +171,7 @@ def summarize(result, state):
             "not_checked": sorted(f"{e['agent']}:{e['label']}" for e in result.get("not_checked", [])),
             "gate_denials": result.get("gate_denials", {}),
             "review_callers": (result.get("review") or {}).get("callers", 0),
+            "review_diffs_read": (result.get("review") or {}).get("diffs_read"),
             "review_axes": review_axes(result.get("review")), "rules": result.get("rules"),
             "review_wps": review_wps(result.get("review")),
             "verification_failures": len(result.get("verification_failures") or []),
@@ -224,7 +225,8 @@ def review_wps(review):
 def run_scenario(decl):
     state, gate, agent = world(decl)
     engine = pipeline.Pipeline(SPEC, gate, agent, parallel=lambda thunks: [t() for t in thunks],
-                               start_wave=(decl.get("args") or {}).get("start_wave"))
+                               start_wave=(decl.get("args") or {}).get("start_wave"),
+                               only_wps=(decl.get("args") or {}).get("only_wps"))
     return summarize(engine.execute(), state)
 
 
@@ -247,7 +249,7 @@ class ConformanceTests(unittest.TestCase):
                         "not_checked", "gate_denials", "review_callers", "verification_failures", "review_axes", "rules",
                         "agent_calls", "models", "re_review", "qa_passes", "acceptance_repairs", "review_wps",
                         "test_file_repairs", "flaky_claims", "relaunch", "verifier_model",
-                        "qa_test_repairs", "mechanical_closed", "at_test_repairs")
+                        "qa_test_repairs", "mechanical_closed", "at_test_repairs", "review_diffs_read")
                 for key in keys:
                     self.assertEqual(mine[key], theirs[key], key)
                 self.assertEqual(mine["prompts"], theirs["prompts"], "the agents must receive the same prompts")
@@ -383,7 +385,8 @@ def raw_run(decl, agent_extra=None):
         return {**report, **extra} if extra else report
 
     return pipeline.Pipeline(SPEC, gate, agent, parallel=lambda ts: [t() for t in ts],
-                             start_wave=(decl.get("args") or {}).get("start_wave")).execute()
+                             start_wave=(decl.get("args") or {}).get("start_wave"),
+                             only_wps=(decl.get("args") or {}).get("only_wps")).execute()
 
 
 def scenario(name):

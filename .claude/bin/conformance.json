@@ -4427,6 +4427,52 @@
       "plan": {
         "verify_scoped": true
       }
+    },
+    {
+      "name": "a retried test that passed is listed for a person",
+      "verify": [
+        {
+          "exit_code": 0,
+          "output": {
+            "ok": true,
+            "blocking": [],
+            "preexisting_failures": [],
+            "suspects": {},
+            "flaky": [
+              {
+                "phase": "acceptance",
+                "tests": [
+                  "test_old_thing"
+                ]
+              }
+            ],
+            "phases": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "only_wps relaunches only the blocked packages of the first wave",
+      "args": {
+        "start_wave": 1,
+        "only_wps": [
+          "WP-02"
+        ]
+      }
+    },
+    {
+      "name": "the reviewers' diff reads are recorded",
+      "review": [
+        {
+          "status": "PASS",
+          "findings": [],
+          "needs_validation": [],
+          "not_checked": [],
+          "diffs_read": [
+            "a.diff"
+          ]
+        }
+      ]
     }
   ]
 }

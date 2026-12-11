@@ -59,7 +59,29 @@ HOOKS_DEAD = ("the guardrail hook is not running in this session: run `agentic.p
               "or use /implement fallback")
 # Claude Code's workflow cache replays a call that returned, so a lost answer is relaunched, never resumed (0045).
 RELAUNCH = ("relaunch the run, not a resume (which would replay this answer): with no `start_wave` if it stopped at "
-            "prepare, baseline or wave 0, else with `start_wave` set to the wave after the last one that closed")
+            "prepare, baseline or wave 0, else with `start_wave` set to the wave after the last one that closed, "
+            "and with `only_wps` listing the blocked packages when the others of that wave are done")
+
+
+WP_WORD_RE = re.compile(r"[\w-]+")  # an only_wps id: safe on the gate's command line
+
+
+def diffs_read(spec_r, std_r):
+    """The review diff files each reviewer reports it read whole (design 0078, issue 249): [] when not a list."""
+    return {axis: list(r.get("diffs_read")) if isinstance(r.get("diffs_read"), list) else []
+            for axis, r in (("spec", spec_r), ("standards", std_r))}
+
+
+def open_command(wave, only):
+    """The gate that opens a wave: `--only` names the packages a relaunch reruns (design 0077, issue 239)."""
+    return f"open-stage {wave}" + (f" --only {','.join(only)}" if only else "")
+
+
+def first_wave_only(by_wave, start_wave, only):
+    """by_wave with the relaunch's first wave cut to the packages in only, in their order (design 0077)."""
+    if not only or start_wave is None or start_wave not in by_wave:
+        return by_wave
+    return {**by_wave, start_wave: [wp for wp in by_wave[start_wave] if wp in only]}
 LOST = ("the gatekeeper returned no usable result (a timeout or garbled output); the command may have run anyway: "
         "check `agentic.py status`, then " + RELAUNCH)
 BASELINE_ERROR = ("the baseline could not be measured: a verify command did not run, timed out or failed for the "
@@ -90,6 +112,7 @@ CONCERNS_PROMPT = ("\nThe implementers finished with these concerns about their 
 
 
 FLAKY_PROBLEM = "the package says these tests fail intermittently, not because of its code: a person decides"
+RETRIED_PROBLEM = "these tests failed, and passed when rerun alone: a person decides whether they are flaky"
 
 
 def is_flaky(report):

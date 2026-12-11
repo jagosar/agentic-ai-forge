@@ -48,7 +48,7 @@ COMMANDS = {"architect": "opus", "implement": "sonnet", "retro": "sonnet"}
 # Manifest fields agentic.py understands: all must be documented in /architect.
 MANIFEST_FIELDS = ["work_packages", "id", "wave", "depends_on", "files", "allow_bash", "acceptance", "verify",
                    "qa", "ignore", "agent", "mirror", "config_edit", "stack", "docs", "codemap", "waivers", "reports",
-                   "scoped_tests"]
+                   "scoped_tests", "pins"]
 RULES_LIBRARY = CLAUDE / "rules-library"
 RULE_SECTIONS = ["## Style", "## Errors", "## Tests", "## Security", "## Common commands"]
 OWN_PACK = "<!-- Written for agentic-flow. -->"  # a pack with no ECC source (PowerShell)
@@ -508,7 +508,7 @@ class StructureTests(unittest.TestCase):
     def test_commands_match_the_docstring(self):
         listed = set(re.findall(r"^  ([a-z][\w-]+)", agentic.__doc__.split("Subcommands:")[1], re.M))
         self.assertEqual(set(agentic.COMMANDS), listed)
-        self.assertEqual(len(agentic.COMMANDS), 44)  # 0052: receipt; 0054: debt; 0062: mechanical; 0069: seq-result
+        self.assertEqual(len(agentic.COMMANDS), 45)  # 0052, 0054, 0062, 0069 and 0071 added commands
 
     @FLOW_REPO_ONLY  # a project does not carry the flow's own guides
     def test_docs_list_every_module(self):

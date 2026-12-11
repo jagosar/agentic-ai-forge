@@ -70,7 +70,9 @@ def digest():
 def stage_owners(manifest, label):
     if label in STAGE_LABELS:
         return [e for e in [STAGE_LABELS[label](manifest)] if e]
-    return [wp for wp in wps(manifest).values() if wp["wave"] == int(label)]
+    only = STATE / f"only-{label}.json"  # design 0077: a relaunch opened only these packages of the wave
+    kept = json.loads(only.read_text(encoding="utf-8")) if only.is_file() else None
+    return [wp for wp in wps(manifest).values() if wp["wave"] == int(label) and (kept is None or wp["id"] in kept)]
 
 def git_tree():
     """Hash of a tree holding the whole working state (tracked, modified and new files), built in a temporary index so
@@ -367,12 +369,26 @@ def stale_build(manifest):
         return None
     output = newest_file(build["outputs"])
     command = (manifest.get("verify") or {}).get("build") or "the project's build"
-    how = f"run the build ({command}) before acceptance."
+    builder = wps(manifest).get(build.get("by")) if isinstance(build.get("by"), str) else None
+    how = f"run the build ({command}) before acceptance." if not builder else (
+        f"{builder['id']} builds it in wave {builder.get('wave')}: packages before that wave need not run acceptance; "
+        f"after it, run the build ({command}) before acceptance.")
     if output is None:
         return f"STALE BUILD: no build output in {', '.join(build['outputs'])}; {how}"
     if source[0] > output[0]:
         return f"STALE BUILD: {source[1]} is newer than the newest build output ({output[1]}); {how}"
     return None
+
+def build_waits(manifest, owner_id):
+    """Design 0074 (issue 252): True when acceptance.build.by names another package whose wave is not before the
+    owner's: the owner cannot read the output yet, so a stale build does not hold it."""
+    build, table = at_entity(manifest).get("build"), wps(manifest)
+    builder = table.get(build.get("by")) if isinstance(build, dict) and isinstance(build.get("by"), str) else None
+    owner = table.get(owner_id) if isinstance(owner_id, str) else None
+    if not builder or not owner or owner is builder:
+        return False
+    waves = [w.get("wave") for w in (owner, builder)]
+    return all(isinstance(w, int) and not isinstance(w, bool) for w in waves) and waves[0] <= waves[1]
 
 def agent_acceptance(manifest, whole=False):
     """`acceptance` without --expect: the run's acceptance tests (the whole command with --all, or when the manifest
@@ -405,7 +421,31 @@ def agent_suite(manifest):
         codes.append(result["code"])
     return 0 if not any(codes) else 1
 
-def open_stage(manifest, label):
+def only_refusal(manifest, label, only):
+    """Design 0077 (issue 239): why `open-stage N --only` cannot open, or None: an id outside wave N, or another
+    package of wave N that the ledger does not show as done."""
+    wave = sorted(wp["id"] for wp in wps(manifest).values() if wp.get("wave") == int(label))
+    ledger = ledger_read()
+    for jid in only:
+        if jid not in wave:
+            return f"open-stage: --only: {jid} is not a package of wave {label}"
+    for jid in (j for j in wave if j not in only):
+        state = (ledger.get(jid) or {}).get("state") or "not run"
+        if state != "done":
+            return f"open-stage: --only: {jid} of wave {label} is {state}, not done: relaunch it too"
+    return None
+
+def open_stage(manifest, label, only=None):
+    refused = only_refusal(manifest, label, only) if only else None
+    if refused:
+        print(refused)
+        sys.exit(3)
+    marker = STATE / f"only-{label}.json"
+    if only:
+        STATE.mkdir(parents=True, exist_ok=True)
+        marker.write_text(json.dumps(sorted(only)), encoding="utf-8")
+    elif label not in STAGE_LABELS:
+        marker.unlink(missing_ok=True)
     owners = sorted(o["id"] for o in stage_owners(manifest, label))
     if owners:
         gate_reset(owners)
@@ -414,6 +454,8 @@ def open_stage(manifest, label):
         # the snapshot must not pollute the JSON output
         with open(os.devnull, "w", encoding="utf-8") as quiet, contextlib.redirect_stdout(quiet):
             snapshot(label)
+            if label == "review":
+                write_review_diffs(manifest)
     print(json.dumps({"stage": label, "owners": owners}))
     sys.exit(0 if owners else 3)
 
@@ -501,6 +543,27 @@ def write_fix_diffs(manifest, label, attempts):
             text = text[:MAX_DIFF_BYTES] + "\n[diff truncated]\n"
         (runs / f"{jid}.fix-{n}.diff").write_text(text or "(this attempt changed no file)\n", encoding="utf-8")
 
+REVIEW_DIFFS = STATE / "runs" / "review"
+
+def write_review_diffs(manifest):
+    """Design 0078 (issue 249): each package's diff against HEAD, new files included, as runs/review/<WP>.diff, and
+    runs/review/index.json listing them with their line counts: the reviewers read them in parts, since a long
+    `git diff` output is cut. Returns the index; without git, an empty one."""
+    shutil.rmtree(REVIEW_DIFFS, ignore_errors=True)
+    REVIEW_DIFFS.mkdir(parents=True, exist_ok=True)
+    tree, index = git_tree(), []
+    for jid, wp in sorted(wps(manifest).items()) if tree else []:
+        files = [f for f in wp.get("files", []) if isinstance(f, str)]
+        r = subprocess.run(["git", "diff", "--no-color", "--no-ext-diff", "HEAD", tree, "--", *files], cwd=ROOT,
+                           capture_output=True, text=True, encoding="utf-8", errors="replace") if files else None
+        if not r or r.returncode != 0 or not r.stdout:
+            continue
+        path = REVIEW_DIFFS / f"{jid}.diff"
+        path.write_text(r.stdout, encoding="utf-8")
+        index.append({"wp": jid, "path": path.relative_to(ROOT).as_posix(), "lines": len(r.stdout.splitlines())})
+    (REVIEW_DIFFS / "index.json").write_text(json.dumps(index, indent=2), encoding="utf-8")
+    return index
+
 
 # ---------- the stop gate ----------
 
@@ -558,6 +621,8 @@ def gate_check(owner_id, status):
         if unchanged_since_stage(manifest, owner_id):  # design 0068: nothing of the package changed since its stage
             return None
         stale = stale_build(manifest)
+        if stale and build_waits(manifest, owner_id):  # design 0074: the builder's wave is not over yet
+            return None
         if stale:  # design 0065: the tests would read an old build output
             gate_denials(lambda d: {**d, owner_id: {"denials": d.get(owner_id, {}).get("denials", 0) + 1,
                                                     "last": [stale]}})

@@ -21,11 +21,12 @@ from findings import (
 )
 from pipeline_parts import (  # noqa: F401 - re-exported: launch.py and the tests read them as pipeline.<name>
     lines_json, compact, PLACEHOLDER_RE, render, brief, threaded, WAVE_TAIL, ANSWERED, RETRY_OUTPUT, NOT_RUN_RE,
+    open_command, first_wave_only, WP_WORD_RE, diffs_read,
     HOOKS_DEAD, LOST, Halted, CALLERS_PROMPT, CALLERS_TRUNCATED, callers_of, CONCERNS_PROMPT, wave_states,
     failing_lines, gate_line, concern_item, untested_items, not_run, missing_context, pending_key, REVIEW_SOURCES,
     AXES, AXIS_NAMES, NO_RE_REVIEW, RE_REVIEW_SCHEMA, POINTED_RULES, rules_of, acceptance_blocked,
     OUTSIDE_ZONE_PROBLEM, outside_zone_files, only_outside_zone, NO_OWNER, open_defects_note, verification_stop_detail,
-    gate_timeout_note, BASELINE_ERROR, FLAKY_PROBLEM, is_flaky, guides_sentence, RELAUNCH
+    gate_timeout_note, BASELINE_ERROR, FLAKY_PROBLEM, RETRIED_PROBLEM, is_flaky, guides_sentence, RELAUNCH
 )
 
 
@@ -43,7 +44,7 @@ def without_cleared(v, cleared):
 
 class Pipeline(RepairMixin):
     def __init__(self, spec, gate, agent, parallel=threaded, log=lambda m: None, start_wave=None, phase=lambda t: None,
-                 wave_done=lambda wave: None):
+                 wave_done=lambda wave: None, only_wps=None):
         self.spec = spec
         self.prompts = spec["prompts"]
         self.blocking = set(spec["constants"]["blocking"])
@@ -52,6 +53,7 @@ class Pipeline(RepairMixin):
         # 2 or "2" (the workflow's args may carry it as text)
         self.start_wave = int(start_wave) if isinstance(start_wave, str) and start_wave.isdigit() else start_wave
         self.wave_done = wave_done
+        self.only_wps = [w for w in only_wps or [] if WP_WORD_RE.fullmatch(str(w))] if self.start_wave is not None else []
         self.plan = None
         self.rules = ""
         self.fix_count, self.fix_history, self.limit_pending, self.flaky_pending = {}, {}, [], []
@@ -256,7 +258,7 @@ class Pipeline(RepairMixin):
 
         self.phase("Waves")
         waves = [w for w in plan["waves"] if self.start_wave is None or w >= self.start_wave]
-        by_wave = {int(k): v for k, v in plan["work_packages"].items()}
+        by_wave = first_wave_only({int(k): v for k, v in plan["work_packages"].items()}, self.start_wave, self.only_wps)
         built = self.run_waves(waves, by_wave, None, False)
         if built.get("stopped"):
             return built["stopped"]
@@ -378,7 +380,8 @@ class Pipeline(RepairMixin):
             return {"post": (tail and tail["steps"]) or []}
         for i, wave in enumerate(waves):
             if not opened:
-                open_ = self.seq_retry([f"open-stage {wave}"], f"open-stage {wave}")
+                only = None if fixing or wave != self.start_wave else self.only_wps
+                open_ = self.seq_retry([open_command(wave, only)], f"open-stage {wave}")
                 if not self.ok(self.step(open_, 0)):
                     return {"stopped": self.stop(f"{'fix ' if fixing else ''}wave {wave}", "the stage could not be opened")}
             close_cmd = self.launch_wave(wave, by_wave[wave], defects_by_wp)
@@ -435,6 +438,16 @@ class Pipeline(RepairMixin):
         self.sources_since_qa |= {d.get("source") for d in defects}
         return out
 
+    def note_retried(self, verification):
+        """Each phase verification passed only on its retry goes to a person (design 0076, issue 241)."""
+        flaky = verification.get("flaky") if isinstance(verification, dict) else None
+        for f in (f for f in flaky if isinstance(f, dict)) if isinstance(flaky, list) else []:
+            item = {"type": "flaky test", "severity": "medium", "tier": "finish", "wp": None,
+                    "problem": RETRIED_PROBLEM, "phase": f.get("phase"), "tests": f.get("tests")}
+            if item not in self.flaky_pending:
+                self.flaky_pending.append(item)
+        return verification
+
     def record_flaky(self, wp, blocker):
         """A flaky claim with evidence ends the package's fixing and goes to a person (design 0049)."""
         self.run["flaky_claims"].append({"wp": wp, "fix_cycle": self.run["fix_cycles"], "tests": blocker.get("missing"),
@@ -451,8 +464,8 @@ class Pipeline(RepairMixin):
         if most is None:
             return None
         wave0 = 2 if self.start_wave is None and plan["acceptance"] and plan["type"] != "refactor" else 0
-        packages = sum(len(wps) for w, wps in plan["work_packages"].items()
-                       if self.start_wave is None or int(w) >= self.start_wave)
+        by_wave = first_wave_only({int(k): v for k, v in plan["work_packages"].items()}, self.start_wave, self.only_wps)
+        packages = sum(len(wps) for w, wps in by_wave.items() if self.start_wave is None or w >= self.start_wave)
         minimum = wave0 + packages + 2 + 1 + (1 if plan.get("docs") else 0)
         if minimum <= most:
             return None
@@ -527,7 +540,7 @@ class Pipeline(RepairMixin):
         self.run["review"] = {"scoped": False, **record, **{k: record["spec"][k] + record["standards"][k]
                                                             for k in ("confirmed", "refuted", "advisory")},
                               "waived": waived, "opened": self.ok(post[1] if len(post) > 1 else None),
-                              "callers": len(found)}
+                              "callers": len(found), "diffs_read": diffs_read(spec_r, std_r)}
         self.needs_review = [self.needs_item("reviewer", i) for i in spec_r.get("needs_validation") or []]
         return self.close_review({axis: record[axis]["confirmed"] for axis in AXES})
 
@@ -662,7 +675,7 @@ class Pipeline(RepairMixin):
             v = post[0] if post else None
             if not v:
                 return self.stop("verification", LOST)
-            run["verification"] = lines_json(v["output"])
+            run["verification"] = self.note_retried(lines_json(v["output"]))
             if not self.ok(v):
                 kind, value = self.failed_verification(v)
                 if kind == "end":

@@ -62,7 +62,9 @@ class RetryErrorsTests(unittest.TestCase):
         self.assertEqual(manifest_check.retry_errors({}), [])
         self.assertEqual(manifest_check.retry_errors({"reports": reports, "retry": RETRY}), [])
         self.assertTrue(manifest_check.retry_errors({"reports": reports, "retry": "x"}))
-        self.assertTrue(manifest_check.retry_errors({"reports": {"acceptance": "a.xml"}, "retry": RETRY}))
+        self.assertTrue(manifest_check.retry_errors({"reports": {"other": "a.xml"}, "retry": RETRY}))
+        self.assertEqual(manifest_check.retry_errors({"reports": {"acceptance": "a.xml"}, "retry": RETRY}), [],
+                         "design 0076: acceptance's report serves a retry too")
 
 
 if __name__ == "__main__":

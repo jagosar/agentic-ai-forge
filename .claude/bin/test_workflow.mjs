@@ -660,6 +660,7 @@ const summarize = ({ result, calls, gates, gateCalls }) => {
     not_checked: (result.not_checked || []).map(e => `${e.agent}:${e.label}`).sort(),
     gate_denials: result.gate_denials || {},
     review_callers: (result.review && result.review.callers) || 0,
+    review_diffs_read: (result.review && result.review.diffs_read) || null,
     verification_failures: (result.verification_failures || []).length,
     review_axes: reviewAxes(result.review), rules: result.rules ?? null, review_wps: reviewWps(result.review),
     agent_calls: result.agent_calls, models: models.sort(), re_review: reReviewCounts(result.review),

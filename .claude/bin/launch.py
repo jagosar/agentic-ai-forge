@@ -669,17 +669,22 @@ def release_on_resume(start_wave):
         print(f"Released {jid} (agent {agent_id}).")
         ledger_update(jid, note="claim released on resume")
 
+def pipeline_args(args):
+    """(start_wave, only_wps, resume) of `run-pipeline [--start-wave N [--only ID,ID]] [--resume]` (design 0077)."""
+    resume = "--resume" in args
+    rest = [a for a in args if a != "--resume"]
+    if rest[:1] == ["--start-wave"] and len(rest) in (2, 4) and rest[1].isdigit() \
+            and (len(rest) == 2 or rest[2] == "--only"):
+        return int(rest[1]), rest[3].split(",") if len(rest) == 4 else [], resume
+    if rest:
+        die("Uso: run-pipeline [--start-wave N [--only ID,ID]] [--resume]")
+    return None, [], resume
+
 def run_pipeline(manifest, args):
     """run-pipeline [--start-wave N] [--resume]: the agentic-implement pipeline with one `claude -p` per agent. The
     same stages, prompts, schemas and limits as the native workflow; it only changes who runs the agents."""
-    flags = {a for a in args if a == "--resume"}
-    rest = [a for a in args if a not in flags]
-    start_wave = None
-    if rest[:1] == ["--start-wave"] and len(rest) == 2 and rest[1].isdigit():
-        start_wave = int(rest[1])
-    elif rest:
-        die("Uso: run-pipeline [--start-wave N] [--resume]")
-    resumed = resume_wave("--resume" in flags)
+    start_wave, only, resume = pipeline_args(args)
+    resumed = resume_wave(resume)
     start_wave = resumed if start_wave is None else start_wave
     release_on_resume(start_wave)
     pipeline, spec, cfg = pipeline_module(), load_spec(), load_config()
@@ -713,10 +718,13 @@ def run_pipeline(manifest, args):
         PIPELINE_STATE.write_text(json.dumps({"completed_waves": sorted(set(completed))}), encoding="utf-8")
 
     engine = pipeline.Pipeline(spec, gate, agent, log=lambda m: print(m, flush=True), start_wave=start_wave,
-                               phase=lambda t: print(f"== {t}", flush=True), wave_done=wave_done)
+                               phase=lambda t: print(f"== {t}", flush=True), wave_done=wave_done, only_wps=only)
     result = engine.execute()
     result["usage"] = usage_summary(usage_records()[seen:])
     result["timings"] = command_log.timings()
+    import run_history
+    result = run_history.stamp(result)  # design 0071: the version, the run id and the stop's class
+    run_history.record(result)
     out = STATE / "runs" / "workflow-result.json"
     out.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({"result": result["result"], "failed_stage": result.get("failed_stage"),

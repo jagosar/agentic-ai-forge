@@ -19,6 +19,11 @@ export const meta = {
 // Schemas, prompts and routing mirror pipeline-spec.json (also run-pipeline's); test_workflow.mjs checks it.
 const opts = args || {}
 const startWave = /^\d+$/.test(String(opts.start_wave ?? '')) ? Number(opts.start_wave) : null  // 2 or "2"
+const onlyWps = startWave === null || !Array.isArray(opts.only_wps) ? [] : opts.only_wps.filter(w => /^[\w-]+$/.test(w))
+const openCommand = (wave, fixing) => `open-stage ${wave}` +  // relaunch (design 0077): pipeline_parts twin
+  (!fixing && wave === startWave && onlyWps.length ? ` --only ${onlyWps.join(',')}` : '')
+const firstWaveOnly = byWave => !onlyWps.length || startWave === null || !byWave[startWave] ? byWave
+  : { ...byWave, [startWave]: byWave[startWave].filter(wp => onlyWps.includes(wp)) }
 // The root /implement passes: every gate runs from it, whatever the gatekeeper's inherited directory (design 0069).
 const rootArg = typeof opts.root === 'string' ? opts.root : ''
 const ROOT = /^(\/|[A-Za-z]:[\\/])/.test(rootArg) && !rootArg.includes('"') ? rootArg : null
@@ -60,18 +65,19 @@ const AUDIT_SCHEMA = obj(['status', 'findings', 'not_checked'], {
   not_checked: NOT_CHECKED,
 })
 // A finding has four parts: problem, evidence (the concrete case), fix and if_skipped.
+const DIFFS_READ = { type: 'array', items: { type: 'string' } }  // the review diff files read whole (design 0078)
 const REVIEW_SCHEMA = obj(['status', 'findings', 'needs_validation', 'not_checked'], {
   status: { type: 'string', enum: ['PASS', 'FAIL'] },
   findings: { type: 'array', items: obj(['tier', 'severity', 'provenance', 'wp', 'file', 'problem', 'evidence', 'fix', 'if_skipped'], { tier: JUDGE_TIER, severity: SEVERITY, wp: { type: 'string' }, file: { type: 'string' }, line: { type: 'integer' }, problem: { type: 'string' }, evidence: { type: 'string' }, fix: { type: 'string' }, if_skipped: { type: 'string' }, provenance: PROVENANCE }) },
   needs_validation: NEEDS_VALIDATION,
-  not_checked: NOT_CHECKED,
+  not_checked: NOT_CHECKED, diffs_read: DIFFS_READ,
 })
 // The Standards axis: breaches of a written rule (reflex) and notes (finish); "axis" tells its report from the others.
 const STANDARDS_SCHEMA = obj(['status', 'axis', 'findings', 'not_checked'], {
   status: { type: 'string', enum: ['PASS', 'FAIL'] },
   axis: { type: 'string', enum: ['standards'] },
   findings: { type: 'array', items: obj(['tier', 'rule', 'provenance', 'wp', 'file', 'problem', 'evidence', 'fix', 'if_skipped'], { tier: { type: 'string', enum: ['reflex', 'finish'] }, rule: { type: 'string' }, provenance: PROVENANCE, wp: { type: 'string' }, file: { type: 'string' }, line: { type: 'integer' }, problem: { type: 'string' }, evidence: { type: 'string' }, fix: { type: 'string' }, if_skipped: { type: 'string' } }) },
-  not_checked: NOT_CHECKED,
+  not_checked: NOT_CHECKED, diffs_read: DIFFS_READ,
 })
 const VERDICT_SCHEMA = obj(['is_real', 'confidence', 'reasoning'], { is_real: { type: 'boolean' }, confidence: { type: 'number', minimum: 0, maximum: 1 }, reasoning: { type: 'string' } })
 const QA_SCHEMA = obj(['status', 'plan', 'defects', 'gaps', 'needs_validation'], {
@@ -436,6 +442,7 @@ const FLAKY_BLOCKER = ' If a failing test is not caused by your code (it passes 
   'and fails only under load or with the whole suite), change nothing for it and return BLOCKED with blocker.in ' +
   '"flaky", in missing each such test, and in options each command you ran with its result.'
 const FLAKY_PROBLEM = 'the package says these tests fail intermittently, not because of its code: a person decides'
+const RETRIED_PROBLEM = 'these tests failed, and passed when rerun alone: a person decides whether they are flaky'
 const isFlaky = rep => !!rep && rep.status === 'BLOCKED' && !!rep.blocker && typeof rep.blocker === 'object' &&
   rep.blocker.in === 'flaky' && Array.isArray(rep.blocker.options) && rep.blocker.options.length > 0
 const REFUTE_CONFIDENCE = 0.7
@@ -444,7 +451,8 @@ const WAVE_TAIL = ['verify', 'open-stage review', 'callers']
 const HOOKS_DEAD = 'the guardrail hook is not running in this session: run `agentic.py hooks-check` for the cause, or use /implement fallback'
 // pipeline_parts.RELAUNCH, LOST and BASELINE_ERROR: the same texts (design 0045).
 const RELAUNCH = 'relaunch the run, not a resume (which would replay this answer): with no `start_wave` if it ' +
-  'stopped at prepare, baseline or wave 0, else with `start_wave` set to the wave after the last one that closed'
+  'stopped at prepare, baseline or wave 0, else with `start_wave` set to the wave after the last one that closed, ' +
+  'and with `only_wps` listing the blocked packages when the others of that wave are done'
 // The gatekeeper runs in the session's directory: away from the root, `python3 .claude/bin/agentic.py` is not found.
 const NOT_AT_ROOT = 'the gatekeeper could not find .claude/bin/agentic.py: it runs in the directory the session is ' +
   'in, so launch /implement from the repository root (cd there, or start Claude Code there), then '
@@ -728,7 +736,7 @@ async function runWaves(waves, byWave, defectsByWp, opened) {
   for (let i = 0; i < waves.length; i += 1) {
     const wave = waves[i]
     if (!opened) {
-      const open = await seqRetry([`open-stage ${wave}`], `open-stage ${wave}`)
+      const open = await seqRetry([openCommand(wave, fixing)], `open-stage ${wave}`)
       if (!ok(step(open, 0))) return { stopped: stop(`${fixing ? 'fix ' : ''}wave ${wave}`, 'the stage could not be opened') }
     }
     const { closeCmd } = await launchWave(wave, byWave[wave], defectsByWp)
@@ -897,6 +905,15 @@ async function repairTestFiles(confirmed) {
   return { confirmed: confirmed.filter(f => !addressed.includes(f)) }
 }
 
+// Each phase verification passed only on its retry goes to a person (design 0076, issue 241).
+const noteRetried = verification => {
+  for (const f of Array.isArray(verification && verification.flaky) ? verification.flaky : []) {
+    const item = { type: 'flaky test', severity: 'medium', tier: 'finish', wp: null, problem: RETRIED_PROBLEM,
+      phase: f && f.phase, tests: f && f.tests }
+    if (f && !flakyPending.some(p => JSON.stringify(p) === JSON.stringify(item))) flakyPending.push(item)
+  }
+  return verification
+}
 // One fix cycle for the given defects (already filtered by the per-package limit). `opened`: the first fix wave is open.
 // A flaky claim with evidence ends the package's fixing and goes to a person (design 0049).
 const recordFlaky = (wp, blocker) => {
@@ -931,8 +948,8 @@ const budgetAtStart = () => {
   const most = plan.max_agent_calls
   if (most === null || most === undefined) return null
   const wave0 = startWave === null && plan.acceptance && plan.type !== 'refactor' ? 2 : 0
-  const packages = Object.entries(plan.work_packages).filter(([w]) => startWave === null || Number(w) >= startWave)
-    .reduce((n, [, wps]) => n + wps.length, 0)
+  const packages = Object.entries(firstWaveOnly(plan.work_packages))
+    .filter(([w]) => startWave === null || Number(w) >= startWave).reduce((n, [, wps]) => n + wps.length, 0)
   const minimum = wave0 + packages + 2 + 1 + (plan.docs ? 1 : 0)
   if (minimum <= most) return null
   return stop('budget', `the budget of ${most} agent calls cannot fund the run: it needs at least ${minimum}`)
@@ -982,6 +999,7 @@ const WAIVERS = Array.isArray(plan.waivers) ? plan.waivers : []
 const REVIEW_SOURCES = { spec: 'reviewer', standards: 'standards-reviewer' }
 // pipeline_parts.py's CALLERS_TRUNCATED: the printed list is cut, the whole one is on disk (design 0058).
 const CALLERS_TRUNCATED = ' The list is truncated; the whole list is in .claude/state/runs/callers.json.'
+const diffsRead = (s, t) => ({ spec: [].concat(s.diffs_read || []), standards: [].concat(t.diffs_read || []) })
 // Both reviewers in parallel, one verifier per finding that blocks, the record per axis (never reranked).
 const fullReview = async post => {
   phase('Review')
@@ -1026,7 +1044,7 @@ const fullReview = async post => {
   run.review = {
     scoped: false, ...record, confirmed: union('confirmed'), refuted: union('refuted'), advisory: union('advisory'),
     waived,
-    opened: ok(post[1]), callers: callerItems.length,
+    opened: ok(post[1]), callers: callerItems.length, diffs_read: diffsRead(specR, stdR),
   }
   needsReview = (specR.needs_validation || []).map(i => needsItem('reviewer', i))
   return closeReview({ spec: record.spec.confirmed, standards: record.standards.confirmed })
@@ -1335,7 +1353,7 @@ if (startWave === null && plan.acceptance) {
 // ---------- Waves ----------
 phase('Waves')
 const waves = plan.waves.filter(w => startWave === null || w >= startWave)
-const wavesRun = await runWaves(waves, plan.work_packages, null, false)
+const wavesRun = await runWaves(waves, firstWaveOnly(plan.work_packages), null, false)
 if (wavesRun.stopped) return wavesRun.stopped
 let post = wavesRun.post
 
@@ -1345,7 +1363,7 @@ while (true) {
   phase('Verification')
   const v = post[0]
   if (!v) return stop('verification', lost())
-  run.verification = lastJson(v.output)
+  run.verification = noteRetried(lastJson(v.output))
   if (!ok(v)) {
     const out = await failedVerification(v)
     if (out.end) return out.end

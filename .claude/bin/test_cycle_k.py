@@ -78,7 +78,7 @@ class ValidateTests(unittest.TestCase):
 
     def test_ac_002_validate_checks_retry(self):
         reports = {"tests": "junit.xml"}
-        bad = [dict(reports=reports, retry={"command": "x {tests}"}),
+        bad = [dict(reports=reports, retry={"command": "x"}),  # design 0076: the pattern is optional
                dict(reports=reports, retry={"pattern": "(", "command": "x {tests}"}),
                dict(reports=reports, retry={"pattern": "e2e", "command": "x tests"}),
                dict(retry={"pattern": "e2e", "command": "x {tests}"})]

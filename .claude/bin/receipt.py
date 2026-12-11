@@ -1,11 +1,29 @@
 """The run receipt: a short summary of a finished run, built only from what the harness recorded (design 0052,
 issues 187 and 65). No model is involved: every line comes from the run's record, never from an agent's claim.
 """
+import json
 from collections import Counter
+
+from core import STATE
 
 BLOCKING_SEVERITIES = ("critical", "high")
 DONE_STATUSES = ("DONE", "DONE_WITH_CONCERNS")
 SECTIONS = ("Goal", "Result", "Changed", "Verified", "Not verified", "Risks", "Approval needed", "Metrics")
+
+
+def _review_unread(result):
+    """Design 0078 (issue 249): per review axis, the package diffs of runs/review/index.json it did not report as
+    read; only the axes with some, {} without an index or a review record."""
+    read = _dict(_dict(result.get("review")).get("diffs_read"))
+    try:
+        index = json.loads((STATE / "runs" / "review" / "index.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    paths = [e.get("path") for e in _list(index) if isinstance(e, dict)]
+    if not read or not paths:
+        return {}
+    unread = {axis: [p for p in paths if p not in _list(read.get(axis))] for axis in ("spec", "standards")}
+    return {axis: items for axis, items in unread.items() if items}
 
 
 def _list(value):
@@ -63,7 +81,8 @@ def build_receipt(result, plan_title=None):
     pending = [p for p in _list(result.get("pending")) if isinstance(p, dict)]
     return {
         "goal": plan_title, "result": result.get("result"), "failed_stage": result.get("failed_stage"),
-        "detail": result.get("detail"), "changed": _changed(result),
+        "detail": result.get("detail"), "flow_version": result.get("flow_version"),
+        "stop_class": result.get("stop_class"), "changed": _changed(result),
         "verified": [p.get("name") for p in _phases(result) if p.get("status") == "ok"],
         "flaky": _list(_dict(result.get("verification")).get("flaky")),
         "not_verified": _not_verified(result),
@@ -72,7 +91,8 @@ def build_receipt(result, plan_title=None):
                   "repairs": _list(result.get("acceptance_repairs")) + _list(result.get("test_file_repairs")),
                   "gate_timeouts": _list(result.get("gate_timeouts")),
                   "environment_retries": _list(result.get("environment_retries")),
-                  "gaps": _list(_dict(result.get("timings")).get("gaps"))},
+                  "gaps": _list(_dict(result.get("timings")).get("gaps")),
+                  "review_unread": _review_unread(result)},
         "approval_needed": _approval(pending),
         "metrics": _metrics(result),
     }
@@ -92,7 +112,8 @@ def _lines(value):
 def render_receipt(receipt):
     """The receipt as Markdown, its sections in the order of SECTIONS."""
     result = {"result": receipt.get("result"), "failed_stage": receipt.get("failed_stage"),
-              "detail": receipt.get("detail")}
+              "detail": receipt.get("detail"), "flow_version": receipt.get("flow_version"),
+              "stop_class": receipt.get("stop_class")}
     verified = list(receipt.get("verified") or []) + [f"{f.get('phase')}: flaky {f.get('tests')}"
                                                       for f in receipt.get("flaky") or [] if isinstance(f, dict)]
     bodies = (receipt.get("goal"), result, receipt.get("changed"), verified, receipt.get("not_verified"),
