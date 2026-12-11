@@ -164,6 +164,7 @@ def build_by_warnings(manifest):  # -> list of str
   "acceptance": {"files": [".claude/bin/test_cycle_zh.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zh.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
+  "pins": {"untouched": [{"file": "acceptance/test_docs.py", "reason": "it checks only that README links docs/how-it-works.md, which stays"}]},
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/stage.py"],
      "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/stage.py:359-375", ".claude/bin/stage.py:545-575"]},
