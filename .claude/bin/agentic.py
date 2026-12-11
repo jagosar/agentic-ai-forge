@@ -18,6 +18,7 @@ Subcommands:
                       agent: the fallback mode and CI. Same stages and limits as the native workflow.
   seq CMD [ARGS] + CMD [ARGS] ...
                       Runs several of the commands above in order, stopping at the first that fails; one JSON line out.
+  seq-result --tag N  The saved answer of this run's `seq --tag N`, printed as seq printed it (a garbled reply).
   baseline            Baseline: the verify phases BEFORE touching anything (separates regressions from existing failures).
   verify [--scope WP...]
                       Build/types/lint/tests/security phases + green acceptance, compared with the baseline. JSON,
@@ -124,7 +125,7 @@ from installer import (  # noqa: E402
 )
 from launch import (  # noqa: E402
     load_spec, pipeline_plan, render_prompt, run_acceptance, run_docs, run_pipeline, run_qa,
-    SEQ_COMMANDS, run_review, run_steps, run_wave, seq, structured_report, write_briefs,
+    SEQ_COMMANDS, run_review, run_steps, run_wave, seq, seq_result, structured_report, write_briefs,
 )
 from guardrail import hook, hooks_check, release_claims, sessions_check  # noqa: E402
 
@@ -267,6 +268,10 @@ def cmd_briefs(args):
 
 def cmd_seq(args):
     seq(args)
+
+
+def cmd_seq_result(args):
+    seq_result(args)
 
 
 def cmd_run_pipeline(args):
@@ -542,7 +547,7 @@ COMMANDS = {
     "hook": cmd_hook, "hooks-check": cmd_hooks_check, "claim": cmd_claim, "status": cmd_status, "mark": cmd_mark,
     "stop": cmd_stop, "release": cmd_release,
     "validate": cmd_validate, "run-qa": cmd_run_qa, "pipeline-plan": cmd_pipeline_plan,
-    "quality": cmd_quality, "open-stage": cmd_open_stage,
+    "quality": cmd_quality, "open-stage": cmd_open_stage, "seq-result": cmd_seq_result,
     "close-stage": cmd_close_stage, "briefs": cmd_briefs, "seq": cmd_seq, "run-pipeline": cmd_run_pipeline,
     "verify": cmd_verify, "baseline": cmd_baseline, "save-result": cmd_save_result,
     "sync-permissions": cmd_sync_permissions, "run-docs": cmd_run_docs, "stack": cmd_stack,

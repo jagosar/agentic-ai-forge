@@ -524,7 +524,10 @@ def bounded_seq(payload, full_path):
 def seq(steps):
     """seq CMD ARGS + CMD ARGS ...: runs several of the workflow's commands one after another and stops at the first
     that fails. One call, one JSON line: {"ok", "steps": [{"cmd", "exit_code", "output"}]}. It saves the workflow's
-    gatekeeper round trips; each step still runs as its own process, exactly as if it had been called alone."""
+    gatekeeper round trips; each step still runs as its own process, exactly as if it had been called alone.
+    A leading `--tag N` is saved with the payload and the run id, for seq-result (design 0069)."""
+    tag = int(steps[1]) if steps[:1] == ["--tag"] and len(steps) > 1 and steps[1].isdigit() else None
+    steps = steps[2:] if tag is not None else steps
     groups, current = [], []
     for token in steps:
         if token == "+":
@@ -537,8 +540,32 @@ def seq(steps):
         die(f"Uso: seq CMD [ARGS] + CMD [ARGS] ...  (commands: {', '.join(sorted(SEQ_COMMANDS))})")
     ok, results = run_steps(groups)
     payload = {"ok": ok, "steps": results}
-    print(bounded_seq(payload, save_run_json("seq.json", payload)))
-    sys.exit(0 if ok else next(x["exit_code"] for x in results if x["exit_code"] != 0))
+    saved = dict(payload, tag=tag, run=command_log.run_id())  # after the steps: pipeline-plan writes a new run id
+    print(bounded_seq(payload, save_run_json("seq.json", saved)))
+    sys.exit(seq_exit(payload))
+
+
+def seq_exit(payload):
+    return 0 if payload["ok"] else next(x["exit_code"] for x in payload["steps"] if x["exit_code"] != 0)
+
+
+def seq_result(args):
+    """seq-result --tag N: the saved seq answer of this run's call N, printed as seq printed it, for a workflow whose
+    gatekeeper garbled the reply (design 0069, issue 247); exit 3 when the saved answer is another call's."""
+    if len(args) != 2 or args[0] != "--tag" or not args[1].isdigit():
+        die("Uso: seq-result --tag N")
+    path = STATE / "runs" / "seq.json"
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        saved = {}
+    run = command_log.run_id()
+    if not isinstance(saved, dict) or saved.get("tag") != int(args[1]) or run is None or saved.get("run") != run:
+        print(f"no saved seq result for tag {args[1]} in this run")
+        sys.exit(3)
+    payload = {"ok": saved.get("ok"), "steps": saved.get("steps") or []}
+    print(bounded_seq(payload, str(path.relative_to(ROOT).as_posix())))
+    sys.exit(seq_exit(payload))
 
 
 # ---------- the whole pipeline, without a workflow (fallback mode and CI) ----------
