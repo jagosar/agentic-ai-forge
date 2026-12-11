@@ -20,6 +20,7 @@ from core import (  # noqa: E402
 from brief import AC_RE as AC_LINE_RE, blocks, split, subsections  # noqa: E402
 # Moved to inline_code so the hook can read them without loading this module (design 0047).
 from inline_code import CODE_SHELLS, FILE_FLAGS, is_code_flag, runs_code, words  # noqa: E402, F401
+from pins_scan import pins_errors, pins_shape_errors  # noqa: E402
 
 MIRROR_RE = re.compile(r"^([^:]+?)(?::(\d+)(?:-(\d+))?)?$")  # path[:start[-end]]
 
@@ -97,6 +98,7 @@ def validate(manifest, references=True, dirty=None):
     errors += command_errors(manifest) + shape_errors(manifest) + report_errors(manifest) + retry_errors(manifest)
     errors += stack_errors(manifest) + docs_errors(manifest) + qa_guide_errors(manifest, references)
     errors += agent_model_errors(manifest) + waiver_errors(manifest) + scoped_tests_errors(manifest)
+    errors += pins_shape_errors(manifest) + (pins_errors(manifest) if references else [])  # design 0072
     return errors
 
 # Advice from validate, never errors (issue 60): just above the largest values of the 17 archived plans (14 files,
