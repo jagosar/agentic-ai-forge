@@ -5,6 +5,7 @@ the baseline and the stop gate read the failing tests from it by name; with no u
 A report is the flow's artefact: it is deleted before its command runs, so a stale one is never read. XML is parsed
 with the standard library after a size check; it does not fetch DTDs or external entities.
 """
+import re
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -17,6 +18,9 @@ MAX_REPORT_BYTES = 10_000_000  # a larger file is not read: the console is used 
 MAX_MESSAGE = 200  # characters of a failure message kept
 NAME_JOIN = " > "  # between a NUnit case's suites and its own name
 NUNIT_FAILED = ("failure", "error", "failed")  # a test-case's result, lowercased
+# A file position in a failure's text (design 0070): path:line[:col] (svelte-check, eslint) or path(line,col) (tsc).
+POSITION_TEXT_RE = re.compile(r"([\w./\\:-]*[\w-]\.[A-Za-z]\w*)(?::(\d+)(?::\d+)?|\((\d+),\d+\))")
+TEXT_CHILDREN = ("stack-trace", "system-out", "system-err", "output")  # a case's children whose text is read
 
 
 def _reports(manifest):
@@ -111,6 +115,52 @@ def failed_tests(path):
     if root.tag in ("test-results", "test-run") or root.find(".//test-case") is not None:
         return _nunit(root, [], [])
     return None
+
+
+def positions_in(text):
+    """The file positions in a text, as "<path>:<line>" with "/" for "\\", in order, without repeats."""
+    found = []
+    for m in POSITION_TEXT_RE.finditer(text or ""):
+        pos = f"{m.group(1).replace(chr(92), '/')}:{m.group(2) or m.group(3)}"
+        if pos not in found:
+            found.append(pos)
+    return found
+
+
+def _case_text(case):
+    """The whole failure text of a test case: its failure or error children's message and text, and TEXT_CHILDREN."""
+    parts = []
+    for node in case.iter():
+        if node.tag in ("failure", "error"):
+            parts += [node.get("message") or "", node.text or ""]
+        elif node.tag in TEXT_CHILDREN or node.tag == "message":
+            parts.append(node.text or "")
+    return "\n".join(parts)
+
+
+def failure_positions(path):
+    """Design 0070 (issue 246): {test name: ["<path>:<line>", ...]} for every failing test of a report, the name as
+    failed_tests writes it, the positions from the whole failure text; tests with the same name share an entry.
+    {} when the report is missing, too large or unreadable."""
+    path = Path(path)
+    try:
+        if not path.is_file() or path.stat().st_size > MAX_REPORT_BYTES:
+            return {}
+        root = ET.parse(path).getroot()
+    except (ET.ParseError, OSError, ValueError):
+        return {}
+    cases = []
+    if root.tag in ("testsuites", "testsuite"):
+        cases = [(t, c) for t, c in zip(_junit(root), [c for c in root.iter("testcase")
+                                                       if any(x.tag in ("failure", "error") for x in c)])]
+    elif root.tag in ("test-results", "test-run") or root.find(".//test-case") is not None:
+        failing = [c for c in root.iter("test-case") if (c.get("result") or "").lower() in NUNIT_FAILED]
+        cases = list(zip(_nunit(root, [], []), failing))
+    found = {}
+    for test, case in cases:
+        mine = found.setdefault(test["name"], [])
+        mine += [p for p in positions_in(_case_text(case)) if p not in mine]
+    return found
 
 
 def failure_text(tests):
