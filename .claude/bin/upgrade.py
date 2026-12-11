@@ -153,6 +153,11 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.28.0": [
+        "Reliability release (lot #257). Every run records its flow version, its run id and the class of its stop "
+        "(flow, environment, project or unknown) in its result and in .claude/state/runs/history.jsonl, and "
+        "`agentic.py stats` reports the first-run OK rate per plan and the stops by class and version (#255, #256).",
+    ],
     "2.27.5": [
         "A type error inside a failing test names its package (#246, design 0070): when a phase reads a report, each "
         "failing test is followed by the file positions in its whole failure text (path:line:col, path(line,col)), "
