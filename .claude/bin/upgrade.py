@@ -157,6 +157,8 @@ NOTES = {
         "Reliability release (lot #257). Every run records its flow version, its run id and the class of its stop "
         "(flow, environment, project or unknown) in its result and in .claude/state/runs/history.jsonl, and "
         "`agentic.py stats` reports the first-run OK rate per plan and the stops by class and version (#255, #256).",
+        "validate scans the tests (#242): a test that names a non-code file a package changes, or an old value in the "
+        "new manifest key pins.literals, must be owned by a package or declared in pins.untouched with a reason.",
     ],
     "2.27.5": [
         "A type error inside a failing test names its package (#246, design 0070): when a phase reads a report, each "

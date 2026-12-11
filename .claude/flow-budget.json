@@ -1,5 +1,5 @@
 {
-  "code_lines": 12575,
-  "prompt_bytes": 122880,
-  "why": "2.28.0 (lot 257): design 0071, issues 255 and 256: +141 code lines for run_history (the stop class, the stamp, the history and stats) and its wiring; +211 prompt bytes for /implement's version, class and stats"
+  "code_lines": 12694,
+  "prompt_bytes": 123938,
+  "why": "2.28.0 (lot 257): designs 0071 (issues 255, 256: run_history and stats) and 0072 (issue 242: +119 code lines for pins_scan; +1058 prompt bytes for the architect's pins key and sweep and the plan reviewer's check 15)"
 }
