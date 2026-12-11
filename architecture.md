@@ -47,7 +47,7 @@ docs/how-it-works.md              WP-03  the stop gate paragraph
 | The agent command that prints it and exits 3 | `.claude/bin/stage.py:377-385` | Unchanged | read |
 | The stop gate | `.claude/bin/stage.py:545-575` | The stale hold sits after `unchanged_since_stage`; a package let through returns `None` before `acceptance_argv` | read |
 | The refusal around the line | `.claude/bin/guardrail.py:345-352` | Unchanged: it keys on `failing[0].startswith("STALE BUILD")` | read |
-| Packages by id | `.claude/bin/core.py:251-252` | `wps(manifest)`, already imported in stage.py (`stage.py:15-22`) | read |
+| Packages by id | `.claude/bin/core.py:251-252` | `wps(manifest)`, already imported in stage.py (`.claude/bin/stage.py:15-22`) | read |
 | The build validation | `.claude/bin/manifest_check.py:273-282`, `.claude/bin/manifest_check.py:291-302` | `build_errors(at)` is called in `package_errors(manifest, table, …)`, where `table` is `{id: wp}` | read |
 | Warnings chain | `.claude/bin/manifest_check.py:110-160` | `complexity_warnings` returns `warnings + type_check_warnings(manifest)`; add `+ build_by_warnings(manifest)`. The file is 787 lines (limit 800): stay compact | read |
 | Tests that pin today's behaviour | `.claude/bin/test_cycle_z.py:1-135` | Must stay green: the `STALE` prefix, exit 3, the gate refusing WP-01 with no `by`, the validate error counted once, a build without `by` validating with exit 0 | read |
