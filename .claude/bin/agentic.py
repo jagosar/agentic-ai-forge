@@ -32,6 +32,7 @@ Subcommands:
   receipt [--json] [FILE]
                       The run's receipt (goal, result, changed, verified, not verified, risks, approval needed,
                       metrics), from .claude/state/runs/workflow-result.json alone; no model (design 0052).
+  stats               The run history: the first-run OK rate per plan and the stops by class and by version (0071).
   debt [--json]       The debt ledger: the `shortcut: <limit>, <when to upgrade>` markers in the code. Exit 3 when a
                       marker lacks either part (design 0054).
   briefs              Writes the slice of architecture.md each WP and the test-author need, in .claude/state/briefs/.
@@ -117,6 +118,7 @@ from repo_scan import (  # noqa: E402
 )
 from verification import acceptance, attribute, baseline, quality, quality_files, run_command, verify  # noqa: E402
 import command_log  # noqa: E402
+import run_history  # noqa: E402
 from stage import (  # noqa: E402
     STAGE_LABELS, agent_acceptance, agent_suite, check_stage, close_stage, open_stage, snapshot, stage_label
 )
@@ -352,12 +354,21 @@ def cmd_save_result(args):
     data = _unwrapped(data)
     note = _usage_note(data, run) if run is not None else ""
     data["timings"] = command_log.timings()
+    data = run_history.stamp(data, run)  # design 0071: the version, the run id and the stop's class
+    run_history.record(data)
     out = STATE / "runs" / "workflow-result.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     if src:
         src.unlink()  # only once it is saved
-    print(f"Saved to {out.relative_to(ROOT)} (result: {data.get('result', '?')}){note}")
+    stop = f" [stop: {data['stop_class']}]" if data.get("stop_class") else ""
+    print(f"Saved to {out.relative_to(ROOT)} (result: {data.get('result', '?')}){note}{stop}")
+
+
+def cmd_stats(args):
+    if args:
+        die("Usage: stats")
+    print(json.dumps(run_history.stats()))
 
 
 def cmd_receipt(args):
@@ -547,7 +558,7 @@ COMMANDS = {
     "hook": cmd_hook, "hooks-check": cmd_hooks_check, "claim": cmd_claim, "status": cmd_status, "mark": cmd_mark,
     "stop": cmd_stop, "release": cmd_release,
     "validate": cmd_validate, "run-qa": cmd_run_qa, "pipeline-plan": cmd_pipeline_plan,
-    "quality": cmd_quality, "open-stage": cmd_open_stage, "seq-result": cmd_seq_result,
+    "quality": cmd_quality, "open-stage": cmd_open_stage, "seq-result": cmd_seq_result, "stats": cmd_stats,
     "close-stage": cmd_close_stage, "briefs": cmd_briefs, "seq": cmd_seq, "run-pipeline": cmd_run_pipeline,
     "verify": cmd_verify, "baseline": cmd_baseline, "save-result": cmd_save_result,
     "sync-permissions": cmd_sync_permissions, "run-docs": cmd_run_docs, "stack": cmd_stack,

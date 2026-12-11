@@ -717,6 +717,9 @@ def run_pipeline(manifest, args):
     result = engine.execute()
     result["usage"] = usage_summary(usage_records()[seen:])
     result["timings"] = command_log.timings()
+    import run_history
+    result = run_history.stamp(result)  # design 0071: the version, the run id and the stop's class
+    run_history.record(result)
     out = STATE / "runs" / "workflow-result.json"
     out.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({"result": result["result"], "failed_stage": result.get("failed_stage"),

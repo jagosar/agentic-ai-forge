@@ -63,7 +63,8 @@ def build_receipt(result, plan_title=None):
     pending = [p for p in _list(result.get("pending")) if isinstance(p, dict)]
     return {
         "goal": plan_title, "result": result.get("result"), "failed_stage": result.get("failed_stage"),
-        "detail": result.get("detail"), "changed": _changed(result),
+        "detail": result.get("detail"), "flow_version": result.get("flow_version"),
+        "stop_class": result.get("stop_class"), "changed": _changed(result),
         "verified": [p.get("name") for p in _phases(result) if p.get("status") == "ok"],
         "flaky": _list(_dict(result.get("verification")).get("flaky")),
         "not_verified": _not_verified(result),
@@ -92,7 +93,8 @@ def _lines(value):
 def render_receipt(receipt):
     """The receipt as Markdown, its sections in the order of SECTIONS."""
     result = {"result": receipt.get("result"), "failed_stage": receipt.get("failed_stage"),
-              "detail": receipt.get("detail")}
+              "detail": receipt.get("detail"), "flow_version": receipt.get("flow_version"),
+              "stop_class": receipt.get("stop_class")}
     verified = list(receipt.get("verified") or []) + [f"{f.get('phase')}: flaky {f.get('tests')}"
                                                       for f in receipt.get("flaky") or [] if isinstance(f, dict)]
     bodies = (receipt.get("goal"), result, receipt.get("changed"), verified, receipt.get("not_verified"),
