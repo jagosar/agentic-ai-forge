@@ -61,9 +61,9 @@ docs/how-it-works.md                     WP-03
 | The working tree as a git tree, new files included | `.claude/bin/stage.py:77-95` | `git_tree()` → a tree hash or None | read |
 | open_stage | `.claude/bin/stage.py:436-455` | Snapshot under a quiet stdout; prints `{"stage", "owners"}` | read |
 | Reviewer step 2 | `.claude/agents/reviewer.md:24`, `.claude/agents/standards-reviewer.md:21` | Today: "Review the integrated diff (`git diff`, `git status`)…" | read |
-| The schemas | `.claude/workflows/agentic-implement.js:68-80`, `.claude/workflows/pipeline-spec.json:295-300`, `.claude/workflows/pipeline-spec.json:423-428` | `test_workflow.mjs:689-701` checks the JS schemas equal the spec's | read |
+| The schemas | `.claude/workflows/agentic-implement.js:68-80`, `.claude/workflows/pipeline-spec.json:295-300`, `.claude/workflows/pipeline-spec.json:423-428` | `.claude/bin/test_workflow.mjs:689-701` checks the JS schemas equal the spec's | read |
 | The full review record | `.claude/workflows/agentic-implement.js:1040-1050`, `.claude/bin/pipeline.py:538-545` | `opened`, `callers` keys at the end; add `diffs_read` there | read |
-| Harness summaries | `.claude/bin/test_pipeline.py:160-200`, `.claude/bin/test_workflow.mjs:683-690` | Keys compared across engines in `test_pipeline.py:246` | read |
+| Harness summaries | `.claude/bin/test_pipeline.py:160-200`, `.claude/bin/test_workflow.mjs:683-690` | Keys compared across engines in `.claude/bin/test_pipeline.py:246` | read |
 | Receipt | `.claude/bin/receipt.py:60-82` | `risks` dict; never raises on missing keys | read |
 | JS allowance | `.claude/quality-baseline.json:54-57` | `lines` 1390 (+30 growth = 1420; the file is at 1420) | read |
 | Release notes | `.claude/bin/upgrade.py:156-166` | 800 lines: shorten a note to make room | read |
