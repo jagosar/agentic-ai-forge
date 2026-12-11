@@ -21,8 +21,8 @@ def _kind(rel):
     return {".rs": "rust", ".cs": "csharp"}.get(suffix)
 
 
-def _relative(folder):
-    rel = folder.relative_to(ROOT).as_posix()
+def _relative(folder, root):
+    rel = folder.relative_to(root).as_posix()  # both resolved: a Windows short name (RUNNER~1) would not match
     return rel or "."
 
 
@@ -35,10 +35,10 @@ def unit_of(rel):
     root = ROOT.resolve()
     folder = (root / rel).parent
     if kind == "go":
-        return kind, _relative(folder)
+        return kind, _relative(folder, root)
     while True:
         if folder.is_dir() and MARKERS[kind](folder):
-            return kind, _relative(folder)
+            return kind, _relative(folder, root)
         if folder == root or root not in folder.parents:
             return None
         folder = folder.parent

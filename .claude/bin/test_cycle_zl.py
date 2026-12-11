@@ -55,7 +55,7 @@ class DiffTests(unittest.TestCase):
         self.repo.write("src/a.py", "a = 2  # changed\n")  # another size: git's racy stat check
         self.repo.run("open-stage", "review")
         subprocess.run(["git", "checkout", "-q", "--", "src/a.py"], cwd=self.repo.dir, check=True)
-        self.repo.write("src/c.py", "c = 2\n")
+        self.repo.write("src/c.py", "c = 2  # changed\n")  # another size: git's racy stat check
         self.repo.run("open-stage", "review")
         self.assertEqual([e["wp"] for e in self.index()], ["WP-03"])
         self.assertFalse((self.repo.dir / ".claude/state/runs/review/WP-01.diff").exists())

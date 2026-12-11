@@ -5,7 +5,9 @@ docs/architecture/0073-gate-guard-cd.md.
 Run: python3 -m unittest discover -s .claude/bin -p test_cycle_zg.py
 """
 import json
+import shutil
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -59,9 +61,11 @@ class HookTests(unittest.TestCase):
         r = self.hook("cd .. && python3 .claude/bin/agentic.py open-stage 1", self.repo.dir / "src/deep")
         self.assertEqual(r.returncode, 2)
         self.assertIn(f"{REFUSED} {(self.repo.dir / 'src').resolve()},", r.stderr)
-        r = self.hook(f"cd /tmp && {QUALITY}", self.repo.dir)
+        other = Path(tempfile.mkdtemp(prefix="not-the-root-"))  # absolute on every system (/tmp is not on Windows)
+        self.addCleanup(shutil.rmtree, other, True)
+        r = self.hook(f'cd "{other.as_posix()}" && {QUALITY}', self.repo.dir)
         self.assertEqual(r.returncode, 2)
-        self.assertIn(f"{REFUSED} {Path('/tmp').resolve()},", r.stderr)
+        self.assertIn(f"{REFUSED} {other.resolve()},", r.stderr)
         self.assertIn(f'cd "{self.repo.dir.resolve()}" && {QUALITY}`', r.stderr)
 
     def test_ac_001_today_refusal_and_words_holding_cd(self):
