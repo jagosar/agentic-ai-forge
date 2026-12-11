@@ -454,6 +454,8 @@ def open_stage(manifest, label, only=None):
         # the snapshot must not pollute the JSON output
         with open(os.devnull, "w", encoding="utf-8") as quiet, contextlib.redirect_stdout(quiet):
             snapshot(label)
+            if label == "review":
+                write_review_diffs(manifest)
     print(json.dumps({"stage": label, "owners": owners}))
     sys.exit(0 if owners else 3)
 
@@ -540,6 +542,27 @@ def write_fix_diffs(manifest, label, attempts):
         if len(text) > MAX_DIFF_BYTES:
             text = text[:MAX_DIFF_BYTES] + "\n[diff truncated]\n"
         (runs / f"{jid}.fix-{n}.diff").write_text(text or "(this attempt changed no file)\n", encoding="utf-8")
+
+REVIEW_DIFFS = STATE / "runs" / "review"
+
+def write_review_diffs(manifest):
+    """Design 0078 (issue 249): each package's diff against HEAD, new files included, as runs/review/<WP>.diff, and
+    runs/review/index.json listing them with their line counts: the reviewers read them in parts, since a long
+    `git diff` output is cut. Returns the index; without git, an empty one."""
+    shutil.rmtree(REVIEW_DIFFS, ignore_errors=True)
+    REVIEW_DIFFS.mkdir(parents=True, exist_ok=True)
+    tree, index = git_tree(), []
+    for jid, wp in sorted(wps(manifest).items()) if tree else []:
+        files = [f for f in wp.get("files", []) if isinstance(f, str)]
+        r = subprocess.run(["git", "diff", "--no-color", "--no-ext-diff", "HEAD", tree, "--", *files], cwd=ROOT,
+                           capture_output=True, text=True, encoding="utf-8", errors="replace") if files else None
+        if not r or r.returncode != 0 or not r.stdout:
+            continue
+        path = REVIEW_DIFFS / f"{jid}.diff"
+        path.write_text(r.stdout, encoding="utf-8")
+        index.append({"wp": jid, "path": path.relative_to(ROOT).as_posix(), "lines": len(r.stdout.splitlines())})
+    (REVIEW_DIFFS / "index.json").write_text(json.dumps(index, indent=2), encoding="utf-8")
+    return index
 
 
 # ---------- the stop gate ----------

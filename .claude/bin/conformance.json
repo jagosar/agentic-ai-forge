@@ -4459,6 +4459,20 @@
           "WP-02"
         ]
       }
+    },
+    {
+      "name": "the reviewers' diff reads are recorded",
+      "review": [
+        {
+          "status": "PASS",
+          "findings": [],
+          "needs_validation": [],
+          "not_checked": [],
+          "diffs_read": [
+            "a.diff"
+          ]
+        }
+      ]
     }
   ]
 }

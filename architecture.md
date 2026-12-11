@@ -10,7 +10,7 @@ In xmm-next cycle 38 (`wf_a88a28be-ea0`, 2.27.3), the reviewer's `git diff` outp
 
 Hypotheses:
 1. The reviewer's diff reads go through Bash and are cut by the output limit: confirmed by the report (17 cuts) and `reviewer.md:24` ("`git diff`").
-2. No file holds the review diff, so the Read tool cannot page it: confirmed, only fix diffs exist (`stage.py:497-520`).
+2. No file holds the review diff, so the Read tool cannot page it: confirmed, only fix diffs exist (`write_fix_diffs` in stage.py).
 3. Nothing records how much a reviewer read: confirmed, the review record has no such field.
 
 Reproduction: a 124-file diff of more than 200 k characters; the reviewer runs `git diff`, its output is cut, and the result says nothing about what was read.
@@ -57,7 +57,7 @@ docs/how-it-works.md                     WP-03
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| Fix diffs written per package from two trees | `.claude/bin/stage.py:497-530` | `git diff --no-color --no-ext-diff <before> <after> -- <files>` | read |
+| Fix diffs written per package from two trees | `.claude/bin/stage.py:523-549` | `git diff --no-color --no-ext-diff <before> <after> -- <files>` | read |
 | The working tree as a git tree, new files included | `.claude/bin/stage.py:77-95` | `git_tree()` → a tree hash or None | read |
 | open_stage | `.claude/bin/stage.py:436-455` | Snapshot under a quiet stdout; prints `{"stage", "owners"}` | read |
 | Reviewer step 2 | `.claude/agents/reviewer.md:24`, `.claude/agents/standards-reviewer.md:21` | Today: "Review the integrated diff (`git diff`, `git status`)…" | read |
@@ -91,8 +91,9 @@ def write_review_diffs(manifest):  # -> list of index entries
 def diffs_read(spec_r, std_r):  # -> {"spec": list, "standards": list}: each report's diffs_read, [] when not a list
 
 # .claude/bin/receipt.py
-# risks["review_unread"]: for each axis, index paths not in result.review.diffs_read[axis]; {} when no index or no
-# review record.
+# risks["review_unread"]: for each axis, index paths not in result.review.diffs_read[axis]; {} when no index, no
+# review record, or a record without diffs_read (a scoped re-review overwrites the full one without it). The index is
+# read from core.STATE / "runs/review/index.json" inside receipt.py; build_receipt keeps its signature.
 ```
 
 ## 7. Conventions
@@ -114,7 +115,7 @@ def diffs_read(spec_r, std_r):  # -> {"spec": list, "standards": list}: each rep
 
 - AC-002 · The receipt shows what a reviewer did not read
   - Expected: with an index of WP-01 and WP-02 and `review.diffs_read = {"spec": [WP-01's path], "standards": [both]}`, `risks.review_unread` is `{"spec": [WP-02's path]}`.
-  - Must not: raise without an index or a review.
+  - Must not: raise without an index or a review; report every diff as unread after a scoped re-review (`review.scoped`, no `diffs_read`).
   - Check: `test_cycle_zl.py`.
   - WP: WP-01
 
@@ -136,7 +137,7 @@ def diffs_read(spec_r, std_r):  # -> {"spec": list, "standards": list}: each rep
 #### WP-01 · The diff files and the receipt
 
 - Wave: 1. Files: `.claude/bin/stage.py`, `.claude/bin/receipt.py`. ACs: AC-001, AC-002.
-- Patterns to mirror: `.claude/bin/stage.py:497-530`, `.claude/bin/receipt.py:60-82`.
+- Patterns to mirror: `.claude/bin/stage.py:523-549`, `.claude/bin/receipt.py:60-82`.
 - Gotchas: `subprocess.run([...], cwd=ROOT, capture_output=True)` with `errors="replace"`; the package files come from `wps(manifest)`, a folder entry ending in `/` passes to git as is; the receipt reads the index from `STATE`.
 - Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zl.py -k ac_001 -k ac_002`; `python3 -m unittest discover -s .claude/bin -p test_receipt*.py`.
 
@@ -144,7 +145,7 @@ def diffs_read(spec_r, std_r):  # -> {"spec": list, "standards": list}: each rep
 
 - Wave: 1. Files: the agent files, the JS, `pipeline-spec.json`, `pipeline.py`, `pipeline_parts.py`, both harnesses, `conformance.json`. ACs: AC-003.
 - Patterns to mirror: `.claude/workflows/agentic-implement.js:1040-1050`, `.claude/bin/pipeline.py:538-545`.
-- Gotchas: the JS is at its 1420-line allowance: the maintainer raises `quality-baseline.json` `lines` for it from 1390 to 1400 by hand (no package may own that file; the user approved such raises in design 0069) and keep long lines ≤64; pipeline.py at 798 of 800: no new line there (extend the record's last line).
+- Gotchas: `"review_diffs_read"` joins the compared keys of `test_pipeline.py:247-251`; the JS is at its 1420-line allowance, so before wave 1 the maintainer raises `quality-baseline.json` `lines` for it from 1390 to 1400 by hand (no package may own that file; the user approved such raises in design 0069) and keep long lines ≤64; pipeline.py at 798 of 800: no new line there (extend the record's last line).
 - Validation: `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`; `node .claude/bin/test_workflow.mjs`; `python3 -m unittest discover -s .claude/bin -p test_cycle_zl.py -k ac_003`; `python3 .claude/bin/agentic.py quality`.
 
 #### WP-03 · Docs and note
@@ -165,7 +166,7 @@ def diffs_read(spec_r, std_r):  # -> {"spec": list, "standards": list}: each rep
   "pins": {"untouched": [{"file": "acceptance/test_docs.py", "reason": "it checks only that README links docs/how-it-works.md, which stays"}]},
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/stage.py", ".claude/bin/receipt.py"],
-     "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/stage.py:497-530", ".claude/bin/receipt.py:60-82"]},
+     "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/stage.py:523-549", ".claude/bin/receipt.py:60-82"]},
     {"id": "WP-02", "wave": 1, "depends_on": [],
      "files": [".claude/agents/reviewer.md", ".claude/agents/standards-reviewer.md", ".claude/workflows/agentic-implement.js", ".claude/workflows/pipeline-spec.json", ".claude/bin/pipeline.py", ".claude/bin/pipeline_parts.py", ".claude/bin/test_pipeline.py", ".claude/bin/test_workflow.mjs", ".claude/bin/conformance.json"],
      "acs": ["AC-003"], "mirror": [".claude/workflows/agentic-implement.js:1040-1050", ".claude/bin/pipeline.py:538-545"]},

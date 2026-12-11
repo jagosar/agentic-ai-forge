@@ -21,7 +21,7 @@ from findings import (
 )
 from pipeline_parts import (  # noqa: F401 - re-exported: launch.py and the tests read them as pipeline.<name>
     lines_json, compact, PLACEHOLDER_RE, render, brief, threaded, WAVE_TAIL, ANSWERED, RETRY_OUTPUT, NOT_RUN_RE,
-    open_command, first_wave_only, WP_WORD_RE,
+    open_command, first_wave_only, WP_WORD_RE, diffs_read,
     HOOKS_DEAD, LOST, Halted, CALLERS_PROMPT, CALLERS_TRUNCATED, callers_of, CONCERNS_PROMPT, wave_states,
     failing_lines, gate_line, concern_item, untested_items, not_run, missing_context, pending_key, REVIEW_SOURCES,
     AXES, AXIS_NAMES, NO_RE_REVIEW, RE_REVIEW_SCHEMA, POINTED_RULES, rules_of, acceptance_blocked,
@@ -540,7 +540,7 @@ class Pipeline(RepairMixin):
         self.run["review"] = {"scoped": False, **record, **{k: record["spec"][k] + record["standards"][k]
                                                             for k in ("confirmed", "refuted", "advisory")},
                               "waived": waived, "opened": self.ok(post[1] if len(post) > 1 else None),
-                              "callers": len(found)}
+                              "callers": len(found), "diffs_read": diffs_read(spec_r, std_r)}
         self.needs_review = [self.needs_item("reviewer", i) for i in spec_r.get("needs_validation") or []]
         return self.close_review({axis: record[axis]["confirmed"] for axis in AXES})
 

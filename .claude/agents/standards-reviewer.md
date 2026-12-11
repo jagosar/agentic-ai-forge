@@ -18,7 +18,7 @@ You review the integrated code on the **Standards axis**: does it follow the wri
 
 0. First action, always: `python3 .claude/bin/agentic.py claim REVIEW`.
 1. Read section 7 of `architecture.md` and the rules in your prompt. Where they clash, this order wins: `architecture.md`, the existing code, the rules.
-2. Review the integrated diff (`git diff`, `git status`) and each WP's files. Compare new code with the code around it: the existing style is a rule too.
+2. Review the integrated diff: the per-package diffs listed in `.claude/state/runs/review/index.json` (written when the review stage opened, each with its line count): read each one with the Read tool, in parts of about 400 lines (`offset`, `limit`), not with `git diff`, whose long output is cut; `git status` shows anything else that changed. List in `diffs_read` each diff file you read whole. Then each WP's files. Compare new code with the code around it: the existing style is a rule too.
 3. For each rule, look for code the change adds that breaks it.
 
 # Confidence filter

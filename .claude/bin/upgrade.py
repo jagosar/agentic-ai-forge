@@ -162,7 +162,7 @@ NOTES = {
         "builder (#252): a stale build holds only it and later waves.",
         "validate warns when two packages of one wave share a compilation unit (Go, TS, Rust, C#); a sibling's "
         "compile error goes in not_checked (#240). retry without pattern reruns unowned failures alone (#241); "
-        "only_wps relaunches just the blocked packages of a wave (#239).",
+        "only_wps relaunches just the blocked packages of a wave (#239). Reviewers read per-package diffs (#249).",
     ],
     "2.27.5": [
         "A type error inside a failing test names its package (#246, design 0070): when a phase reads a report, each "

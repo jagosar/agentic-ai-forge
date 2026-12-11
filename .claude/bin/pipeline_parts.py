@@ -66,6 +66,12 @@ RELAUNCH = ("relaunch the run, not a resume (which would replay this answer): wi
 WP_WORD_RE = re.compile(r"[\w-]+")  # an only_wps id: safe on the gate's command line
 
 
+def diffs_read(spec_r, std_r):
+    """The review diff files each reviewer reports it read whole (design 0078, issue 249): [] when not a list."""
+    return {axis: list(r.get("diffs_read")) if isinstance(r.get("diffs_read"), list) else []
+            for axis, r in (("spec", spec_r), ("standards", std_r))}
+
+
 def open_command(wave, only):
     """The gate that opens a wave: `--only` names the packages a relaunch reruns (design 0077, issue 239)."""
     return f"open-stage {wave}" + (f" --only {','.join(only)}" if only else "")

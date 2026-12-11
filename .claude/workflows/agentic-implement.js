@@ -65,18 +65,19 @@ const AUDIT_SCHEMA = obj(['status', 'findings', 'not_checked'], {
   not_checked: NOT_CHECKED,
 })
 // A finding has four parts: problem, evidence (the concrete case), fix and if_skipped.
+const DIFFS_READ = { type: 'array', items: { type: 'string' } }  // the review diff files read whole (design 0078)
 const REVIEW_SCHEMA = obj(['status', 'findings', 'needs_validation', 'not_checked'], {
   status: { type: 'string', enum: ['PASS', 'FAIL'] },
   findings: { type: 'array', items: obj(['tier', 'severity', 'provenance', 'wp', 'file', 'problem', 'evidence', 'fix', 'if_skipped'], { tier: JUDGE_TIER, severity: SEVERITY, wp: { type: 'string' }, file: { type: 'string' }, line: { type: 'integer' }, problem: { type: 'string' }, evidence: { type: 'string' }, fix: { type: 'string' }, if_skipped: { type: 'string' }, provenance: PROVENANCE }) },
   needs_validation: NEEDS_VALIDATION,
-  not_checked: NOT_CHECKED,
+  not_checked: NOT_CHECKED, diffs_read: DIFFS_READ,
 })
 // The Standards axis: breaches of a written rule (reflex) and notes (finish); "axis" tells its report from the others.
 const STANDARDS_SCHEMA = obj(['status', 'axis', 'findings', 'not_checked'], {
   status: { type: 'string', enum: ['PASS', 'FAIL'] },
   axis: { type: 'string', enum: ['standards'] },
   findings: { type: 'array', items: obj(['tier', 'rule', 'provenance', 'wp', 'file', 'problem', 'evidence', 'fix', 'if_skipped'], { tier: { type: 'string', enum: ['reflex', 'finish'] }, rule: { type: 'string' }, provenance: PROVENANCE, wp: { type: 'string' }, file: { type: 'string' }, line: { type: 'integer' }, problem: { type: 'string' }, evidence: { type: 'string' }, fix: { type: 'string' }, if_skipped: { type: 'string' } }) },
-  not_checked: NOT_CHECKED,
+  not_checked: NOT_CHECKED, diffs_read: DIFFS_READ,
 })
 const VERDICT_SCHEMA = obj(['is_real', 'confidence', 'reasoning'], { is_real: { type: 'boolean' }, confidence: { type: 'number', minimum: 0, maximum: 1 }, reasoning: { type: 'string' } })
 const QA_SCHEMA = obj(['status', 'plan', 'defects', 'gaps', 'needs_validation'], {
@@ -998,6 +999,7 @@ const WAIVERS = Array.isArray(plan.waivers) ? plan.waivers : []
 const REVIEW_SOURCES = { spec: 'reviewer', standards: 'standards-reviewer' }
 // pipeline_parts.py's CALLERS_TRUNCATED: the printed list is cut, the whole one is on disk (design 0058).
 const CALLERS_TRUNCATED = ' The list is truncated; the whole list is in .claude/state/runs/callers.json.'
+const diffsRead = (s, t) => ({ spec: [].concat(s.diffs_read || []), standards: [].concat(t.diffs_read || []) })
 // Both reviewers in parallel, one verifier per finding that blocks, the record per axis (never reranked).
 const fullReview = async post => {
   phase('Review')
@@ -1042,7 +1044,7 @@ const fullReview = async post => {
   run.review = {
     scoped: false, ...record, confirmed: union('confirmed'), refuted: union('refuted'), advisory: union('advisory'),
     waived,
-    opened: ok(post[1]), callers: callerItems.length,
+    opened: ok(post[1]), callers: callerItems.length, diffs_read: diffsRead(specR, stdR),
   }
   needsReview = (specR.needs_validation || []).map(i => needsItem('reviewer', i))
   return closeReview({ spec: record.spec.confirmed, standards: record.standards.confirmed })

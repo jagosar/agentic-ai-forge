@@ -417,6 +417,12 @@
               }
             }
           }
+        },
+        "diffs_read": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },
@@ -500,6 +506,12 @@
           }
         },
         "not_checked": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "diffs_read": {
           "type": "array",
           "items": {
             "type": "string"
