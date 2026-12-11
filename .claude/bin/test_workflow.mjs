@@ -20,6 +20,7 @@ async function simulate(scenario = {}, args = {}) {
   const schemas = {}
   const executed = []
   let gateCalls = 0
+  const savedSeq = {}  // seq --tag N's answers, for seq-result (design 0069)
   let reviewRound = 0
   let standardsRound = 0
   let qaRound = 0
@@ -51,7 +52,15 @@ async function simulate(scenario = {}, args = {}) {
     switch (opts.agentType) {
       case 'gatekeeper': {
         gateCalls += 1
-        const cmd = prompt.split('agentic.py ')[1].trim()
+        const raw = prompt.split('agentic.py ')[1].trim()
+        const tagged = raw.match(/^seq --tag (\d+) /)
+        if (raw.startsWith('seq-result --tag ')) {
+          executed.push(raw)
+          const kept = savedSeq[raw.split(' ')[2]]
+          if (scenario.garbleRecovery || !kept) return { exit_code: 3, output: 'Command: seq-result\nExit code: 3' }
+          return kept
+        }
+        const cmd = tagged ? `seq ${raw.slice(tagged[0].length)}` : raw
         const cmds = cmd.startsWith('seq ') ? cmd.slice(4).split(' + ') : [cmd]
         // A lost gatekeeper call: a timeout or a dead agent, so the script gets nothing back.
         if ((scenario.lost || []).some(prefix => cmds.some(c => c.startsWith(prefix))) || (scenario.lostCall && scenario.lostCall(cmds))) throw new Error('gatekeeper returned nothing')
@@ -68,7 +77,11 @@ async function simulate(scenario = {}, args = {}) {
           if (r.exit_code !== 0) break
         }
         const failed = steps.find(x => x.exit_code !== 0)
-        return { exit_code: failed ? failed.exit_code : 0, output: JSON.stringify({ ok: !failed, steps }) }
+        const answer = { exit_code: failed ? failed.exit_code : 0, output: JSON.stringify({ ok: !failed, steps }) }
+        if (tagged) savedSeq[tagged[1]] = answer
+        // The gatekeeper ran it but copied the answer badly (design 0069): a summary instead of the JSON line.
+        if (scenario.garbleCopyOn && cmd.includes(scenario.garbleCopyOn)) return { exit_code: 3, output: `Command: ${cmd}\nExit code: 3\n{"ok": fal…` }
+        return answer
       }
       case 'test-author': {
         let answer = scenario.testAuthor
@@ -243,7 +256,7 @@ test('baseline with a pre-existing failure: does not block; a command that canno
 test('pipeline-plan and the briefs travel in one gatekeeper call; the baseline goes next, alone', async () => {
   const { calls } = await simulate()
   const [first, second] = calls.filter(c => c.type === 'gatekeeper')
-  assert.ok(first.prompt.endsWith('agentic.py seq hooks-check + pipeline-plan + briefs'))
+  assert.ok(first.prompt.endsWith('agentic.py seq --tag 1 hooks-check + pipeline-plan + briefs'))
   assert.ok(second.prompt.endsWith('agentic.py baseline'))
 })
 
@@ -369,7 +382,7 @@ test('gatekeeper calls are batched: close-stage travels with the next open-stage
 test('baseline and verify run the whole suite: each travels without another long command', async () => {
   // One Bash call per long command keeps each within the gatekeeper's timeout; bundling them could exceed it.
   const { calls } = await simulate()
-  const prompts = calls.filter(c => c.type === 'gatekeeper').map(c => c.prompt.split('agentic.py ')[1])
+  const prompts = calls.filter(c => c.type === 'gatekeeper').map(c => c.prompt.split('agentic.py ')[1].replace(/^seq --tag \d+ /, 'seq '))
   const withBaseline = prompts.filter(p => /(^|[ +])baseline( |$)/.test(p))
   const withVerify = prompts.filter(p => /(^|[ +])verify( |$)/.test(p))
   assert.deepEqual(withBaseline, ['baseline'])
@@ -413,7 +426,7 @@ test('a gatekeeper timeout is not retried', async () => {
 test('a garbled prepare reply is retried once, then stops the run', async () => {
   const { result, gateCalls } = await simulate({ garble: true })
   assert.equal(result.failed_stage, 'prepare')
-  assert.equal(gateCalls, 2, 'prepare can be repeated safely, once')
+  assert.equal(gateCalls, 4, 'prepare can be repeated safely, once; each try makes one recovery call (design 0069)')
   assert.equal(result.environment_retries.length, 1)
 })
 
@@ -422,6 +435,33 @@ test('a garbled close-stage reply is never retried', async () => {
   assert.equal(result.failed_stage, 'wave 1')
   assert.equal(gates.filter(g => g.startsWith('close-stage 1 ')).length, 0, 'close-stage changes state: never repeated')
   assert.deepEqual(result.environment_retries, [])
+})
+
+test('a garbled seq reply is recovered from seq-result', async () => {
+  const { result, gates } = await simulate({ garbleCopyOn: 'close-stage 1 ' })
+  assert.equal(result.result, 'OK', result.detail)
+  assert.equal(gates.filter(g => g.startsWith('seq-result --tag ')).length, 1)
+  assert.equal(gates.filter(g => g.startsWith('close-stage 1 ')).length, 1, 'close-stage is never sent twice')
+})
+
+test('an unrecoverable garbled reply names its cause', async () => {
+  const { result, gates } = await simulate({ garbleCopyOn: 'close-stage 1 ', garbleRecovery: true })
+  assert.equal(result.failed_stage, 'wave 1')
+  assert.ok(result.detail.startsWith('the gatekeeper returned no usable result'), result.detail)
+  assert.ok(result.detail.includes('no JSON line the workflow could read'), result.detail)
+  assert.equal(gates.filter(g => g.startsWith('close-stage 1 ')).length, 1)
+})
+
+test('a timed-out seq makes no recovery call', async () => {
+  const { gates } = await simulate({ gateTimeoutOn: 'close-stage 1 ' })
+  assert.equal(gates.filter(g => g.startsWith('seq-result')).length, 0)
+})
+
+test('with a root in args every gate runs from it', async () => {
+  const { calls } = await simulate({}, { root: '/abs/repo' })
+  const prompts = calls.filter(c => c.type === 'gatekeeper').map(c => c.prompt)
+  assert.ok(prompts.length > 3)
+  assert.ok(prompts.every(p => p.includes('cd "/abs/repo" && python3 .claude/bin/agentic.py ')), prompts[0])
 })
 
 test('a prepare without a readable pipeline-plan is not reported as an invalid manifest', async () => {

@@ -19,7 +19,10 @@ export const meta = {
 // Schemas, prompts and routing mirror pipeline-spec.json (also run-pipeline's); test_workflow.mjs checks it.
 const opts = args || {}
 const startWave = /^\d+$/.test(String(opts.start_wave ?? '')) ? Number(opts.start_wave) : null  // 2 or "2"
-const AGENTIC = 'python3 .claude/bin/agentic.py'
+// The root /implement passes: every gate runs from it, whatever the gatekeeper's inherited directory (design 0069).
+const rootArg = typeof opts.root === 'string' ? opts.root : ''
+const ROOT = /^(\/|[A-Za-z]:[\\/])/.test(rootArg) && !rootArg.includes('"') ? rootArg : null
+const AGENTIC = ROOT ? `cd "${ROOT}" && python3 .claude/bin/agentic.py` : 'python3 .claude/bin/agentic.py'
 
 // ---------- schemas ----------
 const obj = (required, properties) => ({ type: 'object', required, properties })
@@ -118,14 +121,25 @@ const lastJson = out => {
 }
 // Several commands in one gatekeeper call: { steps: [{ cmd, exit_code, output }] }, up to the first failing step, or
 // null when the reply is lost or garbled. Not retried (close-stage changes state), except through seqRetry.
+let seqTag = 0, lostWhy = null  // seq-result recovers a garbled reply by its tag; lost() says why it could not
 const seq = async (cmds, label, keepMissing = false) => {
+  lostWhy = null
   if (cmds.length === 1) {
     const g = await gate(cmds[0], label)
     return g ? { steps: [{ cmd: cmds[0], exit_code: g.exit_code, output: g.output }] } : null
   }
-  const g = await gate(`seq ${cmds.join(' + ')}`, label)
+  const tag = ++seqTag
+  const g = await gate(`seq --tag ${tag} ${cmds.join(' + ')}`, label)
   const parsed = g ? lastJson(g.output) : null
   if (parsed && Array.isArray(parsed.steps)) return parsed
+  if (g && ANSWERED.includes(g.exit_code)) {  // an answer the gatekeeper copied badly: read the saved one (0069)
+    const saved = await gate(`seq-result --tag ${tag}`, `${label} (recovery)`)
+    const again = saved ? lastJson(saved.output) : null
+    if (again && Array.isArray(again.steps)) return again
+    lostWhy = `the reply had exit ${g.exit_code} and ${String(g.output || '').length} characters but no JSON line ` +
+      "the workflow could read; the saved result was not this call's"
+    return null
+  }
   // A whole call that timed out is a step with exit 124, so it is never retried (design 0043); one that could not
   // find agentic.py is a step too, so prepare names the cause (design 0048).
   if (!g || (g.exit_code !== 124 && !(keepMissing && missingScript(g.output)))) return null
@@ -438,6 +452,7 @@ const NOT_AT_ROOT = 'the gatekeeper could not find .claude/bin/agentic.py: it ru
 const missingScript = out => /can't open file ['"][^'"\n]*agentic\.py['"]/.test(String(out || ''))
 const LOST = 'the gatekeeper returned no usable result (a timeout or garbled output); the command may have run ' +
   `anyway: check \`agentic.py status\`, then ${RELAUNCH}`
+const lost = () => (lostWhy ? `${LOST} (${lostWhy})` : LOST)
 const BASELINE_ERROR = 'the baseline could not be measured: a verify command did not run, timed out or failed for ' +
   'the environment (see `environment_failures` in the baseline)'
 // Files close-stage saw change for an ID ("WP-01: 2 file(s) changed: a, b"), to compare an agent's claims with disk.
@@ -720,7 +735,7 @@ async function runWaves(waves, byWave, defectsByWp, opened) {
     const last = i === waves.length - 1
     const res = await seq([closeCmd, ...(last ? [] : [`open-stage ${waves[i + 1]}`])], `close-stage ${wave}`)
     const close = step(res, 0)
-    if (!close) return { stopped: stop(fixing ? `fix wave ${wave}` : `wave ${wave}`, LOST) }
+    if (!close) return { stopped: stop(fixing ? `fix wave ${wave}` : `wave ${wave}`, lost()) }
     let good = ok(close)
     run.stages.push({ stage: fixing ? `wave ${wave} (fix)` : `wave ${wave}`, ok: good, check: close && close.output })
     addGateDenials(close.output)
@@ -789,7 +804,7 @@ async function repairAcceptance(wave, wpIds, output) {
   if (!ok(reopen)) return { stopped: stop(where, 'the stage could not be opened') }
   const { closeCmd } = await launchWave(wave, blocked, null)
   const again = step(await seq([closeCmd], `close-stage ${wave}`), 0)
-  if (!again) return { stopped: stop(where, LOST) }
+  if (!again) return { stopped: stop(where, lost()) }
   run.stages.push({ stage: `wave ${wave} (after repair)`, ok: ok(again), check: again.output })
   addGateDenials(again.output)
   if (!ok(again)) return { stopped: stop(where, WAVE_STOPPED) }
@@ -945,14 +960,14 @@ phase('Prepare')
 const first = await seqRetry(['hooks-check', 'pipeline-plan', 'briefs'], 'prepare', true)
 const hookStep = step(first, 0)
 if (hookStep && !ok(hookStep)) {
-  const why = hookStep.exit_code === 124 ? LOST : missingScript(hookStep.output) ? NOT_AT_ROOT + RELAUNCH : HOOKS_DEAD
+  const why = hookStep.exit_code === 124 ? lost() : missingScript(hookStep.output) ? NOT_AT_ROOT + RELAUNCH : HOOKS_DEAD
   return stop('prepare', why, { gate: hookStep })
 }
 const planStep = step(first, 1)
 const plan = ok(planStep) ? lastJson(planStep.output) : null
 if (plan && Number.isInteger(plan.bash_timeout_ms)) gateTimeoutMs = plan.bash_timeout_ms
 // Only a pipeline-plan that ran and refused the manifest says the manifest is invalid; a lost or empty reply does not.
-if (!first) return stop('prepare', LOST)
+if (!first) return stop('prepare', lost())
 const refused = planStep && planStep.exit_code === 1
 if (!plan) return stop('prepare', refused ? 'pipeline-plan failed: the manifest is not valid'
   : 'pipeline-plan produced no readable output', { gate: planStep })
@@ -1272,7 +1287,7 @@ if (!ok(step(first, 2))) return stop('prepare', 'briefs failed', { gate: step(fi
 if (startWave === null) {
   phase('Baseline')
   const base = step(await seq(['baseline'], 'baseline'), 0)
-  if (!base) return stop('baseline', LOST)
+  if (!base) return stop('baseline', lost())
   run.baseline = lastJson(base.output)
   if (!ok(base)) return stop('baseline', BASELINE_ERROR, { gate: base })
 }
@@ -1329,7 +1344,7 @@ let post = wavesRun.post
 while (true) {
   phase('Verification')
   const v = post[0]
-  if (!v) return stop('verification', LOST)
+  if (!v) return stop('verification', lost())
   run.verification = lastJson(v.output)
   if (!ok(v)) {
     const out = await failedVerification(v)

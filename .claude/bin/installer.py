@@ -20,7 +20,7 @@ from verification import install_quality_baseline  # noqa: E402
 INSTALL_BIN = ("agentic core manifest_check repo_scan verification stage installer launch guardrail hook "
                "quality compat waiting pipeline pipeline_parts brief upgrade doctor plan_picture findings reports "
                "workflow_usage command_log outputs shell_writes idle pipeline_repair inline_code receipt debt "
-               "mechanical")
+               "mechanical gate_guard")
 INSTALL_GLOBS = [f".claude/bin/{name}.py" for name in INSTALL_BIN.split()] + [
     ".claude/agents/*.md",
     ".claude/commands/*.md",

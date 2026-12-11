@@ -61,7 +61,7 @@ class ScopedCommandTests(unittest.TestCase):
 
 
 class FreshReplayTests(unittest.TestCase):
-    """Design 0044: verify and baseline never replay a stored failure; other callers do."""
+    """Designs 0044 and 0069: no caller is replayed a stored failure unless it asks (the red close); a success is."""
     STORED = {"code": 1, "tail": ["FAILED t"], "lines": ["FAILED t"], "scan": ["FAILED t"], "report": None}
 
     def run_as(self, by, stored):
@@ -76,17 +76,16 @@ class FreshReplayTests(unittest.TestCase):
             result = command_log.run_logged({}, "tests", ["python3", "t.py"], by, timeout=60)
         return result, run.call_count
 
-    def test_verify_and_baseline_run_a_stored_failure_again(self):
-        for by in command_log.REPLAY_FRESH_CALLERS:
+    def test_no_caller_is_replayed_a_stored_failure(self):
+        for by in ("verify", "baseline", "agent", "gate:WP-01"):
             with self.subTest(by=by):
                 result, runs = self.run_as(by, dict(self.STORED))
                 self.assertEqual((runs, result["cached"], result["code"]), (1, False, 0))
 
-    def test_other_callers_and_passing_results_are_replayed(self):
-        for by, stored in (("agent", dict(self.STORED)), ("gate:WP-01", dict(self.STORED)),
-                           ("verify", dict(self.STORED, code=0))):
-            with self.subTest(by=by, code=stored["code"]):
-                result, runs = self.run_as(by, stored)
+    def test_passing_results_are_replayed_to_every_caller(self):
+        for by in ("agent", "gate:WP-01", "verify"):
+            with self.subTest(by=by):
+                result, runs = self.run_as(by, dict(self.STORED, code=0))
                 self.assertEqual((runs, result["cached"]), (0, True))
 
 

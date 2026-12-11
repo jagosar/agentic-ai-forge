@@ -28,11 +28,11 @@ First make sure the current directory is the project root, the folder that holds
 
 Launch the saved workflow with the Workflow tool:
 - **name:** `agentic-implement`;
-- **`args`:** `{}`, or `{ "start_wave": N }` if you were given a wave.
+- **`args`:** `{ "root": "<the absolute project root>" }` (the root you moved to above, as `pwd` prints it), plus `"start_wave": N` if you were given a wave. Every gatekeeper call then runs `cd "<root>" && python3 .claude/bin/agentic.py …`, so a later `cd` of yours cannot break the run (design 0069).
 
 **A resumed run** (you were given a wave): the agents of the stopped run still hold their claims, and the new agents could not claim. First ask the user to confirm in `/workflows` that no `agentic-implement` run is still running (you cannot see it), then run `python3 .claude/bin/agentic.py release` (it frees every claim), then launch. Never free claims while a run is live.
 
-**A stopped run** (`failed_stage` set; its `relaunch` says the same): do not resume it from `/workflows`, which would replay the answers that stopped it from the workflow's cache, whatever the cause (a lost gatekeeper answer, a failed gate, an agent's blocker). Run `python3 .claude/bin/agentic.py release`, then relaunch: with `args` `{}` when `failed_stage` is `prepare`, `baseline` or `wave 0` (a `start_wave` would skip the baseline and wave 0), else with `start_wave` set to the wave after the last one the ledger shows as closed.
+**A stopped run** (`failed_stage` set; its `relaunch` says the same): do not resume it from `/workflows`, which would replay the answers that stopped it from the workflow's cache, whatever the cause (a lost gatekeeper answer, a failed gate, an agent's blocker). Run `python3 .claude/bin/agentic.py release`, then relaunch: with `args` holding only `root` when `failed_stage` is `prepare`, `baseline` or `wave 0` (a `start_wave` would skip the baseline and wave 0), else with `start_wave` set to the wave after the last one the ledger shows as closed.
 
 It runs in the background. Tell the user in one line that it has started, that they can follow it with `/workflows` and keep talking to you, and that nobody (they, you or another session) may commit, switch branches or edit files in this folder until it ends: the guard compares the git state at every stage and stops the run if it changed. Then end your turn. Do not wait or poll: the completion notification will wake you.
 

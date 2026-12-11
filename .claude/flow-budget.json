@@ -1,5 +1,5 @@
 {
-  "code_lines": 12201,
-  "prompt_bytes": 122203,
-  "why": "2.27.3 (design 0068, issues 237 and 118): +46 code lines for the run id, the run files kept by it and the gate's skip of an unchanged package; +243 prompt bytes for the architect's toolchain rule"
+  "code_lines": 12325,
+  "prompt_bytes": 122669,
+  "why": "2.27.4 (design 0069, issues 247, 184 and 248): +124 code lines for seq --tag and seq-result, the workflow's recovery and root, gate_guard and the replay rule; +466 prompt bytes for the gatekeeper's rule 1 and /implement's root"
 }

@@ -25,7 +25,6 @@ STORED_KEYS = ("code", "tail", "lines", "scan", "report")
 GAP_REPORT_S = 1800  # a gap this long between flow steps is listed in timings (design 0045)
 MAX_GAPS = 5
 GAP_LABEL_CHARS = 60
-REPLAY_FRESH_CALLERS = ("verify", "baseline")  # their verdict attributes defects: a failure is never replayed (0044)
 DEFAULT_COMMAND_TIMEOUT_S = 900
 DEFAULT_BASH_LIMIT_MS = 600000  # Claude Code's documented default for BASH_MAX_TIMEOUT_MS (not measured here)
 BASH_MARGIN_S = 60  # what one Bash call keeps for the steps after verify (quality, open-stage review, callers)
@@ -167,8 +166,9 @@ def _append(line):
         pass
 
 
-def run_logged(manifest, key, cmd, by, timeout=None):
+def run_logged(manifest, key, cmd, by, timeout=None, replay_failure=False):
     """Runs a manifest command, or replays its result when it already ran on this tree. `key` is its report key.
+    A stored failure is replayed only with replay_failure (design 0069: the red close of an acceptance stage).
     timeout None: timeout_for(0); 0 or less: 124 without running. Returns {"code", "tail", "lines", "scan",
     "report", "seconds", "cached"}."""
     import verification
@@ -182,8 +182,8 @@ def run_logged(manifest, key, cmd, by, timeout=None):
     cached = argv is not None and tree is not None and os.environ.get("AGENTIC_NO_CACHE") != "1"
     entry = _entry(key, argv, tree) if cached else None
     hit = _stored(entry) if entry else None
-    if hit is not None and hit["code"] != 0 and by in REPLAY_FRESH_CALLERS:
-        hit = None  # a failure may come from load or the environment: verification runs it again
+    if hit is not None and hit["code"] != 0 and not replay_failure:
+        hit = None  # a failure may come from load, the environment or a change the key misses: run it again
     if hit is not None:
         _append({"command": shown, "tree": tree, "seconds": 0.0, "exit": hit["code"], "cached": True, "by": by})
         return dict(hit, seconds=0.0, cached=True)

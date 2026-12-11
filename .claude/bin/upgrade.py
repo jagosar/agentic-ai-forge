@@ -153,6 +153,14 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.27.4": [
+        "A garbled gatekeeper reply is recovered (#247, design 0069): each multi-command seq carries --tag N and saves "
+        "its answer with the run id; when the copy has no readable JSON, the workflow reads it back with seq-result "
+        "--tag N, and a stop names the cause. The hook refuses an agent's second identical state-changing command.",
+        "Every gate runs from the project root (#184): /implement passes root in the workflow's args and the gate "
+        "sends cd \"<root>\" && python3 .claude/bin/agentic.py; the hook refuses a relative agentic.py from elsewhere.",
+        "No failure is replayed from the cache (#248), except to the --expect red close of an acceptance stage.",
+    ],
     "2.27.3": [
         "The stop gate stops rerunning the whole suite (#237, design 0068): the run's acceptance files are kept with a "
         "run id that pipeline-plan writes, so a plan revised during the run keeps them, and a package that changed no "

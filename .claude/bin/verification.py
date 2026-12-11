@@ -176,7 +176,7 @@ def acceptance_result(manifest, expect, argv=None, by="acceptance", timeout=None
     cmd = at_entity(manifest)["command"]
     if not cmd:
         die("The manifest has no 'acceptance' section.")
-    result = command_log.run_logged(manifest, "acceptance", argv or cmd, by, timeout)
+    result = command_log.run_logged(manifest, "acceptance", argv or cmd, by, timeout, replay_failure=expect == "red")
     code = result["code"]
     if code in (124, 126, 127):
         ok, verdict = False, "ERROR: the command could not be run; that counts as neither red nor green"
