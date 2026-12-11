@@ -39,7 +39,8 @@ class HookTests(unittest.TestCase):
         src = self.repo.dir / "src"
         for command in ("cd .. && python3 .claude/bin/agentic.py open-stage 1",
                         f"python3 - <<'EOF'\nprint(1)\nEOF\ncd .. && {QUALITY}",
-                        f'cd /tmp; cd "{self.repo.dir}" && {QUALITY}'):
+                        f'cd /tmp; cd "{self.repo.dir}" && {QUALITY}',
+                        f"cat > f <<EOF\nEOF\ncd .. && {QUALITY}"):  # an empty heredoc does not hide the cd
             with self.subTest(command=command):
                 self.assert_passes(command, src)
 
@@ -49,7 +50,7 @@ class HookTests(unittest.TestCase):
                 self.assert_passes(command, self.repo.dir / "src")
 
     def test_ac_001_a_cd_in_quotes_a_subshell_or_a_heredoc_is_not_followed(self):
-        for command in (f'echo "a; cd x" && {QUALITY}', f"(make; cd /tmp); {QUALITY}",
+        for command in (f'echo "a; cd x" && {QUALITY}', f"(make; cd /tmp); {QUALITY}", f"ls | cd /tmp && {QUALITY}",
                         f"cat > f <<'EOF'\ncd /tmp\nEOF\n{QUALITY}"):
             with self.subTest(command=command):
                 self.assert_passes(command, self.repo.dir)
