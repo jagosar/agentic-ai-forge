@@ -61,10 +61,10 @@ docs/how-it-works.md                     WP-03
 | The flow's version: plugin.json, else the install record | `.claude/bin/installer.py:46-55` | `flow_version()`; imported inside `stamp` (installer is not on the hook path) | read |
 | The flow's run id | `.claude/bin/command_log.py:228-234` | `command_log.run_id()` | read |
 | The plan's hash | `.claude/bin/stage.py:285-290` | `stage.plan_hash()` | read |
-| The stop texts of the native engine | `.claude/workflows/agentic-implement.js:444-460`, `.claude/workflows/agentic-implement.js:778-817`, `.claude/workflows/agentic-implement.js:1160` | The table matches their opening words; the Python engine uses the same texts (`pipeline_parts.py`) | read |
-| A test pins the saved result's exact contents | `.claude/bin/test_agentic.py:735-745` | WP-02: it pops `flow_version`, `run_id` and `stop_class` too, before comparing | read |
+| The stop texts of the native engine | `.claude/workflows/agentic-implement.js:444-460`, `.claude/workflows/agentic-implement.js:778-817`, `.claude/workflows/agentic-implement.js:1160` | The table matches their opening words; the Python engine's texts are in `pipeline.py`, `pipeline_parts.py`, `pipeline_repair.py` and `findings.py`; "the gatekeeper could not find .claude/bin/agentic.py" is native-only | read |
+| A test pins the saved result's exact contents | `.claude/bin/test_agentic.py:738-745` | WP-02: it pops `flow_version`, `run_id` and `stop_class` too, before comparing | read |
 | The receipt | `.claude/bin/receipt.py:60-103` | `build_receipt` adds `flow_version` and `stop_class`; `render_receipt`'s Result section shows them | read |
-| The commands table and its docstring | `.claude/bin/agentic.py:10-60`, `.claude/bin/agentic.py:541-560`, `.claude/bin/test_definitions.py:508-511` | `stats` is added to both; the count goes to 45 | read |
+| The commands table and its docstring | `.claude/bin/agentic.py:10-60`, `.claude/bin/agentic.py:546-563`, `.claude/bin/test_definitions.py:508-511` | `stats` is added to both; the count goes to 45 | read |
 | Every non-test module is installed | `.claude/bin/installer.py:19-23` | `run_history` joins `INSTALL_BIN` | read |
 | The release notes | `.claude/bin/upgrade.py:150-160` | `NOTES["2.28.0"]` directly above `"2.27.5"` | read |
 
@@ -109,8 +109,12 @@ STOP_TABLE = (
     ("the acceptance tests are still weak", "project"),
     ("pipeline-plan failed: the manifest is not valid", "project"),
     ("files changed during", "flow"),
-    ("the reviewer returned no report", "flow"),
-    ("the standards reviewer returned no report", "flow"),
+    ("the fix ended with blockers", "project"),
+    ("the test-author cannot test some criterion", "project"),
+    ("acceptance did not end up red", "project"),
+    ("the reviewer returned no", "flow"),
+    ("the standards reviewer returned no", "flow"),
+    ("pipeline-plan produced no readable output", "flow"),
     ("the test-author returned no usable report", "flow"),
     ("the test-auditor returned no report", "flow"),
     ("QA returned no report", "flow"),
@@ -123,12 +127,14 @@ def stamp(result, run=None):
     """A copy of the result with flow_version, run_id (run, else command_log.run_id()) and stop_class."""
 def record(result):
     """Appends the result's history line (section 5) to HISTORY; OSError is ignored (the history is a convenience).
-    plan: stage.plan_hash(), imported lazily here; step_seconds: result["timings"]["seconds"] when it is a number."""
+    plan: stage.plan_hash(), imported lazily here; step_seconds: result["timings"]["seconds"] when it is a number.
+    It creates HISTORY.parent first, and appends without a lock (one run saves at a time)."""
 def stats(lines=None):
     """{"runs": N, "plans": P, "first_run_ok": K, "first_run_ok_rate": K / P rounded to 2 (None when P is 0),
         "stops": {class: n}, "by_version": {version: {"runs": n, "ok": n, "stops": {class: n}}}}.
-    A plan's first run is its earliest line by "at"; lines that are not dicts or have no plan are skipped.
-    lines None: read HISTORY (missing: no lines)."""
+    lines: an iterable of raw JSONL text lines (str); a line that does not parse, is not a dict or has no "plan" is
+    skipped and does not count in "runs". A plan's first run is its earliest line by "at" (ties: file order).
+    lines None: read HISTORY's lines (missing: none)."""
 ```
 
 - `agentic.py stats` prints `json.dumps(run_history.stats())` and exits 0.
@@ -233,6 +239,7 @@ def stats(lines=None):
 - Gotchas:
   - `agentic.py` and `launch.py` keep their long-line counts.
   - The commands docstring gains `stats`, and the count goes to 45.
+  - `agentic.py` imports `run_history` at module level (its own top-level imports are only `core`, `command_log` and the standard library); `launch.py` (772 lines, limit 800) imports it inside `run_pipeline`.
 - Validation:
   - `python3 -m unittest discover -s .claude/bin -p test_definitions.py`;
   - `python3 -m unittest discover -s .claude/bin -p test_receipt.py`;
@@ -242,14 +249,15 @@ def stats(lines=None):
 #### WP-03 · Docs and 2.28.0
 
 - Wave: 3.
-- Files: `.claude/commands/implement.md`, `docs/how-it-works.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`.
+- Files: `.claude/commands/implement.md`, `docs/how-it-works.md`, `docs/how-to/README.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`.
 - ACs: AC-005.
 - Patterns to mirror: `.claude/bin/upgrade.py:150-160`.
 - Edits:
   - **`implement.md`:** the result's presentation names `flow_version` and `stop_class`, and points to `python3 .claude/bin/agentic.py stats` for the history.
   - **`how-it-works.md`:** a paragraph on the history and `stats`.
   - **`NOTES["2.28.0"]`:** the first line of the lot's note, naming #255 and #256.
-  - **`flow-budget.json`:** the values `test_lean.py` prints in its failure message once WP-01 and WP-02 are in, with a `why` naming 2.28.0.
+  - **`flow-budget.json`:** the values `test_lean.py` prints in its failure message once every other edit, this package's `upgrade.py` and `implement.md` included, is in, with a `why` naming 2.28.0.
+  - **`docs/how-to/README.md`:** `stats` in its "Script reference", with no version written.
 - Validation:
   - `python3 -m unittest discover -s .claude/bin -p test_lean.py`;
   - `python3 -m unittest discover -s .claude/bin -p test_cycle_ze.py -k ac_005`.
@@ -267,7 +275,7 @@ def stats(lines=None):
      "acs": ["AC-001", "AC-003"], "mirror": [".claude/bin/receipt.py:1-58"]},
     {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"], "files": [".claude/bin/agentic.py", ".claude/bin/launch.py", ".claude/bin/receipt.py", ".claude/bin/installer.py", ".claude/bin/test_definitions.py", ".claude/bin/test_agentic.py"],
      "acs": ["AC-002", "AC-004", "AC-006"], "mirror": [".claude/bin/agentic.py:338-360", ".claude/bin/receipt.py:60-103"]},
-    {"id": "WP-03", "wave": 3, "depends_on": ["WP-02"], "files": [".claude/commands/implement.md", "docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json"],
+    {"id": "WP-03", "wave": 3, "depends_on": ["WP-02"], "files": [".claude/commands/implement.md", "docs/how-it-works.md", "docs/how-to/README.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json"],
      "acs": ["AC-005"], "mirror": [".claude/bin/upgrade.py:150-160"]}
   ]
 }
@@ -277,7 +285,7 @@ def stats(lines=None):
 - Pure tests for the table and the stats.
 - A temporary repo for `save-result` and `stats`.
 - `test_cycle_ze.py` is written first.
-- The plan is executed by hand.
+- The plan is executed by hand by the maintainer, package by package in the manifest's wave order.
 
 ## 10. Decisions
 
@@ -292,7 +300,7 @@ def stats(lines=None):
 | The chain WP-01 → WP-02 → WP-03 | Same wave | WP-02 runs WP-01's code |
 
 ## 11. Risks and open questions
-- A stop text that later changes its opening words falls to `unknown` until the table follows it. `test_cycle_ze.py` checks that each row's words appear in `agentic-implement.js` and in `pipeline.py` or `pipeline_parts.py` (several are inline literals, not constants).
+- A stop text that later changes its opening words falls to `unknown` until the table follows it. `test_cycle_ze.py` checks that each row's words appear in `agentic-implement.js`, and, except the native-only "the gatekeeper could not find .claude/bin/agentic.py", in one of `pipeline.py`, `pipeline_parts.py`, `pipeline_repair.py`, `findings.py` (several are inline literals, not constants).
 - The history is local to each repository and is not committed; a fresh clone starts it empty.
 - A REVIEW with no `failed_stage` can also come from the flow, for example a fix limit reached on a flake. The table cannot tell this apart; it counts as `project`.
 - Rollback: install 2.27.5.
