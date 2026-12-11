@@ -1,313 +1,266 @@
-# Architecture: every run records its flow version, its run id and the class of its stop, and `agentic.py stats` reports the first-run OK rate (issues 255 and 256; agentic-flow 2.28.0, lot 257)
+# Architecture: validate scans the tests for every non-code file and declared literal the plan changes, and refuses a hit no package owns and nobody declared (issue 242; agentic-flow 2.28.0, lot 257)
 Type: feature · Size: standard
 
 ## 1. Goal
 
-This is the first item of lot #257, the 2.28 reliability release. The lot's aim is xmm-next cycles that are `OK` at the first run. That cannot be measured today:
-- **#255:** the run's result does not record which flow version produced it. In about 50 xmm-next runs (cycles 17-39), no version was recorded, so several possible regressions (#203/#212, #213, #226, #247) could not be confirmed or ruled out.
-- **#256:** nobody classifies why a run stopped, and nobody keeps the first-run OK rate. The nightly evaluation counts them by hand: about 50 runs, 3 cycles `OK` at the first run, about 10 stops caused by the flow.
+This is the second item of lot #257. In xmm-next cycles 30-34, about 6 runs stopped on old tests that pinned what the cycle changed: catalog row counts, side-nav labels, arm ids, the layout of generated code, and exact self-test counts. Today the check is only an instruction. `architect.md:60` and `plan-reviewer.md:32` say "grep `acceptance/`, `qa/` and the test folders for every file and literal the plan changes". It is done by hand, and it misses hits.
 
 After this change (the user's choices):
-- Both engines' saved result (`workflow-result.json`) carries:
-  - `flow_version`, from `installer.flow_version()`;
-  - `run_id`, the Workflow tool's `wf_…` id given to `save-result --run`, else the flow's own run id (`command_log.run_id()`);
-  - `stop_class`, one of `flow`, `environment`, `project`, `unknown`, or `null` for an `OK` run.
-- `stop_class` comes from a fixed table of the stop texts both engines use. Anything the table does not know is `unknown`. A `REVIEW` with no `failed_stage` (a run that ended with pending items) is `project`.
-- Every saved result appends one line to `.claude/state/runs/history.jsonl`.
-- `agentic.py stats` reads that file and prints one JSON line: the runs; the first-run OK rate over the plans (a plan is a cycle, identified by the hash of its `architecture.md`); and the stops by class and by version.
-- The receipt shows `flow_version` and `stop_class` in its Result section.
-- **Releases (the user's choice):** the whole lot goes out as one 2.28.0, on the long-lived branch `release/2.28`. This item already sets the version to 2.28.0 and opens `NOTES["2.28.0"]`; later items add their lines to it. The branch is merged once, when the lot is done.
+- `validate`, when it checks references (the architect's and the plan reviewer's runs, not a run's start), scans every test file of the repository. A test file is one that `TEST_PATH_RE` matches, or one in the acceptance or QA zone. The scan looks for:
+  - **(a) files:** every existing **non-code** file a package owns (docs, JSON, YAML, CI files, templates: any suffix outside `CODE_SUFFIXES`), named by its repository path; or by its bare file name when that name is unique in the repository;
+  - **(b) literals:** every string of the new manifest key `pins.literals`, the old values the plan changes, which the architect lists (labels, counts, ids, markers).
+- Each hit in a test file that no package owns is an error, unless `pins.untouched` lists that file with a reason. A test in the acceptance or QA zone counts as not owned, so the architect declares it, for example "the test-author updates it in wave 0".
+- The error names the test, what it names (the file or the literal) and the package that changes it.
+
+Measured with a prototype on this repository's plan 0071: 36 test files scanned, 4 hits, all real pins. One of them is `acceptance/test_docs.py`, which caps `docs/how-to/README.md` at 260 lines, and that cap broke that plan's first verification. Code files were left out because tests that only run or import a module are not pins; with them, `agentic.py` alone gave 9 hits, none of them pins.
+
+Reproduction: on `main` (2.27.5), `validate` on a manifest whose package owns `docs/guide.md`, with `tests/test_docs.py` reading `docs/guide.md`, prints `Manifest valid.` and nothing else.
 
 ## 2. Scope
 
 ### Included
-- A new `run_history.py`: the stop class, the record's stamp, the history line and the stats.
-- `agentic.py`: `save-result` stamps and records; a new command, `stats`.
-- `launch.run_pipeline`: stamps and records the fallback's result.
-- `receipt.py`: shows the two fields.
-- Docs, `implement.md`, and the 2.28.0 version with its note.
+- A new `pins_scan.py`: the scan and its errors.
+- `manifest_check.validate`: calls it when `references` is true; checks the shape of `pins`.
+- `architect.md` and `plan-reviewer.md`: the `pins` key, and the sweep pointing to validate's errors.
+- Docs, and the line in `NOTES["2.28.0"]`.
 
 ### Excluded (non-goals)
-- Reading the history across repositories, or sending it anywhere.
-- Classifying the old results that are already saved.
-- Telling a flow bug from an environment fault beyond the table (`unknown` is honest).
-- The other items of lot #257.
+- Code files (`.py`, `.ts` and the rest): a test that runs or imports a module is not a pin, and a pin of a code line is found at review (`agentic.py pinned`, #145).
+- Folder entries: their files are not known before the run. Their old values go in `pins.literals`.
+- The flow's own `.claude/` tests (`SKIP_DIRS`): the scan reads the project's tests.
+- Deriving the literals from the code: the plan names them.
 
 ## 3. Stack
 Python 3.9+ (standard library only).
 
 ## 4. Repository structure
 ```
-.claude/bin/run_history.py               WP-01  stop_class, stamp, record, stats (new)
-.claude/bin/agentic.py                   WP-02  save-result stamps and records; `stats`
-.claude/bin/launch.py                    WP-02  run_pipeline stamps and records
-.claude/bin/receipt.py                   WP-02  flow_version and stop_class in Result
-.claude/bin/installer.py                 WP-02  INSTALL_BIN gains run_history
-.claude/bin/test_definitions.py          WP-02  45 commands
-.claude/commands/implement.md            WP-03  shows flow_version and stop_class; `stats`
+.claude/bin/pins_scan.py                 WP-01  CODE_SUFFIXES, test_files, pin_hits, pins_errors (new)
+.claude/bin/manifest_check.py            WP-02  validate calls pins_errors; pins_shape_errors
+.claude/bin/installer.py                 WP-02  INSTALL_BIN gains pins_scan
+.claude/bin/test_definitions.py          WP-02  MANIFEST_FIELDS gains "pins"
+.claude/commands/architect.md            WP-03  the pins key and the sweep
+.claude/agents/plan-reviewer.md          WP-03  check 15 reads validate's pins errors
 docs/how-it-works.md                     WP-03
-.claude-plugin/plugin.json               WP-03  2.28.0
-.claude/bin/upgrade.py                   WP-03  NOTES["2.28.0"]
+.claude/bin/upgrade.py                   WP-03  a line in NOTES["2.28.0"]
 .claude/flow-budget.json                 WP-03
-.claude/bin/test_cycle_ze.py             AT
+.claude/bin/test_cycle_zf.py             AT
 ```
 
 ## 4b. Existing code context
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| `save-result` saves the native workflow's result and adds `timings` | `.claude/bin/agentic.py:299-360` | After `data["timings"]`, `data = run_history.stamp(data, run)` and `run_history.record(data)`, both before writing | read |
-| The fallback engine writes its result | `.claude/bin/launch.py:716-724` | The same two calls, with `run=None` | read |
-| The flow's version: plugin.json, else the install record | `.claude/bin/installer.py:46-55` | `flow_version()`; imported inside `stamp` (installer is not on the hook path) | read |
-| The flow's run id | `.claude/bin/command_log.py:228-234` | `command_log.run_id()` | read |
-| The plan's hash | `.claude/bin/stage.py:285-290` | `stage.plan_hash()` | read |
-| The stop texts of the native engine | `.claude/workflows/agentic-implement.js:444-460`, `.claude/workflows/agentic-implement.js:778-817`, `.claude/workflows/agentic-implement.js:1160` | The table matches their opening words; the Python engine's texts are in `pipeline.py`, `pipeline_parts.py`, `pipeline_repair.py` and `findings.py`; "the gatekeeper could not find .claude/bin/agentic.py" is native-only | read |
-| A test pins the saved result's exact contents | `.claude/bin/test_agentic.py:738-745` | WP-02: it pops `flow_version`, `run_id` and `stop_class` too, before comparing | read |
-| The receipt | `.claude/bin/receipt.py:60-103` | `build_receipt` adds `flow_version` and `stop_class`; `render_receipt`'s Result section shows them | read |
-| The commands table and its docstring | `.claude/bin/agentic.py:10-60`, `.claude/bin/agentic.py:546-563`, `.claude/bin/test_definitions.py:508-511` | `stats` is added to both; the count goes to 45 | read |
-| Every non-test module is installed | `.claude/bin/installer.py:19-23` | `run_history` joins `INSTALL_BIN` | read |
-| The release notes | `.claude/bin/upgrade.py:150-160` | `NOTES["2.28.0"]` directly above `"2.27.5"` | read |
+| validate's families of errors, and its `references` flag | `.claude/bin/manifest_check.py:87-100` | `errors += pins_shape_errors(manifest)`; `if references: errors += pins_errors(manifest)` | read |
+| `manifest_check.py` has 785 lines (limit 800) | `.claude/bin/manifest_check.py:1-785` | The scan lives in `pins_scan.py`; `pins_shape_errors` too, imported with `pins_errors` | read |
+| The repository's files, without dependencies and `.claude/` | `.claude/bin/core.py:374-384`, `.claude/bin/core.py:81-82` | `source_files()` | read |
+| What a test file is | `.claude/bin/core.py:135-136` | `TEST_PATH_RE`, or a path in `at_entity(manifest)["files"]` or `qa_entity(manifest)["files"]` (`owns`) | read |
+| The acceptance-zone pins at review, for code lines | `.claude/bin/repo_scan.py:379-421` | Mirror its tolerance: an unreadable file is skipped | read |
+| A shape check with one error per entry | `.claude/bin/manifest_check.py:632-646` | `pins_shape_errors` mirrors `waiver_errors` | read |
+| The architect's and the reviewer's sweep | `.claude/commands/architect.md:60`, `.claude/agents/plan-reviewer.md:32` | Both point to validate's `pins:` errors | read |
+| Every manifest field is documented in `/architect` | `.claude/bin/test_definitions.py:49-51`, `.claude/bin/test_definitions.py:265-269` | `"pins"` joins `MANIFEST_FIELDS`; `architect.md` holds `` `pins` `` | read |
+| Every non-test module is installed | `.claude/bin/installer.py:19-23` | `pins_scan` joins `INSTALL_BIN` | read |
 
 ## 5. Data model
-
-The saved result gains three keys:
 ```json
-{"flow_version": "2.28.0", "run_id": "wf_17f260fd-a60", "stop_class": "project"}
+"pins": {
+  "literals": ["Catalog (42)", "arm-7"],
+  "untouched": [{"file": "acceptance/test_nav.py", "reason": "the test-author updates it in wave 0"}]
+}
 ```
-
-`.claude/state/runs/history.jsonl` holds one JSON line per saved run:
-```json
-{"at": "2026-12-12T03:10:00Z", "flow_version": "2.28.0", "run_id": "wf_…", "plan": "<sha256 of architecture.md>",
- "result": "REVIEW", "failed_stage": "verification", "stop_class": "project", "fix_cycles": 1, "step_seconds": 812.4}
-```
+- `pins` is optional. `literals`: a list of strings of at least 3 characters. `untouched`: a list of `{"file", "reason"}`, both non-empty strings, `file` a repository path.
 
 ## 6. Contracts between modules
 
 ```python
-# .claude/bin/run_history.py  (imports only core, command_log and the standard library at module level)
-HISTORY = STATE / "runs" / "history.jsonl"
-STOP_CLASSES = ("flow", "environment", "project", "unknown")
-# (opening words of a detail, class), checked in order; a detail matches when it starts with the words.
-STOP_TABLE = (
-    ("the gatekeeper returned no usable result", "environment"),
-    ("the gatekeeper could not find .claude/bin/agentic.py", "environment"),
-    ("the guardrail hook is not running", "environment"),
-    ("the baseline could not be measured", "environment"),
-    ("the budget of", "environment"),
-    ("QA did not run: the environment refused", "environment"),
-    ("verification timed out", "environment"),
-    ("the stage could not be opened", "environment"),
-    ("the acceptance stage could not be", "environment"),
-    ("the review stage could not be opened", "environment"),
-    ("the QA stage could not be opened", "environment"),
-    ("a verification phase fails and no work package owns the failure", "project"),
-    ("the wave ended with blockers", "project"),
-    ("the test-author could not repair the acceptance tests", "project"),
-    ("the test-author's fix did not pass", "project"),
-    ("the test-author's repair of old tests did not pass", "project"),
-    ("the existing suite is not green before the refactor", "project"),
-    ("the acceptance tests are still weak", "project"),
-    ("pipeline-plan failed: the manifest is not valid", "project"),
-    ("files changed during", "flow"),
-    ("the fix ended with blockers", "project"),
-    ("the test-author cannot test some criterion", "project"),
-    ("acceptance did not end up red", "project"),
-    ("the reviewer returned no", "flow"),
-    ("the standards reviewer returned no", "flow"),
-    ("pipeline-plan produced no readable output", "flow"),
-    ("the test-author returned no usable report", "flow"),
-    ("the test-auditor returned no report", "flow"),
-    ("QA returned no report", "flow"),
-)
-def stop_class(result) -> str | None:   # unannotated in code (3.9)
-    """None for an OK result; else the table's class when the detail starts with a row's words (checked first: both
-    engines also stop with QA_NOT_RUN_DETAIL and no failed_stage); else "project" for a REVIEW with no failed_stage;
-    else "unknown", also for anything not a dict."""
-def stamp(result, run=None):
-    """A copy of the result with flow_version, run_id (run, else command_log.run_id()) and stop_class."""
-def record(result):
-    """Appends the result's history line (section 5) to HISTORY; OSError is ignored (the history is a convenience).
-    plan: stage.plan_hash(), imported lazily here; step_seconds: result["timings"]["seconds"] when it is a number.
-    It creates HISTORY.parent first, and appends without a lock (one run saves at a time)."""
-def stats(lines=None):
-    """{"runs": N, "plans": P, "first_run_ok": K, "first_run_ok_rate": K / P rounded to 2 (None when P is 0),
-        "stops": {class: n}, "by_version": {version: {"runs": n, "ok": n, "stops": {class: n}}}}.
-    lines: an iterable of raw JSONL text lines (str); a line that does not parse, is not a dict or has no "plan" is
-    skipped and does not count in "runs". A plan's first run is its earliest line by "at" (ties: file order).
-    lines None: read HISTORY's lines (missing: none)."""
-```
+# .claude/bin/pins_scan.py  (imports core and the standard library only)
+CODE_SUFFIXES = (".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".svelte", ".vue", ".go", ".rs", ".java",
+                 ".kt", ".cs", ".rb", ".php", ".swift", ".ps1", ".psm1", ".sh", ".c", ".h", ".cpp")
+MIN_LITERAL = 3
 
-- `agentic.py stats` prints `json.dumps(run_history.stats())` and exits 0.
-- `save-result`: `data = run_history.stamp(data, run)`, then `run_history.record(data)`, then it writes as today. Its printed line gains ` [stop: <class>]` at its very end, after the usage note, when the class is not None.
-- `run_pipeline`: the same, with `run=None`.
+def test_files(manifest):
+    """[repository path] of the test files: source_files() matched by TEST_PATH_RE, or owned by the acceptance or
+    QA zone; sorted."""
+
+def pin_hits(manifest, texts=None):
+    """[{"test", "names", "wp"}]: each test file that names a changed non-code file or a declared literal, once per
+    (test, names). A changed file: an entry of a package's files that is an existing file (not a folder) whose suffix
+    is not in CODE_SUFFIXES; it is named by its repository path, or by its file name alone (not preceded or
+    followed by [\\w.-]) when no other repository file has that name; a test file never hits itself. A literal:
+    each string of pins.literals, found as a plain substring; its "wp" is null. texts: {path: text} for tests,
+    else the files are read (an unreadable one is skipped). Sorted by test, then names."""
+
+def pins_errors(manifest):
+    """One error per hit whose test is not in any package's files and not in pins.untouched:
+    "pins: <test> names <names> (changed by <wp>), and no package owns it: assign it to the package that updates
+     it, or list it in pins.untouched with the reason it stays" (for a literal: "(a literal the plan changes)")."""
+
+def pins_shape_errors(manifest):
+    """[] without pins; else one error per malformed part:
+    "pins: must be {\\"literals\\": [...], \\"untouched\\": [...]}." (not a dict, or another key);
+    "pins.literals[<i>]: a string of at least 3 characters.";
+    "pins.untouched[<i>]: {\\"file\\", \\"reason\\"}, both non-empty strings."."""
+```
 
 ## 7. Conventions
 - Mirror each module's style.
 - Lines of at most 120 characters.
 - Tests named `test_ac_00N_<behaviour>`.
-- Release: one 2.28.0 for the whole lot, on `release/2.28`. This item sets the version and opens the note; nothing is merged until the lot is done.
-- Archived by the maintainer as `docs/architecture/0071-run-history-and-stats.md`, with its line in `docs/architecture/README.md`.
+- Release: on `release/2.28`; this item adds a line to `NOTES["2.28.0"]`, and the version is unchanged.
+- Archived by the maintainer as `docs/architecture/0072-pins-scan.md`, with its line in `docs/architecture/README.md`.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · The stop class comes from the table, and unknown stays unknown (#256)
+- AC-001 · A test that names a changed non-code file or a declared literal is a hit (#242)
+  - Scenario: `pin_hits` with `texts` given, and a manifest:
+    - WP-01 owns `docs/guide.md`, `src/app.py` and `src/views/` (the first two exist);
+    - `pins.literals` holds `Catalog (42)`.
   - Expected:
-    - an `OK` result gives `None`;
-    - `REVIEW` with no `failed_stage` gives `project`;
-    - each table row's opening words followed by more text gives its class;
-    - a `detail` the table does not know, an empty one or `None` gives `unknown`;
-    - a value that is not a dict gives `unknown`.
-  - Must not: classify by a word in the middle of a detail.
-  - Check: `test_cycle_ze.py`. It fails on `main`.
+    - `tests/test_docs.py` reading `docs/guide.md` is a hit, with `names` `docs/guide.md` and `wp` `WP-01`;
+    - `tests/test_other.py` holding `"guide.md"` is a hit when no other file is named `guide.md`, and not when `notes/guide.md` also exists;
+    - `tests/test_nav.py` holding `Catalog (42)` is a hit with `wp` null;
+    - `tests/test_app.py` holding `src/app.py` is not a hit (a code file);
+    - nothing is a hit for `src/views/`;
+    - `docs/guide.md` itself is never scanned as a test.
+  - Must not: match `myguide.md` or `guide.md5` for `guide.md`.
+  - Check: `test_cycle_zf.py`. It fails on `main`.
   - WP: WP-01
 
-- AC-002 · `save-result` and the fallback stamp the result and append the history (#255, #256)
-  - Scenario: a `test_agentic.Repo`. `.agentic-result.json` holds `{"result": "REVIEW", "failed_stage": "verification", "detail": "a verification phase fails and no work package owns the failure (see verification)", "fix_cycles": 1}`.
-  - Action: `agentic.py save-result .agentic-result.json --run wf_test-1`.
+- AC-002 · validate refuses an unassigned hit and accepts an owned or declared one (#242)
+  - Scenario: a `test_agentic.Repo` whose manifest gives WP-01 `docs/guide.md`, with `docs/guide.md` and `tests/test_docs.py` (which reads `docs/guide.md`) on disk.
   - Expected:
-    - `workflow-result.json` holds `flow_version` equal to `installer.flow_version()` run in the repo, `run_id` `wf_test-1` and `stop_class` `project`;
-    - `history.jsonl` gains one line with those values, the plan's hash and `fix_cycles` 1;
-    - the printed line ends with `[stop: project]`;
-    - without `--run`, after `command_log.reset()` in the repo, `run_id` is the flow's run id;
-    - `launch.run_pipeline`'s source calls `run_history.stamp` and `run_history.record`.
-  - Must not: fail when `history.jsonl` cannot be written (a folder in its place).
-  - Check: `test_cycle_ze.py`. It fails on `main`.
+    - `validate` exits 1, with one line starting `pins: tests/test_docs.py names docs/guide.md (changed by WP-01)`;
+    - with `tests/test_docs.py` added to WP-01's files, it exits 0;
+    - with `"pins": {"untouched": [{"file": "tests/test_docs.py", "reason": "it pins the new title"}]}` instead, it exits 0;
+    - an acceptance-zone test (`acceptance/test_docs.py`) is a hit too, unless it is declared.
+  - Must not: scan when `references` is false (a run's `pipeline-plan` stays fast and unchanged).
+  - Check: `test_cycle_zf.py`. It fails on `main`.
   - WP: WP-02
 
-- AC-003 · `agentic.py stats` reports the first-run OK rate (#256)
-  - Scenario: `history.jsonl` with five lines:
-    - plan A: REVIEW (`project`, 2.27.4), then OK (2.27.4);
-    - plan B: OK (2.28.0);
-    - plan C: REVIEW (`environment`, 2.28.0);
-    - one line that is not JSON.
-  - Expected: `run_history.stats(lines)` gives `runs` 4, `plans` 3, `first_run_ok` 1 and `first_run_ok_rate` 0.33, plus `stops` `{"project": 1, "environment": 1}` and `by_version["2.28.0"]` `{"runs": 2, "ok": 1, "stops": {"environment": 1}}`.
-  - Must not: fail on no lines (`runs` 0, `first_run_ok_rate` None).
-  - Check: `test_cycle_ze.py`. It fails on `main`.
+- AC-003 · The shape of `pins` is checked (#242)
+  - Expected: `pins_shape_errors` gives, for each of these, its error from section 6 once (validate adds them through WP-02):
+    - `"pins": []`;
+    - `{"other": 1}`;
+    - `{"literals": ["ab"]}`;
+    - `{"literals": [3]}`;
+    - `{"untouched": [{"file": "x"}]}`;
+    - `{"untouched": ["x"]}`.
+    - A valid `pins` passes.
+  - Check: `test_cycle_zf.py`. It fails on `main`.
   - WP: WP-01
 
-- AC-006 · The `stats` command prints those numbers (#256)
-  - Scenario: a `test_agentic.Repo` with AC-003's `history.jsonl`.
-  - Expected: `agentic.py stats` exits 0 and prints one JSON line equal to AC-003's numbers; without the file, `runs` 0 and `first_run_ok_rate` null.
-  - Check: `test_cycle_ze.py`. It fails on `main`.
-  - WP: WP-02
-
-- AC-004 · The receipt shows the version and the class (#255, #256)
-  - Expected: `render_receipt(build_receipt({"result": "REVIEW", "flow_version": "2.28.0", "stop_class": "project"}))`'s Result section holds `flow_version: 2.28.0` and `stop_class: project`.
-  - Must not: change the receipt's sections (`receipt.SECTIONS`).
-  - Check: `test_cycle_ze.py`.
-  - WP: WP-02
-
-- AC-005 · Docs and the 2.28.0 version
+- AC-004 · Docs
   - Expected:
-    - the version is 2.28.0, and `NOTES["2.28.0"]` names `255` and `256`;
-    - `implement.md` holds `stop_class` and `agentic.py stats`;
-    - `docs/how-it-works.md` holds `history.jsonl` and `first_run_ok_rate`.
-  - Check: `test_cycle_ze.py`, skipped outside the flow's repo.
+    - `architect.md` has a line holding `` `pins` ``, `literals` and `untouched`, and the sweep line names `validate`;
+    - `plan-reviewer.md`'s check 15 names `pins:`;
+    - `docs/how-it-works.md` holds `pins.literals`;
+    - `NOTES["2.28.0"]` names `242`.
+  - Check: `test_cycle_zf.py`, skipped outside the flow's repo.
   - WP: WP-03
 
 ### Work packages
 
-#### WP-01 · run_history
+#### WP-01 · The scan
 
 - Wave: 1.
-- Files: `.claude/bin/run_history.py`.
+- Files: `.claude/bin/pins_scan.py`.
 - ACs: AC-001, AC-003.
-- Patterns to mirror: `.claude/bin/receipt.py:1-58` (pure functions over a record, tolerant of bad types).
+- Patterns to mirror: `.claude/bin/repo_scan.py:379-421`, `.claude/bin/manifest_check.py:632-646`.
 - Gotchas:
-  - `stamp` imports `installer` inside the function, and `record` imports `stage` inside the function, not at module level.
-  - Every `open`, `read_text` and `write_text` names `encoding="utf-8"` (`test_quality.EncodingTests`).
-  - `test_install`'s shipped-modules test fails until WP-02 adds `run_history` to `INSTALL_BIN`: not a regression of this package.
-  - `record` writes `at` as UTC ISO with `Z`.
-  - `stats` sorts a plan's lines by `at`, then by file order.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_ze.py -k ac_001 -k ac_003`.
+  - Read files with `encoding="utf-8", errors="replace"`; skip an `OSError`.
+  - The file-name uniqueness counts `source_files()`' names.
+  - A literal is matched as a plain substring, case-sensitive.
+  - `pins_scan` imports only `core` and the standard library.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zf.py -k ac_001 -k ac_003`.
 
-#### WP-02 · Wiring: save-result, the fallback, stats, the receipt
+#### WP-02 · validate and the wiring
 
-- Wave: 2 (it runs `run_history`'s code).
+- Wave: 2 (it runs WP-01's code).
 - Depends on: WP-01.
-- Files:
-  - `.claude/bin/agentic.py`;
-  - `.claude/bin/launch.py`;
-  - `.claude/bin/receipt.py`;
-  - `.claude/bin/installer.py`;
-  - `.claude/bin/test_definitions.py`;
-  - `.claude/bin/test_agentic.py`.
-- ACs: AC-002, AC-004, AC-006.
-- Patterns to mirror: `.claude/bin/agentic.py:338-360`, `.claude/bin/receipt.py:60-103`.
+- Files: `.claude/bin/manifest_check.py`, `.claude/bin/installer.py`, `.claude/bin/test_definitions.py`.
+- ACs: AC-002.
+- Patterns to mirror: `.claude/bin/manifest_check.py:87-100`.
 - Gotchas:
-  - `agentic.py` and `launch.py` keep their long-line counts.
-  - The commands docstring gains `stats`, and the count goes to 45.
-  - `agentic.py` imports `run_history` at module level (its own top-level imports are only `core`, `command_log` and the standard library); `launch.py` (772 lines, limit 800) imports it inside `run_pipeline`.
+  - `manifest_check.py` may grow by 15 lines at most (limit 800); the import line and two calls are enough.
+  - `test_definitions.MANIFEST_FIELDS` gains `"pins"`; WP-03 documents it, so `test_manifest_fields_documented` is red between wave 2 and wave 3.
 - Validation:
-  - `python3 -m unittest discover -s .claude/bin -p test_definitions.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_receipt.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_agentic.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_cycle_ze.py -k ac_002 -k ac_004 -k ac_006`.
+  - `python3 -m unittest discover -s .claude/bin -p test_manifest_check.py`;
+  - `python3 -m unittest discover -s .claude/bin -p test_cycle_zf.py -k ac_002`.
 
-#### WP-03 · Docs and 2.28.0
+#### WP-03 · Docs
 
 - Wave: 3.
-- Files: `.claude/commands/implement.md`, `docs/how-it-works.md`, `docs/how-to/README.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`.
-- ACs: AC-005.
-- Patterns to mirror: `.claude/bin/upgrade.py:150-160`.
+- Files:
+  - `.claude/commands/architect.md`;
+  - `.claude/agents/plan-reviewer.md`;
+  - `docs/how-it-works.md`;
+  - `.claude/bin/upgrade.py`;
+  - `.claude/flow-budget.json`.
+- ACs: AC-004.
+- Patterns to mirror: `.claude/commands/architect.md:60`, `.claude/commands/architect.md:232`.
 - Edits:
-  - **`implement.md`:** the result's presentation names `flow_version` and `stop_class`, and points to `python3 .claude/bin/agentic.py stats` for the history.
-  - **`how-it-works.md`:** a paragraph on the history and `stats`.
-  - **`NOTES["2.28.0"]`:** the first line of the lot's note, naming #255 and #256.
-  - **`flow-budget.json`:** the values `test_lean.py` prints in its failure message once every other edit, this package's `upgrade.py` and `implement.md` included, is in, with a `why` naming 2.28.0.
-  - **`docs/how-to/README.md`:** `stats` in its "Script reference", with no version written.
+  - **`architect.md`:**
+    - the sweep line (60) says that `validate` lists the tests that name a changed non-code file or a declared literal (`pins:` errors), and that each one is assigned to a package or declared in `pins.untouched`;
+    - a manifest bullet after `waivers` defines `pins` (`literals`, `untouched`).
+  - **`plan-reviewer.md`:** check 15 reads validate's `pins:` errors and checks that `pins.literals` holds the old values the plan changes.
+  - **`how-it-works.md`:** a paragraph on the scan.
+  - **`NOTES["2.28.0"]`:** a line naming #242.
+  - **`flow-budget.json`:** the values `test_lean.py` prints after every other edit, with a `why` naming #242.
 - Validation:
+  - `python3 -m unittest discover -s .claude/bin -p test_definitions.py`;
   - `python3 -m unittest discover -s .claude/bin -p test_lean.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_cycle_ze.py -k ac_005`.
+  - `python3 -m unittest discover -s .claude/bin -p test_cycle_zf.py -k ac_004`.
 
 ```json wp-manifest
 {
   "maintainer": true,
   "stack": ["python"],
   "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(python3 .claude/bin/agentic.py quality)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_ze.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_ze.py"},
+  "acceptance": {"files": [".claude/bin/test_cycle_zf.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zf.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
+  "pins": {"untouched": [{"file": "acceptance/test_docs.py", "reason": "it checks the hub's shape and terms; this plan adds one paragraph to how-it-works.md and none to the hub"}]},
   "work_packages": [
-    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/run_history.py"],
-     "acs": ["AC-001", "AC-003"], "mirror": [".claude/bin/receipt.py:1-58"]},
-    {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"], "files": [".claude/bin/agentic.py", ".claude/bin/launch.py", ".claude/bin/receipt.py", ".claude/bin/installer.py", ".claude/bin/test_definitions.py", ".claude/bin/test_agentic.py"],
-     "acs": ["AC-002", "AC-004", "AC-006"], "mirror": [".claude/bin/agentic.py:338-360", ".claude/bin/receipt.py:60-103"]},
-    {"id": "WP-03", "wave": 3, "depends_on": ["WP-02"], "files": [".claude/commands/implement.md", "docs/how-it-works.md", "docs/how-to/README.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json"],
-     "acs": ["AC-005"], "mirror": [".claude/bin/upgrade.py:150-160"]}
+    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/pins_scan.py"],
+     "acs": ["AC-001", "AC-003"], "mirror": [".claude/bin/repo_scan.py:379-421", ".claude/bin/manifest_check.py:632-646"]},
+    {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"], "files": [".claude/bin/manifest_check.py", ".claude/bin/installer.py", ".claude/bin/test_definitions.py"],
+     "acs": ["AC-002"], "mirror": [".claude/bin/manifest_check.py:87-100"]},
+    {"id": "WP-03", "wave": 3, "depends_on": ["WP-02"], "files": [".claude/commands/architect.md", ".claude/agents/plan-reviewer.md", "docs/how-it-works.md", ".claude/bin/upgrade.py", ".claude/flow-budget.json"],
+     "acs": ["AC-004"], "mirror": [".claude/commands/architect.md:60", ".claude/commands/architect.md:232"]}
   ]
 }
 ```
 
 ## 9. Test strategy
-- Pure tests for the table and the stats.
-- A temporary repo for `save-result` and `stats`.
-- `test_cycle_ze.py` is written first.
-- The plan is executed by hand by the maintainer, package by package in the manifest's wave order.
+- Pure tests of `pin_hits` with given texts.
+- Temporary repos for `validate`.
+- `test_cycle_zf.py` is written first.
+- The plan is executed by hand by the maintainer, package by package in wave order.
 
 ## 10. Decisions
 
 | Decision | Discarded | Why |
 |---|---|---|
-| A fixed table of opening words, `unknown` for the rest (user's choice) | Only environment and unknown | It measures more, and `unknown` stays honest |
-| A REVIEW with no `failed_stage` is `project` | `unknown` | The run finished; what is left is pending work in the project's code |
-| An agent returning no report is `flow` | `environment` | It is the flow's agent contract that failed |
-| A plan is a cycle (the hash of `architecture.md`) | The run id | A cycle's reruns share its plan; the run id changes with each run |
-| The `wf_…` id when given, else the flow's run id | Always the flow's | The `wf_…` id is the one people quote |
-| One 2.28.0 for the lot, on `release/2.28` (user's choice) | 2.28.x per item | The user wants one release |
-| The chain WP-01 → WP-02 → WP-03 | Same wave | WP-02 runs WP-01's code |
+| Non-code files and declared literals (user's choice) | Files only | Labels, counts and ids were half of the field cases |
+| Code files left out | Every file | A test that runs or imports a module is not a pin; the prototype gave 9 false hits for `agentic.py` |
+| A bare file name only when unique | Always, or never | `README.md` would hit every test of every README; `architect.md` is read by name, not path |
+| An error unless owned or declared (user's choice) | A warning | The cycles 30-34 stops came from hits nobody listed |
+| Every test file (user's choice) | Only acceptance and QA | Old pins live in the project's own tests too |
+| Acceptance- and QA-zone tests count as not owned | As owned by AT and QA | Old acceptance tests are where the runs stopped; the architect says who updates them |
+| Only when references are checked | Always | A run's start validates without references and must stay fast |
+| The scan in a new module | In `manifest_check.py` | It is at 785 of 800 lines |
 
 ## 11. Risks and open questions
-- A stop text that later changes its opening words falls to `unknown` until the table follows it. `test_cycle_ze.py` checks that each row's words appear in `agentic-implement.js`, and, except the native-only "the gatekeeper could not find .claude/bin/agentic.py", in one of `pipeline.py`, `pipeline_parts.py`, `pipeline_repair.py`, `findings.py` (several are inline literals, not constants).
-- The history is local to each repository and is not committed; a fresh clone starts it empty.
-- A REVIEW with no `failed_stage` can also come from the flow, for example a fix limit reached on a flake. The table cannot tell this apart; it counts as `project`.
+- A large repository's tests are read once per `validate`: not measured beyond this repository's 36 test files.
+- A literal too common (e.g. `ok`) is refused below 3 characters but can still be noisy at 3 or more; the architect picks distinctive ones.
+- `SKIP_DIRS` hides `.claude/`: the flow's own tests are not scanned, in this repository or any other.
 - Rollback: install 2.27.5.
 
 ## Annex A · Conflict scan
 
 | Pair | Shared contract | Conflict |
 |---|---|---|
-| WP-01 · WP-02 | `stamp`, `record`, `stats` | Fixed in section 6 |
-| WP-02 · existing tests | The receipt's sections; the command count (`test_definitions.py`) | Sections unchanged; the count is owned |
+| WP-01 · WP-02 | `pins_errors`, `pins_shape_errors` | Fixed in section 6 |
+| WP-02 · existing tests | `MANIFEST_FIELDS` (`test_definitions.py`) | Owned; red until WP-03 documents it |
