@@ -15,7 +15,7 @@ Type: fix · Size: small
 **After this change (the user's choices):**
 - When a phase reads a report, the lines attribution reads also hold one line per file position:
   - each failing test's own positions, from its whole failure text (message attribute, text and the case's `stack-trace`, `system-out`, `system-err` and `output` children), written right after that test's `FAILED` line;
-  - then the positions of the console lines that are not a passing test's, at the end.
+  - and, **before** the first `FAILED` line, the positions of the console lines that are not a passing test's.
   - A position is `<path>:<line>[:<col>]` or `<path>(<line>,<col>)`; the line written is `at <path>:<line>`, with `\` turned into `/`.
 - A phase that already failed at baseline keeps, for attribution, only its new failures (`_classify`). It now also keeps the position lines that follow a kept new failure, until the next `FAILED` line. The console's positions are dropped in that case: they cannot be tied to a new failure.
 - The stop gate reads the same scan (`own_failure`), so a position line can name a package's file there too. That is intended: it is a failing test's own text.
@@ -80,16 +80,18 @@ def failure_positions(path):
     """Design 0070 (issue 246): {test name: ["<path>:<line>", ...]} for every failing test of the report at `path`,
     the name as failed_tests writes it, the positions from the whole failure text (each failure or error child's
     message attribute and text, and the case's stack-trace, system-out, system-err and output children), in order,
-    without repeats, "\\" turned into "/". {} when the report is missing, larger than MAX_REPORT_BYTES or unreadable
+    without repeats, "\\" turned into "/". Two failing tests with the same name share one entry (their positions
+    merged). {} when the report is missing, larger than MAX_REPORT_BYTES or unreadable
     (the checks failed_tests makes)."""
 
 # .claude/bin/verification.py
 MAX_POSITION_LINES = 40  # position lines added to a report's scan
 def position_lines(texts):
     """The positions in those lines (POSITION_TEXT_RE), as "at <path>:<line>", without repeats, in order."""
-# scan_lines, report read: for each failing test, its failure_text line followed by "at <p>" for its positions; then
-#   position_lines(console lines that are not PASS_LINE_RE); at most MAX_POSITION_LINES position lines in all, each
-#   once.
+# scan_lines, report read: first position_lines(console lines that are not PASS_LINE_RE), then for each failing test
+#   its failure_text line followed by "at <p>" for its positions (de-duplicated per test, not across tests); at most
+#   MAX_POSITION_LINES position lines in all. The console's lines come before any FAILED line, so the regression rule
+#   (keep the "at" lines after a kept new failure, up to the next FAILED line) drops them by itself.
 
 # .claude/bin/manifest_check.py
 TYPED_SUFFIXES = (".ts", ".tsx", ".svelte")
@@ -97,8 +99,9 @@ def type_check_warnings(manifest):
     """One warning, or []: packages own a file entry ending in TYPED_SUFFIXES (a `files` that is not a list, or
     entries that are not strings, are skipped; a `verify` that is missing or not a dict counts as having no "types"),
     and `verify` has no "types" command:
-    "WP-01, WP-02: own TypeScript or Svelte files and verify has no 'types' phase: a type error is then attributed
-     only when the tests' output names the file (add verify.types, e.g. npm run check)" """
+    "<ids, sorted, joined by ', '>: own TypeScript or Svelte files and verify has no 'types' phase: a type error is
+     then attributed only when the tests' output names the file (add verify.types, e.g. npm run check)"
+    A folder entry counts when a file under it (ROOT / entry, rglob) ends in TYPED_SUFFIXES.""" 
 ```
 
 ## 7. Conventions
@@ -124,7 +127,7 @@ def type_check_warnings(manifest):
   - Must not:
     - change `scan_lines` in console mode;
     - add more than `MAX_POSITION_LINES` position lines: a report with 60 positions gives 40.
-  - Also: a baseline whose tests phase already failed with another test, then the same verify: `suspects` still holds `WP-01` (the regression keeps the new failure's position lines).
+  - Also: a baseline whose tests phase already failed with another test, then the same verify: `suspects` still holds `WP-01` (the regression keeps the new failure's position lines), and the regression's scan holds no line naming `src/lib/Other.svelte`.
   - Check: `test_cycle_zd.py`. It fails on `main`.
   - WP: WP-01
 
@@ -155,7 +158,8 @@ def type_check_warnings(manifest):
 - Gotchas:
   - `verification.py` has 737 lines (limit 800); neither file is in the quality baseline, so no new line over 120 characters.
   - Strip `ROOT` from absolute positions is not needed: `attribute` does it.
-  - `failure_positions` returns `[]` on any parse error (`ET.ParseError`, `OSError`, `ValueError`).
+  - `failure_positions` returns `{}` on any parse error (`ET.ParseError`, `OSError`, `ValueError`).
+  - `reports.py` imports `re` for `POSITION_TEXT_RE`; `verification.py` imports `POSITION_TEXT_RE` and `failure_positions` from `reports`.
 - Validation:
   - `python3 -m unittest discover -s .claude/bin -p test_reports.py`;
   - `python3 -m unittest discover -s .claude/bin -p test_cycle_zd.py -k ac_001`.
@@ -220,6 +224,7 @@ def type_check_warnings(manifest):
 ## 11. Risks and open questions
 - The cause is read in the code, not confirmed with the run's data. If xmm-next has no report declared, this fix does not cover that run.
 - A path that holds a failure word (`src/errors.ts`) makes its position line count as a failure in the comparison. A baseline taken on 2.27.5 reads the same way, so it is stable; a baseline taken on 2.27.4 is re-taken at the next run's start.
+- Python's `File "x.py", line 12` traceback form is not matched; pytest and most runners also print `path:line`.
 - `POSITION_TEXT_RE` also matches `host.name:8080`; such a line names no package's file, so it changes nothing.
 - An absolute path outside this repo's root (another checkout) is not matched by `attribute`.
 - Rollback: install 2.27.4.
