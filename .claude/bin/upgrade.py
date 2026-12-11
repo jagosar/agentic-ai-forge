@@ -159,10 +159,10 @@ NOTES = {
         "`agentic.py stats` reports the first-run OK rate per plan and the stops by class and version (#255, #256).",
         "validate scans the tests (#242): a test that names a non-code file a package changes, or an old value in the "
         "new manifest key pins.literals, must be owned by a package or declared in pins.untouched with a reason.",
-        "The hook's root check (gate_guard) follows a cd anywhere before agentic.py, from the agent's directory, and "
-        "ignores a cd inside quotes, a heredoc or a subshell: a command that moves to the root is no longer refused.",
-        "acceptance.build.by names the package that builds what acceptance reads (#252): a stale build holds only that "
-        "package and later waves, its line names the builder, and validate warns when build has no by.",
+        "The hook's root check (gate_guard) follows a cd anywhere before agentic.py, ignoring quotes and heredocs.",
+        "acceptance.build.by names the builder (#252): a stale build holds only it and later waves, and names it.",
+        "validate warns when two packages of one wave share a compilation unit (Go, TS, Rust, C#); a sibling's "
+        "compile error goes in not_checked (#240).",
     ],
     "2.27.5": [
         "A type error inside a failing test names its package (#246, design 0070): when a phase reads a report, each "

@@ -7,6 +7,11 @@ In xmm-next cycle 36, two packages of one wave edited files of the same Go packa
 - `validate` warns, once per wave and unit, when two or more packages of one wave own files of the same compilation unit: a Go package (the folder of `.go` files), a TypeScript or Svelte project (the nearest `tsconfig.json`), a Rust crate (the nearest `Cargo.toml`) or a C# project (the nearest folder with a `.csproj`). The architect can merge them or move one to another wave.
 - The implementer's brief says that a compile or type error in a file outside its zone, in a unit shared with a sibling, is not its to fix: it lists it in `not_checked`, not as `BLOCKED`.
 
+Hypotheses (why a sibling's error blocks the other):
+1. The plan put two packages of one wave in one Go package: confirmed by the report.
+2. The implementer treats any failing check of its validation as its own: its brief has no rule for a sibling's file.
+3. validate has no view of compilation units: confirmed, no such check exists.
+
 Reproduction: a manifest with WP-01 owning `svc/a.go` and WP-02 owning `svc/b.go`, both in wave 1. `agentic.py validate` prints no warning today.
 
 ## 2. Scope
@@ -74,6 +79,8 @@ def shared_unit_warnings(manifest):  # -> list of str
 
 ## 7. Conventions
 - Mirror the modules' style; lines ≤120, functions ≤60.
+- No annotations, against `.claude/rules/agentic/python.md`: the flow's code runs on Python 3.9 and has none (plan wins).
+- A unit at the repository root prints `(./)`.
 - Tests named `test_ac_00N_<behaviour>`.
 - Release on `release/2.28`; archived as `docs/architecture/0075-shared-units.md`.
 
@@ -84,7 +91,7 @@ def shared_unit_warnings(manifest):  # -> list of str
 - AC-001 · Two packages of one wave in one Go package are warned once
   - Scenario: a `Repo` with WP-01 `["svc/a.go"]`, WP-02 `["svc/b.go"]`, wave 1, and WP-03 `["src/c.py"]`, wave 2.
   - Action: `agentic.py validate`.
-  - Expected: exit 0 and exactly one line `warning: wave 1: WP-01, WP-02 own files of the same Go package (svc/)`.
+  - Expected: exit 0 and exactly one line starting `warning: wave 1: WP-01, WP-02 own files of the same Go package (svc/)`.
   - Must not: warn when WP-02 is in wave 2, or when it owns `other/b.go`.
   - Check: `test_cycle_zi.py`. Fails before the change.
   - WP: WP-01
@@ -92,8 +99,8 @@ def shared_unit_warnings(manifest):  # -> list of str
 - AC-002 · TS, Rust and C# units come from their markers
   - Expected:
     - With `web/tsconfig.json` on disk, WP-01 `["web/src/a.ts"]` and WP-02 `["web/lib/"]` holding `web/lib/x.svelte`, both wave 1 → one warning naming `TypeScript project (web/)`. Without the tsconfig → none.
-    - `crate/Cargo.toml`, `crate/src/a.rs` and `crate/src/b.rs` → `Rust crate (crate/)`.
-    - `app/App.csproj`, `app/A.cs` and `app/B.cs` → `C# project (app/)`.
+    - `crate/Cargo.toml` on disk, WP-01 `["crate/src/a.rs"]`, WP-02 `["crate/src/b.rs"]`, wave 1 → `Rust crate (crate/)`.
+    - `app/App.csproj` on disk, WP-01 `["app/A.cs"]`, WP-02 `["app/B.cs"]`, wave 1 → `C# project (app/)`.
   - Must not: count a folder entry with no such file under it.
   - Check: `test_cycle_zi.py`.
   - WP: WP-01
@@ -115,11 +122,11 @@ def shared_unit_warnings(manifest):  # -> list of str
   - The walk stops at `ROOT`; guard `OSError` on disk reads (a vanished folder) and skip the entry.
   - One package with two files in one unit is no warning: count distinct package ids.
   - `C#`: a folder holds a project when `any(folder.glob("*.csproj"))`.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zi.py -k ac_00[12]`.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zi.py -k ac_001 -k ac_002`.
 
 #### WP-02 · Wiring, brief and docs
 
-- Wave: 1 (programs against `shared_unit_warnings` by signature; the budget is set last, after WP-01's code exists: run `test_lean.py` once both are in).
+- Wave: 2: it imports `units_scan` in `agentic.py` (every `agentic.py` call fails until the module exists), and the budget counts WP-01's code.
 - Files: `.claude/bin/agentic.py`, `.claude/bin/installer.py`, `.claude/agents/implementer.md`, `docs/how-it-works.md`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`. ACs: AC-003.
 - Patterns to mirror: `.claude/bin/agentic.py:222-235`, `.claude/bin/installer.py:20-23`, `.claude/bin/upgrade.py:156-166`.
 - Gotchas: `code_lines` and `prompt_bytes` to the values `test_lean.py` prints, appending "; 0075 (issue 240: …)" to the `why`.
@@ -137,7 +144,7 @@ def shared_unit_warnings(manifest):  # -> list of str
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/units_scan.py"],
      "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/pins_scan.py:1-30", ".claude/bin/manifest_check.py:110-133"]},
-    {"id": "WP-02", "wave": 1, "depends_on": [],
+    {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"],
      "files": [".claude/bin/agentic.py", ".claude/bin/installer.py", ".claude/agents/implementer.md", "docs/how-it-works.md", ".claude/bin/upgrade.py", ".claude/flow-budget.json"],
      "acs": ["AC-003"], "mirror": [".claude/bin/agentic.py:222-235", ".claude/bin/installer.py:20-23", ".claude/bin/upgrade.py:156-166"]}
   ]
@@ -166,4 +173,4 @@ def shared_unit_warnings(manifest):  # -> list of str
 
 | Pair | Shared contract | Conflict |
 |---|---|---|
-| WP-01 · WP-02 | `shared_unit_warnings(manifest)` | None: same wave, by signature |
+| WP-01 · WP-02 | `shared_unit_warnings(manifest)` | WP-02 imports it: wave 2, by implementation |

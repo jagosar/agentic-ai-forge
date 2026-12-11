@@ -1,5 +1,5 @@
 {
-  "code_lines": 12759,
-  "prompt_bytes": 124114,
-  "why": "2.28.0 (lot 257): designs 0071 (issues 255, 256: run_history and stats) and 0072 (issue 242: +119 code lines for pins_scan; +1058 prompt bytes for the architect's pins key and sweep and the plan reviewer's check 15); 0073 (gate_guard follows a cd anywhere: +37 code lines); 0074 (issue 252: +28 code lines for acceptance.build.by; +176 prompt bytes for the architect's by)"
+  "code_lines": 12837,
+  "prompt_bytes": 124309,
+  "why": "2.28.0 (lot 257): designs 0071 (issues 255, 256: run_history and stats) and 0072 (issue 242: +119 code lines for pins_scan; +1058 prompt bytes for the architect's pins key and sweep and the plan reviewer's check 15); 0073 (gate_guard follows a cd anywhere: +37 code lines); 0074 (issue 252: +28 code lines for acceptance.build.by; +176 prompt bytes for the architect's by); 0075 (issue 240: +78 code lines for units_scan; +195 prompt bytes for the implementer's sibling rule)"
 }
