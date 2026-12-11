@@ -1,235 +1,329 @@
-# Architecture: a plan revision keeps the run's acceptance files, the gate skips a package that changed nothing, and a repository's own toolchain is named in the plan (issues 237 and 118; agentic-flow 2.27.3)
+# Architecture: the workflow recovers a seq answer the gatekeeper garbled, the hook keeps agentic.py at the root and unrepeated, and no failure is replayed from the cache (issues 247, 184 and 248; agentic-flow 2.27.4)
 Type: fix · Size: standard
 
 ## 1. Goal
 
-- **#237:** in an xmm-test-tool nightly, fix-cycle stop gates reran the whole acceptance suite three times (2720 s), although the fix packages had changed no file. There are two causes, confirmed by reading:
-  - `stored_run_files` (`stage.py:292-300`) ties the run's acceptance files to the hash of `architecture.md`. A design revision during the run drops the list, so `run_files` returns `[]` and the gate runs the whole command.
-  - The result cache's key includes `architecture.md`, so the same revision also stops the gate from replaying verification's stored result.
-- **#118 (toolchain case):** an implementer could not find the repository's own Go toolchain (`tools/go/bin/go.exe`, which only appears inside a project script) and skipped compiling. The implementer's brief already carries section 3, Stack (`brief.py:14`), but the architect did not write the toolchain there.
+These are the P0 items of roadmap #244. Each one stops runs on 2.27.3.
+
+- **#247: "no usable result".** In two xmm-next runs (`wf_7f5a6720-940`, `wf_17f260fd-a60`), the haiku gatekeeper got a valid exit-3 `seq` JSON. It ran the same state-changing command a second time, then returned a wrapped or shortened copy. The workflow's `lastJson` found no parsable line, `seq()` returned `null`, and the run stopped with the generic `LOST` text.
+- **#184: a `cd` in the orchestrator breaks the run.** The gatekeeper runs `python3 .claude/bin/agentic.py ...`, a relative path, from the directory it inherits. After a `cd` into a subfolder, Python cannot find the script. This was seen on 2.27.3 at `close-stage`.
+- **#248: a cached failure is replayed.** After the test-author fixed a test inside its stage, its acceptance rerun was served the earlier failure from the cache. Today only `verify` and `baseline` are never replayed a failure (`REPLAY_FRESH_CALLERS`).
 
 After this change (the user's choices):
-- `pipeline-plan`, which starts every run (the native engine calls it, and so does the fallback engine's prepare step, `pipeline.py:222`), writes a new run id. The run's acceptance files are recorded with it, and they stay valid while the run id matches, even if the plan changes. Without a run id, or when it differs, the plan hash still decides, as today.
-- The stop gate lets a finished report through without running anything when none of the package's files changed since its stage opened. The next verification still runs the suite.
-- `/architect` says: a toolchain the repository carries is named in section 3 by its path, and the `verify` and `allow_bash` commands call it by that path.
+- **#247:**
+  - `seq` accepts `--tag N` and saves `{"tag", "run"}` with the payload in `runs/seq.json`.
+  - A new read-only command, `seq-result --tag N`, prints that saved payload (bounded as `seq` prints it) only when the tag and the run id match. Otherwise it exits 3.
+  - When a multi-command reply has no readable JSON and its exit code is 0, 1 or 3, the workflow makes one `seq-result` call and uses its answer.
+  - If that also fails, the stop names the cause: the exit code, the reply's size, "no JSON line the workflow could read", and that the saved result was not this call's.
+- **#247 and #184, in the hook:**
+  - It refuses an agent's second identical state-changing `agentic.py` command.
+  - It refuses a relative `python3 .claude/bin/agentic.py` command issued from a directory where that path does not exist, naming the root to `cd` to.
+- **#248:** a stored failure is never replayed to anyone, except to the `--expect red` close of an acceptance stage, where red is the expected result.
 
-Reproduction:
-- **#237:** on `main` (2.27.2), in a temporary repo with `files_command`, close wave 0, append a line to `architecture.md`, then run `agentic.py acceptance`. Run on this branch: `acc.py` received `''` (no file arguments) and the output did not say `of this run`: the whole command ran.
-- **#237:** a `DONE` report of WP-01 whose files are unchanged since `open-stage 1` runs the acceptance command through the gate.
+Reproduction: on `main` (2.27.3), these were read in the code and in the tests' worlds; they are re-run as tests before any fix:
+- `test_workflow.mjs`'s `garbleOn: 'close-stage 1 '` world ends `wave 1` with `the gatekeeper returned no usable result (a timeout or garbled output)` and nothing else. No recovery call is made.
+- The hook lets through a Bash call `python3 .claude/bin/agentic.py seq close-stage 1 WP-01=done` repeated by the same `agent_id`.
+- The hook lets through `python3 .claude/bin/agentic.py open-stage 1` with `cwd` set to a subfolder.
+- A probe that makes `run_logged` never replay a failure fails five existing tests, listed in 4b. Today those tests pin the replay.
 
 ## 2. Scope
 
 ### Included
-- `command_log.reset`: writes the run id.
-- `stage.py`: run files keyed by run id, and the gate's skip.
-- `architect.md`: the toolchain rule.
-- Docs and release 2.27.3.
+- `launch.py`: `seq --tag`; `seq_result`.
+- `agentic.py`: the `seq-result` command.
+- `agentic-implement.js`: `--tag`, the recovery call, and the stop's reason.
+- A new `gate_guard.py`, called from `guardrail.universal_checks`: the repeat guard and the root check.
+- `gatekeeper.md`: the `cd` it may run when the hook names one.
+- `command_log.run_logged` and `verification.acceptance_result`: no replay of a failure, except to the red close.
+- Docs and release 2.27.4.
 
 ### Excluded (non-goals)
-- Leaving `architecture.md` out of the cache key: the flow's own tests read it.
-- Keeping the run id across a resume: a resumed run calls `pipeline-plan` again and gets a new id.
-- A `toolchain` manifest key (the user chose the architect rule).
-- The classifier's refusals of allowed commands (#118's other cases).
+- Moving the gatekeeper to another model.
+- Recovery for single-command gates: they save no result.
+- The Python engine's gate. It runs `agentic.py` itself, so it never receives a paraphrased copy.
+- The third #247 case (a verify output cut mid-string). Its data is pending, and the recovery may cover it.
 
 ## 3. Stack
-Python 3.9+ (standard library only).
+Python 3.9+ (standard library only), and Node.js for `test_workflow.mjs`.
 
 ## 4. Repository structure
 ```
-.claude/bin/command_log.py               WP-01  reset writes the run id; run_id()
-.claude/bin/core.py                      WP-01  RUN_ID path
-.claude/bin/stage.py                     WP-01  run files keyed by run id; the gate's skip
-.claude/bin/test_faster_runs.py          WP-01  the stored record's check ignores "run"
-.claude/bin/test_guardrail.py            WP-01  the cap test changes a file of WP-01 after open-stage 1
-.claude/commands/architect.md            WP-03  the toolchain rule
-docs/how-it-works.md                     WP-03
-.claude-plugin/plugin.json               WP-03  2.27.3
-.claude/bin/upgrade.py                   WP-03  NOTES["2.27.3"]
-.claude/flow-budget.json                 WP-03
-.claude/bin/test_cycle_zb.py             AT
+.claude/bin/command_log.py               WP-01  run_logged(..., replay_failure=False)
+.claude/bin/verification.py              WP-01  acceptance_result passes replay_failure for --expect red
+.claude/bin/test_command_log.py          WP-01  replay test: only the red close gets a failure
+.claude/bin/test_cycle_d.py              WP-01  an agent no longer reuses a red acceptance
+.claude/bin/test_faster_runs.py          WP-01  ac_005/ac_006: a failure is run again
+.claude/bin/gate_guard.py                WP-02  repeated_state_command, misplaced_flow_command (new)
+.claude/bin/guardrail.py                 WP-02  universal_checks calls them
+.claude/agents/gatekeeper.md             WP-02  the cd the hook names
+.claude/bin/launch.py                    WP-03  seq --tag; seq_result
+.claude/bin/agentic.py                   WP-03  seq-result
+.claude/workflows/agentic-implement.js   WP-03  --tag, recovery, the stop's reason
+.claude/bin/test_workflow.mjs            WP-03  the world answers seq-result; garble tests
+.claude/bin/test_definitions.py          WP-03  44 commands
+docs/how-it-works.md                     WP-04
+.claude-plugin/plugin.json               WP-04  2.27.4
+.claude/bin/upgrade.py                   WP-04  NOTES["2.27.4"]
+.claude/flow-budget.json                 WP-04
+.claude/bin/test_cycle_zc.py             AT
 ```
 
 ## 4b. Existing code context
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| The run's acceptance files are stored with the plan's hash and dropped for another plan | `.claude/bin/stage.py:285-300`, `.claude/bin/stage.py:320-322` | Add `"run": run_id()`; accept the stored list when its run id equals the current one (both non-empty), else compare the plan hash as today | read |
-| `run_files` returns `[]` for another plan, and the gate then runs the whole command | `.claude/bin/stage.py:312-318`, `.claude/bin/stage.py:525-545` | Unchanged | read |
-| A run starts in `pipeline-plan`, which calls `command_log.reset()` | `.claude/bin/agentic.py:238-244`, `.claude/bin/command_log.py:211-220` | `reset` also writes a new run id (`uuid.uuid4().hex`) to `STATE / "run-id"` | read |
-| The stop gate | `.claude/bin/stage.py:525-560` | After the denial cap and before the stale-build check: when the package's files are unchanged since its stage's snapshot, return None | read |
-| The stage snapshot: `snapshot-<label>.json`, `{path: sha1}` from `digest()` at `open-stage` | `.claude/bin/stage.py:62-68`, `.claude/bin/stage.py:94-104` | Compare the package's owned paths (`owns(f, p)` over the package's `files`) in the snapshot and in `digest()` now | read |
-| A package's stage label | `.claude/bin/core.py:448-452` | `stage_of(owner_id)` | read |
-| The gate's tests | `.claude/bin/test_faster_runs.py:48-91`, `.claude/bin/test_faster_runs.py:238-252` | `Case`, `wave_zero`, `counter`, `report` | read |
-| Tests that pin the old behaviour | `.claude/bin/test_faster_runs.py:214-215`, `.claude/bin/test_guardrail.py:228-240` | The first compares `plan` and `files` only; the second writes `src/a.py` after `open-stage 1`, so the gate runs and counts `denial 1 of 2` | read |
-| Both engines start a run with `pipeline-plan` | `.claude/bin/agentic.py:238-244`, `.claude/bin/pipeline.py:222` | One run id per run, in both engines | read |
-| `check_stage` leaves out ignored and build-output paths when it compares snapshots | `.claude/bin/stage.py:213-219` | `unchanged_since_stage` filters the same way | read |
-| The architect's `allow_bash` and `verify` bullets | `.claude/commands/architect.md:221-222` | The toolchain rule goes after them | read |
-| The release notes, 2.x newest first | `.claude/bin/upgrade.py:150-160` | `NOTES["2.27.3"]` before `"2.27.2"` | read |
+| The replay rule | `.claude/bin/command_log.py:28`, `.claude/bin/command_log.py:170-198` | `if hit is not None and hit["code"] != 0 and not replay_failure: hit = None`; `REPLAY_FRESH_CALLERS` goes | read |
+| The acceptance runs that reach `run_logged` | `.claude/bin/verification.py:173-190` | `acceptance_result(..., expect, ...)` passes `replay_failure=(expect == "red")` | read |
+| Tests that pin the old replay | `.claude/bin/test_command_log.py:85-90`, `.claude/bin/test_cycle_d.py:42-45`, `.claude/bin/test_faster_runs.py:238-252`, `.claude/bin/test_faster_runs.py:255-275` | Expect a rerun of a failure for `agent` and `gate:*`; a success is still replayed | read |
+| `seq`: runs the steps, saves `seq.json`, prints a bounded line | `.claude/bin/launch.py:512-541`, `.claude/bin/repo_scan.py:289-300` | `--tag N` (digits) is the first two tokens; the saved payload gains `"tag"` and `"run": command_log.run_id()`; the printed line is unchanged | read |
+| The commands table | `.claude/bin/agentic.py:541-560` | `"seq-result": cmd_seq_result`; `.claude/bin/test_definitions.py:511` counts 44 | read |
+| The workflow's `gate`, `lastJson`, `seq`, `seqRetry` | `.claude/workflows/agentic-implement.js:103-140` | Multi-command `seq` sends `seq --tag ${++seqTag} a + b`; on an unreadable reply with exit 0/1/3, one `gate('seq-result --tag N')` | read |
+| `LOST` and its stops | `.claude/workflows/agentic-implement.js:439-440`, `.claude/workflows/agentic-implement.js:723`, `.claude/workflows/agentic-implement.js:792`, `.claude/workflows/agentic-implement.js:1332` | `lost()` returns `LOST` plus ` (<reason>)` when the last seq recorded one | read |
+| The test world's gatekeeper | `.claude/bin/test_workflow.mjs:30-70`, `.claude/bin/test_workflow.mjs:413-432` | Strip `--tag N` before splitting; answer `seq-result` with the saved steps when `scenario.recover` is set | read |
+| The hook's checks for everyone | `.claude/bin/guardrail.py:297-312` | Two calls into `gate_guard`, after the `release` refusal | read |
+| `guardrail.py` has 794 lines (limit 800) | `.claude/bin/guardrail.py:1-794` | The logic lives in `gate_guard.py` | read |
+| Hooks run from `$CLAUDE_PROJECT_DIR`, whatever the agent's cwd | `.claude/settings.json:1-20` | The hook can judge a `cwd` from outside it | read |
+| The gatekeeper's rules | `.claude/agents/gatekeeper.md:12-20` | A line: when the hook names a `cd`, run it alone, then the command once | read |
+| The release notes | `.claude/bin/upgrade.py:150-160` | `NOTES["2.27.4"]` first | read |
 
 ## 5. Data model
-- `.claude/state/run-id`: one line, a hex id.
-- `.claude/state/acceptance-files.json`: `{"plan": <sha256>, "run": <run id or null>, "files": [...]}`.
+- `runs/seq.json`: the payload as today, plus `"tag": <int or null>` and `"run": <run id or null>`.
+- `.claude/state/agent-commands.json`: `{agent_id: [command, ...]}`, at most 50 agents kept (the oldest dropped).
 
 ## 6. Contracts between modules
 
 ```python
-# .claude/bin/core.py
-RUN_ID = STATE / "run-id"  # the current native run's id, written when pipeline-plan starts it (design 0068)
-
 # .claude/bin/command_log.py
-def run_id():
-    """Design 0068 (issue 237): the current run's id, or None when no run wrote one or it cannot be read."""
-# reset() also writes a new id: STATE.mkdir(parents=True, exist_ok=True); RUN_ID.write_text(uuid.uuid4().hex),
-# in its own try (OSError is ignored).
+def run_logged(manifest, key, cmd, by, timeout=None, replay_failure=False):
+    """As today, except that a stored result whose code is not 0 is replayed only when replay_failure is True
+    (design 0069, issue 248)."""
 
-# .claude/bin/stage.py
-def stored_run_files():
-    """The files recorded for this run, or None. Kept when the record's run id equals run_id() (both not None),
-    so a plan revised during the run keeps them; otherwise only when the plan's hash matches, as before."""
+# .claude/bin/launch.py
+def seq(steps):          # steps may start with "--tag", "<digits>"; the tag is saved, never printed in a step
+def seq_result(args):    # seq-result --tag N: prints the saved payload (bounded_seq) and exits as seq did (0 if ok,
+                         # else the first failing step's code), only when its tag is N and its run is run_id();
+                         # otherwise prints "no saved seq result for tag N in this run" and exits 3.
 
-def unchanged_since_stage(manifest, owner_id):
-    """Design 0068 (issue 237): True when the package's files (its manifest `files`, matched with owns) have the
-    same content as in its stage's snapshot (snapshot-<stage_of(owner_id)>.json), paths added or removed included,
-    leaving out the paths check_stage leaves out (DEFAULT_IGNORE plus the manifest's ignore, and build outputs,
-    unless the path is tracked). False when the snapshot cannot be read or digest() fails (OSError, ValueError,
-    subprocess.CalledProcessError)."""
+# .claude/bin/gate_guard.py
+STATE_COMMANDS = ("seq", "open-stage", "close-stage", "verify", "baseline")
+def repeated_state_command(agent_id, command):
+    """None, or the refusal text when this agent already ran the same state-changing agentic.py command (the
+    first word after agentic.py in STATE_COMMANDS). Records the command when it is not refused."""
+    # Refusal: "this exact command already ran in this call: return its first result; close-stage, open-stage and
+    #           verify change state and are never run twice."
+def misplaced_flow_command(command, cwd):
+    """None, or the refusal text when the command runs `.claude/bin/agentic.py` by its relative path and
+    <cwd>/.claude/bin/agentic.py does not exist."""
+    # Refusal: "Your shell is in <cwd>, not the repository root: run `cd \"<ROOT>\"` alone, then the same command."
 ```
 
-- `write_run_files(files)` writes `{"plan": plan_hash(), "run": run_id(), "files": files}`; both callers (`record_run_files` and `open_stage`) get it unchanged.
-- `stage.py` imports `run_id` from `command_log` (as `command_log.run_id`) and `stage_of` from `core`.
-- `gate_check`: after the denial cap check, `if unchanged_since_stage(manifest, owner_id): return None`, before `stale_build`. Nothing runs and no denial is counted.
+- `guardrail.universal_checks`: for a Bash call, `misplaced_flow_command` for every caller, then `repeated_state_command` only when `agent_id` is set; `block(text)` when either returns text.
+- The workflow:
+  - **`seq()`:** multi-command calls send `seq --tag ${n} …`, where `n` is a counter starting at 1 per run. The recorded gates keep the commands without the tag.
+  - **Recovery:** when the reply exists, its exit code is in `ANSWERED` and its JSON has no `steps`, one `gate('seq-result --tag n')`. If that reply's JSON has `steps`, use it. Otherwise set `lostWhy` to `the reply had exit <code> and <length> characters but no JSON line the workflow could read; the saved result was not this call's` and return `null`.
+  - **`lost()`:** returns `LOST` followed by ` (${lostWhy})` when `lostWhy` is set, and every `stop(…, LOST)` uses `lost()`.
+  - A timeout (exit 124) and a lost agent keep today's behaviour.
 
 ## 7. Conventions
 - Mirror each module's style.
-- Lines of at most 120 characters.
+- Lines of at most 120 characters; no new long line in the JS.
 - Tests named `test_ac_00N_<behaviour>`.
-- Archived by the maintainer (this session) after implementation and before the PR, as `docs/architecture/0068-run-id-gate-skip-and-toolchain.md`, with its line in `docs/architecture/README.md`.
+- Before WP-03, the maintainer raises the JS file's stored lines in `quality-baseline.json` from 1360 to 1390 by hand (the user's choice).
+- Archived by the maintainer after implementation as `docs/architecture/0069-gate-recovery-root-and-no-failure-replay.md`, with its line in `docs/architecture/README.md`.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · A plan revision during a run keeps the run's acceptance files (#237)
-  - Scenario: `test_faster_runs.Case` (a repo with `files_command`).
-    1. `agentic.py pipeline-plan` (a run id is written);
-    2. wave 0 closed with `acceptance/test_new.py`;
-    3. a line appended to `architecture.md`;
-    4. `AGENTIC_NO_CACHE=1`.
-  - Action: `agentic.py acceptance`.
-  - Expected: `acc.py` receives `acceptance/test_new.py`, and the output holds `of this run`.
-  - Must not:
-    - keep the list for a stored record whose run id differs from the current one and whose plan hash differs: the whole command runs;
-    - change the behaviour without a run id: a revised plan with no `run-id` file runs the whole command, as today.
-  - Check: `test_cycle_zb.py`. It fails on `main`.
-  - WP: WP-01
-
-- AC-002 · `reset` writes a new run id each time (#237)
-  - Action: in a `test_faster_runs.Case` repo, through `Case.py(...)` (the flow's modules imported against the temporary repo): `command_log.reset()` twice.
-  - Expected: `run_id()` returns a 32-character hex id after each reset, and the two ids differ.
-  - Must not: fail when no state folder exists yet (`reset` creates it).
-  - Check: `test_cycle_zb.py`.
-  - WP: WP-01
-
-- AC-003 · The gate skips a package whose files did not change since its stage opened (#237)
-  - Scenario: the `Case` repo, wave 0 closed (red), `open-stage 1`.
-  - Action: a `DONE` report of WP-01 through the hook, with WP-01's files unchanged.
+- AC-001 · No stored failure is replayed, except to the red close (#248)
+  - Scenario: `test_command_log`'s `run_as(by, stored)` with a stored result of code 1.
   - Expected:
-    - exit 0;
-    - no acceptance run was logged by `gate:WP-01` (`commands.jsonl`);
-    - no denial was counted.
-  - Must not:
-    - skip after WP-01 changed one of its files: the gate runs and refuses (exit 2);
-    - skip because another package's file changed: only WP-01's own files decide;
-    - skip when the snapshot is missing (the test deletes `.claude/state/snapshot-1.json`).
-  - Check: `test_cycle_zb.py`. It fails on `main`.
+    - `agent`, `gate:WP-01`, `verify` and `acceptance` with `replay_failure=False` all run the command again;
+    - `acceptance_result(manifest, "red")` replays it;
+    - a stored success is still replayed to every caller.
+  - Must not: replay a failure to `acceptance_result(manifest, "green")`.
+  - Check: `test_cycle_zc.py`. It fails on `main`.
   - WP: WP-01
 
-- AC-004 · Docs and release 2.27.3
+- AC-002 · The hook refuses a repeated state-changing command and a misplaced relative one (#247, #184)
+  - Scenario: a `test_agentic.Repo`, through `Repo.run("hook")`.
   - Expected:
-    - the version is at least 2.27.3, and the notes of 2.27.3 name `237` and `118`;
-    - `architect.md` has a line holding `toolchain`, `section 3` and `allow_bash`;
-    - `docs/how-it-works.md` holds `run id` and `changed no file`, and not `2.27.3`;
-    - `quality` exits 0.
-  - Must not: pin the version in the docs.
-  - Check: `test_cycle_zb.py`, skipped outside the flow's repo (no `quality` call: `test_definitions` runs it).
+    - the same `agent_id` sending `python3 .claude/bin/agentic.py seq close-stage 1 WP-01=done` twice: the first passes, the second exits 2 with `already ran in this call`;
+    - `python3 .claude/bin/agentic.py open-stage 1` with `cwd` `<repo>/src`: exit 2, with `Your shell is in` and the repo's resolved root.
+  - Must not:
+    - refuse a repeated `agentic.py acceptance` or `agentic.py suite` (they are not state-changing);
+    - refuse a repeat by another `agent_id`;
+    - refuse a command from the root, or one that runs `agentic.py` by an absolute path.
+  - Check: `test_cycle_zc.py`. It fails on `main`.
+  - WP: WP-02
+
+- AC-003 · `seq --tag` and `seq-result` (#247)
+  - Scenario: a `test_agentic.Repo` with a run id (`command_log.reset()`).
+  - Action:
+    1. `agentic.py seq --tag 7 codemap + docs-check`;
+    2. `agentic.py seq-result --tag 7`;
+    3. `agentic.py seq-result --tag 8`;
+    4. a new run id, then `seq-result --tag 7`.
+  - Expected:
+    - the saved `seq.json` has `"tag": 7` and the run id;
+    - the second step prints the same JSON line as the first, and exits with the same code;
+    - the third and fourth exit 3 with `no saved seq result for tag`.
+  - Must not: print the tag inside a step's `cmd`.
+  - Check: `test_cycle_zc.py`. It fails on `main`.
   - WP: WP-03
+
+- AC-004 · The workflow recovers a garbled seq reply, and names the cause when it cannot (#247)
+  - Scenario: `node .claude/bin/test_workflow.mjs`.
+    - a world where the reply to `close-stage 1 …` is garbled (exit 3, a summary) but `seq-result` returns the real steps;
+    - a world where both are garbled.
+  - Expected:
+    - the first run continues past wave 1, with one `seq-result --tag` call recorded;
+    - the second ends `wave 1`, its `detail` starts with the `LOST` text and holds `no JSON line the workflow could read`;
+    - no `close-stage` is sent twice in either world;
+    - `test_cycle_zc.py` runs `node .claude/bin/test_workflow.mjs` and asserts that these two tests exist and pass.
+  - Must not:
+    - make a recovery call after a timeout (exit 124);
+    - change the conformance scenarios' summaries (the gates keep no tag).
+  - Check: `test_cycle_zc.py` and `test_workflow.mjs`.
+  - WP: WP-03
+
+- AC-005 · Docs and release 2.27.4
+  - Expected:
+    - the version is at least 2.27.4, and the notes of 2.27.4 name `247`, `184` and `248`;
+    - `gatekeeper.md` holds `cd`;
+    - `docs/how-it-works.md` holds `seq-result` and `replay`.
+  - Must not: pin the version in the docs (test_releases checks it).
+  - Check: `test_cycle_zc.py`, skipped outside the flow's repo.
+  - WP: WP-04
 
 ### Work packages
 
-#### WP-01 · The run id, run files by run id, and the gate's skip
+#### WP-01 · No failure replayed from the cache
 
 - Wave: 1.
-- Files: `.claude/bin/command_log.py`, `.claude/bin/core.py`, `.claude/bin/stage.py`, `.claude/bin/test_faster_runs.py`, `.claude/bin/test_guardrail.py`.
-- ACs: AC-001, AC-002, AC-003.
-- Patterns to mirror: `.claude/bin/command_log.py:211-220`, `.claude/bin/stage.py:285-322`, `.claude/bin/stage.py:525-560`.
+- Files:
+  - `.claude/bin/command_log.py`;
+  - `.claude/bin/verification.py`;
+  - `.claude/bin/test_command_log.py`;
+  - `.claude/bin/test_cycle_d.py`;
+  - `.claude/bin/test_faster_runs.py`.
+- ACs: AC-001.
+- Patterns to mirror: `.claude/bin/command_log.py:170-198`.
 - Gotchas:
-  - `stage.py` has 576 lines (limit 800); none of the three modules is in the quality baseline: no new line over 120 characters.
-  - `digest()` hashes the tracked files; compare only the package's paths.
-  - Keep `unchanged_since_stage` inside the gate's `try`.
-  - `test_faster_runs.py:214-215` compares `plan` and `files` only; `test_guardrail.py:228-240` writes `src/a.py` after `open-stage 1`.
+  - `stage.agent_acceptance` and `gate_check` call `run_logged` directly and get the default (`False`).
+  - `test_faster_runs.py`'s ac_005 and ac_006 counted one run where now there are two: update the counts, and leave each test's other assertions as they are.
 - Validation:
   - `python3 -m unittest discover -s .claude/bin -p test_command_log.py`;
+  - `python3 -m unittest discover -s .claude/bin -p test_cycle_d.py`;
   - `python3 -m unittest discover -s .claude/bin -p test_faster_runs.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_guardrail.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_cycle_zb.py -k ac_001 -k ac_002 -k ac_003`.
+  - `python3 -m unittest discover -s .claude/bin -p test_cycle_zc.py -k ac_001`.
 
-#### WP-03 · The toolchain rule, docs and release 2.27.3
+#### WP-02 · The hook's repeat guard and root check
+
+- Wave: 1.
+- Files:
+  - `.claude/bin/gate_guard.py`;
+  - `.claude/bin/guardrail.py`;
+  - `.claude/agents/gatekeeper.md`.
+- ACs: AC-002.
+- Patterns to mirror: `.claude/bin/guardrail.py:297-312`.
+- Gotchas:
+  - `guardrail.py` may grow by 6 lines at most.
+  - `gate_guard` stores its record with `core.locked_json` under `STATE`, and fails open on `OSError`: a guard that cannot read or write its record never blocks.
+  - The relative path is matched as `python3?\s+\.claude/bin/agentic\.py\b` at the start of the command or after `;`, `&&` or `|`.
+- Validation:
+  - `python3 -m unittest discover -s .claude/bin -p test_guardrail.py`;
+  - `python3 -m unittest discover -s .claude/bin -p test_cycle_zc.py -k ac_002`.
+
+#### WP-03 · seq --tag, seq-result and the workflow's recovery
+
+- Wave: 1.
+- Files:
+  - `.claude/bin/launch.py`;
+  - `.claude/bin/agentic.py`;
+  - `.claude/workflows/agentic-implement.js`;
+  - `.claude/bin/test_workflow.mjs`;
+  - `.claude/bin/test_definitions.py`.
+- ACs: AC-003, AC-004.
+- Patterns to mirror:
+  - `.claude/bin/launch.py:512-541`;
+  - `.claude/workflows/agentic-implement.js:103-140`.
+- Gotchas:
+  - The JS limit is 1420 once the stored size is 1390.
+  - `launch.py` and `agentic.py` keep their long-line counts.
+  - The test world strips `--tag N` before it records the gates.
+- Validation:
+  - `node .claude/bin/test_workflow.mjs`;
+  - `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`;
+  - `python3 -m unittest discover -s .claude/bin -p test_definitions.py`;
+  - `python3 -m unittest discover -s .claude/bin -p test_cycle_zc.py -k ac_003 -k ac_004`.
+
+#### WP-04 · Docs and release 2.27.4
 
 - Wave: 2.
-- Files: `.claude/commands/architect.md`, `docs/how-it-works.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`.
-- ACs: AC-004.
-- Patterns to mirror: `.claude/bin/upgrade.py:150-160`, `.claude/commands/architect.md:221-222`.
+- Files: `docs/how-it-works.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`.
+- ACs: AC-005.
+- Patterns to mirror: `.claude/bin/upgrade.py:150-160`.
 - Edits:
-  - `architect.md`, after the `verify` bullet: "A toolchain the repository carries (for example `tools/go/bin/go`) is named in section 3 by its path, and the `verify` and `allow_bash` commands call it by that path: the implementers' brief carries section 3, not the project's scripts."
-  - `how-it-works.md`, next to the stop gate: the run id that keeps the run's files across a plan revision, and the gate that lets a report through when the package changed no file since its stage opened.
-  - `NOTES["2.27.3"]`: two entries, naming #237 and #118.
-  - `.claude/flow-budget.json`: `code_lines` and `prompt_bytes` as `test_lean.py` prints them in its failure message once the other edits are in, with a `why` naming 2.27.3.
+  - **`how-it-works.md`:**
+    - the recovery through `seq-result`;
+    - the hook's two refusals;
+    - the rule that a failure is never replayed except to the red close.
+  - **`NOTES["2.27.4"]`:** three entries, naming #247, #184 and #248.
+  - **`flow-budget.json`:** the values `test_lean.py` prints once the other packages are in, with a `why` naming 2.27.4.
 - Validation:
   - `python3 -m unittest discover -s .claude/bin -p test_lean.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_cycle_zb.py -k ac_004`.
+  - `python3 -m unittest discover -s .claude/bin -p test_cycle_zc.py -k ac_005`.
 
 ```json wp-manifest
 {
   "maintainer": true,
-  "stack": ["python"],
-  "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(python3 .claude/bin/agentic.py quality)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_zb.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zb.py"},
+  "stack": ["python", "typescript"],
+  "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(node .claude/bin/test_workflow.mjs)", "Bash(python3 .claude/bin/agentic.py quality)"],
+  "acceptance": {"files": [".claude/bin/test_cycle_zc.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zc.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
   "work_packages": [
-    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/command_log.py", ".claude/bin/core.py", ".claude/bin/stage.py", ".claude/bin/test_faster_runs.py", ".claude/bin/test_guardrail.py"],
-     "acs": ["AC-001", "AC-002", "AC-003"], "mirror": [".claude/bin/command_log.py:211-220", ".claude/bin/stage.py:285-322", ".claude/bin/stage.py:525-560"]},
-    {"id": "WP-03", "wave": 2, "depends_on": ["WP-01"], "files": [".claude/commands/architect.md", "docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json"],
-     "acs": ["AC-004"], "mirror": [".claude/bin/upgrade.py:150-160", ".claude/commands/architect.md:221-222"]}
+    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/command_log.py", ".claude/bin/verification.py", ".claude/bin/test_command_log.py", ".claude/bin/test_cycle_d.py", ".claude/bin/test_faster_runs.py"],
+     "acs": ["AC-001"], "mirror": [".claude/bin/command_log.py:170-198"]},
+    {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/bin/gate_guard.py", ".claude/bin/guardrail.py", ".claude/agents/gatekeeper.md"],
+     "acs": ["AC-002"], "mirror": [".claude/bin/guardrail.py:297-312"]},
+    {"id": "WP-03", "wave": 1, "depends_on": [], "files": [".claude/bin/launch.py", ".claude/bin/agentic.py", ".claude/workflows/agentic-implement.js", ".claude/bin/test_workflow.mjs", ".claude/bin/test_definitions.py"],
+     "acs": ["AC-003", "AC-004"], "mirror": [".claude/bin/launch.py:512-541", ".claude/workflows/agentic-implement.js:103-140"]},
+    {"id": "WP-04", "wave": 2, "depends_on": ["WP-01", "WP-02", "WP-03"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json"],
+     "acs": ["AC-005"], "mirror": [".claude/bin/upgrade.py:150-160"]}
   ]
 }
 ```
 
 ## 9. Test strategy
-- Temporary repos through `test_faster_runs.Case` for the run files and the gate.
-- `test_cycle_zb.py` is written first.
+- Temporary repos for the cache, the hook and `seq`.
+- The JS test world for the recovery.
+- `test_cycle_zc.py` is written first.
 - The plan is executed by hand.
 
 ## 10. Decisions
 
 | Decision | Discarded | Why |
 |---|---|---|
-| A run id written by `pipeline-plan` (user's choice) | Ignore the hash during a run | A run id still tells two runs apart |
-| The gate skips a package whose files are unchanged since its stage opened (user's choice, simple rule) | Skip only in fix attempts | Telling a fix attempt from a first one needs new state; a first attempt that changes nothing is rare, and the next verification catches it |
-| A rule in `/architect` for a repository's own toolchain (user's choice) | A `toolchain` manifest key | Section 3 is already in every brief |
-| `architecture.md` stays in the cache key | Leave it out | The flow's own tests read it; a skipped gate already avoids the rerun |
-| One package for the run id and its readers, then the docs | Two packages in one wave | The readers need the run id's code, not only its signature (plan review); the chain is two waves on purpose |
-| Version 2.27.3 | 2.28.0 | Fixes and one rule, no new key |
+| A read-only `seq-result` recovery call, with a tag and the run id (user's choice) | Read seq.json from the workflow | The workflow has no disk |
+| The tag keeps a stale `seq.json` from being taken as this call's | Comparing the step commands | The same `seq verify + …` repeats across fix cycles |
+| The hook refuses a repeated state-changing command per `agent_id` (user's choice) | A rule in `gatekeeper.md` only | The rule already says not to repeat, and haiku repeated anyway |
+| The hook refuses a misplaced relative `agentic.py` with a `cd` hint (user's choice) | An absolute command | It would no longer match the `Bash(python3 .claude/bin/agentic.py:*)` permission rule |
+| No failure replayed, except to the red close (user's choice) | None at all | The wave-0 close would rerun the suite for a red result it already has |
+| The JS file's stored lines raised to 1390 by hand (user's choice) | Make room first | About 20 lines are needed |
+| Version 2.27.4 | 2.28.0 | Fixes |
 
 ## 11. Risks and open questions
-- A package that reports `DONE` on a first attempt without changing any file passes the gate. Its failures reach the next verification and a fix cycle. This is accepted.
-- A resumed run gets a new run id, so a resume after a plan revision (stop, revise, resume) still drops the list. This is accepted.
-- An unchanged package now passes before the stale-build check of design 0065: nothing it did could have made the build stale, and the next verification builds first.
-- Rollback: install 2.27.2.
+- A `cd` run by the gatekeeper could itself be blocked by a permission rule. Not measured. When the `cd` is refused, the run stops with the hook's text, which names the cause.
+- Agents and gates now rerun a failing acceptance command on an unchanged tree. It costs time, but always gives a current answer.
+- The third #247 case (a cut verify output) is not reproduced.
+- Rollback: install 2.27.3.
 
 ## Annex A · Conflict scan
 
 | Pair | Shared contract | Conflict |
 |---|---|---|
-| WP-01 · WP-03 | None (WP-03 writes docs and release files) | None |
-| WP-01 · existing tests | The scoped gate and the stored list (`test_faster_runs.py`) | Unchanged when the run id is absent or the files changed |
+| WP-01 · WP-03 | None | Disjoint files |
+| WP-02 · WP-03 | `seq` is a state command for the guard; `seq-result` is not | Fixed in section 6 |
+| Each package's tests · its code | The pinned replay tests (WP-01), the garble tests and command count (WP-03) | Owned and listed in 4b |
