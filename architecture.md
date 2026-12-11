@@ -1,237 +1,287 @@
-# Architecture: a type-checker's file positions reach attribution when a phase reads a report, and validate warns when TypeScript or Svelte packages have no type phase (issue 246; agentic-flow 2.27.5)
-Type: fix · Size: small
+# Architecture: every run records its flow version, its run id and the class of its stop, and `agentic.py stats` reports the first-run OK rate (issues 255 and 256; agentic-flow 2.28.0, lot 257)
+Type: feature · Size: standard
 
 ## 1. Goal
 
-#246 is the first P1 item of roadmap #244. In xmm-next nightly cycle 38 (`wf_14b9d938-8ef`, 2.27.3), a verify failure whose failing line was `nightly-next checks.svelte-check passes npm run check failed` named no file. It got no suspect, no fix cycle ran, and the run ended `REVIEW`. Yet the svelte-check output named the files (`src/…/SavedColumns.svelte`).
+This is the first item of lot #257, the 2.28 reliability release. The lot's aim is xmm-next cycles that are `OK` at the first run. That cannot be measured today:
+- **#255:** the run's result does not record which flow version produced it. In about 50 xmm-next runs (cycles 17-39), no version was recorded, so several possible regressions (#203/#212, #213, #226, #247) could not be confirmed or ruled out.
+- **#256:** nobody classifies why a run stopped, and nobody keeps the first-run OK rate. The nightly evaluation counts them by hand: about 50 runs, 3 cycles `OK` at the first run, about 10 stops caused by the flow.
 
-**Cause (read in the code, not confirmed against that run's data):**
-- When the manifest declares a report for a phase (`reports`), `verification.scan_lines` (`verification.py:351-359`) reads the failing tests from the report instead of the console.
-- `reports._message` (`reports.py:63-73`) keeps only the **first line** of each failure's message, at most 200 characters.
-- The line in the run fits that pattern: a test name followed by the message's first line. The type-checker's paths sit further down the message, or only in the console, so attribution never sees them.
-- Without a report, the console already keeps them.
-- Whether xmm-next declares `reports` is not known. If it does not, this plan does not cover that run.
-
-**After this change (the user's choices):**
-- When a phase reads a report, the lines attribution reads also hold one line per file position:
-  - each failing test's own positions, from its whole failure text (message attribute, text and the case's `stack-trace`, `system-out`, `system-err` and `output` children), written right after that test's `FAILED` line;
-  - and, **before** the first `FAILED` line, the positions of the console lines that are not a passing test's.
-  - A position is `<path>:<line>[:<col>]` or `<path>(<line>,<col>)`; the line written is `at <path>:<line>`, with `\` turned into `/`.
-- A phase that already failed at baseline keeps, for attribution, only its new failures (`_classify`). It now also keeps the position lines that follow a kept new failure, until the next `FAILED` line. The console's positions are dropped in that case: they cannot be tied to a new failure.
-- The stop gate reads the same scan (`own_failure`), so a position line can name a package's file there too. That is intended: it is a failing test's own text.
-- A position line carries no failure word, so `failure_lines`, the baseline comparison, ignores it. It changes which package is blamed, never which failures count.
-- `validate` warns, without blocking, when packages own `.ts`, `.tsx` or `.svelte` files and the manifest's `verify` has no `types` phase.
-
-Reproduction: on `main` (2.27.4), `scan_lines` with an NUnit report whose only failure has the message `npm run check failed` followed by `src/lib/Saved.svelte:12:5 Type error`, and a console holding `src/lib/Other.svelte:3:1`, returns one line, `FAILED nightly-next checks > svelte-check passes npm run check failed`, with no path (read in `reports._message` and `scan_lines`; re-run as AC-001's test first).
+After this change (the user's choices):
+- Both engines' saved result (`workflow-result.json`) carries:
+  - `flow_version`, from `installer.flow_version()`;
+  - `run_id`, the Workflow tool's `wf_…` id given to `save-result --run`, else the flow's own run id (`command_log.run_id()`);
+  - `stop_class`, one of `flow`, `environment`, `project`, `unknown`, or `null` for an `OK` run.
+- `stop_class` comes from a fixed table of the stop texts both engines use. Anything the table does not know is `unknown`. A `REVIEW` with no `failed_stage` (a run that ended with pending items) is `project`.
+- Every saved result appends one line to `.claude/state/runs/history.jsonl`.
+- `agentic.py stats` reads that file and prints one JSON line: the runs; the first-run OK rate over the plans (a plan is a cycle, identified by the hash of its `architecture.md`); and the stops by class and by version.
+- The receipt shows `flow_version` and `stop_class` in its Result section.
+- **Releases (the user's choice):** the whole lot goes out as one 2.28.0, on the long-lived branch `release/2.28`. This item already sets the version to 2.28.0 and opens `NOTES["2.28.0"]`; later items add their lines to it. The branch is merged once, when the lot is done.
 
 ## 2. Scope
 
 ### Included
-- `reports.failure_positions(path)`: new.
-- `verification.scan_lines`: adds the position lines in report mode.
-- `manifest_check.type_check_warnings`: called by `complexity_warnings`.
-- Docs and release 2.27.5.
+- A new `run_history.py`: the stop class, the record's stamp, the history line and the stats.
+- `agentic.py`: `save-result` stamps and records; a new command, `stats`.
+- `launch.run_pipeline`: stamps and records the fallback's result.
+- `receipt.py`: shows the two fields.
+- Docs, `implement.md`, and the 2.28.0 version with its note.
 
 ### Excluded (non-goals)
-- Changing `failed_tests` or `failure_text`, whose shape `test_reports.py` pins.
-- Console mode: it already keeps those lines.
-- Requiring a type phase (the user chose a warning).
-- Parsing a type-checker's message text.
+- Reading the history across repositories, or sending it anywhere.
+- Classifying the old results that are already saved.
+- Telling a flow bug from an environment fault beyond the table (`unknown` is honest).
+- The other items of lot #257.
 
 ## 3. Stack
 Python 3.9+ (standard library only).
 
 ## 4. Repository structure
 ```
-.claude/bin/reports.py                   WP-01  failure_positions
-.claude/bin/verification.py              WP-01  scan_lines adds position lines when a report is read
-.claude/bin/manifest_check.py            WP-02  type_check_warnings
+.claude/bin/run_history.py               WP-01  stop_class, stamp, record, stats (new)
+.claude/bin/agentic.py                   WP-02  save-result stamps and records; `stats`
+.claude/bin/launch.py                    WP-02  run_pipeline stamps and records
+.claude/bin/receipt.py                   WP-02  flow_version and stop_class in Result
+.claude/bin/installer.py                 WP-02  INSTALL_BIN gains run_history
+.claude/bin/test_definitions.py          WP-02  45 commands
+.claude/commands/implement.md            WP-03  shows flow_version and stop_class; `stats`
 docs/how-it-works.md                     WP-03
-.claude-plugin/plugin.json               WP-03  2.27.5
-.claude/bin/upgrade.py                   WP-03  NOTES["2.27.5"]
+.claude-plugin/plugin.json               WP-03  2.28.0
+.claude/bin/upgrade.py                   WP-03  NOTES["2.28.0"]
 .claude/flow-budget.json                 WP-03
-.claude/bin/test_cycle_zd.py             AT
+.claude/bin/test_cycle_ze.py             AT
 ```
 
 ## 4b. Existing code context
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| Report or console: what attribution and comparison read | `.claude/bin/verification.py:351-359` | In report mode, return `failure_text(tests) + position_lines` | read |
-| The console lines kept when no report is read (passing lines dropped) | `.claude/bin/verification.py:361-382` | The same `PASS_LINE_RE` filter applies to the console's position lines | read |
-| Comparison reads only lines with a failure word | `.claude/bin/verification.py:336-344` | Position lines (`at <path>:<line>`) do not match `FAILURE_LINE_RE` unless the path holds such a word | read |
-| Attribution reads every scan line, strips the repo's absolute prefix and backslashes | `.claude/bin/verification.py:431-449` | Positions may be absolute or Windows paths | read |
-| The report parser: first line of the message only | `.claude/bin/reports.py:63-73`, `.claude/bin/reports.py:76-98`, `.claude/bin/reports.py:99-113` | `failure_positions` walks the same failing cases but reads their whole text | read |
-| Report tests pin `failed_tests`' shape and the baseline's `failures` | `.claude/bin/test_reports.py:30-35`, `.claude/bin/test_reports.py:107-131` | Unchanged; the baseline test has no position, so its `failures` stay the same | read |
-| A phase that failed at baseline keeps only its new failure lines for attribution | `.claude/bin/verification.py:673-695` | Also keep the `at …` lines that follow a kept new failure, up to the next `FAILED` line | read |
-| The stop gate reads the scan for a package's own failures | `.claude/bin/stage.py:565-575` | Position lines reach it too (intended) | read |
-| validate's warnings | `.claude/bin/manifest_check.py:108-131`, `.claude/bin/agentic.py:221-231` | `complexity_warnings` appends `type_check_warnings(manifest)` | read |
-| The release notes, 2.x newest first | `.claude/bin/upgrade.py:150-160` | `NOTES["2.27.5"]` directly above `"2.27.4"` | read |
+| `save-result` saves the native workflow's result and adds `timings` | `.claude/bin/agentic.py:299-360` | After `data["timings"]`, `data = run_history.stamp(data, run)` and `run_history.record(data)`, both before writing | read |
+| The fallback engine writes its result | `.claude/bin/launch.py:716-724` | The same two calls, with `run=None` | read |
+| The flow's version: plugin.json, else the install record | `.claude/bin/installer.py:46-55` | `flow_version()`; imported inside `stamp` (installer is not on the hook path) | read |
+| The flow's run id | `.claude/bin/command_log.py:221-235` | `command_log.run_id()` | read |
+| The plan's hash | `.claude/bin/stage.py:285-290` | `stage.plan_hash()` | read |
+| The stop texts of the native engine | `.claude/workflows/agentic-implement.js:444-460`, `.claude/workflows/agentic-implement.js:778-817`, `.claude/workflows/agentic-implement.js:1160` | The table matches their opening words; the Python engine uses the same texts (`pipeline_parts.py`) | read |
+| The receipt | `.claude/bin/receipt.py:60-103` | `build_receipt` adds `flow_version` and `stop_class`; `render_receipt`'s Result section shows them | read |
+| The commands table and its docstring | `.claude/bin/agentic.py:10-60`, `.claude/bin/agentic.py:541-560`, `.claude/bin/test_definitions.py:508-511` | `stats` is added to both; the count goes to 45 | read |
+| Every non-test module is installed | `.claude/bin/installer.py:19-23` | `run_history` joins `INSTALL_BIN` | read |
+| The release notes | `.claude/bin/upgrade.py:150-160` | `NOTES["2.28.0"]` directly above `"2.27.5"` | read |
 
 ## 5. Data model
-None.
+
+The saved result gains three keys:
+```json
+{"flow_version": "2.28.0", "run_id": "wf_17f260fd-a60", "stop_class": "project"}
+```
+
+`.claude/state/runs/history.jsonl` holds one JSON line per saved run:
+```json
+{"at": "2026-12-12T03:10:00Z", "flow_version": "2.28.0", "run_id": "wf_…", "plan": "<sha256 of architecture.md>",
+ "result": "REVIEW", "failed_stage": "verification", "stop_class": "project", "fix_cycles": 1, "step_seconds": 812.4}
+```
 
 ## 6. Contracts between modules
 
 ```python
-# .claude/bin/reports.py
-POSITION_TEXT_RE = re.compile(r"([\w./\\:-]*[\w-]\.[A-Za-z]\w*)(?::(\d+)(?::\d+)?|\((\d+),\d+\))")
-def failure_positions(path):
-    """Design 0070 (issue 246): {test name: ["<path>:<line>", ...]} for every failing test of the report at `path`,
-    the name as failed_tests writes it, the positions from the whole failure text (each failure or error child's
-    message attribute and text, and the case's stack-trace, system-out, system-err and output children), in order,
-    without repeats, "\\" turned into "/". Two failing tests with the same name share one entry (their positions
-    merged). {} when the report is missing, larger than MAX_REPORT_BYTES or unreadable
-    (the checks failed_tests makes)."""
-
-# .claude/bin/verification.py
-MAX_POSITION_LINES = 40  # position lines added to a report's scan
-def position_lines(texts):
-    """The positions in those lines (POSITION_TEXT_RE), as "at <path>:<line>", without repeats, in order."""
-# scan_lines, report read: first position_lines(console lines that are not PASS_LINE_RE), then for each failing test
-#   its failure_text line followed by "at <p>" for its positions (de-duplicated per test, not across tests); at most
-#   MAX_POSITION_LINES position lines in all. The console's lines come before any FAILED line, so the regression rule
-#   (keep the "at" lines after a kept new failure, up to the next FAILED line) drops them by itself.
-
-# .claude/bin/manifest_check.py
-TYPED_SUFFIXES = (".ts", ".tsx", ".svelte")
-def type_check_warnings(manifest):
-    """One warning, or []: packages own a file entry ending in TYPED_SUFFIXES (a `files` that is not a list, or
-    entries that are not strings, are skipped; a `verify` that is missing or not a dict counts as having no "types"),
-    and `verify` has no "types" command:
-    "<ids, sorted, joined by ', '>: own TypeScript or Svelte files and verify has no 'types' phase: a type error is
-     then attributed only when the tests' output names the file (add verify.types, e.g. npm run check)"
-    A folder entry counts when a file under it (ROOT / entry, rglob) ends in TYPED_SUFFIXES.""" 
+# .claude/bin/run_history.py  (imports only core, command_log and the standard library at module level)
+HISTORY = STATE / "runs" / "history.jsonl"
+STOP_CLASSES = ("flow", "environment", "project", "unknown")
+# (opening words of a detail, class), checked in order; a detail matches when it starts with the words.
+STOP_TABLE = (
+    ("the gatekeeper returned no usable result", "environment"),
+    ("the gatekeeper could not find .claude/bin/agentic.py", "environment"),
+    ("the guardrail hook is not running", "environment"),
+    ("the baseline could not be measured", "environment"),
+    ("the budget of", "environment"),
+    ("QA did not run: the environment refused", "environment"),
+    ("a verification phase fails and no work package owns the failure", "project"),
+    ("the wave ended with blockers", "project"),
+    ("the test-author could not repair the acceptance tests", "project"),
+    ("the test-author's fix did not pass", "project"),
+    ("the test-author's repair of old tests did not pass", "project"),
+    ("the existing suite is not green before the refactor", "project"),
+    ("the acceptance tests are still weak", "project"),
+    ("pipeline-plan failed: the manifest is not valid", "project"),
+    ("files changed during", "flow"),
+    ("the reviewer returned no report", "flow"),
+    ("the standards reviewer returned no report", "flow"),
+    ("the test-author returned no usable report", "flow"),
+    ("the test-auditor returned no report", "flow"),
+    ("QA returned no report", "flow"),
+)
+def stop_class(result) -> str | None:   # unannotated in code (3.9)
+    """None for an OK result; "project" for a REVIEW with no failed_stage; the table's class for the detail;
+    "unknown" otherwise, or for anything not a dict."""
+def stamp(result, run=None):
+    """A copy of the result with flow_version, run_id (run, else command_log.run_id()) and stop_class."""
+def record(result):
+    """Appends the result's history line (section 5) to HISTORY; OSError is ignored (the history is a convenience)."""
+def stats(lines=None):
+    """{"runs": N, "plans": P, "first_run_ok": K, "first_run_ok_rate": K / P rounded to 2 (None when P is 0),
+        "stops": {class: n}, "by_version": {version: {"runs": n, "ok": n, "stops": {class: n}}}}.
+    A plan's first run is its earliest line by "at"; lines that are not dicts or have no plan are skipped.
+    lines None: read HISTORY (missing: no lines)."""
 ```
+
+- `agentic.py stats` prints `json.dumps(run_history.stats())` and exits 0.
+- `save-result`: `data = run_history.stamp(data, run)`, then `run_history.record(data)`, then it writes as today. Its printed line gains ` [stop: <class>]` when the class is not None.
+- `run_pipeline`: the same, with `run=None`.
 
 ## 7. Conventions
 - Mirror each module's style.
 - Lines of at most 120 characters.
 - Tests named `test_ac_00N_<behaviour>`.
-- Archived by the maintainer after implementation as `docs/architecture/0070-type-check-positions.md`, with its line in `docs/architecture/README.md`.
+- Release: one 2.28.0 for the whole lot, on `release/2.28`. This item sets the version and opens the note; nothing is merged until the lot is done.
+- Archived by the maintainer as `docs/architecture/0071-run-history-and-stats.md`, with its line in `docs/architecture/README.md`.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · A report-reading phase gives attribution the type-checker's positions (#246)
-  - Scenario: a `test_agentic.Repo` whose manifest has `verify.tests` writing `r.xml` and `reports: {"tests": "r.xml"}`. WP-01 owns `src/lib/`.
-    - The report's only failure is NUnit `test-case` `svelte-check passes` (suite `nightly-next checks`), with `<message>npm run check failed\nsrc/lib/Saved.svelte:12:5 Type error</message>`.
-    - The console prints `C:\repo\src\lib\Other.svelte(3,1): error TS2322` and `PASSED src/lib/ok.svelte:1`.
-  - Action: `agentic.py verify`.
+- AC-001 · The stop class comes from the table, and unknown stays unknown (#256)
   - Expected:
-    - `suspects` holds `WP-01`, with `src/lib/` among its files;
-    - the tests phase's failure lines (`failing_lines`) do not hold `at src/lib/Saved.svelte:12`;
-    - `verification.scan_lines` holds `at src/lib/Saved.svelte:12`, and a line naming `src/lib/Other.svelte` with `3`;
-    - it holds nothing from the `PASSED` line.
-  - Must not:
-    - change `scan_lines` in console mode;
-    - add more than `MAX_POSITION_LINES` position lines: a report with 60 positions gives 40.
-  - Also: a baseline whose tests phase already failed with another test, then the same verify: `suspects` still holds `WP-01` (the regression keeps the new failure's position lines), and the regression's scan holds no line naming `src/lib/Other.svelte`.
-  - Check: `test_cycle_zd.py`. It fails on `main`.
+    - an `OK` result gives `None`;
+    - `REVIEW` with no `failed_stage` gives `project`;
+    - each table row's opening words followed by more text gives its class;
+    - a `detail` the table does not know, an empty one or `None` gives `unknown`;
+    - a value that is not a dict gives `unknown`.
+  - Must not: classify by a word in the middle of a detail.
+  - Check: `test_cycle_ze.py`. It fails on `main`.
   - WP: WP-01
 
-- AC-002 · validate warns when TypeScript or Svelte packages have no type phase (#246)
+- AC-002 · `save-result` and the fallback stamp the result and append the history (#255, #256)
+  - Scenario: a `test_agentic.Repo`. `.agentic-result.json` holds `{"result": "REVIEW", "failed_stage": "verification", "detail": "a verification phase fails and no work package owns the failure (see verification)", "fix_cycles": 1}`.
+  - Action: `agentic.py save-result .agentic-result.json --run wf_test-1`.
   - Expected:
-    - a manifest whose WP-01 owns `src/app.ts` and whose `verify` has `tests` but no `types` prints one `warning:` line naming `WP-01` and `'types' phase`, and exits 0;
-    - with `verify.types` set, no such warning appears;
-    - a package that owns only `.py` files gets no such warning.
-  - Must not: make validate fail.
-  - Check: `test_cycle_zd.py`. It fails on `main`.
+    - `workflow-result.json` holds `flow_version` equal to `installer.flow_version()` run in the repo, `run_id` `wf_test-1` and `stop_class` `project`;
+    - `history.jsonl` gains one line with those values, the plan's hash and `fix_cycles` 1;
+    - the printed line ends with `[stop: project]`;
+    - without `--run`, after `command_log.reset()` in the repo, `run_id` is the flow's run id;
+    - `launch.run_pipeline`'s source calls `run_history.stamp` and `run_history.record`.
+  - Must not: fail when `history.jsonl` cannot be written (a folder in its place).
+  - Check: `test_cycle_ze.py`. It fails on `main`.
   - WP: WP-02
 
-- AC-003 · Docs and release 2.27.5
+- AC-003 · `agentic.py stats` reports the first-run OK rate (#256)
+  - Scenario: `history.jsonl` with five lines:
+    - plan A: REVIEW (`project`, 2.27.4), then OK (2.27.4);
+    - plan B: OK (2.28.0);
+    - plan C: REVIEW (`environment`, 2.28.0);
+    - one line that is not JSON.
+  - Expected: `stats` prints `runs` 4, `plans` 3, `first_run_ok` 1 and `first_run_ok_rate` 0.33, plus `stops` `{"project": 1, "environment": 1}` and `by_version["2.28.0"]` `{"runs": 2, "ok": 1, "stops": {"environment": 1}}`.
+  - Must not: fail without a history file (`runs` 0, `first_run_ok_rate` null).
+  - Check: `test_cycle_ze.py`. It fails on `main`.
+  - WP: WP-01, through the command (WP-02)
+
+- AC-004 · The receipt shows the version and the class (#255, #256)
+  - Expected: `render_receipt(build_receipt({"result": "REVIEW", "flow_version": "2.28.0", "stop_class": "project"}))`'s Result section holds `flow_version: 2.28.0` and `stop_class: project`.
+  - Must not: change the receipt's sections (`receipt.SECTIONS`).
+  - Check: `test_cycle_ze.py`.
+  - WP: WP-02
+
+- AC-005 · Docs and the 2.28.0 version
   - Expected:
-    - the version is at least 2.27.5, and the notes of 2.27.5 name `246`;
-    - `docs/how-it-works.md` has a line holding `reports` and `position`.
-  - Check: `test_cycle_zd.py`, skipped outside the flow's repo.
+    - the version is 2.28.0, and `NOTES["2.28.0"]` names `255` and `256`;
+    - `implement.md` holds `stop_class` and `agentic.py stats`;
+    - `docs/how-it-works.md` holds `history.jsonl` and `first_run_ok_rate`.
+  - Check: `test_cycle_ze.py`, skipped outside the flow's repo.
   - WP: WP-03
 
 ### Work packages
 
-#### WP-01 · Positions in a report's scan
+#### WP-01 · run_history
 
 - Wave: 1.
-- Files: `.claude/bin/reports.py`, `.claude/bin/verification.py`.
-- ACs: AC-001.
-- Patterns to mirror: `.claude/bin/reports.py:63-98`, `.claude/bin/verification.py:351-359`.
+- Files: `.claude/bin/run_history.py`.
+- ACs: AC-001, AC-003.
+- Patterns to mirror: `.claude/bin/receipt.py:1-58` (pure functions over a record, tolerant of bad types).
 - Gotchas:
-  - `verification.py` has 737 lines (limit 800); neither file is in the quality baseline, so no new line over 120 characters.
-  - Strip `ROOT` from absolute positions is not needed: `attribute` does it.
-  - `failure_positions` returns `{}` on any parse error (`ET.ParseError`, `OSError`, `ValueError`).
-  - `reports.py` imports `re` for `POSITION_TEXT_RE`; `verification.py` imports `POSITION_TEXT_RE` and `failure_positions` from `reports`.
+  - `stamp` imports `installer` and `stage` inside the function, not at module level.
+  - `record` writes `at` as UTC ISO with `Z`.
+  - `stats` sorts a plan's lines by `at`, then by file order.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_ze.py -k ac_001 -k ac_003`.
+
+#### WP-02 · Wiring: save-result, the fallback, stats, the receipt
+
+- Wave: 2 (it runs `run_history`'s code).
+- Depends on: WP-01.
+- Files:
+  - `.claude/bin/agentic.py`;
+  - `.claude/bin/launch.py`;
+  - `.claude/bin/receipt.py`;
+  - `.claude/bin/installer.py`;
+  - `.claude/bin/test_definitions.py`.
+- ACs: AC-002, AC-004.
+- Patterns to mirror: `.claude/bin/agentic.py:338-360`, `.claude/bin/receipt.py:60-103`.
+- Gotchas:
+  - `agentic.py` and `launch.py` keep their long-line counts.
+  - The commands docstring gains `stats`, and the count goes to 45.
 - Validation:
-  - `python3 -m unittest discover -s .claude/bin -p test_reports.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_cycle_zd.py -k ac_001`.
+  - `python3 -m unittest discover -s .claude/bin -p test_definitions.py`;
+  - `python3 -m unittest discover -s .claude/bin -p test_receipt.py`;
+  - `python3 -m unittest discover -s .claude/bin -p test_cycle_ze.py -k ac_002 -k ac_004`.
 
-#### WP-02 · The validate warning
+#### WP-03 · Docs and 2.28.0
 
-- Wave: 1.
-- Files: `.claude/bin/manifest_check.py`.
-- ACs: AC-002.
-- Patterns to mirror: `.claude/bin/manifest_check.py:108-131`.
-- Gotchas: `manifest_check.py` has 761 lines (limit 800).
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zd.py -k ac_002`.
-
-#### WP-03 · Docs and release 2.27.5
-
-- Wave: 2.
-- Files: `docs/how-it-works.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`.
-- ACs: AC-003.
+- Wave: 3.
+- Files: `.claude/commands/implement.md`, `docs/how-it-works.md`, `.claude-plugin/plugin.json`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`.
+- ACs: AC-005.
 - Patterns to mirror: `.claude/bin/upgrade.py:150-160`.
 - Edits:
-  - **`how-it-works.md`:** next to the paragraph on `reports`, one sentence on the position lines; next to validate's warnings, the type-phase warning.
-  - **`NOTES["2.27.5"]`:** one entry naming #246.
-  - **`flow-budget.json`:** the values `test_lean.py` prints, with a `why` naming 2.27.5.
+  - **`implement.md`:** the result's presentation names `flow_version` and `stop_class`, and points to `python3 .claude/bin/agentic.py stats` for the history.
+  - **`how-it-works.md`:** a paragraph on the history and `stats`.
+  - **`NOTES["2.28.0"]`:** the first line of the lot's note, naming #255 and #256.
+  - **`flow-budget.json`:** the values `test_lean.py` prints, with a `why` naming 2.28.0.
 - Validation:
   - `python3 -m unittest discover -s .claude/bin -p test_lean.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_cycle_zd.py -k ac_003`.
+  - `python3 -m unittest discover -s .claude/bin -p test_cycle_ze.py -k ac_005`.
 
 ```json wp-manifest
 {
   "maintainer": true,
   "stack": ["python"],
   "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(python3 .claude/bin/agentic.py quality)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_zd.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zd.py"},
+  "acceptance": {"files": [".claude/bin/test_cycle_ze.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_ze.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
   "work_packages": [
-    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/reports.py", ".claude/bin/verification.py"],
-     "acs": ["AC-001"], "mirror": [".claude/bin/reports.py:63-98", ".claude/bin/verification.py:351-359"]},
-    {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/bin/manifest_check.py"],
-     "acs": ["AC-002"], "mirror": [".claude/bin/manifest_check.py:108-131"]},
-    {"id": "WP-03", "wave": 2, "depends_on": ["WP-01", "WP-02"], "files": ["docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json"],
-     "acs": ["AC-003"], "mirror": [".claude/bin/upgrade.py:150-160"]}
+    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/run_history.py"],
+     "acs": ["AC-001", "AC-003"], "mirror": [".claude/bin/receipt.py:1-58"]},
+    {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"], "files": [".claude/bin/agentic.py", ".claude/bin/launch.py", ".claude/bin/receipt.py", ".claude/bin/installer.py", ".claude/bin/test_definitions.py"],
+     "acs": ["AC-002", "AC-004"], "mirror": [".claude/bin/agentic.py:338-360", ".claude/bin/receipt.py:60-103"]},
+    {"id": "WP-03", "wave": 3, "depends_on": ["WP-02"], "files": [".claude/commands/implement.md", "docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json"],
+     "acs": ["AC-005"], "mirror": [".claude/bin/upgrade.py:150-160"]}
   ]
 }
 ```
 
 ## 9. Test strategy
-- Temporary repos with a written report for the scan.
-- A temporary manifest for validate.
-- `test_cycle_zd.py` is written first.
+- Pure tests for the table and the stats.
+- A temporary repo for `save-result` and `stats`.
+- `test_cycle_ze.py` is written first.
 - The plan is executed by hand.
 
 ## 10. Decisions
 
 | Decision | Discarded | Why |
 |---|---|---|
-| Position lines added to a report's scan (user's choice) | Keep the whole message | The whole message would change the failure lines the baseline compares |
-| Positions from the report's whole failure text and the console | Only the report | The type-checker's output may reach only the console |
-| A warning in validate (user's choice) | An error | xmm-next runs its type check inside `verify.tests` |
-| Version 2.27.5 | 2.28.0 | A fix and a warning |
+| A fixed table of opening words, `unknown` for the rest (user's choice) | Only environment and unknown | It measures more, and `unknown` stays honest |
+| A REVIEW with no `failed_stage` is `project` | `unknown` | The run finished; what is left is pending work in the project's code |
+| An agent returning no report is `flow` | `environment` | It is the flow's agent contract that failed |
+| A plan is a cycle (the hash of `architecture.md`) | The run id | A cycle's reruns share its plan; the run id changes with each run |
+| The `wf_…` id when given, else the flow's run id | Always the flow's | The `wf_…` id is the one people quote |
+| One 2.28.0 for the lot, on `release/2.28` (user's choice) | 2.28.x per item | The user wants one release |
+| The chain WP-01 → WP-02 → WP-03 | Same wave | WP-02 runs WP-01's code |
 
 ## 11. Risks and open questions
-- The cause is read in the code, not confirmed with the run's data. If xmm-next has no report declared, this fix does not cover that run.
-- A path that holds a failure word (`src/errors.ts`) makes its position line count as a failure in the comparison. A baseline taken on 2.27.5 reads the same way, so it is stable; a baseline taken on 2.27.4 is re-taken at the next run's start.
-- Python's `File "x.py", line 12` traceback form is not matched; pytest and most runners also print `path:line`.
-- `POSITION_TEXT_RE` also matches `host.name:8080`; such a line names no package's file, so it changes nothing.
-- An absolute path outside this repo's root (another checkout) is not matched by `attribute`.
-- Rollback: install 2.27.4.
+- A stop text that later changes its opening words falls to `unknown` until the table follows it. A test pins every row against the engines' constants where they exist.
+- The history is local to each repository and is not committed; a fresh clone starts it empty.
+- A REVIEW with no `failed_stage` can also come from the flow, for example a fix limit reached on a flake. The table cannot tell this apart; it counts as `project`.
+- Rollback: install 2.27.5.
 
 ## Annex A · Conflict scan
 
 | Pair | Shared contract | Conflict |
 |---|---|---|
-| WP-01 · WP-02 | None | Disjoint files |
-| WP-01 · existing tests | `failed_tests` and the baseline's `failures` (`test_reports.py`) | Unchanged |
+| WP-01 · WP-02 | `stamp`, `record`, `stats` | Fixed in section 6 |
+| WP-02 · existing tests | The receipt's sections; the command count (`test_definitions.py`) | Sections unchanged; the count is owned |
