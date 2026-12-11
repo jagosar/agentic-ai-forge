@@ -1,176 +1,206 @@
-# Architecture: validate warns when two packages of one wave share a compilation unit, and a sibling's compile error is not a blocker (issue 240; lot 257; agentic-flow 2.28.0)
+# Architecture: an unowned failure that passes when rerun alone is flaky, and the run goes on (issue 241; lot 257; agentic-flow 2.28.0)
 Type: fix · Size: standard
 
 ## 1. Goal
 
-In xmm-next cycle 36, two packages of one wave edited files of the same Go package. A compile error in one package's file broke the other's `go vet` and `go test`, and that package could not fix it: the file was outside its zone. After this change:
-- `validate` warns, once per wave and unit, when two or more packages of one wave own files of the same compilation unit: a Go package (the folder of `.go` files), a TypeScript or Svelte project (the nearest `tsconfig.json`), a Rust crate (the nearest `Cargo.toml`) or a C# project (the nearest folder with a `.csproj`). The architect can merge them or move one to another wave.
-- The implementer's brief says that a compile or type error in a file outside its zone, in a unit shared with a sibling, is not its to fix: it lists it in `not_checked`, not as `BLOCKED`.
+In xmm-next cycle 37 (`wf_2e154bc6-f6c`), isolated acceptance failures that no package owned, and that pass alone, ended the run in `REVIEW` and skipped review and QA. The `retry` key (design 0051, #168) reruns failing tests once, but only in verify phases, and only when every failing test's name matches `retry.pattern`. After this change:
+- `retry.pattern` becomes optional. Without it, a phase's failing tests are rerun once with `retry.command` only when **no package owns any of them** (`attribute` over their names, files and messages finds nothing).
+- The retry also covers the `acceptance` phase of `verify`, when `reports.acceptance` is declared.
+- A rerun that exits 0 marks the phase passed and `flaky`, as today. Both engines then add a pending item `flaky test` for a person (medium severity) for each flaky phase, so the run goes on to review and QA and the pass is never silently green.
 
-Hypotheses (why a sibling's error blocks the other):
-1. The plan put two packages of one wave in one Go package: confirmed by the report.
-2. The implementer treats any failing check of its validation as its own: its brief has no rule for a sibling's file.
-3. validate has no view of compilation units: confirmed, no such check exists.
+Hypotheses:
+1. The acceptance phase is never retried: confirmed, `retry_flaky` is called only from `classify` of the verify phases (`verification.py:677-680`).
+2. Without a pattern no retry can be declared: confirmed, `retry_errors` requires a compiling `pattern`.
+3. A retried pass is only in the result and receipt, not pending: confirmed, no engine reads `verification.flaky`.
 
-Reproduction: a manifest with WP-01 owning `svc/a.go` and WP-02 owning `svc/b.go`, both in wave 1. `agentic.py validate` prints no warning today.
+Reproduction: a manifest with `reports.acceptance` and `retry` without `pattern`; the acceptance command fails on a test named `test_old_thing` that no package owns, and the retry command exits 0. Today `validate` refuses the manifest (`retry: 'pattern' must be a regular expression…`), and with a pattern the acceptance phase still fails verify.
 
 ## 2. Scope
 
 ### Included
-- A new module `units_scan.py` with `shared_unit_warnings`, called from `cmd_validate`.
-- The installer's list, `implementer.md` step 6, `docs/how-it-works.md`, a line in `NOTES["2.28.0"]`.
+- `verification.retry_flaky` (unowned rule, status) and `verification.verify` (the acceptance phase).
+- `manifest_check.retry_errors` (pattern optional; `reports.acceptance` counts).
+- Both engines: a pending item per flaky phase, with a conformance scenario.
+- Docs: `architect.md` (`retry` bullet), `docs/how-it-works.md`, a note in `NOTES["2.28.0"]`.
+- The old tests that pin the old rules: `test_flaky_retry.py`, `test_cycle_k.py`.
 
 ### Excluded (non-goals)
-- An error: it stays a warning (the user chose a warning plus the brief rule).
-- Other units (Java modules, Python packages): not detected.
-- Changing how the flow attributes a failure.
+- A retry without `reports`: the tests are read by name.
+- A second retry, or retrying owned failures without a pattern.
+- The stop gate: unchanged.
 
 ## 3. Stack
-Python 3.9+, standard library only. No annotations.
+Python 3.9+ (standard library), Node for the native workflow. No annotations in Python.
 
 ## 4. Repository structure
 ```
-.claude/bin/units_scan.py         WP-01  new: unit_of, shared_unit_warnings
-.claude/bin/agentic.py            WP-02  cmd_validate prints shared_unit_warnings
-.claude/bin/installer.py          WP-02  INSTALL_BIN gains units_scan
-.claude/agents/implementer.md     WP-02  step 6: a sibling's compile error goes in not_checked
-docs/how-it-works.md              WP-02  one sentence near the validate warnings
-.claude/bin/upgrade.py            WP-02  a line in NOTES["2.28.0"]
-.claude/flow-budget.json          WP-02
-.claude/bin/test_cycle_zi.py      AT
+.claude/bin/verification.py          WP-01  retry_flaky: pattern optional, unowned rule, status ok; verify retries acceptance
+.claude/bin/manifest_check.py        WP-01  retry_errors: pattern optional, reports.acceptance counts
+.claude/bin/test_flaky_retry.py      WP-01  update the old rules
+.claude/bin/test_cycle_k.py          WP-01  update the old rule
+.claude/workflows/agentic-implement.js  WP-02  noteRetried: pending per flaky phase
+.claude/bin/pipeline.py              WP-02  note_retried
+.claude/bin/pipeline_parts.py        WP-02  RETRIED_PROBLEM
+.claude/bin/conformance.json         WP-02  a scenario
+.claude/commands/architect.md        WP-03
+docs/how-it-works.md                 WP-03
+.claude/bin/upgrade.py               WP-03
+.claude/flow-budget.json             WP-03
+.claude/bin/test_cycle_zj.py         AT
 ```
 
 ## 4b. Existing code context
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| A scan module beside manifest_check | `.claude/bin/pins_scan.py:1-30` | Module docstring naming the design; imports only `core` and the standard library | read |
-| validate's warnings | `.claude/bin/agentic.py:222-235` | Add `+ shared_unit_warnings(manifest)` to the printed list; import it beside the other imports (`.claude/bin/agentic.py:108-125`) | read |
-| A warning over the packages, grouped by wave | `.claude/bin/manifest_check.py:110-133` | `wp.get("wave")` an int; ids via `wp["id"]`; folders end in `/` | read |
-| Folder entries expanded on disk | `.claude/bin/manifest_check.py:138-145` | `ROOT / entry`, `rglob("*")`, `is_file()` | read |
-| The installer's list | `.claude/bin/installer.py:20-23` | Append `units_scan` | read |
-| The implementer's step 6 and `not_checked` | `.claude/agents/implementer.md:66` | One sentence after "…lists the check for a person." | read |
-| Test helper | `.claude/bin/test_agentic.py:46-75` | `Repo(manifest)`, `repo.write(rel, text)`, `repo.run("validate")` | read |
-| `manifest_check.py` is at 797 of 800 lines | `.claude/bin/manifest_check.py:1-20` | That is why the check is a new module | read |
+| The retry | `.claude/bin/verification.py:145-166` | Reads `failed_tests(ROOT / rel)` (`[{"name","file","message"}]`); returns `dict(phase, passed=True, flaky=names)` on exit 0 | read |
+| verify and its acceptance phase | `.claude/bin/verification.py:449-458`, `.claude/bin/verification.py:670-700` | `classify` runs `retry_flaky` on verify phases; the acceptance phase is appended after; the output's `flaky` lists every phase with `flaky` | read |
+| Attribution | `.claude/bin/verification.py:460-480` | `attribute(manifest, lines)` → `{wp: {...}}`, empty when nobody owns | read |
+| The retry validation | `.claude/bin/manifest_check.py:451-470` | 797 of 800 lines: change, do not grow by more than 3 | read |
+| Old tests that pin the old rules | `.claude/bin/test_flaky_retry.py:46-66`, `.claude/bin/test_cycle_k.py:79-92` | `retry` without `pattern` and `reports: {"acceptance": …}` with `RETRY` are asserted invalid today: update both to the new rule (valid) | read |
+| Engines' verification | `.claude/workflows/agentic-implement.js:1345-1349`, `.claude/bin/pipeline.py:658-666` | `run.verification = lastJson(v.output)` / `run["verification"] = lines_json(v["output"])`: wrap it, no new line in `runAfterPlan`/`judge` (both near the function limit) | read |
+| Pending lists | `.claude/workflows/agentic-implement.js:545-553`, `.claude/workflows/agentic-implement.js:900-907`, `.claude/bin/pipeline.py:438-446` | `flakyPending` / `self.flaky_pending`, items `{type: 'flaky test', severity: 'medium', tier: 'floor', wp, problem, tests}` | read |
+| The shared text constants | `.claude/bin/pipeline_parts.py:90-102`, `.claude/workflows/agentic-implement.js:436-440` | Same text in both engines | read |
+| Conformance | `.claude/bin/test_pipeline.py:160-175`, `.claude/bin/test_cycle_c.py:30-45` | Scenarios compare `result` and the sorted `pending` types | read |
+| Release notes | `.claude/bin/upgrade.py:156-166` | upgrade.py is at 800 lines: extend the #240 string, add no line | read |
 
 ## 5. Data model
-None.
+
+```
+"retry": {"command": "pwsh -File build/Invoke-Tests.ps1 -Name {tests}"}          # new: no pattern → unowned only
+"retry": {"pattern": "^e2e_", "command": "npx playwright test {tests}"}          # today
+pending item: {"type": "flaky test", "severity": "medium", "tier": "floor", "wp": null,
+               "problem": RETRIED_PROBLEM, "phase": "<phase>", "tests": [names]}
+```
 
 ## 6. Contracts between modules
 
 ```python
-# .claude/bin/units_scan.py
-TS_SUFFIXES = (".ts", ".tsx", ".mts", ".cts", ".svelte")
+# .claude/bin/verification.py
+def retry_flaky(manifest, phase, started):  # -> phase dict
+    """As today, with: no 'pattern' in retry → retry only when attribute(manifest, lines) is empty, where lines are
+    each failing test's name, file and message; a 'pattern' → today's rule (every name matches). A retry that exits 0
+    returns dict(phase, passed=True, flaky=names, status="ok", retry={...})."""
+# verify(): the acceptance phase (not when skipped) goes through retry_flaky(manifest, phase, started) before it is
+# appended; report_path(manifest, "acceptance") is its report.
 
-def unit_of(rel):  # str (a relative file path) -> (kind, folder) or None
-    """('go', parent folder) for .go; ('ts', the nearest folder holding tsconfig.json) for TS_SUFFIXES;
-    ('rust', the nearest folder holding Cargo.toml) for .rs; ('csharp', the nearest folder holding a *.csproj) for
-    .cs. The search walks up from the file's folder to the repository root, inclusive; None when nothing is found or
-    the suffix is none of those. folder is a relative POSIX path, '.' for the root."""
+# .claude/bin/manifest_check.py
+def retry_errors(manifest):  # -> list of str
+    """'pattern' optional (when present it must compile, same text as today); 'command' as today; `reports` needs an
+    entry for a verify phase OR 'acceptance' (text: "retry: needs a `reports` entry for a verify phase or acceptance,
+    to read the failing tests by name.")."""
 
-def shared_unit_warnings(manifest):  # -> list of str
-    """One warning per (wave, unit) that two or more packages of that wave own files of, sorted by wave then folder:
-    f"wave {wave}: {', '.join(sorted(ids))} own files of the same {label} ({folder}/): a compile error in one blocks "
-    "the others' checks; merge them or put them in different waves"
-    where label is 'Go package', 'TypeScript project', 'Rust crate' or 'C# project'. A file entry counts as it is,
-    even if it does not exist yet; a folder entry counts the files under it on disk. Packages without an int wave or
-    a files list are skipped."""
+# .claude/bin/pipeline_parts.py and .claude/workflows/agentic-implement.js (same text)
+RETRIED_PROBLEM = "these tests failed, and passed when rerun alone: a person decides whether they are flaky"
+# pipeline.Pipeline.note_retried(verification) -> verification; JS noteRetried(verification) -> verification:
+# for each {"phase", "tests"} in verification.flaky (absent or not a list → nothing), push the pending item of
+# section 5 unless one with the same phase and tests is already there; return verification unchanged.
 ```
 
 ## 7. Conventions
-- Mirror the modules' style; lines ≤120, functions ≤60.
-- No annotations, against `.claude/rules/agentic/python.md`: the flow's code runs on Python 3.9 and has none (plan wins).
-- A unit at the repository root prints `(./)`.
+- Mirror the modules' style; lines ≤120, functions ≤60, files ≤800 (JS ≤1420 per the quality baseline).
 - Tests named `test_ac_00N_<behaviour>`.
-- Release on `release/2.28`; archived as `docs/architecture/0075-shared-units.md`.
+- Release on `release/2.28`; archived as `docs/architecture/0076-unowned-retry.md`.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · Two packages of one wave in one Go package are warned once
-  - Scenario: a `Repo` with WP-01 `["svc/a.go"]`, WP-02 `["svc/b.go"]`, wave 1, and WP-03 `["src/c.py"]`, wave 2.
-  - Action: `agentic.py validate`.
-  - Expected: exit 0 and exactly one line starting `warning: wave 1: WP-01, WP-02 own files of the same Go package (svc/)`.
-  - Must not: warn when WP-02 is in wave 2, or when it owns `other/b.go`.
-  - Check: `test_cycle_zi.py`. Fails before the change.
+- AC-001 · An unowned failure is retried without a pattern, in verify phases and acceptance
+  - Scenario: `retry_flaky` with a temp `ROOT`, a JUnit report failing `test_old_thing` (file `tests/old.py`), `retry = {"command": "runner {tests}"}`, `run_command` mocked to exit 0, a manifest whose packages own `src/a.py`.
+  - Expected: the phase comes back `passed: True`, `status: "ok"`, `flaky: ["test_old_thing"]`, and the command was `["runner", "test_old_thing"]`.
+  - Must not: retry when a failing test's name, file or message names a package's file or one of its `acs` (`src/a.py`, `AC-001` with WP-01 `acs: ["AC-001"]`); retry an unread report.
+  - And: `verify` on a `Repo` with `reports.acceptance`, an acceptance command that writes a failing report and exits 1, and a retry script that exits 0 → exit 0, `flaky` holds `{"phase": "acceptance", "tests": [...]}`.
+  - Check: `test_cycle_zj.py`. Fails before the change.
   - WP: WP-01
 
-- AC-002 · TS, Rust and C# units come from their markers
-  - Expected:
-    - With `web/tsconfig.json` on disk, WP-01 `["web/src/a.ts"]` and WP-02 `["web/lib/"]` holding `web/lib/x.svelte`, both wave 1 → one warning naming `TypeScript project (web/)`. Without the tsconfig → none.
-    - `crate/Cargo.toml` on disk, WP-01 `["crate/src/a.rs"]`, WP-02 `["crate/src/b.rs"]`, wave 1 → `Rust crate (crate/)`.
-    - `app/App.csproj` on disk, WP-01 `["app/A.cs"]`, WP-02 `["app/B.cs"]`, wave 1 → `C# project (app/)`.
-  - Must not: count a folder entry with no such file under it.
-  - Check: `test_cycle_zi.py`.
+- AC-002 · validate accepts the new shapes
+  - Expected: `{"command": "x {tests}"}` with `reports: {"tests": …}` or `reports: {"acceptance": …}` → no `retry` error; `{"pattern": "(", …}` → the pattern error; no `reports` → the reports error naming `acceptance`.
+  - Must not: accept a command without `{tests}`.
+  - Check: `test_cycle_zj.py`; the updated `test_flaky_retry.py` and `test_cycle_k.py`.
   - WP: WP-01
 
-- AC-003 · The brief and docs
-  - Expected: `implementer.md` step 6 has a sentence holding `sibling`, `not_checked` and `BLOCKED`; `docs/how-it-works.md` mentions `compilation unit`; `units_scan` is in `installer.INSTALL_BIN`; `NOTES["2.28.0"]` names 240 and keeps 242, 252, 255 and 256.
-  - Must not: drop the older notes.
-  - Check: `test_cycle_zi.py` (docs parts skipped outside the flow's repo).
+- AC-003 · Both engines list a retried pass for a person and go on
+  - Scenario: a conformance scenario `a retried test that passed is listed for a person`: verify exits 0 with `flaky: [{"phase": "acceptance", "tests": ["test_old_thing"]}]`.
+  - Expected: both engines reach `OK` with `pending` types `["flaky test"]`, and agree.
+  - Must not: stop the run, or add the item twice when verification runs again with the same list.
+  - Check: `test_cycle_zj.py` (the conformance helper of `test_cycle_c.py`).
   - WP: WP-02
+
+- AC-004 · Docs and note
+  - Expected: `architect.md`'s `retry` bullet says the pattern is optional and names `acceptance`; `docs/how-it-works.md` holds `passes when rerun alone`; `NOTES["2.28.0"]` names 241 and keeps 240, 242, 252, 255, 256.
+  - Must not: drop older notes.
+  - Check: `test_cycle_zj.py`, skipped outside the flow's repo.
+  - WP: WP-03
 
 ### Work packages
 
-#### WP-01 · The scan
+#### WP-01 · The retry rule
 
-- Wave: 1. Files: `.claude/bin/units_scan.py`. ACs: AC-001, AC-002.
-- Patterns to mirror: `.claude/bin/pins_scan.py:1-30`, `.claude/bin/manifest_check.py:110-133`.
+- Wave: 1. Files: `.claude/bin/verification.py`, `.claude/bin/manifest_check.py`, `.claude/bin/test_flaky_retry.py`, `.claude/bin/test_cycle_k.py`. ACs: AC-001, AC-002.
+- Patterns to mirror: `.claude/bin/verification.py:145-166`, `.claude/bin/manifest_check.py:451-470`.
 - Gotchas:
-  - Imports: `from core import ROOT` and the standard library only.
-  - The walk stops at `ROOT`; guard `OSError` on disk reads (a vanished folder) and skip the entry.
-  - One package with two files in one unit is no warning: count distinct package ids.
-  - `C#`: a folder holds a project when `any(folder.glob("*.csproj"))`.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zi.py -k ac_001 -k ac_002`.
+  - `attribute` is defined later in the same module: call it at run time, no import.
+  - `phase["report"]` of the acceptance phase is `"read"` when a report was read, as for the verify phases.
+  - manifest_check.py stays ≤800 lines.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zj.py -k ac_001 -k ac_002`; `python3 -m unittest discover -s .claude/bin -p test_flaky_retry.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_k.py`.
 
-#### WP-02 · Wiring, brief and docs
+#### WP-02 · The engines
 
-- Wave: 2: it imports `units_scan` in `agentic.py` (every `agentic.py` call fails until the module exists), and the budget counts WP-01's code.
-- Files: `.claude/bin/agentic.py`, `.claude/bin/installer.py`, `.claude/agents/implementer.md`, `docs/how-it-works.md`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`. ACs: AC-003.
-- Patterns to mirror: `.claude/bin/agentic.py:222-235`, `.claude/bin/installer.py:20-23`, `.claude/bin/upgrade.py:156-166`.
-- Gotchas: `code_lines` and `prompt_bytes` to the values `test_lean.py` prints, appending "; 0075 (issue 240: …)" to the `why`.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_lean.py`; `python3 -m unittest discover -s .claude/bin -p test_definitions.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_zi.py -k ac_003`.
+- Wave: 1 (reads `verification.flaky`, already in verify's output today). Files: `.claude/workflows/agentic-implement.js`, `.claude/bin/pipeline.py`, `.claude/bin/pipeline_parts.py`, `.claude/bin/conformance.json`. ACs: AC-003.
+- Patterns to mirror: `.claude/workflows/agentic-implement.js:900-907`, `.claude/bin/pipeline.py:438-446`.
+- Gotchas: wrap the existing assignment (`run.verification = noteRetried(lastJson(v.output))`) so `runAfterPlan` and `judge` do not grow; `wp: null` in the item.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`; `node .claude/bin/test_workflow.mjs`; `python3 -m unittest discover -s .claude/bin -p test_cycle_zj.py -k ac_003`.
+
+#### WP-03 · Docs and note
+
+- Wave: 2 (the budget counts WP-01's and WP-02's code). Files: `.claude/commands/architect.md`, `docs/how-it-works.md`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`. ACs: AC-004.
+- Patterns to mirror: `.claude/commands/architect.md:226`, `.claude/bin/upgrade.py:156-166`.
+- Gotchas: keep the `- **`retry`` bullet's start (`test_cycle_k.py:96`) and a line with both `flaky` and `retry` in implement.md (untouched). Budget: values from `test_lean.py`, appending "; 0076 (issue 241: …)" to the `why`.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_lean.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_zj.py -k ac_004`; `python3 -m unittest discover -s .claude/bin -p test_cycle_k.py`.
 
 ```json wp-manifest
 {
   "maintainer": true,
   "stack": ["python"],
-  "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(python3 .claude/bin/agentic.py quality)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_zi.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zi.py"},
+  "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(node .claude/bin/test_workflow.mjs)", "Bash(python3 .claude/bin/agentic.py quality)"],
+  "acceptance": {"files": [".claude/bin/test_cycle_zj.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zj.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
   "pins": {"untouched": [{"file": "acceptance/test_docs.py", "reason": "it checks only that README links docs/how-it-works.md, which stays"}]},
   "work_packages": [
-    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/units_scan.py"],
-     "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/pins_scan.py:1-30", ".claude/bin/manifest_check.py:110-133"]},
-    {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"],
-     "files": [".claude/bin/agentic.py", ".claude/bin/installer.py", ".claude/agents/implementer.md", "docs/how-it-works.md", ".claude/bin/upgrade.py", ".claude/flow-budget.json"],
-     "acs": ["AC-003"], "mirror": [".claude/bin/agentic.py:222-235", ".claude/bin/installer.py:20-23", ".claude/bin/upgrade.py:156-166"]}
+    {"id": "WP-01", "wave": 1, "depends_on": [],
+     "files": [".claude/bin/verification.py", ".claude/bin/manifest_check.py", ".claude/bin/test_flaky_retry.py", ".claude/bin/test_cycle_k.py"],
+     "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/verification.py:145-166", ".claude/bin/manifest_check.py:451-470"]},
+    {"id": "WP-02", "wave": 1, "depends_on": [],
+     "files": [".claude/workflows/agentic-implement.js", ".claude/bin/pipeline.py", ".claude/bin/pipeline_parts.py", ".claude/bin/conformance.json"],
+     "acs": ["AC-003"], "mirror": [".claude/workflows/agentic-implement.js:900-907", ".claude/bin/pipeline.py:438-446"]},
+    {"id": "WP-03", "wave": 2, "depends_on": ["WP-01", "WP-02"],
+     "files": [".claude/commands/architect.md", "docs/how-it-works.md", ".claude/bin/upgrade.py", ".claude/flow-budget.json"],
+     "acs": ["AC-004"], "mirror": [".claude/commands/architect.md:226", ".claude/bin/upgrade.py:156-166"]}
   ]
 }
 ```
 
 ## 9. Test strategy
-- `test_cycle_zi.py` written first; `Repo` writes the files and markers; `validate`'s stdout is read.
+- `test_cycle_zj.py` first: unit tests of `retry_flaky` with mocks (as `test_flaky_retry.py`), a `Repo` verify for the acceptance phase, the conformance scenario, the docs.
 - Executed by hand by the maintainer.
 
 ## 10. Decisions
 
 | Decision | Discarded | Why |
 |---|---|---|
-| Warning plus brief rule (user) | Only one of them | The warning prevents it at design time; the rule keeps a run going when the plan still shares a unit |
-| Go, TS/Svelte, Rust and C# (user) | Go and TS only | Deterministic markers; cheap to add |
-| A new module | Inside manifest_check | That file is at 797 of 800 lines |
-| Printed by `cmd_validate` beside the other warnings | Inside `complexity_warnings` | Keeps manifest_check untouched |
+| Extend `retry`: no pattern means unowned only (user) | Automatic rerun of failing files | Opt-in, deterministic, the project's own isolated command |
+| A pending item for every flaky phase (user) | Result and receipt only | Never silently green; it also covers browser retries of design 0051, which were only in the receipt |
+| One `retry.command` for verify phases and acceptance | A second command | One runner per project is the common case; a separate key can come later |
 
 ## 11. Risks and open questions
-- A large folder entry costs an `rglob`; the same as the type-check warning of design 0070.
-- Go test files (`_test.go`) of an external test package (`package x_test`) share the folder but compile apart; they are still counted. A false warning, never an error.
+- A real regression that passes alone (a test-order dependency) is let through as flaky; it stays pending for a person.
 - Rollback: install 2.27.5.
 
 ## Annex A · Conflict scan
 
 | Pair | Shared contract | Conflict |
 |---|---|---|
-| WP-01 · WP-02 | `shared_unit_warnings(manifest)` | WP-02 imports it: wave 2, by implementation |
+| WP-01 · WP-02 | `verification.flaky` in verify's output (already today) | None: WP-02 reads the existing shape; same wave by signature |
+| WP-01 · old tests | `test_flaky_retry.py`, `test_cycle_k.py` | Owned by WP-01 and updated to the new rule |
