@@ -1,200 +1,201 @@
-# Architecture: the hook's root check follows a `cd` anywhere before agentic.py, resolved from the agent's directory (lot 257; agentic-flow 2.28.0)
-Type: fix · Size: small
+# Architecture: the plan names the package that builds what acceptance reads, and STALE BUILD holds only that package and later waves (issue 252; lot 257; agentic-flow 2.28.0)
+Type: fix · Size: standard
 
 ## 1. Goal
 
-The 2.27.4 root check (`gate_guard.misplaced_flow_command`, design 0069) refuses a relative `python3 .claude/bin/agentic.py` run from a directory that lacks it. It knows only a `cd "<dir>" &&` at the very start of the command, and it resolves that directory against the hook's own working directory rather than the agent's. Two false refusals follow:
-- a command that moves to the root partway through, as in `python3 - <<'EOF' … EOF\ncd ../.. && python3 .claude/bin/agentic.py quality`, run from `.claude/bin`, is refused;
-- a leading relative `cd ../.. && python3 .claude/bin/agentic.py …` is resolved against the wrong directory.
-
-The maintainer hit the first case on this branch: the hook refused a correct command.
+`acceptance.build` (design 0065) makes the stop gate refuse a finished package with `STALE BUILD` when the build output acceptance reads is older than its sources. It holds every package, in every wave, and tells each one to run the build. In xmm-next run `wf_7f5a6720-940` (2.27.3), the plan built the SPA only in wave 3 (WP-04). Every wave-1 package was refused with `STALE BUILD` and told to run a build the plan forbade it, and WP-01 and WP-05 ended `BLOCKER`.
 
 After this change:
-- The command is first **masked**: heredoc bodies and the inside of quoted strings become `x`, keeping every position. `cd` and `agentic.py` are only looked for in the masked text, so a `cd` inside `echo "a; cd x"` or inside a heredoc body is not a `cd`.
-- For each relative `agentic.py` invocation, the effective directory is the result of the `cd` commands before it (at the start of the command, a line, or after `;`, `&&`, `||` or `|`), applied in order from the caller's `cwd`. With no such `cd`, it is `cwd`.
-- A relative target resolves against the directory so far.
-- The directory is **unknown**, and nothing is refused, when a `cd` before the invocation has no target (`cd` alone goes to `$HOME`), a target holding `$`, a backtick, `~`, a quote or a parenthesis, or a target starting with `-` (`cd -`, `cd -P /x`); or when the masked text before the invocation holds `(` or `)` and a `cd` (a subshell may undo it).
-- An `agentic.py` invocation at the start of a line is now checked too.
-- The refusal text is unchanged.
+- `acceptance.build.by` (optional) names the package that builds the output.
+- When the build is stale, the stop gate lets through, without running acceptance, a package in a wave before the builder's, and any other package of the builder's wave. It holds, as today, the builder and every package of a later wave.
+- The `STALE BUILD` line names the builder and its wave.
+- `validate` rejects a `by` that is not a package of the manifest, and warns when `build` has no `by`. Without `by`, behaviour is unchanged.
 
-Reproduction: on this branch (2.28.0 in progress), the hook refused `cd ../.. && python3 .claude/bin/agentic.py quality`, preceded by a heredoc, with `cwd` `.claude/bin`. It answered `Your shell is in <repo>/.claude/bin, not the repository root …`.
+Reproduction: a manifest with `acceptance.build` and packages in waves 1 and 2, the output older than its sources. WP-01 (wave 1) reports `DONE`, and the hook refuses it with `STALE BUILD`, although only WP-03 (wave 2) builds.
 
 ## 2. Scope
 
 ### Included
-- `gate_guard.misplaced_flow_command` and its helpers.
-- A line in `NOTES["2.28.0"]`.
+- `stage.stale_build` (the text) and `stage.gate_check` (who is held).
+- `manifest_check`: the `by` error and the missing-`by` warning.
+- Docs: `architect.md` (the `acceptance.build` bullet), `docs/how-it-works.md` (the stop gate paragraph), a line in `NOTES["2.28.0"]`.
 
 ### Excluded (non-goals)
-- `pushd`, and `cd` inside an `if`: not followed.
-- A full shell parser: the masking and the fail-open cases above are the whole model.
-- The repeat guard (design 0069), which is unchanged.
+- `agentic.py acceptance` keeps refusing to run on a stale build for everyone (exit 3). Only its text changes: it names the builder.
+- The flow never builds; the verification phases are unchanged.
+- Several builders, or one per output: one `by`.
 
 ## 3. Stack
-Python 3.9+ (standard library only).
+Python 3.9+, standard library only. No annotations (the hook's path).
 
 ## 4. Repository structure
 ```
-.claude/bin/gate_guard.py                WP-01  effective_directory; misplaced_flow_command uses it
-.claude/bin/upgrade.py                   WP-02  a line in NOTES["2.28.0"]
-.claude/flow-budget.json                 WP-02
-.claude/bin/test_cycle_zg.py             AT
+.claude/bin/stage.py              WP-01  stale_build names the builder; build_waits; gate_check lets earlier waves through
+.claude/bin/manifest_check.py     WP-02  build_errors(at, table) checks by; build_by_warnings
+.claude/commands/architect.md     WP-03  the acceptance.build bullet gains by
+docs/how-it-works.md              WP-03  the stop gate paragraph
+.claude/bin/upgrade.py            WP-03  a line in NOTES["2.28.0"]
+.claude/flow-budget.json          WP-03
+.claude/bin/test_cycle_zh.py      AT
 ```
 
 ## 4b. Existing code context
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| The root check, with a leading `cd` only, resolved without `cwd` | `.claude/bin/gate_guard.py:15-17`, `.claude/bin/gate_guard.py:27-43` | Replace `CD_PREFIX_RE` with `effective_directory`; keep the refusal text and the `bare` command in it (without the `cd` that the suggestion replaces) | read |
-| Tests that pin today's hook behaviour | `.claude/bin/test_cycle_zc.py:93-106` | They must stay green: a misplaced command from `src/` is refused, a leading absolute `cd "<repo>" &&` passes, and no `cwd` and no `cd` passes | read |
-| The claim hint of `core.py` (`First of all, run`), on the same hook path but not `gate_guard` | `.claude/bin/test_cycle_za.py:40-53` | Kept green; not touched | read |
-| `gate_guard` is on the hook's path | `.claude/bin/gate_guard.py:1-12` | Standard library and `core` only | read |
-| The release notes | `.claude/bin/upgrade.py:150-165` | One more line in `NOTES["2.28.0"]`, after #242's | read |
+| The stale check and its text | `.claude/bin/stage.py:359-375` | `how` is the clause after `; `; keep the start `STALE BUILD: <src> is newer than the newest build output (<out>)` and `STALE BUILD: no build output in` | read |
+| The agent command that prints it and exits 3 | `.claude/bin/stage.py:377-385` | Unchanged | read |
+| The stop gate | `.claude/bin/stage.py:545-575` | The stale hold sits after `unchanged_since_stage`; a package let through returns `None` before `acceptance_argv` | read |
+| The refusal around the line | `.claude/bin/guardrail.py:345-352` | Unchanged: it keys on `failing[0].startswith("STALE BUILD")` | read |
+| Packages by id | `.claude/bin/core.py:251-252` | `wps(manifest)`, already imported in stage.py (`stage.py:15-22`) | read |
+| The build validation | `.claude/bin/manifest_check.py:273-282`, `.claude/bin/manifest_check.py:291-302` | `build_errors(at)` is called in `package_errors(manifest, table, …)`, where `table` is `{id: wp}` | read |
+| Warnings chain | `.claude/bin/manifest_check.py:110-160` | `complexity_warnings` returns `warnings + type_check_warnings(manifest)`; add `+ build_by_warnings(manifest)`. The file is 787 lines (limit 800): stay compact | read |
+| Tests that pin today's behaviour | `.claude/bin/test_cycle_z.py:1-135` | Must stay green: the `STALE` prefix, exit 3, the gate refusing WP-01 with no `by`, the validate error counted once, a build without `by` validating with exit 0 | read |
+| Test fixtures | `.claude/bin/test_agentic.py:34-42`, `.claude/bin/test_faster_runs.py:28-29` | `MANIFEST`: WP-01 and WP-02 in wave 1, WP-03 in wave 2; `SCOPED`, `ACCEPTANCE` | read |
+| Docs | `.claude/commands/architect.md:219`, `docs/how-it-works.md:417` | One clause each | read |
+| Release notes | `.claude/bin/upgrade.py:156-164` | One more line in `NOTES["2.28.0"]` | read |
 
 ## 5. Data model
-None.
+
+```
+"acceptance": {"build": {"outputs": ["next/bin/"], "sources": ["web/src/"], "by": "WP-04"}}
+```
+`by`: optional, a work package id of the same manifest.
 
 ## 6. Contracts between modules
 
 ```python
-# .claude/bin/gate_guard.py
-QUOTED_RE = re.compile(r""""(?:\\.|[^"\\])*"|'[^']*'""")
-HEREDOC_RE = re.compile(r"""<<-?[ \t]*(["']?)(\w+)\1[^\n]*\n(.*?)(?:^[ \t]*\2[ \t]*$|\Z)""", re.S | re.M)
-CD_RE = re.compile(r"""(?:^|\n|;|&&|\|\|)[ \t]*cd(?:[ \t]+(?:"([^"]*)"|'([^']*)'|([^\s;&|]+)))?(?![^\s;&|])""")
-RELATIVE_RE = re.compile(r"(?:^|\n|;|&&|\|\|?)[ \t]*(python3?[ \t]+\.claude/bin/agentic\.py\b)")
-UNKNOWN_TARGET_RE = re.compile(r"""[$`~"'()]|^-""")
-SUBSHELL_RE = re.compile(r"[()]")
+# .claude/bin/stage.py
+def stale_build(manifest):  # -> str or None
+    """As today, but when build.by names a package of the manifest, the clause after '; ' is
+    f"{by} builds it in wave {wave}: run the build ({command}) before acceptance; before that wave the tests that "
+    "read it cannot pass."
+    Without by (or a by that names no package), the clause is today's: f"run the build ({command}) before acceptance."""
 
-def masked(command):  # str -> str
-    """command with the body of each heredoc (HEREDOC_RE group 3), then the inside of each quoted string (QUOTED_RE,
-    without its quotes), replaced by 'x' character for character: len(masked(c)) == len(c) always."""
+def build_waits(manifest, owner_id):  # -> bool
+    """True when acceptance.build is a dict whose by names a package of the manifest, owner_id is another package of
+    the manifest, and both have int waves with owner's wave <= the builder's. False otherwise (no by, AT, QA…)."""
 
-def effective_directory(command, cwd, position):  # str, str or None, int -> str or None
-    """The resolved directory (str(Path.resolve())) the command runs in at `position`, an index in `command`: the cd
-    commands matched by CD_RE in masked(command) before `position`, applied in order from cwd, each target read from
-    the ORIGINAL command at the matched group's span and joined to the directory so far when relative. None (unknown)
-    when a cd has no target group, a target matches UNKNOWN_TARGET_RE, a cd is found and SUBSHELL_RE finds a
-    parenthesis in masked(command)[:position], there is neither a cwd nor an absolute first target, or resolving raises
-    OSError, RuntimeError or ValueError."""
+# gate_check: `if stale and build_waits(manifest, owner_id): return None` before the stale refusal; no denial counted,
+# acceptance not run.
 
-def misplaced_flow_command(command, cwd):  # str, str or None -> str or None
-    """None, or the refusal for the first RELATIVE_RE match in masked(command) whose effective_directory(command, cwd,
-    m.start(1)) is known, is not ROOT.resolve() and holds no .claude/bin/agentic.py. The text, as today:
-    f'Your shell is in {directory}, not the repository root: run it as `cd "{root}" && {suggestion}`.'
-    where directory is the effective directory and suggestion is command[m.start(1):].strip(), from the python word of
-    that invocation to the end (for "cd /tmp && python3 .claude/bin/agentic.py quality" it is
-    "python3 .claude/bin/agentic.py quality")."""
+# .claude/bin/manifest_check.py
+def build_errors(at, table):  # -> list of str
+    """Today's shape error, plus, when build is a dict with "by" and by is not a key of table, exactly:
+    "acceptance: 'build.by' must name a work package of this manifest." """
+
+def build_by_warnings(manifest):  # -> list of str
+    """When acceptance.build is a dict without "by", exactly one warning:
+    "acceptance.build has no 'by': name the package that builds the output, so STALE BUILD does not hold the packages "
+    "of earlier waves." Else []."""
 ```
 
 ## 7. Conventions
-- Mirror the module's style.
-- Lines of at most 120 characters.
+- Mirror the modules' style; lines ≤120, functions ≤60, files ≤800.
 - Tests named `test_ac_00N_<behaviour>`.
-- Release: on `release/2.28`; a line in `NOTES["2.28.0"]`.
-- Archived by the maintainer as `docs/architecture/0073-gate-guard-cd.md`, with its line in `docs/architecture/README.md`.
+- Release on `release/2.28`; archived by the maintainer as `docs/architecture/0074-build-by.md`.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · A `cd` to the root anywhere before agentic.py is followed, resolved from the agent's directory
-  - Scenario: a `test_agentic.Repo` with `src/` and a `.claude/bin/agentic.py` file. The hook is called with `cwd` `<repo>/src`.
-  - Expected (no refusal):
-    - `cd .. && python3 .claude/bin/agentic.py open-stage 1` (a relative leading cd);
-    - `python3 - <<'EOF'\nprint(1)\nEOF\ncd .. && python3 .claude/bin/agentic.py quality` (a cd partway through);
-    - `cd /tmp; cd "<repo>" && python3 .claude/bin/agentic.py quality` (the last cd counts);
-    - `cd "$ROOT" && python3 .claude/bin/agentic.py quality` and `cd -P /tmp && python3 .claude/bin/agentic.py quality` (unknown targets);
-    - with `cwd` `<repo>`: `echo "a; cd x" && python3 .claude/bin/agentic.py quality` (a cd inside quotes),
-      `(make; cd /tmp); python3 .claude/bin/agentic.py quality` (a subshell) and
-      `cat > f <<'EOF'\ncd /tmp\nEOF\npython3 .claude/bin/agentic.py quality` (a cd inside a heredoc body).
-  - Expected (refused, with `Your shell is in`):
-    - `cd .. && python3 .claude/bin/agentic.py open-stage 1` with `cwd` `<repo>/src/deep`, where `..` is `src`;
-    - `python3 .claude/bin/agentic.py open-stage 1` with `cwd` `<repo>/src`, as today;
-    - `cd /tmp && python3 .claude/bin/agentic.py quality` with `cwd` `<repo>`: the refusal holds `Your shell is in /tmp` (resolved) and contains `&& python3 .claude/bin/agentic.py quality\``.
-  - Must not:
-    - follow `cd` inside a word (`abcd x && …`) or take the next line's word as the target of a bare `cd`;
-    - change the refusal text's start;
-    - break `test_cycle_zc.py`'s and `test_cycle_za.py`'s hook tests.
-  - Check: `test_cycle_zg.py`. The first two cases fail on the code before this change.
+- AC-001 · Before the builder's wave, a stale build does not hold a package
+  - Scenario: `BuildCase` of `test_cycle_z.py` with `build` plus `"by": "WP-03"` (wave 2); the output older than its source.
+  - Action: WP-01 (wave 1) reports `DONE` through the hook.
+  - Expected: exit 0, no `STALE BUILD` in stderr, no denial in `gate.json` for WP-01, and the acceptance command did not run (`calls("acc")` unchanged).
+  - Must not: hold WP-01 because a later wave builds.
+  - Check: `test_cycle_zh.py`. Fails before the change.
   - WP: WP-01
 
-- AC-002 · The note
-  - Expected: `NOTES["2.28.0"]` names `gate_guard` and `cd`, and keeps #255, #256 and #242.
-  - Check: `test_cycle_zg.py`, skipped outside the flow's repo.
+- AC-002 · The builder and later waves are held, and the line names the builder
+  - Scenario: as AC-001.
+  - Expected:
+    - WP-03 (the builder) reports `DONE` → exit 2, stderr holds `STALE BUILD: src/a.py is newer than the newest build output (out/app.js); WP-03 builds it in wave 2`.
+    - With `"by": "WP-01"`: WP-02 (same wave, not the builder) → exit 0 without `STALE BUILD`; WP-03 (later) → exit 2 with `WP-01 builds it in wave 1`.
+    - `agentic.py acceptance` → exit 3 with the same line.
+  - Must not: change behaviour or text without `by` (`test_cycle_z.py` stays green).
+  - Check: `test_cycle_zh.py`.
+  - WP: WP-01
+
+- AC-003 · validate checks `by`
+  - Expected: `by: "WP-09"` → not valid, the `build.by` error once; `by: "WP-03"` → valid, no `has no 'by'` warning; no `by` → valid, the `has no 'by'` warning once.
+  - Must not: reject a build without `by`.
+  - Check: `test_cycle_zh.py`.
   - WP: WP-02
+
+- AC-004 · Docs and note
+  - Expected: `architect.md`'s `acceptance.build` bullet holds `"by"`; `docs/how-it-works.md` holds `acceptance.build.by`; `NOTES["2.28.0"]` names 252 and keeps 242, 255 and 256.
+  - Check: `test_cycle_zh.py`, skipped outside the flow's repo.
+  - WP: WP-03
 
 ### Work packages
 
-#### WP-01 · The effective directory
+#### WP-01 · Who a stale build holds
 
-- Wave: 1.
-- Files: `.claude/bin/gate_guard.py`.
-- ACs: AC-001.
-- Patterns to mirror: `.claude/bin/gate_guard.py:27-43`.
+- Wave: 1. Files: `.claude/bin/stage.py`. ACs: AC-001, AC-002.
+- Contracts: `stale_build`, `build_waits`, the `gate_check` change (section 6).
+- Patterns to mirror: `.claude/bin/stage.py:359-375`, `.claude/bin/stage.py:545-575`.
 - Gotchas:
-  - `Path(cwd) / target` for a relative target. Resolve the result inside the existing `try`, which catches `OSError`, `RuntimeError` and `ValueError`.
-  - No annotations: Python 3.9, and the module is on the hook's path (`hook.py:4`).
-  - A `cd` after a single `|` runs in a pipeline subshell: not a separator for CD_RE (`||` is).
-  - An empty heredoc (`<<EOF\nEOF`) must not mask to the end: the terminator is matched as a whole line (`re.M`).
-  - Compare each `cd`'s position with the invocation's (`m.start(1)`), so a `cd` after the invocation is ignored.
-  - Match on `masked(command)`, read targets and the suggestion from `command`: the lengths are equal, so the spans agree.
-  - `[ \t]+` (not `\s+`) after `cd`, so a bare `cd` at a line end does not take the next line's first word.
-  - An unterminated heredoc masks to the end (`\Z`); an unterminated quote is left as it is (QUOTED_RE does not match).
-- Validation:
-  - `python3 -m unittest discover -s .claude/bin -p test_cycle_zg.py -k ac_001`;
-  - `python3 -m unittest discover -s .claude/bin -p test_cycle_zc.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_cycle_za.py`.
+  - `build["by"]` may be absent, not a string, or name no package: then today's text and `build_waits` False.
+  - A wave may be missing or not an int in a bad manifest: `build_waits` False (fail to today's behaviour).
+  - The let-through goes before the stale denial and counts no denial.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zh.py -k ac_00[12]`; `python3 -m unittest discover -s .claude/bin -p test_cycle_z.py`.
 
-#### WP-02 · The note
+#### WP-02 · validate
 
-- Wave: 2.
-- Files: `.claude/bin/upgrade.py`, `.claude/flow-budget.json`.
-- ACs: AC-002.
-- Patterns to mirror: `.claude/bin/upgrade.py:150-165`.
-- Gotchas: in `.claude/flow-budget.json`, set `code_lines` to the value `test_lean.py` prints after this WP's note edit (the note counts too), appending "; 0073 (… +N code lines)" to the existing `why`. That is why WP-02 waits for WP-01 in wave 2.
-- Validation:
-  - `python3 -m unittest discover -s .claude/bin -p test_lean.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_cycle_zg.py -k ac_002`.
+- Wave: 1. Files: `.claude/bin/manifest_check.py`. ACs: AC-003.
+- Contracts: `build_errors(at, table)`, `build_by_warnings` (section 6); the call in `package_errors` passes `table`; `complexity_warnings` appends `build_by_warnings(manifest)`.
+- Patterns to mirror: `.claude/bin/manifest_check.py:273-282`, `.claude/bin/manifest_check.py:146-160`.
+- Gotchas: the file is at 787 of 800 lines; the shape error still comes once (a bad shape returns before the `by` check).
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zh.py -k ac_003`; `python3 -m unittest discover -s .claude/bin -p test_manifest_check.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_z.py`.
+
+#### WP-03 · Docs and note
+
+- Wave: 2 (the budget counts WP-01's and WP-02's code). Files: `.claude/commands/architect.md`, `docs/how-it-works.md`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`. ACs: AC-004.
+- Patterns to mirror: `.claude/commands/architect.md:219`, `.claude/bin/upgrade.py:156-164`.
+- Gotchas: set `code_lines` and `prompt_bytes` to what `test_lean.py` prints after this WP's edits, appending "; 0074 (issue 252: …)" to the `why`.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_lean.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_zh.py -k ac_004`.
 
 ```json wp-manifest
 {
   "maintainer": true,
   "stack": ["python"],
   "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(python3 .claude/bin/agentic.py quality)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_zg.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zg.py"},
+  "acceptance": {"files": [".claude/bin/test_cycle_zh.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zh.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
   "work_packages": [
-    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/gate_guard.py"],
-     "acs": ["AC-001"], "mirror": [".claude/bin/gate_guard.py:27-43"]},
-    {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"], "files": [".claude/bin/upgrade.py", ".claude/flow-budget.json"],
-     "acs": ["AC-002"], "mirror": [".claude/bin/upgrade.py:150-165"]}
+    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/stage.py"],
+     "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/stage.py:359-375", ".claude/bin/stage.py:545-575"]},
+    {"id": "WP-02", "wave": 1, "depends_on": [], "files": [".claude/bin/manifest_check.py"],
+     "acs": ["AC-003"], "mirror": [".claude/bin/manifest_check.py:273-282", ".claude/bin/manifest_check.py:146-160"]},
+    {"id": "WP-03", "wave": 2, "depends_on": ["WP-01", "WP-02"],
+     "files": [".claude/commands/architect.md", "docs/how-it-works.md", ".claude/bin/upgrade.py", ".claude/flow-budget.json"],
+     "acs": ["AC-004"], "mirror": [".claude/commands/architect.md:219", ".claude/bin/upgrade.py:156-164"]}
   ]
 }
 ```
 
 ## 9. Test strategy
-- Hook calls through `Repo.run("hook")` with crafted `cwd` values.
-- `test_cycle_zg.py` is written first.
+- `test_cycle_zh.py` written first, reusing `BuildCase` from `test_cycle_z.py` with a `by`.
 - The plan is executed by hand by the maintainer.
 
 ## 10. Decisions
 
 | Decision | Discarded | Why |
 |---|---|---|
-| The last `cd` before the invocation | Only a leading `cd` | A command may move to the root partway through, as the maintainer's did |
-| A relative target resolved from `cwd` | From the hook's directory | The hook runs from the project dir; the agent's shell does not |
-| An unknown target does not block | Block it | The check exists to help; a guess would refuse correct commands |
-| Mask heredoc bodies and quoted strings, fail open on parentheses | Parse the shell; read the raw text | A raw scan finds `cd` inside quotes and heredocs and adds false refusals (plan review); a parser is out of proportion |
-| `agentic.py` inside quotes or a heredoc is no longer checked | Keep checking it | It is text there, not a run; failing open matches the check's purpose |
+| Earlier waves let through without running acceptance (user) | Run acceptance without the hold | Tests against an old build cannot judge the package and would give confusing failures; verification runs the whole suite |
+| The builder's peers let through (user) | Hold the whole wave | The builder builds during that wave |
+| No `by`: a warning (user) | An error | Existing plans keep validating; behaviour unchanged |
+| `agentic.py acceptance` still refuses on a stale build | Run it for earlier waves | It has no package; its output would read an old build |
 
 ## 11. Risks and open questions
-- A known but wrong directory can still refuse: a `cd` inside an `if` or a loop that did not run, or a `pushd`. Rare; the refusal names the directory, so the agent sees why.
-- Quote escapes outside double quotes (`\'`) and nested heredocs are not modelled: the masking may then cover too much or too little. Either way the directory can come out wrong (a hidden `cd` to the root falls back to `cwd`), so a false refusal stays possible in those rare cases.
+- A package before the builder's wave is not checked by acceptance at its stop gate; its failures surface at verification, attributed as today.
 - Rollback: install 2.27.5.
 
 ## Annex A · Conflict scan
 
 | Pair | Shared contract | Conflict |
 |---|---|---|
-| WP-01 · existing tests | The hook tests of designs 0066 and 0069 | Kept green (AC-001 "Must not") |
+| WP-01 · WP-02 | `acceptance.build.by` (section 5) | None: WP-01 reads it, WP-02 validates it; same wave by signature |
+| WP-01 · existing tests | `test_cycle_z.py` | Kept green: without `by` nothing changes |
