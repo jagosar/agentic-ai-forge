@@ -90,6 +90,7 @@ CONCERNS_PROMPT = ("\nThe implementers finished with these concerns about their 
 
 
 FLAKY_PROBLEM = "the package says these tests fail intermittently, not because of its code: a person decides"
+RETRIED_PROBLEM = "these tests failed, and passed when rerun alone: a person decides whether they are flaky"
 
 
 def is_flaky(report):

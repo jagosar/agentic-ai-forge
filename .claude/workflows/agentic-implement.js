@@ -436,6 +436,7 @@ const FLAKY_BLOCKER = ' If a failing test is not caused by your code (it passes 
   'and fails only under load or with the whole suite), change nothing for it and return BLOCKED with blocker.in ' +
   '"flaky", in missing each such test, and in options each command you ran with its result.'
 const FLAKY_PROBLEM = 'the package says these tests fail intermittently, not because of its code: a person decides'
+const RETRIED_PROBLEM = 'these tests failed, and passed when rerun alone: a person decides whether they are flaky'
 const isFlaky = rep => !!rep && rep.status === 'BLOCKED' && !!rep.blocker && typeof rep.blocker === 'object' &&
   rep.blocker.in === 'flaky' && Array.isArray(rep.blocker.options) && rep.blocker.options.length > 0
 const REFUTE_CONFIDENCE = 0.7
@@ -897,6 +898,15 @@ async function repairTestFiles(confirmed) {
   return { confirmed: confirmed.filter(f => !addressed.includes(f)) }
 }
 
+// Each phase verification passed only on its retry goes to a person (design 0076, issue 241).
+const noteRetried = verification => {
+  for (const f of Array.isArray(verification && verification.flaky) ? verification.flaky : []) {
+    const item = { type: 'flaky test', severity: 'medium', tier: 'finish', wp: null, problem: RETRIED_PROBLEM,
+      phase: f && f.phase, tests: f && f.tests }
+    if (f && !flakyPending.some(p => JSON.stringify(p) === JSON.stringify(item))) flakyPending.push(item)
+  }
+  return verification
+}
 // One fix cycle for the given defects (already filtered by the per-package limit). `opened`: the first fix wave is open.
 // A flaky claim with evidence ends the package's fixing and goes to a person (design 0049).
 const recordFlaky = (wp, blocker) => {
@@ -1345,7 +1355,7 @@ while (true) {
   phase('Verification')
   const v = post[0]
   if (!v) return stop('verification', lost())
-  run.verification = lastJson(v.output)
+  run.verification = noteRetried(lastJson(v.output))
   if (!ok(v)) {
     const out = await failedVerification(v)
     if (out.end) return out.end

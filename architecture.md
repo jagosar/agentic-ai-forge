@@ -69,7 +69,7 @@ docs/how-it-works.md                 WP-03
 ```
 "retry": {"command": "pwsh -File build/Invoke-Tests.ps1 -Name {tests}"}          # new: no pattern → unowned only
 "retry": {"pattern": "^e2e_", "command": "npx playwright test {tests}"}          # today
-pending item: {"type": "flaky test", "severity": "medium", "tier": "floor", "wp": null,
+pending item: {"type": "flaky test", "severity": "medium", "tier": "finish", "wp": null,
                "problem": RETRIED_PROBLEM, "phase": "<phase>", "tests": [names]}
 ```
 
@@ -80,7 +80,8 @@ pending item: {"type": "flaky test", "severity": "medium", "tier": "floor", "wp"
 def retry_flaky(manifest, phase, started):  # -> phase dict
     """As today, with: no 'pattern' in retry → retry only when attribute(manifest, lines) is empty, where lines are
     each failing test's name, file and message; a 'pattern' → today's rule (every name matches). A retry that exits 0
-    returns dict(phase, passed=True, flaky=names, status="ok", retry={...})."""
+    returns dict(phase, passed=True, flaky=names, status="ok", retry={...}), and verdict "GREEN" when the phase has a
+    verdict (the acceptance phase). Ownership reads the report's names, files and messages plus phase["_scan"]."""
 # verify(): the acceptance phase (not when skipped) goes through retry_flaky(manifest, phase, started) before it is
 # appended; report_path(manifest, "acceptance") is its report.
 
@@ -149,7 +150,7 @@ RETRIED_PROBLEM = "these tests failed, and passed when rerun alone: a person dec
 
 - Wave: 1 (reads `verification.flaky`, already in verify's output today). Files: `.claude/workflows/agentic-implement.js`, `.claude/bin/pipeline.py`, `.claude/bin/pipeline_parts.py`, `.claude/bin/conformance.json`. ACs: AC-003.
 - Patterns to mirror: `.claude/workflows/agentic-implement.js:900-907`, `.claude/bin/pipeline.py:438-446`.
-- Gotchas: wrap the existing assignment (`run.verification = noteRetried(lastJson(v.output))`) so `runAfterPlan` and `judge` do not grow; `wp: null` in the item.
+- Gotchas: `pipeline.py` is at 785 of 800 lines and the JS at 1404 of 1420: about 15 lines each. Dedupe compares the whole item (lists in order); flaky-claim items carry `wp` and no `phase`, so they never match. Mirror the scenario shape of `verification fails on a package: it is fixed and verified again` in conformance.json. Wrap the existing assignment (`run.verification = noteRetried(lastJson(v.output))`) so `runAfterPlan` and `judge` do not grow; `wp: null` in the item.
 - Validation: `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`; `node .claude/bin/test_workflow.mjs`; `python3 -m unittest discover -s .claude/bin -p test_cycle_zj.py -k ac_003`.
 
 #### WP-03 · Docs and note
@@ -162,7 +163,7 @@ RETRIED_PROBLEM = "these tests failed, and passed when rerun alone: a person dec
 ```json wp-manifest
 {
   "maintainer": true,
-  "stack": ["python"],
+  "stack": ["python", "typescript"],
   "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(node .claude/bin/test_workflow.mjs)", "Bash(python3 .claude/bin/agentic.py quality)"],
   "acceptance": {"files": [".claude/bin/test_cycle_zj.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zj.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
@@ -192,6 +193,8 @@ RETRIED_PROBLEM = "these tests failed, and passed when rerun alone: a person dec
 |---|---|---|
 | Extend `retry`: no pattern means unowned only (user) | Automatic rerun of failing files | Opt-in, deterministic, the project's own isolated command |
 | A pending item for every flaky phase (user) | Result and receipt only | Never silently green; it also covers browser retries of design 0051, which were only in the receipt |
+| The pending item's tier is `finish`: listed, does not turn the result to `REVIEW` (plan review) | `floor`, which blocks | The point of #241 is that the run ends as it would without the flake; the item keeps it visible |
+| Attribution also reads the phase's failing lines and positions (`_scan`) | Only the report's name, file and message | A traceback through a package's file means that package owns it (plan review) |
 | One `retry.command` for verify phases and acceptance | A second command | One runner per project is the common case; a separate key can come later |
 
 ## 11. Risks and open questions

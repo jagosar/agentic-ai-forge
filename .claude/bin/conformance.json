@@ -4427,6 +4427,29 @@
       "plan": {
         "verify_scoped": true
       }
+    },
+    {
+      "name": "a retried test that passed is listed for a person",
+      "verify": [
+        {
+          "exit_code": 0,
+          "output": {
+            "ok": true,
+            "blocking": [],
+            "preexisting_failures": [],
+            "suspects": {},
+            "flaky": [
+              {
+                "phase": "acceptance",
+                "tests": [
+                  "test_old_thing"
+                ]
+              }
+            ],
+            "phases": []
+          }
+        }
+      ]
     }
   ]
 }

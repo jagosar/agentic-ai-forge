@@ -458,15 +458,17 @@ def retry_errors(manifest):
         return ['retry: must be an object, e.g. {"pattern": "^e2e_", "command": "npx playwright test {tests}"}.']
     errors = []
     try:
-        re.compile(retry.get("pattern"))
+        if "pattern" in retry:
+            re.compile(retry["pattern"])
     except (TypeError, re.error):
         errors.append("retry: 'pattern' must be a regular expression over a failing test's name.")
     command = retry.get("command")
     if not isinstance(command, str) or "{tests}" not in words(command):
         errors.append("retry: 'command' must hold {tests} as a word of its own, where the failing tests go.")
     reports = manifest.get("reports")
-    if not isinstance(reports, dict) or not set(reports) & set(VERIFY_PHASES):
-        errors.append("retry: needs a `reports` entry for a verify phase, to read the failing tests by name.")
+    if not isinstance(reports, dict) or not set(reports) & set(VERIFY_PHASES + ("acceptance",)):
+        errors.append("retry: needs a `reports` entry for a verify phase or acceptance, to read the failing tests by "
+                      "name.")
     return errors
 
 def known_packs():

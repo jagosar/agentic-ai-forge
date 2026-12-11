@@ -162,7 +162,7 @@ NOTES = {
         "The hook's root check (gate_guard) follows a cd anywhere before agentic.py, ignoring quotes and heredocs.",
         "acceptance.build.by names the builder (#252): a stale build holds only it and later waves, and names it.",
         "validate warns when two packages of one wave share a compilation unit (Go, TS, Rust, C#); a sibling's "
-        "compile error goes in not_checked (#240).",
+        "compile error goes in not_checked (#240). retry without pattern reruns unowned failures alone (#241).",
     ],
     "2.27.5": [
         "A type error inside a failing test names its package (#246, design 0070): when a phase reads a report, each "

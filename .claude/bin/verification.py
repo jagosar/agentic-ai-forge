@@ -152,18 +152,27 @@ def retry_flaky(manifest, phase, started):
     rel = report_path(manifest, phase["name"])
     names = [t["name"] for t in (failed_tests(ROOT / rel) if rel else None) or [] if t.get("name")]
     try:
-        rx = re.compile(retry["pattern"])
+        rx = re.compile(retry["pattern"]) if "pattern" in retry else None
         template = compat.split(retry["command"])
     except (KeyError, TypeError, ValueError, re.error):
         return phase
-    if not names or not all(rx.search(n) for n in names):
+    if not names or not (all(rx.search(n) for n in names) if rx else unowned(manifest, rel, phase)):
         return phase
     argv = []
     for token in template:
         argv += names if token == TESTS_TOKEN else [token]
     code, tail = run_command(argv, timeout=command_log.timeout_for(time.monotonic() - started))
     phase = dict(phase, retry={"tests": names, "exit": code, "tail": tail})
-    return dict(phase, passed=True, flaky=names) if code == 0 else phase
+    passed = dict(phase, passed=True, flaky=names, status="ok")
+    return (dict(passed, verdict="GREEN") if "verdict" in phase else passed) if code == 0 else phase
+
+
+def unowned(manifest, rel, phase):
+    """Design 0076 (issue 241): no package owns any failing test: its name, file and message in the report, and the
+    phase's failing lines with their positions."""
+    tests = failed_tests(ROOT / rel) or []
+    lines = [str(t.get(k) or "") for t in tests for k in ("name", "file", "message")] + list(phase.get("_scan") or [])
+    return not attribute(manifest, lines)
 
 
 def acceptance_argv(manifest, files):
@@ -683,7 +692,7 @@ def verify(manifest, scope=None):
     cut = next((p["cut_after"] for p in phases if p.get("cut_after")), None)
     if at_entity(manifest)["command"]:
         scoped_acc = acceptance_argv(manifest, acceptance) if scoped else None
-        phase = None if cut else acceptance_phase(manifest, started, scoped_acc)
+        phase = None if cut else retry_flaky(manifest, acceptance_phase(manifest, started, scoped_acc), started)
         phases.append({"name": "acceptance", "skipped": True, "cut_after": cut} if cut
                       else dict(phase, scoped=True) if scoped_acc else phase)
     blocking = [p["name"] for p in phases if p.get("status") in ("regression", "fails")]
