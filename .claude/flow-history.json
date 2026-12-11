@@ -1089,6 +1089,7 @@
    "ef95bc05893f1764532be66d107b5270fd9e01c12094ba087dead805d95ebd56"
   ],
   ".claude/bin/test_cycle_zg.py": [
+   "b2ac10e7d03ac45739a3e61bd8aafec5fa981cc9ed7ab73eef5f36c905c5e9d2",
    "cd44f4a5a61e5cc987c8de01361ebdad19c236bc77d7e64203ff83c162e7a7b5",
    "df132ed5848fff18f758c42bec4383e001800911c2393c1dd38656432ffe94b8"
   ],
@@ -1105,7 +1106,8 @@
    "39cec6524715df26afc827b001aac1973ab6099f3dd3728a3ecc7f2a93208e52"
   ],
   ".claude/bin/test_cycle_zl.py": [
-   "0407a5d003f108a3851e75e28e3690ab3cb935607ff07a4ba7dcfb26259ae451"
+   "0407a5d003f108a3851e75e28e3690ab3cb935607ff07a4ba7dcfb26259ae451",
+   "10b31aa42bfc7de596e0c91de6441b30d898ff6c7444e316b4745c308801ad3a"
   ],
   ".claude/bin/test_definitions.py": [
    "0134fde57d6f34e69878a433ff4544f40d889cd0da9559d3ae66d14e55e2ab74",
@@ -1519,7 +1521,8 @@
    "f819ca1b797c857c650a8d4c7beb323c41d8458d3da98b7d55d2d8d4efb923dc"
   ],
   ".claude/bin/units_scan.py": [
-   "4cbd5b2c6ea7206d0283c1ddbe73e713ef1877672292602a72547fd4b3bf15c0"
+   "4cbd5b2c6ea7206d0283c1ddbe73e713ef1877672292602a72547fd4b3bf15c0",
+   "9d24dd3f27680720b3a87e182b6deb9024224922aa4dc5f44fa2bb26d2e0dba0"
   ],
   ".claude/bin/upgrade.py": [
    "0048a821a179870b17f748d9f2aa38d1fbf32d8a0ea0b625cc39f4bb974c46c7",
@@ -1914,5 +1917,5 @@
    "3f89e6998f224d177ff301cf1c430250a1cf8cb73db672cecf8c882c9b57e5f7"
   ]
  },
- "generated_from": "2777c3288fa26ed5ad4d2ecae2e273de36effcd6"
+ "generated_from": "f641a8d6299b84a7eb1dec0dad850be5df4efc0c"
 }
