@@ -47,7 +47,8 @@ class HookTests(unittest.TestCase):
                 self.assert_passes(command, src)
 
     def test_ac_001_an_unknown_target_does_not_block(self):
-        for command in (f'cd "$ROOT" && {QUALITY}', f"cd -P /tmp && {QUALITY}", f"cd && {QUALITY}"):
+        for command in (f'cd "$ROOT" && {QUALITY}', f"cd -P /tmp && {QUALITY}", f"cd && {QUALITY}",
+                        f"cd ~/x && {QUALITY}"):
             with self.subTest(command=command):
                 self.assert_passes(command, self.repo.dir / "src")
 
@@ -67,6 +68,8 @@ class HookTests(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn(f"{REFUSED} {other.resolve()},", r.stderr)
         self.assertIn(f'cd "{self.repo.dir.resolve()}" && {QUALITY}`', r.stderr)
+        r = self.hook(f'cd "{other.as_posix()}/a~1" && {QUALITY}', self.repo.dir)
+        self.assertEqual(r.returncode, 2, "a ~ inside a name (a Windows short name) is not the home directory")
 
     def test_ac_001_today_refusal_and_words_holding_cd(self):
         r = self.hook("python3 .claude/bin/agentic.py open-stage 1", self.repo.dir / "src")

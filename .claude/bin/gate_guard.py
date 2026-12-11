@@ -17,7 +17,7 @@ SUBCOMMAND_RE = re.compile(r"agentic\.py[\"']?\s+([\w-]+)")
 QUOTED_RE = re.compile(r""""(?:\\.|[^"\\])*"|'[^']*'""")
 HEREDOC_RE = re.compile(r"""<<-?[ \t]*(["']?)(\w+)\1[^\n]*\n(.*?)(?:^[ \t]*\2[ \t]*$|\Z)""", re.S | re.M)
 CD_RE = re.compile(r"""(?:^|\n|;|&&|\|\|)[ \t]*cd(?:[ \t]+(?:"([^"]*)"|'([^']*)'|([^\s;&|]+)))?(?![^\s;&|])""")
-UNKNOWN_TARGET_RE = re.compile(r"""[$`~"'()]|^-""")
+UNKNOWN_TARGET_RE = re.compile(r"""[$`"'()]|^[-~]""")  # ~ expands only first: RUNNER~1 is a Windows short name
 SUBSHELL_RE = re.compile(r"[()]")
 REPEATED = ("this exact command already ran in this call: return its first result; close-stage, open-stage and verify "
             "change state and are never run twice.")

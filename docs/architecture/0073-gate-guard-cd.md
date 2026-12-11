@@ -13,7 +13,7 @@ After this change:
 - The command is first **masked**: heredoc bodies and the inside of quoted strings become `x`, keeping every position. `cd` and `agentic.py` are only looked for in the masked text, so a `cd` inside `echo "a; cd x"` or inside a heredoc body is not a `cd`.
 - For each relative `agentic.py` invocation, the effective directory is the result of the `cd` commands before it (at the start of the command, a line, or after `;`, `&&`, `||` or `|`), applied in order from the caller's `cwd`. With no such `cd`, it is `cwd`.
 - A relative target resolves against the directory so far.
-- The directory is **unknown**, and nothing is refused, when a `cd` before the invocation has no target (`cd` alone goes to `$HOME`), a target holding `$`, a backtick, `~`, a quote or a parenthesis, or a target starting with `-` (`cd -`, `cd -P /x`); or when the masked text before the invocation holds `(` or `)` and a `cd` (a subshell may undo it).
+- The directory is **unknown**, and nothing is refused, when a `cd` before the invocation has no target (`cd` alone goes to `$HOME`), a target holding `$`, a backtick, a quote or a parenthesis, or a target starting with `-` (`cd -`, `cd -P /x`) or `~` (a `~` inside a name, as in the Windows short name `RUNNER~1`, is kept: amended after the Windows CI of PR #258); or when the masked text before the invocation holds `(` or `)` and a `cd` (a subshell may undo it).
 - An `agentic.py` invocation at the start of a line is now checked too.
 - The refusal text is unchanged.
 
@@ -62,7 +62,7 @@ QUOTED_RE = re.compile(r""""(?:\\.|[^"\\])*"|'[^']*'""")
 HEREDOC_RE = re.compile(r"""<<-?[ \t]*(["']?)(\w+)\1[^\n]*\n(.*?)(?:^[ \t]*\2[ \t]*$|\Z)""", re.S | re.M)
 CD_RE = re.compile(r"""(?:^|\n|;|&&|\|\|)[ \t]*cd(?:[ \t]+(?:"([^"]*)"|'([^']*)'|([^\s;&|]+)))?(?![^\s;&|])""")
 RELATIVE_RE = re.compile(r"(?:^|\n|;|&&|\|\|?)[ \t]*(python3?[ \t]+\.claude/bin/agentic\.py\b)")
-UNKNOWN_TARGET_RE = re.compile(r"""[$`~"'()]|^-""")
+UNKNOWN_TARGET_RE = re.compile(r"""[$`"'()]|^[-~]""")
 SUBSHELL_RE = re.compile(r"[()]")
 
 def masked(command):  # str -> str
