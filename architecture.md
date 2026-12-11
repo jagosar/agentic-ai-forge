@@ -59,9 +59,10 @@ docs/how-it-works.md                     WP-03
 | `save-result` saves the native workflow's result and adds `timings` | `.claude/bin/agentic.py:299-360` | After `data["timings"]`, `data = run_history.stamp(data, run)` and `run_history.record(data)`, both before writing | read |
 | The fallback engine writes its result | `.claude/bin/launch.py:716-724` | The same two calls, with `run=None` | read |
 | The flow's version: plugin.json, else the install record | `.claude/bin/installer.py:46-55` | `flow_version()`; imported inside `stamp` (installer is not on the hook path) | read |
-| The flow's run id | `.claude/bin/command_log.py:221-235` | `command_log.run_id()` | read |
+| The flow's run id | `.claude/bin/command_log.py:228-234` | `command_log.run_id()` | read |
 | The plan's hash | `.claude/bin/stage.py:285-290` | `stage.plan_hash()` | read |
 | The stop texts of the native engine | `.claude/workflows/agentic-implement.js:444-460`, `.claude/workflows/agentic-implement.js:778-817`, `.claude/workflows/agentic-implement.js:1160` | The table matches their opening words; the Python engine uses the same texts (`pipeline_parts.py`) | read |
+| A test pins the saved result's exact contents | `.claude/bin/test_agentic.py:735-745` | WP-02: it pops `flow_version`, `run_id` and `stop_class` too, before comparing | read |
 | The receipt | `.claude/bin/receipt.py:60-103` | `build_receipt` adds `flow_version` and `stop_class`; `render_receipt`'s Result section shows them | read |
 | The commands table and its docstring | `.claude/bin/agentic.py:10-60`, `.claude/bin/agentic.py:541-560`, `.claude/bin/test_definitions.py:508-511` | `stats` is added to both; the count goes to 45 | read |
 | Every non-test module is installed | `.claude/bin/installer.py:19-23` | `run_history` joins `INSTALL_BIN` | read |
@@ -94,6 +95,11 @@ STOP_TABLE = (
     ("the baseline could not be measured", "environment"),
     ("the budget of", "environment"),
     ("QA did not run: the environment refused", "environment"),
+    ("verification timed out", "environment"),
+    ("the stage could not be opened", "environment"),
+    ("the acceptance stage could not be", "environment"),
+    ("the review stage could not be opened", "environment"),
+    ("the QA stage could not be opened", "environment"),
     ("a verification phase fails and no work package owns the failure", "project"),
     ("the wave ended with blockers", "project"),
     ("the test-author could not repair the acceptance tests", "project"),
@@ -110,12 +116,14 @@ STOP_TABLE = (
     ("QA returned no report", "flow"),
 )
 def stop_class(result) -> str | None:   # unannotated in code (3.9)
-    """None for an OK result; "project" for a REVIEW with no failed_stage; the table's class for the detail;
-    "unknown" otherwise, or for anything not a dict."""
+    """None for an OK result; else the table's class when the detail starts with a row's words (checked first: both
+    engines also stop with QA_NOT_RUN_DETAIL and no failed_stage); else "project" for a REVIEW with no failed_stage;
+    else "unknown", also for anything not a dict."""
 def stamp(result, run=None):
     """A copy of the result with flow_version, run_id (run, else command_log.run_id()) and stop_class."""
 def record(result):
-    """Appends the result's history line (section 5) to HISTORY; OSError is ignored (the history is a convenience)."""
+    """Appends the result's history line (section 5) to HISTORY; OSError is ignored (the history is a convenience).
+    plan: stage.plan_hash(), imported lazily here; step_seconds: result["timings"]["seconds"] when it is a number."""
 def stats(lines=None):
     """{"runs": N, "plans": P, "first_run_ok": K, "first_run_ok_rate": K / P rounded to 2 (None when P is 0),
         "stops": {class: n}, "by_version": {version: {"runs": n, "ok": n, "stops": {class: n}}}}.
@@ -124,7 +132,7 @@ def stats(lines=None):
 ```
 
 - `agentic.py stats` prints `json.dumps(run_history.stats())` and exits 0.
-- `save-result`: `data = run_history.stamp(data, run)`, then `run_history.record(data)`, then it writes as today. Its printed line gains ` [stop: <class>]` when the class is not None.
+- `save-result`: `data = run_history.stamp(data, run)`, then `run_history.record(data)`, then it writes as today. Its printed line gains ` [stop: <class>]` at its very end, after the usage note, when the class is not None.
 - `run_pipeline`: the same, with `run=None`.
 
 ## 7. Conventions
@@ -168,10 +176,16 @@ def stats(lines=None):
     - plan B: OK (2.28.0);
     - plan C: REVIEW (`environment`, 2.28.0);
     - one line that is not JSON.
-  - Expected: `stats` prints `runs` 4, `plans` 3, `first_run_ok` 1 and `first_run_ok_rate` 0.33, plus `stops` `{"project": 1, "environment": 1}` and `by_version["2.28.0"]` `{"runs": 2, "ok": 1, "stops": {"environment": 1}}`.
-  - Must not: fail without a history file (`runs` 0, `first_run_ok_rate` null).
+  - Expected: `run_history.stats(lines)` gives `runs` 4, `plans` 3, `first_run_ok` 1 and `first_run_ok_rate` 0.33, plus `stops` `{"project": 1, "environment": 1}` and `by_version["2.28.0"]` `{"runs": 2, "ok": 1, "stops": {"environment": 1}}`.
+  - Must not: fail on no lines (`runs` 0, `first_run_ok_rate` None).
   - Check: `test_cycle_ze.py`. It fails on `main`.
-  - WP: WP-01, through the command (WP-02)
+  - WP: WP-01
+
+- AC-006 · The `stats` command prints those numbers (#256)
+  - Scenario: a `test_agentic.Repo` with AC-003's `history.jsonl`.
+  - Expected: `agentic.py stats` exits 0 and prints one JSON line equal to AC-003's numbers; without the file, `runs` 0 and `first_run_ok_rate` null.
+  - Check: `test_cycle_ze.py`. It fails on `main`.
+  - WP: WP-02
 
 - AC-004 · The receipt shows the version and the class (#255, #256)
   - Expected: `render_receipt(build_receipt({"result": "REVIEW", "flow_version": "2.28.0", "stop_class": "project"}))`'s Result section holds `flow_version: 2.28.0` and `stop_class: project`.
@@ -196,7 +210,9 @@ def stats(lines=None):
 - ACs: AC-001, AC-003.
 - Patterns to mirror: `.claude/bin/receipt.py:1-58` (pure functions over a record, tolerant of bad types).
 - Gotchas:
-  - `stamp` imports `installer` and `stage` inside the function, not at module level.
+  - `stamp` imports `installer` inside the function, and `record` imports `stage` inside the function, not at module level.
+  - Every `open`, `read_text` and `write_text` names `encoding="utf-8"` (`test_quality.EncodingTests`).
+  - `test_install`'s shipped-modules test fails until WP-02 adds `run_history` to `INSTALL_BIN`: not a regression of this package.
   - `record` writes `at` as UTC ISO with `Z`.
   - `stats` sorts a plan's lines by `at`, then by file order.
 - Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_ze.py -k ac_001 -k ac_003`.
@@ -210,8 +226,9 @@ def stats(lines=None):
   - `.claude/bin/launch.py`;
   - `.claude/bin/receipt.py`;
   - `.claude/bin/installer.py`;
-  - `.claude/bin/test_definitions.py`.
-- ACs: AC-002, AC-004.
+  - `.claude/bin/test_definitions.py`;
+  - `.claude/bin/test_agentic.py`.
+- ACs: AC-002, AC-004, AC-006.
 - Patterns to mirror: `.claude/bin/agentic.py:338-360`, `.claude/bin/receipt.py:60-103`.
 - Gotchas:
   - `agentic.py` and `launch.py` keep their long-line counts.
@@ -219,7 +236,8 @@ def stats(lines=None):
 - Validation:
   - `python3 -m unittest discover -s .claude/bin -p test_definitions.py`;
   - `python3 -m unittest discover -s .claude/bin -p test_receipt.py`;
-  - `python3 -m unittest discover -s .claude/bin -p test_cycle_ze.py -k ac_002 -k ac_004`.
+  - `python3 -m unittest discover -s .claude/bin -p test_agentic.py`;
+  - `python3 -m unittest discover -s .claude/bin -p test_cycle_ze.py -k ac_002 -k ac_004 -k ac_006`.
 
 #### WP-03 · Docs and 2.28.0
 
@@ -231,7 +249,7 @@ def stats(lines=None):
   - **`implement.md`:** the result's presentation names `flow_version` and `stop_class`, and points to `python3 .claude/bin/agentic.py stats` for the history.
   - **`how-it-works.md`:** a paragraph on the history and `stats`.
   - **`NOTES["2.28.0"]`:** the first line of the lot's note, naming #255 and #256.
-  - **`flow-budget.json`:** the values `test_lean.py` prints, with a `why` naming 2.28.0.
+  - **`flow-budget.json`:** the values `test_lean.py` prints in its failure message once WP-01 and WP-02 are in, with a `why` naming 2.28.0.
 - Validation:
   - `python3 -m unittest discover -s .claude/bin -p test_lean.py`;
   - `python3 -m unittest discover -s .claude/bin -p test_cycle_ze.py -k ac_005`.
@@ -247,8 +265,8 @@ def stats(lines=None):
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/run_history.py"],
      "acs": ["AC-001", "AC-003"], "mirror": [".claude/bin/receipt.py:1-58"]},
-    {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"], "files": [".claude/bin/agentic.py", ".claude/bin/launch.py", ".claude/bin/receipt.py", ".claude/bin/installer.py", ".claude/bin/test_definitions.py"],
-     "acs": ["AC-002", "AC-004"], "mirror": [".claude/bin/agentic.py:338-360", ".claude/bin/receipt.py:60-103"]},
+    {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"], "files": [".claude/bin/agentic.py", ".claude/bin/launch.py", ".claude/bin/receipt.py", ".claude/bin/installer.py", ".claude/bin/test_definitions.py", ".claude/bin/test_agentic.py"],
+     "acs": ["AC-002", "AC-004", "AC-006"], "mirror": [".claude/bin/agentic.py:338-360", ".claude/bin/receipt.py:60-103"]},
     {"id": "WP-03", "wave": 3, "depends_on": ["WP-02"], "files": [".claude/commands/implement.md", "docs/how-it-works.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json"],
      "acs": ["AC-005"], "mirror": [".claude/bin/upgrade.py:150-160"]}
   ]
@@ -274,7 +292,7 @@ def stats(lines=None):
 | The chain WP-01 → WP-02 → WP-03 | Same wave | WP-02 runs WP-01's code |
 
 ## 11. Risks and open questions
-- A stop text that later changes its opening words falls to `unknown` until the table follows it. A test pins every row against the engines' constants where they exist.
+- A stop text that later changes its opening words falls to `unknown` until the table follows it. `test_cycle_ze.py` checks that each row's words appear in `agentic-implement.js` and in `pipeline.py` or `pipeline_parts.py` (several are inline literals, not constants).
 - The history is local to each repository and is not committed; a fresh clone starts it empty.
 - A REVIEW with no `failed_stage` can also come from the flow, for example a fix limit reached on a flake. The table cannot tell this apart; it counts as `project`.
 - Rollback: install 2.27.5.
