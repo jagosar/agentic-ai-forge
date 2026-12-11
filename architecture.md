@@ -10,10 +10,11 @@ The 2.27.4 root check (`gate_guard.misplaced_flow_command`, design 0069) refuses
 The maintainer hit the first case on this branch: the hook refused a correct command.
 
 After this change:
-- For each relative `agentic.py` invocation, the effective directory is the target of the **last** `cd <dir>` that comes before it in the command, as a separate command (at the start of the command, a line, or after `;`, `&&`, `||` or `|`).
-- With no such `cd`, the effective directory is the caller's `cwd`.
-- A relative target resolves against `cwd`, and against the previous `cd`'s target when several come in a row.
-- A target the hook cannot know does not block: one holding `$`, a backtick, `~`, or `-` alone.
+- The command is first **masked**: heredoc bodies and the inside of quoted strings become `x`, keeping every position. `cd` and `agentic.py` are only looked for in the masked text, so a `cd` inside `echo "a; cd x"` or inside a heredoc body is not a `cd`.
+- For each relative `agentic.py` invocation, the effective directory is the result of the `cd` commands before it (at the start of the command, a line, or after `;`, `&&`, `||` or `|`), applied in order from the caller's `cwd`. With no such `cd`, it is `cwd`.
+- A relative target resolves against the directory so far.
+- The directory is **unknown**, and nothing is refused, when a `cd` before the invocation has no target (`cd` alone goes to `$HOME`), a target holding `$`, a backtick, `~`, a quote or a parenthesis, or a target starting with `-` (`cd -`, `cd -P /x`); or when the masked text before the invocation holds `(` or `)` and a `cd` (a subshell may undo it).
+- An `agentic.py` invocation at the start of a line is now checked too.
 - The refusal text is unchanged.
 
 Reproduction: on this branch (2.28.0 in progress), the hook refused `cd ../.. && python3 .claude/bin/agentic.py quality`, preceded by a heredoc, with `cwd` `.claude/bin`. It answered `Your shell is in /home/user/agentic-ai-forge/.claude/bin, not the repository root …`.
@@ -25,7 +26,8 @@ Reproduction: on this branch (2.28.0 in progress), the hook refused `cd ../.. &&
 - A line in `NOTES["2.28.0"]`.
 
 ### Excluded (non-goals)
-- `pushd`, subshells `( cd x; … )` and `cd` inside an `if`: a `cd` in a subshell is not followed. A command that runs agentic.py inside one is judged by `cwd`, as today.
+- `pushd`, and `cd` inside an `if`: not followed.
+- A full shell parser: the masking and the fail-open cases above are the whole model.
 - The repeat guard (design 0069), which is unchanged.
 
 ## 3. Stack
@@ -44,7 +46,8 @@ Python 3.9+ (standard library only).
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
 | The root check, with a leading `cd` only, resolved without `cwd` | `.claude/bin/gate_guard.py:15-17`, `.claude/bin/gate_guard.py:27-43` | Replace `CD_PREFIX_RE` with `effective_directory`; keep the refusal text and the `bare` command in it (without the `cd` that the suggestion replaces) | read |
-| Tests that pin today's behaviour | `.claude/bin/test_cycle_zc.py:93-106`, `.claude/bin/test_cycle_za.py:40-53` | They must stay green: a misplaced command from `src/` is refused, a leading absolute `cd "<repo>" &&` passes, and no `cwd` and no `cd` passes | read |
+| Tests that pin today's hook behaviour | `.claude/bin/test_cycle_zc.py:93-106` | They must stay green: a misplaced command from `src/` is refused, a leading absolute `cd "<repo>" &&` passes, and no `cwd` and no `cd` passes | read |
+| The claim hint of `core.py` (`First of all, run`), on the same hook path but not `gate_guard` | `.claude/bin/test_cycle_za.py:40-53` | Kept green; not touched | read |
 | `gate_guard` is on the hook's path | `.claude/bin/gate_guard.py:1-12` | Standard library and `core` only | read |
 | The release notes | `.claude/bin/upgrade.py:150-165` | One more line in `NOTES["2.28.0"]`, after #242's | read |
 
@@ -55,18 +58,32 @@ None.
 
 ```python
 # .claude/bin/gate_guard.py
-CD_RE = re.compile(r"""(?:^|\n|;|&&|\|\|?)\s*cd\s+(?:"([^"]*)"|'([^']*)'|([^\s;&|]+))""")
-UNKNOWN_TARGET_RE = re.compile(r"[$`~]|^-$")
+QUOTED_RE = re.compile(r""""(?:\\.|[^"\\])*"|'[^']*'""")
+HEREDOC_RE = re.compile(r"""<<-?[ \t]*(["']?)(\w+)\1[^\n]*\n(.*?)(?=\n[ \t]*\2[ \t]*(?:\n|$)|\Z)""", re.S)
+CD_RE = re.compile(r"""(?:^|\n|;|&&|\|\|?)[ \t]*cd(?:[ \t]+(?:"([^"]*)"|'([^']*)'|([^\s;&|]+)))?(?![^\s;&|])""")
+RELATIVE_RE = re.compile(r"(?:^|\n|;|&&|\|\|?)[ \t]*(python3?[ \t]+\.claude/bin/agentic\.py\b)")
+UNKNOWN_TARGET_RE = re.compile(r"""[$`~"'()]|^-""")
+SUBSHELL_RE = re.compile(r"[()]")
 
-def effective_directory(command, cwd, position):
-    """The directory a command runs at `position` (an index in `command`): the targets of the cd commands before it
-    (CD_RE), applied in order from cwd, a relative one joined to the directory so far. None when a target matches
-    UNKNOWN_TARGET_RE, or when there is neither a cwd nor an absolute target."""
+def masked(command: str) -> str:
+    """command with the body of each heredoc (HEREDOC_RE group 3), then the inside of each quoted string (QUOTED_RE,
+    without its quotes), replaced by 'x' character for character: len(masked(c)) == len(c) always."""
 
-def misplaced_flow_command(command, cwd):
-    """None, or the refusal for the first relative agentic.py invocation (RELATIVE_RE) whose effective directory is
-    known and holds no .claude/bin/agentic.py and does not resolve to ROOT. The refusal names that directory:
-    'Your shell is in <dir>, not the repository root: run it as `cd "<ROOT>" && <command from that invocation>`.'"""
+def effective_directory(command: str, cwd: str | None, position: int) -> str | None:
+    """The resolved directory (str(Path.resolve())) the command runs in at `position`, an index in `command`: the cd
+    commands matched by CD_RE in masked(command) before `position`, applied in order from cwd, each target read from
+    the ORIGINAL command at the matched group's span and joined to the directory so far when relative. None (unknown)
+    when a cd has no target group, a target matches UNKNOWN_TARGET_RE, a cd is found and SUBSHELL_RE finds a
+    parenthesis in masked(command)[:position], there is neither a cwd nor an absolute first target, or resolving raises
+    OSError, RuntimeError or ValueError."""
+
+def misplaced_flow_command(command: str, cwd: str | None) -> str | None:
+    """None, or the refusal for the first RELATIVE_RE match in masked(command) whose effective_directory(command, cwd,
+    m.start(1)) is known, is not ROOT.resolve() and holds no .claude/bin/agentic.py. The text, as today:
+    f'Your shell is in {directory}, not the repository root: run it as `cd "{root}" && {suggestion}`.'
+    where directory is the effective directory and suggestion is command[m.start(1):].strip(), from the python word of
+    that invocation to the end (for "cd /tmp && python3 .claude/bin/agentic.py quality" it is
+    "python3 .claude/bin/agentic.py quality")."""
 ```
 
 ## 7. Conventions
@@ -86,12 +103,16 @@ def misplaced_flow_command(command, cwd):
     - `cd .. && python3 .claude/bin/agentic.py open-stage 1` (a relative leading cd);
     - `python3 - <<'EOF'\nprint(1)\nEOF\ncd .. && python3 .claude/bin/agentic.py quality` (a cd partway through);
     - `cd /tmp; cd "<repo>" && python3 .claude/bin/agentic.py quality` (the last cd counts);
-    - `cd "$ROOT" && python3 .claude/bin/agentic.py quality` (an unknown target).
+    - `cd "$ROOT" && python3 .claude/bin/agentic.py quality` and `cd -P /tmp && python3 .claude/bin/agentic.py quality` (unknown targets);
+    - with `cwd` `<repo>`: `echo "a; cd x" && python3 .claude/bin/agentic.py quality` (a cd inside quotes),
+      `(make; cd /tmp); python3 .claude/bin/agentic.py quality` (a subshell) and
+      `cat > f <<'EOF'\ncd /tmp\nEOF\npython3 .claude/bin/agentic.py quality` (a cd inside a heredoc body).
   - Expected (refused, with `Your shell is in`):
     - `cd .. && python3 .claude/bin/agentic.py open-stage 1` with `cwd` `<repo>/src/deep`, where `..` is `src`;
-    - `python3 .claude/bin/agentic.py open-stage 1` with `cwd` `<repo>/src`, as today.
+    - `python3 .claude/bin/agentic.py open-stage 1` with `cwd` `<repo>/src`, as today;
+    - `cd /tmp && python3 .claude/bin/agentic.py quality` with `cwd` `<repo>`: the refusal holds `Your shell is in /tmp` (resolved) and ends with `&& python3 .claude/bin/agentic.py quality\``.
   - Must not:
-    - follow `cd` inside a word (`abcd x && …`);
+    - follow `cd` inside a word (`abcd x && …`) or take the next line's word as the target of a bare `cd`;
     - change the refusal text's start;
     - break `test_cycle_zc.py`'s and `test_cycle_za.py`'s hook tests.
   - Check: `test_cycle_zg.py`. The first two cases fail on the code before this change.
@@ -112,7 +133,10 @@ def misplaced_flow_command(command, cwd):
 - Patterns to mirror: `.claude/bin/gate_guard.py:27-43`.
 - Gotchas:
   - `Path(cwd) / target` for a relative target. Resolve the result inside the existing `try`, which catches `OSError`, `RuntimeError` and `ValueError`.
-  - Compare each `cd`'s position with the invocation's (`m.start()`), so a `cd` after the invocation is ignored.
+  - Compare each `cd`'s position with the invocation's (`m.start(1)`), so a `cd` after the invocation is ignored.
+  - Match on `masked(command)`, read targets and the suggestion from `command`: the lengths are equal, so the spans agree.
+  - `[ \t]+` (not `\s+`) after `cd`, so a bare `cd` at a line end does not take the next line's first word.
+  - An unterminated heredoc masks to the end (`\Z`); an unterminated quote is left as it is (QUOTED_RE does not match).
 - Validation:
   - `python3 -m unittest discover -s .claude/bin -p test_cycle_zg.py -k ac_001`;
   - `python3 -m unittest discover -s .claude/bin -p test_cycle_zc.py`;
@@ -124,6 +148,7 @@ def misplaced_flow_command(command, cwd):
 - Files: `.claude/bin/upgrade.py`, `.claude/flow-budget.json`.
 - ACs: AC-002.
 - Patterns to mirror: `.claude/bin/upgrade.py:150-165`.
+- Gotchas: in `.claude/flow-budget.json`, set `code_lines` to the value `test_lean.py` prints once WP-01 is in, with a `why` naming design 0073 (as design 0071 did). That is why WP-02 waits for WP-01 in wave 2.
 - Validation:
   - `python3 -m unittest discover -s .claude/bin -p test_lean.py`;
   - `python3 -m unittest discover -s .claude/bin -p test_cycle_zg.py -k ac_002`.
@@ -157,10 +182,12 @@ def misplaced_flow_command(command, cwd):
 | The last `cd` before the invocation | Only a leading `cd` | A command may move to the root partway through, as the maintainer's did |
 | A relative target resolved from `cwd` | From the hook's directory | The hook runs from the project dir; the agent's shell does not |
 | An unknown target does not block | Block it | The check exists to help; a guess would refuse correct commands |
-| Subshells and `pushd` not followed | Parse the shell | A parser is out of proportion; they are judged by `cwd`, as today |
+| Mask heredoc bodies and quoted strings, fail open on parentheses | Parse the shell; read the raw text | A raw scan finds `cd` inside quotes and heredocs and adds false refusals (plan review); a parser is out of proportion |
+| `agentic.py` inside quotes or a heredoc is no longer checked | Keep checking it | It is text there, not a run; failing open matches the check's purpose |
 
 ## 11. Risks and open questions
-- A `cd` inside a quoted string (`echo "cd x && …"`) is read as a `cd`. That is rare, and it can only let a command through, never refuse one.
+- A known but wrong directory can still refuse: a `cd` inside an `if` or a loop that did not run, or a `pushd`. Rare; the refusal names the directory, so the agent sees why.
+- Quote escapes outside double quotes (`\'`) and nested heredocs are not modelled: the masking may then cover too much or too little. Too much hides a `cd` (no refusal); too little can show one.
 - Rollback: install 2.27.5.
 
 ## Annex A · Conflict scan
