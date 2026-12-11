@@ -51,7 +51,7 @@ docs/how-it-works.md                     WP-03
 | The command | `.claude/bin/agentic.py:255-258`, `.claude/bin/agentic.py:8-14` | `open-stage L`; add ` [--only ID,ID]` to the usage and docstring line | read |
 | JS args and first-wave open | `.claude/workflows/agentic-implement.js:17-22`, `.claude/workflows/agentic-implement.js:723-736`, `.claude/workflows/agentic-implement.js:1347-1350` | `runWaves(waves, plan.work_packages, null, false)`; the loop opens `open-stage ${wave}` when `!opened` | read |
 | Python twin | `.claude/bin/pipeline.py:44-56`, `.claude/bin/pipeline.py:374-384`, `.claude/bin/pipeline.py:255-260` | 795 of 800 lines: logic goes to pipeline_parts; at most +2 lines here | read |
-| RELAUNCH | `.claude/bin/pipeline_parts.py:61-64`, `.claude/workflows/agentic-implement.js:447-448` | Same text in both; `test_cycle_e.py:36` pins a substring that must stay | read |
+| RELAUNCH | `.claude/bin/pipeline_parts.py:61-64`, `.claude/workflows/agentic-implement.js:447-448` | Same text in both; `.claude/bin/test_cycle_e.py:36` pins a substring that must stay | read |
 | Fallback CLI | `.claude/bin/launch.py:673-690`, `.claude/bin/launch.py:714-716` | `run-pipeline [--start-wave N] [--resume]` | read |
 | Harness | `.claude/bin/test_pipeline.py:224-228`, `.claude/bin/test_pipeline.py:385-387`, `.claude/bin/test_workflow.mjs:683` | Python passes `start_wave` from `decl.args`; JS passes `decl.args` whole | read |
 | A start_wave scenario | `.claude/bin/test_workflow.mjs:263-270` | `{"name": "start_wave skips…", "args": {"start_wave": 2}}`; MANIFEST waves: WP-01, WP-02 in 1, WP-03 in 2 | read |
