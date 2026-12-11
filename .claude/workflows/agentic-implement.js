@@ -19,6 +19,11 @@ export const meta = {
 // Schemas, prompts and routing mirror pipeline-spec.json (also run-pipeline's); test_workflow.mjs checks it.
 const opts = args || {}
 const startWave = /^\d+$/.test(String(opts.start_wave ?? '')) ? Number(opts.start_wave) : null  // 2 or "2"
+const onlyWps = startWave === null || !Array.isArray(opts.only_wps) ? [] : opts.only_wps.filter(w => /^[\w-]+$/.test(w))
+const openCommand = (wave, fixing) => `open-stage ${wave}` +  // relaunch (design 0077): pipeline_parts twin
+  (!fixing && wave === startWave && onlyWps.length ? ` --only ${onlyWps.join(',')}` : '')
+const firstWaveOnly = byWave => !onlyWps.length || startWave === null || !byWave[startWave] ? byWave
+  : { ...byWave, [startWave]: byWave[startWave].filter(wp => onlyWps.includes(wp)) }
 // The root /implement passes: every gate runs from it, whatever the gatekeeper's inherited directory (design 0069).
 const rootArg = typeof opts.root === 'string' ? opts.root : ''
 const ROOT = /^(\/|[A-Za-z]:[\\/])/.test(rootArg) && !rootArg.includes('"') ? rootArg : null
@@ -445,7 +450,8 @@ const WAVE_TAIL = ['verify', 'open-stage review', 'callers']
 const HOOKS_DEAD = 'the guardrail hook is not running in this session: run `agentic.py hooks-check` for the cause, or use /implement fallback'
 // pipeline_parts.RELAUNCH, LOST and BASELINE_ERROR: the same texts (design 0045).
 const RELAUNCH = 'relaunch the run, not a resume (which would replay this answer): with no `start_wave` if it ' +
-  'stopped at prepare, baseline or wave 0, else with `start_wave` set to the wave after the last one that closed'
+  'stopped at prepare, baseline or wave 0, else with `start_wave` set to the wave after the last one that closed, ' +
+  'and with `only_wps` listing the blocked packages when the others of that wave are done'
 // The gatekeeper runs in the session's directory: away from the root, `python3 .claude/bin/agentic.py` is not found.
 const NOT_AT_ROOT = 'the gatekeeper could not find .claude/bin/agentic.py: it runs in the directory the session is ' +
   'in, so launch /implement from the repository root (cd there, or start Claude Code there), then '
@@ -729,7 +735,7 @@ async function runWaves(waves, byWave, defectsByWp, opened) {
   for (let i = 0; i < waves.length; i += 1) {
     const wave = waves[i]
     if (!opened) {
-      const open = await seqRetry([`open-stage ${wave}`], `open-stage ${wave}`)
+      const open = await seqRetry([openCommand(wave, fixing)], `open-stage ${wave}`)
       if (!ok(step(open, 0))) return { stopped: stop(`${fixing ? 'fix ' : ''}wave ${wave}`, 'the stage could not be opened') }
     }
     const { closeCmd } = await launchWave(wave, byWave[wave], defectsByWp)
@@ -941,8 +947,8 @@ const budgetAtStart = () => {
   const most = plan.max_agent_calls
   if (most === null || most === undefined) return null
   const wave0 = startWave === null && plan.acceptance && plan.type !== 'refactor' ? 2 : 0
-  const packages = Object.entries(plan.work_packages).filter(([w]) => startWave === null || Number(w) >= startWave)
-    .reduce((n, [, wps]) => n + wps.length, 0)
+  const packages = Object.entries(firstWaveOnly(plan.work_packages))
+    .filter(([w]) => startWave === null || Number(w) >= startWave).reduce((n, [, wps]) => n + wps.length, 0)
   const minimum = wave0 + packages + 2 + 1 + (plan.docs ? 1 : 0)
   if (minimum <= most) return null
   return stop('budget', `the budget of ${most} agent calls cannot fund the run: it needs at least ${minimum}`)
@@ -1345,7 +1351,7 @@ if (startWave === null && plan.acceptance) {
 // ---------- Waves ----------
 phase('Waves')
 const waves = plan.waves.filter(w => startWave === null || w >= startWave)
-const wavesRun = await runWaves(waves, plan.work_packages, null, false)
+const wavesRun = await runWaves(waves, firstWaveOnly(plan.work_packages), null, false)
 if (wavesRun.stopped) return wavesRun.stopped
 let post = wavesRun.post
 

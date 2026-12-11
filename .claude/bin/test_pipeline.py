@@ -224,7 +224,8 @@ def review_wps(review):
 def run_scenario(decl):
     state, gate, agent = world(decl)
     engine = pipeline.Pipeline(SPEC, gate, agent, parallel=lambda thunks: [t() for t in thunks],
-                               start_wave=(decl.get("args") or {}).get("start_wave"))
+                               start_wave=(decl.get("args") or {}).get("start_wave"),
+                               only_wps=(decl.get("args") or {}).get("only_wps"))
     return summarize(engine.execute(), state)
 
 
@@ -383,7 +384,8 @@ def raw_run(decl, agent_extra=None):
         return {**report, **extra} if extra else report
 
     return pipeline.Pipeline(SPEC, gate, agent, parallel=lambda ts: [t() for t in ts],
-                             start_wave=(decl.get("args") or {}).get("start_wave")).execute()
+                             start_wave=(decl.get("args") or {}).get("start_wave"),
+                             only_wps=(decl.get("args") or {}).get("only_wps")).execute()
 
 
 def scenario(name):

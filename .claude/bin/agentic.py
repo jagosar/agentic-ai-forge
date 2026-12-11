@@ -11,6 +11,7 @@ Subcommands:
                       (the run record, run-pipeline's files or the one-off reports); --all adds medium and low ones.
   pipeline-plan       JSON with waves, WPs, acceptance, type, verify phases and the fix limit (workflow).
   open-stage L        Snapshot of stage L (a wave, acceptance, review, qa, docs) and its owners, as JSON.
+  open-stage N --only ID,ID  Only those packages of wave N, when the others are done in the ledger (relaunch).
   close-stage L ID=state[@N]... [--expect red|green] [--fix]
                       Ownership + ledger states (+ acceptance) (+ fix count), in one call.
   run-pipeline [--start-wave N] [--resume]
@@ -254,8 +255,11 @@ def cmd_quality(args):
 
 def cmd_open_stage(args):
     if not args:
-        die("Uso: open-stage N|acceptance|review|qa")
-    open_stage(require_valid(), stage_label(args[0]))
+        die("Uso: open-stage N|acceptance|review|qa [--only ID,ID]")
+    only = args[2].split(",") if args[1:2] == ["--only"] and len(args) == 3 and args[0].isdigit() else None
+    if len(args) > 1 and only is None:
+        die("Uso: open-stage N --only ID,ID (a wave number and the packages to relaunch)")
+    open_stage(require_valid(), stage_label(args[0]), only)
 
 
 def cmd_close_stage(args):

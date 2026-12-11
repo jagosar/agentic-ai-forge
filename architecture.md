@@ -12,7 +12,7 @@ In xmm-next cycle 35 (`wf_4e52b2e5-73b`), one package of a six-package wave was 
 ## 2. Scope
 
 ### Included
-- `stage.open_stage` and `agentic.py cmd_open_stage` (`--only`).
+- `stage.open_stage`, `stage.stage_owners` and the `open-stage` command (`--only`).
 - Both engines (`agentic-implement.js`, `pipeline.py` with helpers in `pipeline_parts.py`), `launch.run_pipeline` (`--only`), the conformance harness and a scenario.
 - Docs: `implement.md`, `docs/how-it-works.md`, a note in `NOTES["2.28.0"]`.
 
@@ -67,7 +67,11 @@ def open_stage(manifest, label, only=None):
     """As today; with only (a list of ids, wave labels only): exit 3 and print
     "open-stage: --only: <id> is not a package of wave <N>" for an id outside the wave, or
     "open-stage: --only: <id> of wave <N> is <state>, not done: relaunch it too" for another package of the wave whose
-    ledger state is not "done" (missing → "not run"). Otherwise owners are only those ids, and the snapshot is taken."""
+    ledger state is not "done" (missing → "not run"). Otherwise it records the ids in .claude/state/only-<N>.json
+    (a plain open of that wave removes the file), owners are only those ids, and the snapshot is taken."""
+def stage_owners(manifest, label):
+    """As today; for a wave with only-<N>.json, only those packages: the close then refuses a relaunched package's
+    write into a done package's files."""
 # agentic.py: open-stage N --only WP-06,WP-07 → open_stage(manifest, label, ["WP-06", "WP-07"])
 
 # .claude/bin/pipeline_parts.py (and the same in JS)
@@ -90,6 +94,7 @@ The engines: `only` is `args.only_wps` filtered to strings, empty unless `start_
 - AC-001 · open-stage --only checks the ledger
   - Scenario: a `Repo` (MANIFEST: WP-01, WP-02 in wave 1). The ledger marks WP-01 `done` and WP-02 `blocker` (by `open-stage 1` then `close-stage 1 WP-01=done WP-02=blocker`).
   - Expected: `open-stage 1 --only WP-02` → exit 0, owners `["WP-02"]`; `open-stage 1 --only WP-01` → exit 3 with `WP-02 of wave 1 is blocker, not done`; `open-stage 1 --only WP-03` → exit 3 with `WP-03 is not a package of wave 1`.
+  - Also: after `open-stage 1 --only WP-02`, a write to `src/a.py` (WP-01's) makes `close-stage 1 WP-02=done` exit 3 naming it.
   - Must not: change `open-stage 1` without `--only`.
   - Check: `test_cycle_zk.py`. Fails before the change.
   - WP: WP-01
@@ -103,11 +108,13 @@ The engines: `only` is `args.only_wps` filtered to strings, empty unless `start_
 
 - AC-003 · The relaunch hint and the fallback CLI
   - Expected: `pipeline_parts.RELAUNCH` holds `only_wps` and today's `no \`start_wave\` if it stopped at prepare, baseline or wave 0`; the JS holds the same text; `run-pipeline --start-wave 1 --only WP-02,WP-03` parses (no usage error) and `--only` without `--start-wave` is a usage error.
+  - Must not: change `run-pipeline --start-wave N`; put an id that is not `[\w-]+` on the gate's command line (both engines drop it).
   - Check: `test_cycle_zk.py` (`launch` parsing through a helper `pipeline_args(args)` → `(start_wave, only, resume)`).
   - WP: WP-02
 
 - AC-004 · Docs and note
   - Expected: `implement.md` names `only_wps`; `docs/how-it-works.md` names `--only`; `NOTES["2.28.0"]` names 239 and keeps 240-242, 252, 255, 256.
+  - Must not: drop older notes.
   - Check: `test_cycle_zk.py`, skipped outside the flow's repo.
   - WP: WP-03
 
@@ -124,14 +131,14 @@ The engines: `only` is `args.only_wps` filtered to strings, empty unless `start_
 
 - Wave: 1 (they send the command string; its behaviour is WP-01's). Files: `.claude/workflows/agentic-implement.js`, `.claude/bin/pipeline.py`, `.claude/bin/pipeline_parts.py`, `.claude/bin/launch.py`, `.claude/bin/test_pipeline.py`, `.claude/bin/conformance.json`. ACs: AC-002, AC-003.
 - Patterns to mirror: `.claude/workflows/agentic-implement.js:723-736`, `.claude/bin/pipeline.py:374-384`.
-- Gotchas: pipeline.py ≤800 lines; the scenario's simulated gates answer `open-stage 1 --only WP-02` as any open; the budget at start counts only the relaunched packages of the first wave.
+- Gotchas: the JS is at 1414 of its 1420-line allowance and 64 long lines: keep the additions within it; pipeline.py ≤800 lines; launch.py is at 780 of 800; the scenario's simulated gates answer `open-stage 1 --only WP-02` as any open; the budget at start counts only the relaunched packages of the first wave.
 - Validation: `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`; `node .claude/bin/test_workflow.mjs`; `python3 -m unittest discover -s .claude/bin -p test_cycle_zk.py -k ac_002 -k ac_003`; `python3 -m unittest discover -s .claude/bin -p test_cycle_e.py`.
 
 #### WP-03 · Docs and note
 
 - Wave: 2 (the budget counts the code). Files: `.claude/commands/implement.md`, `docs/how-it-works.md`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`. ACs: AC-004.
 - Patterns to mirror: `.claude/commands/implement.md:31-35`, `.claude/bin/upgrade.py:156-166`.
-- Gotchas: upgrade.py is at 800 lines: extend an existing 2.28.0 string. Budget from `test_lean.py`, appending "; 0077 (issue 239: …)".
+- Gotchas: upgrade.py is at 800 lines: shorten the first 2.28.0 note to make room, keeping 240-242, 252, 255 and 256. Budget from `test_lean.py`, appending "; 0077 (issue 239: …)".
 - Validation: `python3 -m unittest discover -s .claude/bin -p test_lean.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_zk.py -k ac_004`.
 
 ```json wp-manifest
@@ -170,6 +177,7 @@ The engines: `only` is `args.only_wps` filtered to strings, empty unless `start_
 
 ## 11. Risks and open questions
 - A package done in the stopped run whose files were changed afterwards by hand is not rerun; verification judges it.
+- An acceptance repair reopens the wave with a plain `open-stage N`, which drops the `--only` record: intended, the repair relaunches the blocked packages it names.
 - Rollback: install 2.27.5.
 
 ## Annex A · Conflict scan

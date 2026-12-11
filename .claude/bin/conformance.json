@@ -4450,6 +4450,15 @@
           }
         }
       ]
+    },
+    {
+      "name": "only_wps relaunches only the blocked packages of the first wave",
+      "args": {
+        "start_wave": 1,
+        "only_wps": [
+          "WP-02"
+        ]
+      }
     }
   ]
 }

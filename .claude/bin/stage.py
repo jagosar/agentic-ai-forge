@@ -70,7 +70,9 @@ def digest():
 def stage_owners(manifest, label):
     if label in STAGE_LABELS:
         return [e for e in [STAGE_LABELS[label](manifest)] if e]
-    return [wp for wp in wps(manifest).values() if wp["wave"] == int(label)]
+    only = STATE / f"only-{label}.json"  # design 0077: a relaunch opened only these packages of the wave
+    kept = json.loads(only.read_text(encoding="utf-8")) if only.is_file() else None
+    return [wp for wp in wps(manifest).values() if wp["wave"] == int(label) and (kept is None or wp["id"] in kept)]
 
 def git_tree():
     """Hash of a tree holding the whole working state (tracked, modified and new files), built in a temporary index so
@@ -419,7 +421,31 @@ def agent_suite(manifest):
         codes.append(result["code"])
     return 0 if not any(codes) else 1
 
-def open_stage(manifest, label):
+def only_refusal(manifest, label, only):
+    """Design 0077 (issue 239): why `open-stage N --only` cannot open, or None: an id outside wave N, or another
+    package of wave N that the ledger does not show as done."""
+    wave = sorted(wp["id"] for wp in wps(manifest).values() if wp.get("wave") == int(label))
+    ledger = ledger_read()
+    for jid in only:
+        if jid not in wave:
+            return f"open-stage: --only: {jid} is not a package of wave {label}"
+    for jid in (j for j in wave if j not in only):
+        state = (ledger.get(jid) or {}).get("state") or "not run"
+        if state != "done":
+            return f"open-stage: --only: {jid} of wave {label} is {state}, not done: relaunch it too"
+    return None
+
+def open_stage(manifest, label, only=None):
+    refused = only_refusal(manifest, label, only) if only else None
+    if refused:
+        print(refused)
+        sys.exit(3)
+    marker = STATE / f"only-{label}.json"
+    if only:
+        STATE.mkdir(parents=True, exist_ok=True)
+        marker.write_text(json.dumps(sorted(only)), encoding="utf-8")
+    elif label not in STAGE_LABELS:
+        marker.unlink(missing_ok=True)
     owners = sorted(o["id"] for o in stage_owners(manifest, label))
     if owners:
         gate_reset(owners)

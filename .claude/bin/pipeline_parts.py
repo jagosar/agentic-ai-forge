@@ -59,7 +59,23 @@ HOOKS_DEAD = ("the guardrail hook is not running in this session: run `agentic.p
               "or use /implement fallback")
 # Claude Code's workflow cache replays a call that returned, so a lost answer is relaunched, never resumed (0045).
 RELAUNCH = ("relaunch the run, not a resume (which would replay this answer): with no `start_wave` if it stopped at "
-            "prepare, baseline or wave 0, else with `start_wave` set to the wave after the last one that closed")
+            "prepare, baseline or wave 0, else with `start_wave` set to the wave after the last one that closed, "
+            "and with `only_wps` listing the blocked packages when the others of that wave are done")
+
+
+WP_WORD_RE = re.compile(r"[\w-]+")  # an only_wps id: safe on the gate's command line
+
+
+def open_command(wave, only):
+    """The gate that opens a wave: `--only` names the packages a relaunch reruns (design 0077, issue 239)."""
+    return f"open-stage {wave}" + (f" --only {','.join(only)}" if only else "")
+
+
+def first_wave_only(by_wave, start_wave, only):
+    """by_wave with the relaunch's first wave cut to the packages in only, in their order (design 0077)."""
+    if not only or start_wave is None or start_wave not in by_wave:
+        return by_wave
+    return {**by_wave, start_wave: [wp for wp in by_wave[start_wave] if wp in only]}
 LOST = ("the gatekeeper returned no usable result (a timeout or garbled output); the command may have run anyway: "
         "check `agentic.py status`, then " + RELAUNCH)
 BASELINE_ERROR = ("the baseline could not be measured: a verify command did not run, timed out or failed for the "
