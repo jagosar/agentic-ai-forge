@@ -91,15 +91,18 @@ def pin_hits(manifest, texts=None, files=None):
     texts: {test path: text}; its keys are the test list (default: test_files(manifest, files), each read with
     utf-8 and errors="replace", an unreadable one skipped).
     A changed file: an entry of a package's files that is in `files` (not a folder) and whose suffix is not in
-    PIN_CODE_SUFFIXES; a test names it by its repository path, or, when the file is not under ".claude/" and no other
+    PIN_CODE_SUFFIXES; a test names it by its repository path, not preceded by [\\w./-] nor followed by [\\w.-]
+    (a root package.json is not named by web/package.json), or, when the file is not under ".claude/" and no other
     file in `files` has its name, by that name alone (not preceded or followed by [\\w.-]); a test never hits
     itself. A literal: each string of pins.literals, found as a plain case-sensitive substring; its "wp" is null.
-    It returns [] at once when there is no changed non-code file and no literal. Sorted by test, then names."""
+    It returns [] before listing any file (no git call) when no package entry is a non-folder with a suffix outside
+    PIN_CODE_SUFFIXES and there is no literal. Sorted by test, then names."""
 
 def pins_errors(manifest):
     """One error per hit whose test is not owned (owns) by any package's files and not in pins.untouched:
     "pins: <test> names <names> (changed by <wp>), and no package owns it: assign it to the package that updates
-     it, or list it in pins.untouched with the reason it stays" (for a literal: "(a literal the plan changes)")."""
+     it, or list it in pins.untouched with the reason it stays"; for a literal the line is
+    "pins: <test> names '<literal>' (a literal the plan changes), and no package owns it: ..." with the same ending."""
 
 def pins_shape_errors(manifest):
     """[] without pins; else one error per malformed part:
@@ -129,8 +132,11 @@ def pins_shape_errors(manifest):
     - `tests/test_nav.py` holding `Catalog (42)` is a hit with `wp` null;
     - `tests/test_app.py` holding `src/app.py` is not a hit (a code file);
     - nothing is a hit for `src/views/`;
-    - `docs/guide.md` itself is never scanned as a test.
-  - Must not: match `myguide.md` or `guide.md5` for `guide.md`.
+    - `test_files(manifest, files)` never lists `docs/guide.md`.
+  - Must not:
+    - match `myguide.md` or `guide.md5` for `guide.md`;
+    - name a root `package.json` (owned by WP-01) in a test that holds only `web/package.json`;
+    - list files when nothing qualifies (a manifest with only `src/app.py` gives [] without calling `source_files`).
   - Check: `test_cycle_zf.py`. It fails on `main`.
   - WP: WP-01
 
@@ -154,6 +160,7 @@ def pins_shape_errors(manifest):
     - `{"untouched": [{"file": "x"}]}`;
     - `{"untouched": ["x"]}`.
     - A valid `pins` passes.
+  - Must not: report the same malformed part twice.
   - Check: `test_cycle_zf.py`. It fails on `main`.
   - WP: WP-01
 
@@ -163,6 +170,7 @@ def pins_shape_errors(manifest):
     - `plan-reviewer.md`'s check 15 names `pins:`;
     - `docs/how-it-works.md` holds `pins.literals`;
     - `NOTES["2.28.0"]` names `242`.
+  - Must not: remove the grep instruction from check 15, or the text of item 1 (`history.jsonl`, `first_run_ok_rate`, `255`, `256`).
   - Check: `test_cycle_zf.py`, skipped outside the flow's repo.
   - WP: WP-03
 
@@ -179,6 +187,7 @@ def pins_shape_errors(manifest):
   - The file-name uniqueness counts `source_files()`' names.
   - A literal is matched as a plain substring, case-sensitive.
   - `pins_scan` imports only `core` and the standard library.
+- Gotcha: `test_install`'s shipped-modules test fails until WP-02 adds `pins_scan` to `INSTALL_BIN`, and `test_lean` until WP-03: not regressions.
 - Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zf.py -k ac_001 -k ac_003`.
 
 #### WP-02 · validate and the wiring
@@ -273,4 +282,5 @@ def pins_shape_errors(manifest):
 | Pair | Shared contract | Conflict |
 |---|---|---|
 | WP-01 · WP-02 | `pins_errors`, `pins_shape_errors` | Fixed in section 6 |
-| WP-02 · existing tests | `MANIFEST_FIELDS` (`test_definitions.py`) | Owned; red until WP-03 documents it |
+| Waves 1-2 · existing tests | `test_install` (shipped modules) red until WP-02, `test_lean` (budget) red until WP-03 | Expected; listed in the gotchas |
+| WP-03 · item 1's tests | `test_cycle_ze.py` checks `history.jsonl`, `first_run_ok_rate` and the notes' `255`/`256` | WP-03 adds text, never replaces it |
