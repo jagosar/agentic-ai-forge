@@ -130,7 +130,7 @@ def complexity_warnings(manifest):
     for cmd in code_runner_commands(manifest):
         warnings.append(f"'{cmd}' runs PowerShell code: it is allowed only as the exact command, so an agent that runs "
                         "a subset of it is asked. Use a runner script with -File (.claude/rules-library/powershell.md)")
-    return warnings + type_check_warnings(manifest)
+    return warnings + type_check_warnings(manifest) + build_by_warnings(manifest)
 
 TYPED_SUFFIXES = (".ts", ".tsx", ".svelte")
 
@@ -155,6 +155,13 @@ def type_check_warnings(manifest):
         return []
     return [f"{', '.join(ids)}: own TypeScript or Svelte files and verify has no 'types' phase: a type error is then "
             "attributed only when the tests' output names the file (add verify.types, e.g. npm run check)"]
+
+def build_by_warnings(manifest):
+    """Design 0074 (issue 252): acceptance.build without "by" holds every package of every wave."""
+    at = manifest.get("acceptance")
+    build = at.get("build") if isinstance(at, dict) else None
+    return ["acceptance.build has no 'by': name the package that builds the output, so STALE BUILD does not hold the "
+            "packages of earlier waves."] if isinstance(build, dict) and "by" not in build else []
 
 TYPE_RE = re.compile(r"^Type:\s*(\w+)", re.M)
 SIZE_RE = re.compile(r"Size:\s*(\w+)")
@@ -270,14 +277,17 @@ def files_command_errors(at):
                 "(e.g. python3 -m pytest {files})."]
     return []
 
-def build_errors(at):
-    """acceptance.build, when given (design 0065): "outputs" and "sources", non-empty lists of relative paths."""
+def build_errors(at, table):
+    """acceptance.build, when given (design 0065): "outputs" and "sources", non-empty lists of relative paths, and
+    "by", when given, a package of the manifest (design 0074)."""
     if not isinstance(at, dict) or "build" not in at:
         return []
     build = at["build"]
     lists = [build.get(k) for k in ("outputs", "sources")] if isinstance(build, dict) else [None]
     if all(isinstance(v, list) and v and all(relative_path(p) for p in v) for v in lists):
-        return []
+        by = build.get("by")
+        return [] if "by" not in build or (isinstance(by, str) and by in table) else \
+            ["acceptance: 'build.by' must name a work package of this manifest."]
     return ["acceptance: 'build' needs 'outputs' and 'sources', non-empty lists of relative paths "
             "(a folder ends in /)."]
 
@@ -299,7 +309,7 @@ def package_errors(manifest, table, references=True, dirty=frozenset()):
     at = manifest.get("acceptance")
     if at is not None and not (isinstance(at, dict) and isinstance(at.get("command"), str) and at["command"].strip()):
         errors.append("acceptance: needs 'command', the command that runs the acceptance tests.")
-    errors += files_command_errors(at) + build_errors(at)
+    errors += files_command_errors(at) + build_errors(at, table)
     seen = set()
     for wp in manifest.get("work_packages", []):
         if not isinstance(wp, dict) or "id" not in wp:

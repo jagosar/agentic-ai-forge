@@ -68,13 +68,13 @@ docs/how-it-works.md              WP-03  the stop gate paragraph
 # .claude/bin/stage.py
 def stale_build(manifest):  # -> str or None
     """As today, but when build.by names a package of the manifest, the clause after '; ' is
-    f"{by} builds it in wave {wave}: run the build ({command}) before acceptance; before that wave the tests that "
-    "read it cannot pass."
+    f"{by} builds it in wave {wave}: packages before that wave need not run acceptance; after it, run the build "
+    f"({command}) before acceptance."  (so an earlier-wave agent is not told to run a build its plan forbids)
     Without by (or a by that names no package), the clause is today's: f"run the build ({command}) before acceptance."""
 
 def build_waits(manifest, owner_id):  # -> bool
     """True when acceptance.build is a dict whose by names a package of the manifest, owner_id is another package of
-    the manifest, and both have int waves with owner's wave <= the builder's. False otherwise (no by, AT, QA…)."""
+    the manifest, and both have int (not bool) waves with owner's wave <= the builder's. False otherwise (no by, AT, QA…)."""
 
 # gate_check: `if stale and build_waits(manifest, owner_id): return None` before the stale refusal; no denial counted,
 # acceptance not run.
@@ -125,6 +125,7 @@ def build_by_warnings(manifest):  # -> list of str
 
 - AC-004 · Docs and note
   - Expected: `architect.md`'s `acceptance.build` bullet holds `"by"`; `docs/how-it-works.md` holds `acceptance.build.by`; `NOTES["2.28.0"]` names 252 and keeps 242, 255 and 256.
+  - Must not: drop 242, 255 or 256, or the `STALE BUILD` and `AT=1` texts older tests read.
   - Check: `test_cycle_zh.py`, skipped outside the flow's repo.
   - WP: WP-03
 
@@ -146,15 +147,15 @@ def build_by_warnings(manifest):  # -> list of str
 - Wave: 1. Files: `.claude/bin/manifest_check.py`. ACs: AC-003.
 - Contracts: `build_errors(at, table)`, `build_by_warnings` (section 6); the call in `package_errors` passes `table`; `complexity_warnings` appends `build_by_warnings(manifest)`.
 - Patterns to mirror: `.claude/bin/manifest_check.py:273-282`, `.claude/bin/manifest_check.py:146-160`.
-- Gotchas: the file is at 787 of 800 lines; the shape error still comes once (a bad shape returns before the `by` check).
+- Gotchas: the file is at 787 of 800 lines (keep docstrings to one line if needed); the shape error still comes once (a bad shape returns before the `by` check); a `by` that is not a string gives the `build.by` error, never an exception; `build_by_warnings` copes with no `acceptance` or a non-dict one (`test_manifest_check.py:82-84`).
 - Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zh.py -k ac_003`; `python3 -m unittest discover -s .claude/bin -p test_manifest_check.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_z.py`.
 
 #### WP-03 · Docs and note
 
 - Wave: 2 (the budget counts WP-01's and WP-02's code). Files: `.claude/commands/architect.md`, `docs/how-it-works.md`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`. ACs: AC-004.
 - Patterns to mirror: `.claude/commands/architect.md:219`, `.claude/bin/upgrade.py:156-164`.
-- Gotchas: set `code_lines` and `prompt_bytes` to what `test_lean.py` prints after this WP's edits, appending "; 0074 (issue 252: …)" to the `why`.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_lean.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_zh.py -k ac_004`.
+- Gotchas: keep the texts older tests read: an `architect.md` line holding `acceptance.build`, `outputs` and `sources` (`test_cycle_z.py:159`), `STALE BUILD` in how-it-works (`:163`), and `AT=1` in the `- **Stop gate:**` paragraph (`test_failure_evidence.py:237-238`). Set `code_lines` and `prompt_bytes` to what `test_lean.py` prints after this WP's edits, appending "; 0074 (issue 252: …)" to the `why`.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_lean.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_z.py`; `python3 -m unittest discover -s .claude/bin -p test_failure_evidence.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_zh.py -k ac_004`.
 
 ```json wp-manifest
 {

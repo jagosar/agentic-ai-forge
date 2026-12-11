@@ -367,12 +367,26 @@ def stale_build(manifest):
         return None
     output = newest_file(build["outputs"])
     command = (manifest.get("verify") or {}).get("build") or "the project's build"
-    how = f"run the build ({command}) before acceptance."
+    builder = wps(manifest).get(build.get("by")) if isinstance(build.get("by"), str) else None
+    how = f"run the build ({command}) before acceptance." if not builder else (
+        f"{builder['id']} builds it in wave {builder.get('wave')}: packages before that wave need not run acceptance; "
+        f"after it, run the build ({command}) before acceptance.")
     if output is None:
         return f"STALE BUILD: no build output in {', '.join(build['outputs'])}; {how}"
     if source[0] > output[0]:
         return f"STALE BUILD: {source[1]} is newer than the newest build output ({output[1]}); {how}"
     return None
+
+def build_waits(manifest, owner_id):
+    """Design 0074 (issue 252): True when acceptance.build.by names another package whose wave is not before the
+    owner's: the owner cannot read the output yet, so a stale build does not hold it."""
+    build, table = at_entity(manifest).get("build"), wps(manifest)
+    builder = table.get(build.get("by")) if isinstance(build, dict) and isinstance(build.get("by"), str) else None
+    owner = table.get(owner_id) if isinstance(owner_id, str) else None
+    if not builder or not owner or owner is builder:
+        return False
+    waves = [w.get("wave") for w in (owner, builder)]
+    return all(isinstance(w, int) and not isinstance(w, bool) for w in waves) and waves[0] <= waves[1]
 
 def agent_acceptance(manifest, whole=False):
     """`acceptance` without --expect: the run's acceptance tests (the whole command with --all, or when the manifest
@@ -558,6 +572,8 @@ def gate_check(owner_id, status):
         if unchanged_since_stage(manifest, owner_id):  # design 0068: nothing of the package changed since its stage
             return None
         stale = stale_build(manifest)
+        if stale and build_waits(manifest, owner_id):  # design 0074: the builder's wave is not over yet
+            return None
         if stale:  # design 0065: the tests would read an old build output
             gate_denials(lambda d: {**d, owner_id: {"denials": d.get(owner_id, {}).get("denials", 0) + 1,
                                                     "last": [stale]}})
