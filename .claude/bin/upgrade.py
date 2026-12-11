@@ -153,6 +153,12 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.27.5": [
+        "A type error inside a failing test names its package (#246, design 0070): when a phase reads a report, each "
+        "failing test is followed by the file positions in its whole failure text (path:line:col, path(line,col)), "
+        "and the console's, so attribution finds the owner. validate warns when packages own .ts, .tsx or .svelte "
+        "files and verify has no types phase.",
+    ],
     "2.27.4": [
         "A garbled gatekeeper reply is recovered (#247, design 0069): each multi-command seq carries --tag N and saves "
         "its answer with the run id; when the copy has no readable JSON, the workflow reads it back with seq-result "

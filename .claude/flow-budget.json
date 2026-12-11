@@ -1,5 +1,5 @@
 {
-  "code_lines": 12325,
+  "code_lines": 12434,
   "prompt_bytes": 122669,
-  "why": "2.27.4 (design 0069, issues 247, 184 and 248): +124 code lines for seq --tag and seq-result, the workflow's recovery and root, gate_guard and the replay rule; +466 prompt bytes for the gatekeeper's rule 1 and /implement's root"
+  "why": "2.27.5 (design 0070, issue 246): +109 code lines for the report's file positions (failure_positions, with_positions, the regression filter) and the types warning; no prompt bytes"
 }

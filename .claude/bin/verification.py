@@ -14,7 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import command_log  # noqa: E402
 import compat  # noqa: E402  - the operating-system layer, next to this file
-from reports import failed_tests, failure_text, report_path  # noqa: E402
+from reports import failed_tests, failure_positions, failure_text, positions_in, report_path  # noqa: E402
 from core import (  # noqa: E402
     BASELINE, ENTRY, FILES_TOKEN, QUALITY_BASELINE, ROOT, STATE, VERIFY_PHASES, at_entity, child_env, die, is_flow_repo,
     TEST_PATH_RE, ledger_stage, load_config, owns, qa_entity, sibling, source_files, symbol_re, wps
@@ -43,6 +43,7 @@ HEADER_LINE_RE = re.compile(r"^\s*(?:Describing|Context)\s+\S")
 PESTER_FAILED_RE = re.compile(r"^\s*\[-\]")
 MAX_FAILING_LINES = 10  # as new_failures
 SUSPECT_MAX_LINES = 20  # the failing lines a suspect package is shown as its own (issue 157)
+MAX_POSITION_LINES = 40  # file positions added to a report's scan (design 0070)
 
 DURATION_RE = re.compile(r"\(?\b\d+(?:\.\d+)?\s?(?:ms|s|sec|secs|seconds)\b\)?|\b0x[0-9a-fA-F]+\b")  # and addresses
 
@@ -343,6 +344,19 @@ def failure_lines(lines, security=False):
         return sorted(found - {""})
     return sorted({normal_failure(line) for line in lines if FAILURE_LINE_RE.search(line)} - {""})
 
+def new_failure_scan(scan, new, security):
+    """The scan lines of the new failures only, each with the "at" position lines that follow it (design 0070)."""
+    kept, keeping = [], False
+    for line in scan:
+        if line.startswith("at ") and not FAILURE_LINE_RE.search(line):
+            if keeping:
+                kept.append(line)
+            continue
+        keeping = _is_new(line, new, security)
+        if keeping:
+            kept.append(line)
+    return kept
+
 def _is_new(line, new, security):
     """Whether an output line is one of a phase's new failures, read as failure_lines reads it."""
     found = failure_lines([line], True) if security else [normal_failure(line)]
@@ -355,8 +369,23 @@ def scan_lines(manifest, key, console):
     rel = report_path(manifest, key)
     tests = failed_tests(ROOT / rel) if rel else None
     if tests is not None:
-        return failure_text(tests), "read"
+        return with_positions(tests, failure_positions(ROOT / rel), console), "read"
     return console_lines(console), ("unread" if rel else None)
+
+def with_positions(tests, positions, console):
+    """A report's failing tests, each followed by its file positions as "at <path>:<line>", after the console's own
+    positions (design 0070, issue 246): a type-checker's paths reach attribution; they hold no failure word, so the
+    comparison with the baseline never reads them. At most MAX_POSITION_LINES of them."""
+    budget = [MAX_POSITION_LINES]
+
+    def take(found):
+        kept = [f"at {p}" for p in found][:budget[0]]
+        budget[0] -= len(kept)
+        return kept
+    lines = take(positions_in("\n".join(x for x in console if not PASS_LINE_RE.search(x))))
+    for test, text in zip(tests, failure_text(tests)):
+        lines += [text] + take(positions.get(test["name"], []))
+    return lines
 
 def console_lines(console):
     """The console lines read when no report is: every line that is not a passing test's, except a Pester block
@@ -690,7 +719,7 @@ def _classify(ph, base):
         ph["new_failures"] = new[:10]
         # only the new failures say who broke something: the old ones belong to nobody in this run
         sec = ph["name"] == SECURITY_PHASE
-        ph["_scan"] = [line for line in ph["_scan"] if _is_new(line, new, sec)]
+        ph["_scan"] = new_failure_scan(ph["_scan"], new, sec)
     else:
         ph["status"] = "regression" if was else "fails"
 

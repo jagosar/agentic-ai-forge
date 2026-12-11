@@ -128,7 +128,31 @@ def complexity_warnings(manifest):
     for cmd in code_runner_commands(manifest):
         warnings.append(f"'{cmd}' runs PowerShell code: it is allowed only as the exact command, so an agent that runs "
                         "a subset of it is asked. Use a runner script with -File (.claude/rules-library/powershell.md)")
-    return warnings
+    return warnings + type_check_warnings(manifest)
+
+TYPED_SUFFIXES = (".ts", ".tsx", ".svelte")
+
+def _owns_typed(entry):
+    """A file entry with a typed suffix, or a folder entry with such a file under it."""
+    if not isinstance(entry, str):
+        return False
+    if not entry.endswith("/"):
+        return entry.endswith(TYPED_SUFFIXES)
+    folder = ROOT / entry
+    return folder.is_dir() and any(p.suffix in TYPED_SUFFIXES for p in folder.rglob("*") if p.is_file())
+
+def type_check_warnings(manifest):
+    """Design 0070 (issue 246): one warning when packages own TypeScript or Svelte files and verify has no types
+    phase, since a type error is then attributed only when the tests' output names the file. Never an error."""
+    verify = manifest.get("verify")
+    if isinstance(verify, dict) and verify.get("types"):
+        return []
+    ids = sorted(wp["id"] for wp in manifest.get("work_packages", []) if isinstance(wp, dict) and "id" in wp
+                 and isinstance(wp.get("files"), list) and any(_owns_typed(f) for f in wp["files"]))
+    if not ids:
+        return []
+    return [f"{', '.join(ids)}: own TypeScript or Svelte files and verify has no 'types' phase: a type error is then "
+            "attributed only when the tests' output names the file (add verify.types, e.g. npm run check)"]
 
 TYPE_RE = re.compile(r"^Type:\s*(\w+)", re.M)
 SIZE_RE = re.compile(r"Size:\s*(\w+)")
