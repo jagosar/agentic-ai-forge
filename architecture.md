@@ -336,7 +336,7 @@ def misplaced_flow_command(command, cwd):
 | A read-only `seq-result` recovery call, with a tag and the run id (user's choice) | Read seq.json from the workflow | The workflow has no disk |
 | The tag keeps a stale `seq.json` from being taken as this call's | Comparing the step commands | The same `seq verify + …` repeats across fix cycles |
 | The hook refuses a repeated state-changing command per `agent_id` (user's choice) | A rule in `gatekeeper.md` only | The rule already says not to repeat, and haiku repeated anyway |
-| The hook refuses a misplaced relative `agentic.py` with a `cd` hint (user's choice) | An absolute command | It would no longer match the `Bash(python3 .claude/bin/agentic.py:*)` permission rule |
+| Every gate sends `cd "<root>" && python3 .claude/bin/agentic.py …` with the root from `/implement`'s args (user's revised choice) | The hook refuses and the gatekeeper runs `cd` alone; the hook rewrites the command (`updatedInput`) | A subagent's `cd` does not persist between Bash calls; a rewrite is more mechanism in the hook, and its behaviour in auto mode is not documented |
 | No failure replayed, except to the red close (user's choice) | None at all | The wave-0 close would rerun the suite for a red result it already has |
 | The JS file's stored lines raised to 1390 by hand (user's choice) | Make room first | About 20 lines are needed |
 | Version 2.27.4 | 2.28.0 | Fixes |
