@@ -39,10 +39,10 @@ class FreshVerificationTests(Case):
         self.assertEqual(len(self.calls("t")), 1)
         self.assertTrue(second["cached"])
 
-    def test_ac_001_an_agent_still_reuses_a_red_acceptance(self):
+    def test_ac_001_an_agent_runs_a_red_acceptance_again(self):
         self.repo.run("acceptance", "--all")
         self.repo.run("acceptance", "--all")
-        self.assertEqual(len(self.calls("acc")), 1)
+        self.assertEqual(len(self.calls("acc")), 2, "design 0069: a failure is never replayed to an agent")
 
 
 class WholeSuiteTests(unittest.TestCase):

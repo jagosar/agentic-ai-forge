@@ -241,11 +241,11 @@ class GateTests(Case):
         self.assertEqual(len(self.calls("acc")), 1)
         replayed = self.report("WP-01")
         self.assertEqual(replayed.returncode, 2, replayed.stderr)
-        self.assertEqual(len(self.calls("acc")), 1, "the same tree: the denial is replayed")
+        self.assertEqual(len(self.calls("acc")), 2, "the same tree: a failure is run again (design 0069)")
         self.assertIn(f"Run `{AGENT_CMD}`", replayed.stderr)
         self.repo.write("src/a.py", "v2")
         self.assertEqual(self.report("WP-01").returncode, 2)
-        self.assertEqual(self.calls("acc"), ["acceptance/test_new.py"] * 2)
+        self.assertEqual(self.calls("acc"), ["acceptance/test_new.py"] * 3)
         arch = self.repo.dir / "architecture.md"
         arch.write_text(arch.read_text(encoding="utf-8") + "\nA line more.\n", encoding="utf-8")
         self.assertEqual(self.report("WP-02").returncode, 2)
@@ -262,8 +262,8 @@ class AgentCommandTests(Case):
         self.assertIn(FAILED, first.stdout)
         self.assertIn("Scope: 1 acceptance file(s) of this run", first.stdout)
         second = self.repo.run("acceptance")
-        self.assertIn("(reused)", second.stdout)
-        self.assertEqual(self.calls("acc"), ["acceptance/test_new.py"])
+        self.assertNotIn("(reused)", second.stdout)  # design 0069: a failure is run again
+        self.assertEqual(self.calls("acc"), ["acceptance/test_new.py"] * 2)
         ledger = (self.repo.dir / ".claude/state/ledger.json").read_text(encoding="utf-8")
         self.assertNotIn("acceptance (", ledger)
         whole = self.repo.run("acceptance", "--all")
@@ -271,10 +271,10 @@ class AgentCommandTests(Case):
         self.assertNotIn("Scope:", whole.stdout)
         self.repo.run("verify")
         counts = (len(self.calls("acc")), len(self.calls("t")))
-        self.assertEqual(counts, (3, 1), "verify runs the failing acceptance command again (design 0044)")
+        self.assertEqual(counts, (4, 1), "verify runs the failing acceptance command again (design 0044)")
         suite = self.repo.run("suite")
-        self.assertEqual((len(self.calls("acc")), len(self.calls("t"))), counts)
-        self.assertEqual((suite.stdout.count("(reused)"), suite.returncode), (2, 1), suite.stdout)
+        self.assertEqual((len(self.calls("acc")), len(self.calls("t"))), (counts[0] + 1, counts[1]))
+        self.assertEqual((suite.stdout.count("(reused)"), suite.returncode), (1, 1), suite.stdout)
 
     def test_ac_006_acceptance_with_expect_is_unchanged(self):
         r = self.repo.run("acceptance", "--expect", "red")
