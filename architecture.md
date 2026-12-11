@@ -7,7 +7,7 @@ This is the second item of lot #257. In xmm-next cycles 30-34, about 6 runs stop
 
 After this change (the user's choices):
 - `validate`, when it checks references (the architect's and the plan reviewer's runs, not a run's start), scans every test file of the repository. A test file is one that `TEST_PATH_RE` matches, or one in the acceptance or QA zone. The scan looks for:
-  - **(a) files:** every existing **non-code** file a package owns (docs, JSON, YAML, CI files, templates: any suffix outside `CODE_SUFFIXES`), named by its repository path; or by its bare file name when that name is unique in the repository;
+  - **(a) files:** every existing **non-code** file a package owns (docs, JSON, YAML, CI files, templates: any suffix outside `PIN_CODE_SUFFIXES`), named by its repository path; or by its bare file name when that name is unique in the repository and the file is not under `.claude/` (the flow's own files are hidden from `source_files()`, so their names would look unique);
   - **(b) literals:** every string of the new manifest key `pins.literals`, the old values the plan changes, which the architect lists (labels, counts, ids, markers).
 - Each hit in a test file that no package owns is an error, unless `pins.untouched` lists that file with a reason. A test in the acceptance or QA zone counts as not owned, so the architect declares it, for example "the test-author updates it in wave 0".
 - The error names the test, what it names (the file or the literal) and the package that changes it.
@@ -35,10 +35,10 @@ Python 3.9+ (standard library only).
 
 ## 4. Repository structure
 ```
-.claude/bin/pins_scan.py                 WP-01  CODE_SUFFIXES, test_files, pin_hits, pins_errors (new)
+.claude/bin/pins_scan.py                 WP-01  PIN_CODE_SUFFIXES, test_files, pin_hits, pins_errors (new)
 .claude/bin/manifest_check.py            WP-02  validate calls pins_errors; pins_shape_errors
 .claude/bin/installer.py                 WP-02  INSTALL_BIN gains pins_scan
-.claude/bin/test_definitions.py          WP-02  MANIFEST_FIELDS gains "pins"
+.claude/bin/test_definitions.py          WP-03  MANIFEST_FIELDS gains "pins", with its docs
 .claude/commands/architect.md            WP-03  the pins key and the sweep
 .claude/agents/plan-reviewer.md          WP-03  check 15 reads validate's pins errors
 docs/how-it-works.md                     WP-03
@@ -56,6 +56,8 @@ docs/how-it-works.md                     WP-03
 | The repository's files, without dependencies and `.claude/` | `.claude/bin/core.py:374-384`, `.claude/bin/core.py:81-82` | `source_files()` | read |
 | What a test file is | `.claude/bin/core.py:135-136` | `TEST_PATH_RE`, or a path in `at_entity(manifest)["files"]` or `qa_entity(manifest)["files"]` (`owns`) | read |
 | The acceptance-zone pins at review, for code lines | `.claude/bin/repo_scan.py:379-421` | Mirror its tolerance: an unreadable file is skipped | read |
+| The repository's test files, zones included | `.claude/bin/manifest_check.py:755-768` | `test_files` mirrors `test_numbers` | read |
+| A suffix list already in core, with another meaning | `.claude/bin/core.py:161` | The new constant is `PIN_CODE_SUFFIXES`, not `CODE_SUFFIXES` | read |
 | A shape check with one error per entry | `.claude/bin/manifest_check.py:632-646` | `pins_shape_errors` mirrors `waiver_errors` | read |
 | The architect's and the reviewer's sweep | `.claude/commands/architect.md:60`, `.claude/agents/plan-reviewer.md:32` | Both point to validate's `pins:` errors | read |
 | Every manifest field is documented in `/architect` | `.claude/bin/test_definitions.py:49-51`, `.claude/bin/test_definitions.py:265-269` | `"pins"` joins `MANIFEST_FIELDS`; `architect.md` holds `` `pins` `` | read |
@@ -74,24 +76,28 @@ docs/how-it-works.md                     WP-03
 
 ```python
 # .claude/bin/pins_scan.py  (imports core and the standard library only)
-CODE_SUFFIXES = (".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".svelte", ".vue", ".go", ".rs", ".java",
+PIN_CODE_SUFFIXES = (".py", ".pyi", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".svelte", ".vue", ".go", ".rs", ".java",
                  ".kt", ".cs", ".rb", ".php", ".swift", ".ps1", ".psm1", ".sh", ".c", ".h", ".cpp")
 MIN_LITERAL = 3
 
-def test_files(manifest):
-    """[repository path] of the test files: source_files() matched by TEST_PATH_RE, or owned by the acceptance or
-    QA zone; sorted."""
+def test_files(manifest, files):
+    """[repository path] of the test files among `files`: matched by TEST_PATH_RE, or owned (owns) by the
+    acceptance or QA zone; sorted. Mirrors manifest_check.test_numbers."""
 
-def pin_hits(manifest, texts=None):
+def pin_hits(manifest, texts=None, files=None):
     """[{"test", "names", "wp"}]: each test file that names a changed non-code file or a declared literal, once per
-    (test, names). A changed file: an entry of a package's files that is an existing file (not a folder) whose suffix
-    is not in CODE_SUFFIXES; it is named by its repository path, or by its file name alone (not preceded or
-    followed by [\\w.-]) when no other repository file has that name; a test file never hits itself. A literal:
-    each string of pins.literals, found as a plain substring; its "wp" is null. texts: {path: text} for tests,
-    else the files are read (an unreadable one is skipped). Sorted by test, then names."""
+    (test, names). `names` is the changed file's repository path (however the test named it) or the literal itself.
+    files: the repository's files (default source_files()); a changed file exists when it is in `files`.
+    texts: {test path: text}; its keys are the test list (default: test_files(manifest, files), each read with
+    utf-8 and errors="replace", an unreadable one skipped).
+    A changed file: an entry of a package's files that is in `files` (not a folder) and whose suffix is not in
+    PIN_CODE_SUFFIXES; a test names it by its repository path, or, when the file is not under ".claude/" and no other
+    file in `files` has its name, by that name alone (not preceded or followed by [\\w.-]); a test never hits
+    itself. A literal: each string of pins.literals, found as a plain case-sensitive substring; its "wp" is null.
+    It returns [] at once when there is no changed non-code file and no literal. Sorted by test, then names."""
 
 def pins_errors(manifest):
-    """One error per hit whose test is not in any package's files and not in pins.untouched:
+    """One error per hit whose test is not owned (owns) by any package's files and not in pins.untouched:
     "pins: <test> names <names> (changed by <wp>), and no package owns it: assign it to the package that updates
      it, or list it in pins.untouched with the reason it stays" (for a literal: "(a literal the plan changes)")."""
 
@@ -179,12 +185,12 @@ def pins_shape_errors(manifest):
 
 - Wave: 2 (it runs WP-01's code).
 - Depends on: WP-01.
-- Files: `.claude/bin/manifest_check.py`, `.claude/bin/installer.py`, `.claude/bin/test_definitions.py`.
+- Files: `.claude/bin/manifest_check.py`, `.claude/bin/installer.py`.
 - ACs: AC-002.
 - Patterns to mirror: `.claude/bin/manifest_check.py:87-100`.
 - Gotchas:
   - `manifest_check.py` may grow by 15 lines at most (limit 800); the import line and two calls are enough.
-  - `test_definitions.MANIFEST_FIELDS` gains `"pins"`; WP-03 documents it, so `test_manifest_fields_documented` is red between wave 2 and wave 3.
+  - `test_lean.test_the_flow_stays_within_its_budget` is red from wave 1 until WP-03 updates the budget: not a regression.
 - Validation:
   - `python3 -m unittest discover -s .claude/bin -p test_manifest_check.py`;
   - `python3 -m unittest discover -s .claude/bin -p test_cycle_zf.py -k ac_002`.
@@ -197,13 +203,15 @@ def pins_shape_errors(manifest):
   - `.claude/agents/plan-reviewer.md`;
   - `docs/how-it-works.md`;
   - `.claude/bin/upgrade.py`;
-  - `.claude/flow-budget.json`.
+  - `.claude/flow-budget.json`;
+  - `.claude/bin/test_definitions.py`.
 - ACs: AC-004.
 - Patterns to mirror: `.claude/commands/architect.md:60`, `.claude/commands/architect.md:232`.
 - Edits:
   - **`architect.md`:**
     - the sweep line (60) says that `validate` lists the tests that name a changed non-code file or a declared literal (`pins:` errors), and that each one is assigned to a package or declared in `pins.untouched`;
     - a manifest bullet after `waivers` defines `pins` (`literals`, `untouched`).
+  - **`test_definitions.py`:** `MANIFEST_FIELDS` gains `"pins"`, together with its bullet in `architect.md`.
   - **`plan-reviewer.md`:** check 15 reads validate's `pins:` errors and checks that `pins.literals` holds the old values the plan changes.
   - **`how-it-works.md`:** a paragraph on the scan.
   - **`NOTES["2.28.0"]`:** a line naming #242.
@@ -221,13 +229,13 @@ def pins_shape_errors(manifest):
   "acceptance": {"files": [".claude/bin/test_cycle_zf.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zf.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
-  "pins": {"untouched": [{"file": "acceptance/test_docs.py", "reason": "it checks the hub's shape and terms; this plan adds one paragraph to how-it-works.md and none to the hub"}]},
+  "pins": {"untouched": [{"file": "acceptance/test_docs.py", "reason": "it checks that README links to docs/how-it-works.md; this plan adds a paragraph and keeps the file"}]},
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/pins_scan.py"],
      "acs": ["AC-001", "AC-003"], "mirror": [".claude/bin/repo_scan.py:379-421", ".claude/bin/manifest_check.py:632-646"]},
-    {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"], "files": [".claude/bin/manifest_check.py", ".claude/bin/installer.py", ".claude/bin/test_definitions.py"],
+    {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"], "files": [".claude/bin/manifest_check.py", ".claude/bin/installer.py"],
      "acs": ["AC-002"], "mirror": [".claude/bin/manifest_check.py:87-100"]},
-    {"id": "WP-03", "wave": 3, "depends_on": ["WP-02"], "files": [".claude/commands/architect.md", ".claude/agents/plan-reviewer.md", "docs/how-it-works.md", ".claude/bin/upgrade.py", ".claude/flow-budget.json"],
+    {"id": "WP-03", "wave": 3, "depends_on": ["WP-02"], "files": [".claude/commands/architect.md", ".claude/agents/plan-reviewer.md", "docs/how-it-works.md", ".claude/bin/upgrade.py", ".claude/flow-budget.json", ".claude/bin/test_definitions.py"],
      "acs": ["AC-004"], "mirror": [".claude/commands/architect.md:60", ".claude/commands/architect.md:232"]}
   ]
 }
@@ -255,7 +263,9 @@ def pins_shape_errors(manifest):
 ## 11. Risks and open questions
 - A large repository's tests are read once per `validate`: not measured beyond this repository's 36 test files.
 - A literal too common (e.g. `ok`) is refused below 3 characters but can still be noisy at 3 or more; the architect picks distinctive ones.
-- `SKIP_DIRS` hides `.claude/`: the flow's own tests are not scanned, in this repository or any other.
+- `SKIP_DIRS` hides `.claude/`: the flow's own tests are not scanned, in this repository or any other, and a `.claude/` file is matched by its path only.
+- In-process `validate` calls (the flow's own tests) pay the scan only when the plan changes a non-code file or declares a literal.
+- The `docs` zone is `docs/assets/` only: README and CHANGELOG are not touched; the maintainer runs this plan by hand.
 - Rollback: install 2.27.5.
 
 ## Annex A · Conflict scan
