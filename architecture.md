@@ -74,7 +74,10 @@ docs/how-it-works.md                     WP-04
 |---|---|---|---|
 | The replay rule | `.claude/bin/command_log.py:28`, `.claude/bin/command_log.py:170-198` | `if hit is not None and hit["code"] != 0 and not replay_failure: hit = None`; `REPLAY_FRESH_CALLERS` goes | read |
 | The acceptance runs that reach `run_logged` | `.claude/bin/verification.py:173-190` | `acceptance_result(..., expect, ...)` passes `replay_failure=(expect == "red")` | read |
-| Tests that pin the old replay | `.claude/bin/test_command_log.py:85-90`, `.claude/bin/test_cycle_d.py:42-45`, `.claude/bin/test_faster_runs.py:238-252`, `.claude/bin/test_faster_runs.py:255-275` | Expect a rerun of a failure for `agent` and `gate:*`; a success is still replayed | read |
+| Tests that pin the old replay (WP-01 updates each) | `.claude/bin/test_command_log.py:79-90`, `.claude/bin/test_cycle_d.py:42-45`, `.claude/bin/test_faster_runs.py:238-252`, `.claude/bin/test_faster_runs.py:255-277` | `test_command_log`: the fresh-callers loop becomes "every caller without replay_failure runs a failure again", a stored success is still replayed to all, and `replay_failure=True` replays a failure. `test_cycle_d:42-45`: two agent runs of a red acceptance run it twice. `test_faster_runs` ac_005: the second report on the same tree reruns (`calls` 2, message "the same tree: a failure is run again"), then counts shift by one. ac_006: the second `acceptance` is not `(reused)` and `calls` has two entries; after `verify`, counts are (4, 1); `suite` reruns the failing acceptance (acc +1), reuses the passing tests, and prints `(reused)` once | read |
+| A test pins the docs' replay phrase | `.claude/bin/test_cycle_d.py:95-97` | `how-it-works.md` keeps the words "never replays a failure" (WP-04) | read |
+| JS tests that pin today's prompts and counts (WP-03 updates each) | `.claude/bin/test_workflow.mjs:244-248`, `.claude/bin/test_workflow.mjs:374-377`, `.claude/bin/test_workflow.mjs:413-418` | The first two compare the prompt with the tag stripped (`--tag \d+ ` removed); the third: a garbled prepare makes call 1, its recovery call 2, the retry 3 and its recovery 4 (`gateCalls` 4) | read |
+| The docstring lists every subcommand | `.claude/bin/test_definitions.py:508-511` | `agentic.py`'s `Subcommands:` gains `seq-result` | read |
 | `seq`: runs the steps, saves `seq.json`, prints a bounded line | `.claude/bin/launch.py:512-541`, `.claude/bin/repo_scan.py:289-300` | `--tag N` (digits) is the first two tokens; the saved payload gains `"tag"` and `"run": command_log.run_id()`; the printed line is unchanged | read |
 | The commands table | `.claude/bin/agentic.py:541-560` | `"seq-result": cmd_seq_result`; `.claude/bin/test_definitions.py:511` counts 44 | read |
 | The workflow's `gate`, `lastJson`, `seq`, `seqRetry` | `.claude/workflows/agentic-implement.js:103-140` | Multi-command `seq` sends `seq --tag ${++seqTag} a + b`; on an unreadable reply with exit 0/1/3, one `gate('seq-result --tag N')` | read |
@@ -117,10 +120,13 @@ def misplaced_flow_command(command, cwd):
     # Refusal: "Your shell is in <cwd>, not the repository root: run `cd \"<ROOT>\"` alone, then the same command."
 ```
 
-- `guardrail.universal_checks`: for a Bash call, `misplaced_flow_command` for every caller, then `repeated_state_command` only when `agent_id` is set; `block(text)` when either returns text.
+- `guardrail.universal_checks` gains a `cwd` parameter (`guard` passes `data.get("cwd")`). For a Bash call: `misplaced_flow_command` for every caller (no `cwd`: no check), then `repeated_state_command` only when `agent_id` is set; `block(text)` when either returns text. The repeat guard records a command when it does not refuse it; a later refusal by `require_claim` or `bash_rules` still counts it as run (an accepted imprecision: the gatekeeper has no zone, so neither applies to it).
+- `seq`: reads `run_id()` after the steps ran (the prepare `seq` runs `pipeline-plan`, which writes a new id). The printed line and `seq-result`'s line are `bounded_seq` of the payload without `tag` and `run`, with the same `full` path, so both are the same line.
 - The workflow:
   - **`seq()`:** multi-command calls send `seq --tag ${n} …`, where `n` is a counter starting at 1 per run. The recorded gates keep the commands without the tag.
   - **Recovery:** when the reply exists, its exit code is in `ANSWERED` and its JSON has no `steps`, one `gate('seq-result --tag n')`. If that reply's JSON has `steps`, use it. Otherwise set `lostWhy` to `the reply had exit <code> and <length> characters but no JSON line the workflow could read; the saved result was not this call's` and return `null`.
+  - **`lostWhy`** is reset to `null` at the start of every `seq()` call.
+  - **The two JS test titles** (AC-004 checks them by name): `'a garbled seq reply is recovered from seq-result'` and `'an unrecoverable garbled reply names its cause'`.
   - **`lost()`:** returns `LOST` followed by ` (${lostWhy})` when `lostWhy` is set, and every `stop(…, LOST)` uses `lost()`.
   - A timeout (exit 124) and a lost agent keep today's behaviour.
 
@@ -128,7 +134,7 @@ def misplaced_flow_command(command, cwd):
 - Mirror each module's style.
 - Lines of at most 120 characters; no new long line in the JS.
 - Tests named `test_ac_00N_<behaviour>`.
-- Before WP-03, the maintainer raises the JS file's stored lines in `quality-baseline.json` from 1360 to 1390 by hand (the user's choice).
+- Before WP-03, the maintainer raises the JS file's stored lines in `quality-baseline.json` from 1360 to 1390 by hand (the user's choice). Check: `grep -A2 'agentic-implement.js' .claude/quality-baseline.json` shows 1390.
 - Archived by the maintainer after implementation as `docs/architecture/0069-gate-recovery-root-and-no-failure-replay.md`, with its line in `docs/architecture/README.md`.
 
 ## 8. Work packages and acceptance criteria
@@ -158,7 +164,7 @@ def misplaced_flow_command(command, cwd):
   - WP: WP-02
 
 - AC-003 · `seq --tag` and `seq-result` (#247)
-  - Scenario: a `test_agentic.Repo` with a run id (`command_log.reset()`).
+  - Scenario: a `test_faster_runs.Case` repo; the run id comes from `command_log.reset()` run inside the repo through `Case.py(...)`.
   - Action:
     1. `agentic.py seq --tag 7 codemap + docs-check`;
     2. `agentic.py seq-result --tag 7`;
@@ -211,7 +217,7 @@ def misplaced_flow_command(command, cwd):
 - Patterns to mirror: `.claude/bin/command_log.py:170-198`.
 - Gotchas:
   - `stage.agent_acceptance` and `gate_check` call `run_logged` directly and get the default (`False`).
-  - `test_faster_runs.py`'s ac_005 and ac_006 counted one run where now there are two: update the counts, and leave each test's other assertions as they are.
+  - The updates of each pinned test are in 4b's first row; no other assertion changes.
 - Validation:
   - `python3 -m unittest discover -s .claude/bin -p test_command_log.py`;
   - `python3 -m unittest discover -s .claude/bin -p test_cycle_d.py`;
@@ -270,6 +276,7 @@ def misplaced_flow_command(command, cwd):
     - the hook's two refusals;
     - the rule that a failure is never replayed except to the red close.
   - **`NOTES["2.27.4"]`:** three entries, naming #247, #184 and #248.
+  - `how-it-works.md` keeps the phrase "never replays a failure" (pinned by `test_cycle_d.py:97`).
   - **`flow-budget.json`:** the values `test_lean.py` prints once the other packages are in, with a `why` naming 2.27.4.
 - Validation:
   - `python3 -m unittest discover -s .claude/bin -p test_lean.py`;
@@ -315,7 +322,7 @@ def misplaced_flow_command(command, cwd):
 | Version 2.27.4 | 2.28.0 | Fixes |
 
 ## 11. Risks and open questions
-- A `cd` run by the gatekeeper could itself be blocked by a permission rule. Not measured. When the `cd` is refused, the run stops with the hook's text, which names the cause.
+- A `cd` run by the gatekeeper could itself be blocked by a permission rule, and whether a subagent's `cd` carries over to its next Bash call is not checked here. Not measured. A single `cd "<ROOT>" && python3 …` call was discarded because it no longer matches the permission rule. When the `cd` is refused, the run stops with the hook's text, which names the cause.
 - Agents and gates now rerun a failing acceptance command on an unchanged tree. It costs time, but always gives a current answer.
 - The third #247 case (a cut verify output) is not reproduced.
 - Rollback: install 2.27.3.
