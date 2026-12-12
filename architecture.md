@@ -1,201 +1,178 @@
-# Architecture: the reviewers read the diff per package from files, and the result records what they read (issue 249; lot 257; agentic-flow 2.28.0)
+# Architecture: a plan records the flow version that wrote it, and a validate rule newer than the plan only warns (issue 259; agentic-flow 2.28.1)
 Type: fix · Size: standard
 
 ## 1. Goal
 
-In xmm-next cycle 38 (`wf_a88a28be-ea0`, 2.27.3), the reviewer's `git diff` output was cut 17 times (about 202 k characters) on a 124-file diff, and most of it went unread: long Bash outputs are cut for flow agents since 2.24.0 (#156). After this change:
-- `open-stage review` writes one diff file per package, `.claude/state/runs/review/<WP>.diff` (its files against `HEAD`, new files included), and `.claude/state/runs/review/index.json` listing them with their line counts.
-- Both reviewers read those files with the Read tool in parts, instead of `git diff`, and report the diff files they read whole in a new optional `diffs_read`.
-- Both engines record `review.diffs_read` (`{"spec": [...], "standards": [...]}`) in the result, and the receipt lists, per axis, the package diffs that axis did not read, so a thin review is visible.
+2.28.0 added the pins scan (#242) as a `validate` error. A plan approved under an earlier version (xmm-next's cycle 38 plan, design 0062) now fails `validate` with 4 `pins:` errors, so the post-install check of the 2.28.0 upgrade reports `FAILED` and every `/implement` on that plan is refused, although the plan did not change. After this change:
+- The manifest takes an optional `flow_version` (`"2.28.1"`): the flow version `/architect` wrote the plan with. `agentic.py stack`, which the architect already runs, prints it, and `architect.md` says to copy it.
+- `plan_rules.RULES_SINCE = {"pins": "2.28.0"}` dates each rule that can turn an existing plan invalid. A plan whose `flow_version` is older than a rule's version, or that has no `flow_version` (every plan written before this change), gets that rule's findings as **warnings**, not errors.
+- A plan without `flow_version` also gets one warning saying so, so a new plan that forgot the key is visible.
+- A `flow_version` that is not a version (`x.y.z`) is an error.
 
 Hypotheses:
-1. The reviewer's diff reads go through Bash and are cut by the output limit: confirmed by the report (17 cuts) and `reviewer.md:24` ("`git diff`").
-2. No file holds the review diff, so the Read tool cannot page it: confirmed, only fix diffs exist (`write_fix_diffs` in stage.py).
-3. Nothing records how much a reviewer read: confirmed, the review record has no such field.
+1. The pins errors come from a rule newer than the plan: confirmed, `pins_errors` (`pins_scan.py:80-93`) reports every hit whatever wrote the plan.
+2. Nothing in a plan says which version wrote it: confirmed, no manifest key holds it.
+3. The installer's post-install `validate` turns that into `FAILED`: confirmed, `installer.py:285-290`.
 
-Reproduction: a 124-file diff of more than 200 k characters; the reviewer runs `git diff`, its output is cut, and the result says nothing about what was read.
+Reproduction: a `Repo` with a package owning `docs/guide.md` and an unowned `tests/test_docs.py` that reads it; no `flow_version`. `agentic.py validate` exits 1 with `pins: tests/test_docs.py names docs/guide.md …`.
 
 ## 2. Scope
 
 ### Included
-- `stage.open_stage` for `review`: `write_review_diffs`.
-- `reviewer.md`, `standards-reviewer.md` step 2.
-- The reviewer and standards-reviewer schemas (JS and `pipeline-spec.json`): optional `diffs_read`.
-- Both engines' full review record: `diffs_read`. The conformance harnesses summarise it.
-- `receipt.py`: the unread diffs per axis.
-- Docs, a note, the budget and the JS quality allowance.
+- A new module `plan_rules.py` (`RULES_SINCE`, `written_before`, `version_errors`, `plan_rule_warnings`).
+- `pins_scan.pins_errors` returns `[]` for a plan written before the pins rule; `manifest_check.validate` adds `version_errors`; `cmd_validate` prints `plan_rule_warnings`; `cmd_stack` prints `flow_version`.
+- `architect.md` (the `flow_version` field and the stack step), the installer's list, `plugin.json` 2.28.1, a 2.28.1 note, the budget.
+- The old tests that assume a pins error without `flow_version`: `test_cycle_zf.py` gets `flow_version` in its `validate` helper.
 
 ### Excluded (non-goals)
-- One reviewer per package (the user chose one reviewer per axis with files).
-- The scoped re-review: it already reads the fix diffs from files.
-- Failing a run on a thin review: it is reported, not blocking.
+- Migrating plans (adding `pins.untouched` on upgrade).
+- Dating the rules that came before 2.28.0.
+- `validate` writing to `architecture.md`.
 
 ## 3. Stack
-Python 3.9+ (standard library, no annotations: the flow's code has none, against `.claude/rules/agentic/python.md`; the plan wins) and Node for the native workflow.
+Python 3.9+ (standard library, no annotations: the flow's code has none, against `.claude/rules/agentic/python.md`; the plan wins).
 
 ## 4. Repository structure
 ```
-.claude/bin/stage.py                     WP-01  write_review_diffs; open_stage calls it for review
-.claude/bin/receipt.py                   WP-01  risks.review_unread
-.claude/agents/reviewer.md               WP-02  step 2
-.claude/agents/standards-reviewer.md     WP-02  step 2
-.claude/workflows/agentic-implement.js   WP-02  DIFFS_READ in both schemas; run.review.diffs_read
-.claude/workflows/pipeline-spec.json     WP-02  diffs_read in both schemas
-.claude/bin/pipeline.py                  WP-02  run["review"]["diffs_read"]
-.claude/bin/pipeline_parts.py            WP-02  diffs_read(spec_r, std_r)
-.claude/bin/test_pipeline.py             WP-02  summarize: review_diffs_read
-.claude/bin/test_workflow.mjs            WP-02  summarize: review_diffs_read
-.claude/bin/conformance.json             WP-02  a scenario
-.claude/quality-baseline.json            maintainer  the JS allowance (lines 1390 → 1400), never owned by a package
-docs/how-it-works.md                     WP-03
-.claude/bin/upgrade.py                   WP-03
-.claude/flow-budget.json                 WP-03
-.claude/bin/test_cycle_zl.py             AT
+.claude/bin/plan_rules.py          WP-01  new
+.claude/bin/pins_scan.py           WP-01  pins_errors skips an older plan; re-exports version_errors
+.claude/bin/manifest_check.py      WP-01  validate adds version_errors (no new line: the file is at 799)
+.claude/bin/agentic.py             WP-01  cmd_validate prints plan_rule_warnings; cmd_stack prints flow_version
+.claude/bin/installer.py           WP-01  INSTALL_BIN gains plan_rules
+.claude/bin/test_cycle_zf.py       WP-01  its validate helper states flow_version "2.28.0"
+.claude/bin/test_definitions.py    WP-02  MANIFEST_FIELDS gains flow_version
+.claude/commands/architect.md      WP-02  the field, the stack step and the manifest example
+.claude-plugin/plugin.json         WP-02  2.28.1
+.claude/bin/upgrade.py             WP-02  NOTES["2.28.1"]
+.claude/flow-budget.json           WP-02
+.claude/bin/test_cycle_zm.py       AT
 ```
 
 ## 4b. Existing code context
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| Fix diffs written per package from two trees | `.claude/bin/stage.py:523-549` | `git diff --no-color --no-ext-diff <before> <after> -- <files>` | read |
-| The working tree as a git tree, new files included | `.claude/bin/stage.py:77-95` | `git_tree()` → a tree hash or None | read |
-| open_stage | `.claude/bin/stage.py:436-455` | Snapshot under a quiet stdout; prints `{"stage", "owners"}` | read |
-| Reviewer step 2 | `.claude/agents/reviewer.md:24`, `.claude/agents/standards-reviewer.md:21` | Today: "Review the integrated diff (`git diff`, `git status`)…" | read |
-| The schemas | `.claude/workflows/agentic-implement.js:68-80`, `.claude/workflows/pipeline-spec.json:295-300`, `.claude/workflows/pipeline-spec.json:423-428` | `.claude/bin/test_workflow.mjs:689-701` checks the JS schemas equal the spec's | read |
-| The full review record | `.claude/workflows/agentic-implement.js:1040-1050`, `.claude/bin/pipeline.py:538-545` | `opened`, `callers` keys at the end; add `diffs_read` there | read |
-| Harness summaries | `.claude/bin/test_pipeline.py:160-200`, `.claude/bin/test_workflow.mjs:683-690` | Keys compared across engines in `.claude/bin/test_pipeline.py:246` | read |
-| Receipt | `.claude/bin/receipt.py:60-82` | `risks` dict; never raises on missing keys | read |
-| JS allowance | `.claude/quality-baseline.json:54-57` | `lines` 1390 (+30 growth = 1420; the file is at 1420) | read |
-| Release notes | `.claude/bin/upgrade.py:156-166` | 800 lines: shorten a note to make room | read |
+| The pins errors | `.claude/bin/pins_scan.py:80-93` | One error per unowned, undeclared hit | read |
+| Where validate calls them | `.claude/bin/manifest_check.py:23`, `.claude/bin/manifest_check.py:101` | `pins_shape_errors(manifest) + (pins_errors(manifest) if references else [])`; 799 of 800 lines | read |
+| Version parsing | `.claude/bin/upgrade.py:686-692` | `version_key("2.28.0")` → `(2, 28, 0)`; None for a non-version | read |
+| The installed version | `.claude/bin/installer.py:46-50` | `flow_version()` reads `plugin.json`; already imported in `agentic.py:128` | read |
+| validate's warnings | `.claude/bin/agentic.py:224-236` | Add `+ plan_rule_warnings(manifest)` | read |
+| stack | `.claude/bin/agentic.py:428-431` | Add `"flow_version": flow_version()` to the JSON | read |
+| A scan module | `.claude/bin/units_scan.py:1-12` | Docstring naming the design; imports only core, upgrade and the standard library | read |
+| Old tests | `.claude/bin/test_cycle_zf.py:93-125` | The `validate` helper expects pins errors: give it `flow_version="2.28.0"` | read |
+| Field docs | `.claude/commands/architect.md:215`, `.claude/commands/architect.md:233`, `.claude/commands/architect.md:65` | One bullet per field; the stack step | read |
+| Documented fields | `.claude/bin/test_definitions.py:48-51` | Every field must appear in architect.md | read |
+| The installer's check | `.claude/bin/installer.py:285-290` | Unchanged: it passes once validate exits 0 | read |
+| Release notes | `.claude/bin/upgrade.py:155-166` | 800 lines: make room by tightening the 2.28.0 notes | read |
 
 ## 5. Data model
-
-```
-.claude/state/runs/review/index.json: [{"wp": "WP-01", "path": ".claude/state/runs/review/WP-01.diff", "lines": 412}, ...]
-reviewer report: + "diffs_read": [".claude/state/runs/review/WP-01.diff", ...]   (optional)
-result.review: + "diffs_read": {"spec": [...], "standards": [...]}
-receipt.risks: + "review_unread": {"spec": [paths not read], "standards": [...]}   (only axes with some)
-```
+`"flow_version": "2.28.1"` (optional, a string `version_key` parses).
 
 ## 6. Contracts between modules
 
 ```python
-# .claude/bin/stage.py
-REVIEW_DIFFS = STATE / "runs" / "review"
-def write_review_diffs(manifest):  # -> list of index entries
-    """Empties REVIEW_DIFFS, then for each package whose files differ from HEAD (git_tree() of the working state),
-    writes <WP>.diff and index.json (section 5). No git, or git failing → an empty index, never an exception."""
-# open_stage(manifest, "review") calls it inside its quiet block.
+# .claude/bin/plan_rules.py
+RULES_SINCE = {"pins": "2.28.0"}
+NO_VERSION = ("the plan has no flow_version: rules added since it was written only warn; /architect writes it from "
+              "`agentic.py stack`")
 
-# .claude/bin/pipeline_parts.py (and in JS)
-def diffs_read(spec_r, std_r):  # -> {"spec": list, "standards": list}: each report's diffs_read, [] when not a list
+def written_before(manifest, rule):  # -> bool
+    """True when the plan's flow_version is missing, or older than RULES_SINCE[rule]."""
 
-# .claude/bin/receipt.py
-# risks["review_unread"]: for each axis, index paths not in result.review.diffs_read[axis]; {} when no index, no
-# review record, or a record without diffs_read (a scoped re-review overwrites the full one without it). The index is
-# read from core.STATE / "runs/review/index.json" inside receipt.py; build_receipt keeps its signature.
+def version_errors(manifest):  # -> list of str
+    """["flow_version: must be a version such as 2.28.1."] when the key is present and version_key gives None."""
+
+def plan_rule_warnings(manifest):  # -> list of str
+    """[NO_VERSION] when the key is missing, plus, for a plan written before the pins rule, each pins error text
+    prefixed: f"written before {RULES_SINCE['pins']} (a warning for this plan): " + error."""
+
+# .claude/bin/pins_scan.py
+def pins_errors(manifest):  # [] when written_before(manifest, "pins"); otherwise as today
+def pins_hit_lines(manifest):  # the error texts of today's pins_errors, whatever version wrote the plan
 ```
 
 ## 7. Conventions
 - Mirror the modules' style; lines ≤120, functions ≤60, files ≤800.
 - Tests named `test_ac_00N_<behaviour>`.
-- Release on `release/2.28`; archived as `docs/architecture/0078-review-diffs.md`.
+- On `fix/259-plan-flow-version`; archived as `docs/architecture/0079-plan-flow-version.md`.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · open-stage review writes the diffs per package
-  - Scenario: a `Repo` (MANIFEST) with a commit, then `src/a.py` changed and a new `src/b/x.py`.
-  - Action: `open-stage review`.
-  - Expected: `index.json` lists WP-01 and WP-02 with their paths and line counts; `WP-01.diff` holds `src/a.py`; `WP-02.diff` holds `src/b/x.py` (a new file); no entry for WP-03.
-  - Must not: keep a diff from an earlier open; fail without git.
-  - Check: `test_cycle_zl.py`. Fails before the change.
+- AC-001 · A plan written before the pins rule gets its hits as warnings
+  - Scenario: the reproduction of section 1.
+  - Expected: with no `flow_version`, `validate` exits 0 and prints `warning: ` lines holding the `pins:` hit and `written before 2.28.0`, and one holding `has no flow_version`; with `"flow_version": "2.27.5"`, exit 0 and the pins warning, no `has no flow_version`.
+  - Must not: refuse the plan; hide the hit.
+  - Check: `test_cycle_zm.py`. Fails before the change.
   - WP: WP-01
 
-- AC-002 · The receipt shows what a reviewer did not read
-  - Expected: with an index of WP-01 and WP-02 and `review.diffs_read = {"spec": [WP-01's path], "standards": [both]}`, `risks.review_unread` is `{"spec": [WP-02's path]}`.
-  - Must not: raise without an index or a review; report every diff as unread after a scoped re-review (`review.scoped`, no `diffs_read`).
-  - Check: `test_cycle_zl.py`.
+- AC-002 · A plan written with the rule keeps the error
+  - Expected: `"flow_version": "2.28.0"` or `"2.28.1"` → exit 1 with the `pins:` error; `"flow_version": "next"` → exit 1 with `flow_version: must be a version`.
+  - Must not: warn `has no flow_version`.
+  - Check: `test_cycle_zm.py`; `test_cycle_zf.py` (updated) stays green.
   - WP: WP-01
 
-- AC-003 · Both engines record diffs_read, and the reviewers are told to read the files
-  - Scenario: conformance `the reviewers' diff reads are recorded`: the reviewer reports `diffs_read: ["a.diff"]`.
-  - Expected: both engines agree, and their `review_diffs_read` is `{"spec": ["a.diff"], "standards": []}`. Both agent files' step 2 names `.claude/state/runs/review/index.json` and `diffs_read`. The JS schemas equal the spec's.
-  - Must not: make `diffs_read` required.
-  - Check: `test_cycle_zl.py`; `node .claude/bin/test_workflow.mjs`.
-  - WP: WP-02
+- AC-003 · stack prints the version and the architect writes it
+  - Expected: `agentic.py stack` JSON has `flow_version` equal to `plugin.json`'s version; `architect.md` documents `flow_version` and its stack step says to copy it; `MANIFEST_FIELDS` holds it; `plan_rules` is in `INSTALL_BIN`.
+  - Check: `test_cycle_zm.py` (docs parts skipped outside the flow's repo); `test_definitions.py`.
+  - WP: WP-01 (stack, installer), WP-02 (docs)
 
-- AC-004 · Docs and note
-  - Expected: `docs/how-it-works.md` holds `runs/review/index.json`; `NOTES["2.28.0"]` names 249 and keeps 239-242, 252, 255, 256.
+- AC-004 · Release 2.28.1
+  - Expected: `plugin.json` is `2.28.1`; `NOTES["2.28.1"]` names 259 and `flow_version`; `NOTES["2.28.0"]` keeps 239-242, 249, 252, 255, 256.
   - Must not: drop older notes.
-  - Check: `test_cycle_zl.py`, skipped outside the flow's repo.
-  - WP: WP-03
+  - Check: `test_cycle_zm.py`; `test_releases.py`.
+  - WP: WP-02
 
 ### Work packages
 
-#### WP-01 · The diff files and the receipt
+#### WP-01 · The rule dates
 
-- Wave: 1. Files: `.claude/bin/stage.py`, `.claude/bin/receipt.py`. ACs: AC-001, AC-002.
-- Patterns to mirror: `.claude/bin/stage.py:523-549`, `.claude/bin/receipt.py:60-82`.
-- Gotchas: `subprocess.run([...], cwd=ROOT, capture_output=True)` with `errors="replace"`; the package files come from `wps(manifest)`, a folder entry ending in `/` passes to git as is; the receipt reads the index from `STATE`.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zl.py -k ac_001 -k ac_002`; `python3 -m unittest discover -s .claude/bin -p test_receipt*.py`.
+- Wave: 1. Files: `plan_rules.py`, `pins_scan.py`, `manifest_check.py`, `agentic.py`, `installer.py`, `test_cycle_zf.py`. ACs: AC-001, AC-002, AC-003.
+- Patterns to mirror: `.claude/bin/units_scan.py:1-12`, `.claude/bin/pins_scan.py:80-93`.
+- Gotchas: `from upgrade import version_key`; manifest_check at 799 lines: change line 23's import and line 101 only; the warnings recompute the hits only for an older plan.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zm.py -k ac_001 -k ac_002 -k ac_003`; `python3 -m unittest discover -s .claude/bin -p test_cycle_zf.py`; `python3 -m unittest discover -s .claude/bin -p test_installer.py`.
 
-#### WP-02 · Reviewers, schemas and engines
+#### WP-02 · Docs and release
 
-- Wave: 1. Files: the agent files, the JS, `pipeline-spec.json`, `pipeline.py`, `pipeline_parts.py`, both harnesses, `conformance.json`. ACs: AC-003.
-- Patterns to mirror: `.claude/workflows/agentic-implement.js:1040-1050`, `.claude/bin/pipeline.py:538-545`.
-- Gotchas: `"review_diffs_read"` joins the compared keys of `test_pipeline.py:247-251`; the JS is at its 1420-line allowance, so before wave 1 the maintainer raises `quality-baseline.json` `lines` for it from 1390 to 1400 by hand (no package may own that file; the user approved such raises in design 0069) and keep long lines ≤64; pipeline.py at 798 of 800: no new line there (extend the record's last line).
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`; `node .claude/bin/test_workflow.mjs`; `python3 -m unittest discover -s .claude/bin -p test_cycle_zl.py -k ac_003`; `python3 .claude/bin/agentic.py quality`.
-
-#### WP-03 · Docs and note
-
-- Wave: 2. Files: `docs/how-it-works.md`, `.claude/bin/upgrade.py`, `.claude/flow-budget.json`. ACs: AC-004.
-- Patterns to mirror: `.claude/bin/upgrade.py:156-166`.
-- Gotchas: upgrade.py at 800 lines; budget from `test_lean.py`, appending "; 0078 (issue 249: …)".
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_lean.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_zl.py -k ac_004`.
+- Wave: 2 (the budget counts WP-01's code). Files: `test_definitions.py`, `architect.md`, `plugin.json`, `upgrade.py`, `flow-budget.json`. ACs: AC-003, AC-004.
+- Patterns to mirror: `.claude/commands/architect.md:233`, `.claude/bin/upgrade.py:155-166`.
+- Gotchas: upgrade.py at 800 lines; budget from `test_lean.py`, `why` "2.28.1: design 0079 (issue 259) …".
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_definitions.py`; `python3 -m unittest discover -s .claude/bin -p test_lean.py`; `python3 -m unittest discover -s .claude/bin -p test_releases.py`.
 
 ```json wp-manifest
 {
   "maintainer": true,
-  "stack": ["python", "typescript"],
-  "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(node .claude/bin/test_workflow.mjs)", "Bash(python3 .claude/bin/agentic.py quality)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_zl.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zl.py"},
+  "stack": ["python"],
+  "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(python3 .claude/bin/agentic.py quality)"],
+  "acceptance": {"files": [".claude/bin/test_cycle_zm.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zm.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
-  "pins": {"untouched": [{"file": "acceptance/test_docs.py", "reason": "it checks only that README links docs/how-it-works.md, which stays"}]},
+  "pins": {"untouched": [{"file": "bench/acceptance/test_acceptance_bench.py", "reason": "it reads the version from plugin.json, whatever it is"}, {"file": "bench/test_bench.py", "reason": "it writes its own plugin.json in a temp dir"}]},
   "work_packages": [
-    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/stage.py", ".claude/bin/receipt.py"],
-     "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/stage.py:523-549", ".claude/bin/receipt.py:60-82"]},
-    {"id": "WP-02", "wave": 1, "depends_on": [],
-     "files": [".claude/agents/reviewer.md", ".claude/agents/standards-reviewer.md", ".claude/workflows/agentic-implement.js", ".claude/workflows/pipeline-spec.json", ".claude/bin/pipeline.py", ".claude/bin/pipeline_parts.py", ".claude/bin/test_pipeline.py", ".claude/bin/test_workflow.mjs", ".claude/bin/conformance.json"],
-     "acs": ["AC-003"], "mirror": [".claude/workflows/agentic-implement.js:1040-1050", ".claude/bin/pipeline.py:538-545"]},
-    {"id": "WP-03", "wave": 2, "depends_on": ["WP-01", "WP-02"],
-     "files": ["docs/how-it-works.md", ".claude/bin/upgrade.py", ".claude/flow-budget.json"],
-     "acs": ["AC-004"], "mirror": [".claude/bin/upgrade.py:156-166"]}
+    {"id": "WP-01", "wave": 1, "depends_on": [],
+     "files": [".claude/bin/plan_rules.py", ".claude/bin/pins_scan.py", ".claude/bin/manifest_check.py", ".claude/bin/agentic.py", ".claude/bin/installer.py", ".claude/bin/test_cycle_zf.py"],
+     "acs": ["AC-001", "AC-002", "AC-003"], "mirror": [".claude/bin/units_scan.py:1-12", ".claude/bin/pins_scan.py:80-93"]},
+    {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"],
+     "files": [".claude/bin/test_definitions.py", ".claude/commands/architect.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json"],
+     "acs": ["AC-003", "AC-004"], "mirror": [".claude/commands/architect.md:233", ".claude/bin/upgrade.py:155-166"]}
   ]
 }
 ```
 
 ## 9. Test strategy
-- `test_cycle_zl.py` first: a `Repo` with git for the diffs, `receipt.build_receipt` with a temp index, the conformance helper, the agent files.
+- `test_cycle_zm.py` first: `Repo` validate runs as in `test_cycle_zf.py`, the stack output, the docs and notes.
 - Executed by hand by the maintainer.
 
 ## 10. Decisions
 
 | Decision | Discarded | Why |
 |---|---|---|
-| Per-package diff files, one reviewer per axis (user) | One reviewer per package | Same agent calls; cross-package problems stay visible |
-| Written at `open-stage review` | A new command | The engines already open the review stage before the reviewers run; no new gate |
-| The receipt computes the unread diffs from the index | The engines read the index | The engines cannot read disk; the receipt runs where the index is |
-| JS allowance 1390 → 1400 | Compress unrelated code | The JS is at its limit; the user approved this kind of raise in design 0069 |
+| Dated rules: an older plan gets warnings (user) | Migrate plans on upgrade; only a note | No edit to an approved plan, and it covers future rules too |
+| No `flow_version` counts as old, with a warning (user) | Errors | Every plan before this change has none; the warning shows a new plan that forgot it |
+| `stack` prints the version for the architect (user) | validate writes it | validate never edits the plan |
+| Only `pins` is dated | Date older rules | Only rules newer than existing plans break them; earlier ones already held when those plans were approved |
 
 ## 11. Risks and open questions
-- A reviewer that does not report `diffs_read` shows every diff as unread in the receipt: a visible signal, never a stop.
-- Rollback: install 2.27.5.
-
-## Annex A · Conflict scan
-
-| Pair | Shared contract | Conflict |
-|---|---|---|
-| WP-01 · WP-02 | the index path and `diffs_read` (section 5) | None: WP-01 writes and reads the files, WP-02 names them in prompts and records the field |
+- A new plan that omits `flow_version` loses the pins error (warning only); the `has no flow_version` warning and the plan-reviewer show it.
+- Rollback: install 2.28.0 (plans written before it fail validate again).
