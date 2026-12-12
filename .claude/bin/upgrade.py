@@ -153,16 +153,14 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.28.1": [
+        "A plan records the flow_version /architect wrote it with (`agentic.py stack` prints it); a validate rule "
+        "newer than the plan only warns, so a plan approved before 2.28.0 is not refused by pins (#259).",
+    ],
     "2.28.0": [
-        "Reliability release (lot #257). Each run records its flow version, run id and stop class (flow, environment, "
-        "project, unknown) in runs/history.jsonl; `agentic.py stats` gives the first-run OK rate (#255, #256).",
-        "validate scans the tests (#242): a test that names a non-code file a package changes, or an old value in the "
-        "new manifest key pins.literals, must be owned by a package or declared in pins.untouched with a reason.",
-        "The hook's root check (gate_guard) follows a cd anywhere before agentic.py. acceptance.build.by names the "
-        "builder (#252): a stale build holds only it and later waves.",
-        "validate warns when two packages of one wave share a compilation unit (Go, TS, Rust, C#); a sibling's "
-        "compile error goes in not_checked (#240). retry without pattern reruns unowned failures alone (#241); "
-        "only_wps relaunches just the blocked packages of a wave (#239). Reviewers read per-package diffs (#249).",
+        "Reliability release (lot #257): run history and `agentic.py stats` (#255, #256); the pins scan with "
+        "pins.literals and pins.untouched (#242); acceptance.build.by (#252); shared compilation unit warnings (#240); "
+        "retry without pattern (#241); only_wps (#239); per-package review diffs (#249); gate_guard follows any cd.",
     ],
     "2.27.5": [
         "A type error inside a failing test names its package (#246, design 0070): when a phase reads a report, each "

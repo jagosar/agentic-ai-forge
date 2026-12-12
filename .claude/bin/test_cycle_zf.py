@@ -93,7 +93,8 @@ class ShapeTests(unittest.TestCase):
 class ValidateTests(unittest.TestCase):
     def validate(self, wp_files, test_path="tests/test_docs.py", **extra):
         wp = {"id": "WP-01", "wave": 1, "depends_on": [], "files": wp_files}
-        repo = Repo(dict(MANIFEST, work_packages=[wp], **extra))
+        # design 0079: a plan written with the pins rule (an older one, or one with no version, only warns)
+        repo = Repo(dict(MANIFEST, work_packages=[wp], flow_version="2.28.0", **extra))
         self.addCleanup(repo.cleanup)
         repo.write("docs/guide.md", "# Guide\n")
         repo.write(test_path, 'TEXT = open("docs/guide.md").read()\n')
