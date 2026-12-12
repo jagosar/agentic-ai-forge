@@ -62,7 +62,7 @@ Anything touching security, authentication, persistent data or a public API is *
   The result goes into section 4b of `architecture.md`.
 
   To get oriented fast, start from the code map: `docs/CODEMAP.md` if it exists, or generate it with `python3 .claude/bin/agentic.py codemap`. It is deterministic (files and public symbols), so it works as an index, but it does not replace reading the code.
-- **Stack:** run `python3 .claude/bin/agentic.py stack`. It tells you which languages the repo has and which rules exist in `.claude/rules-library/`. In an empty repo, you decide the language in the interview.
+- **Stack:** run `python3 .claude/bin/agentic.py stack`. It tells you which languages the repo has and which rules exist in `.claude/rules-library/`, and its `flow_version`, which you copy into the manifest. In an empty repo, you decide the language in the interview.
 - **Earlier decisions:** read `docs/architecture/README.md` if it exists. It holds the designs and decisions already approved. Do not contradict them without saying so explicitly in section 10.
 - **Research and reuse before building:** check whether the standard library, a dependency already present or a mature library solves part of the problem. Prefer adopting something proven to writing it from scratch, and note it in section 10.
 - **If the repo is empty,** say so and move on to the interview.
@@ -197,6 +197,7 @@ At the end of section 8 goes the manifest the guardrails read. It is mandatory a
 
     ```json wp-manifest
     {
+      "flow_version": "2.28.1",
       "stack": ["python"],
       "allow_bash": ["Bash(python3 -m pytest:*)"],
       "acceptance": {"files": ["acceptance/"], "command": "python3 -m pytest acceptance -q"},
@@ -212,6 +213,7 @@ At the end of section 8 goes the manifest the guardrails read. It is mandatory a
 
 The manifest's fields:
 
+- **`flow_version` (recommended):** the flow version that wrote the plan, as `agentic.py stack` prints it. A `validate` rule added in a later version only warns for this plan, so an upgrade never refuses an approved plan; without the key the plan counts as older than every such rule, and `validate` says so.
 - **`stack` (recommended):** the project's languages, named after their file in `.claude/rules-library/` (`python`, `typescript`, `go`, `rust`, `java`, `kotlin`, `csharp`, `ruby`, `php`, `swift`, `powershell`). `validate` rejects one without rules. With it, every agent receives the common rules and its language's.
 - **`files`:** paths relative to the repo. A path ending in `/` owns the whole directory. It must match section 4.
 - **`acceptance` (mandatory except in a refactor):** `files` is the test-author's zone and `command` is the command, run without a shell, that executes the acceptance tests. Pick a command that works even if the modules do not exist yet (imports will fail, and that counts as red). In a refactor, `command` is the existing suite.

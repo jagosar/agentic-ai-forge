@@ -1,11 +1,12 @@
 """The pins scan of validate (design 0072, issue 242): the repository's tests that name a non-code file a package
 changes, or an old value the plan declares in pins.literals. A hit in a test no package owns must be declared in
 pins.untouched, or the plan is refused: an old test that pins what the cycle changes stops the run otherwise.
-It imports only core and the standard library.
+It imports core, plan_rules (design 0079: a plan older than the rule only warns) and the standard library.
 """
 import re
 
 from core import ROOT, TEST_PATH_RE, at_entity, owns, qa_entity, source_files
+from plan_rules import NO_VERSION, RULES_SINCE, version_errors, written_before  # noqa: F401 - version_errors
 
 PIN_CODE_SUFFIXES = (".py", ".pyi", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".svelte", ".vue", ".go", ".rs",
                      ".java", ".kt", ".cs", ".rb", ".php", ".swift", ".ps1", ".psm1", ".sh", ".c", ".h", ".cpp")
@@ -78,7 +79,22 @@ def pin_hits(manifest, texts=None, files=None):
 
 
 def pins_errors(manifest):
-    """One error per hit whose test no package owns and pins.untouched does not declare."""
+    """One error per hit whose test no package owns and pins.untouched does not declare; none for a plan written
+    before the pins rule (design 0079), whose hits plan_rules prints as warnings."""
+    return [] if written_before(manifest, "pins") else pins_hit_lines(manifest)
+
+
+def plan_rule_warnings(manifest):
+    """Design 0079: a plan with no flow_version, once; and, for a plan written before the pins rule, its hits."""
+    warnings = [] if "flow_version" in manifest else [NO_VERSION]
+    if written_before(manifest, "pins"):
+        warnings += [f"written before {RULES_SINCE['pins']} (a warning for this plan): {line}"
+                     for line in pins_hit_lines(manifest)]
+    return warnings
+
+
+def pins_hit_lines(manifest):
+    """The text of each hit whose test no package owns and pins.untouched does not declare."""
     owned = [f for wp in manifest.get("work_packages", []) if isinstance(wp, dict)
              for f in wp.get("files", []) if isinstance(f, str)]
     untouched = {u.get("file") for u in _pins(manifest).get("untouched") or [] if isinstance(u, dict)}

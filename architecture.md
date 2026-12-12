@@ -82,6 +82,9 @@ def written_before(manifest, rule):  # -> bool
 def version_errors(manifest):  # -> list of str
     """["flow_version: must be a version such as 2.28.1."] when the key is present and version_key gives None."""
 
+# plan_rules imports only upgrade; pins_scan imports plan_rules (one way). A flow_version that is not a string version
+# is not older (version_errors refuses it, so the rule keeps its errors).
+# .claude/bin/pins_scan.py
 def plan_rule_warnings(manifest):  # -> list of str
     """[NO_VERSION] when the key is missing, plus, for a plan written before the pins rule, each pins error text
     prefixed: f"written before {RULES_SINCE['pins']} (a warning for this plan): " + error."""
@@ -131,7 +134,7 @@ def pins_hit_lines(manifest):  # the error texts of today's pins_errors, whateve
 - Wave: 1. Files: `plan_rules.py`, `pins_scan.py`, `manifest_check.py`, `agentic.py`, `installer.py`, `test_cycle_zf.py`. ACs: AC-001, AC-002, AC-003.
 - Patterns to mirror: `.claude/bin/units_scan.py:1-12`, `.claude/bin/pins_scan.py:80-93`.
 - Gotchas: `from upgrade import version_key`; manifest_check at 799 lines: change line 23's import and line 101 only; the warnings recompute the hits only for an older plan.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zm.py -k ac_001 -k ac_002 -k ac_003`; `python3 -m unittest discover -s .claude/bin -p test_cycle_zf.py`; `python3 -m unittest discover -s .claude/bin -p test_installer.py`.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zm.py -k ac_001 -k ac_002 -k ac_003`; `python3 -m unittest discover -s .claude/bin -p test_cycle_zf.py`; `python3 -m unittest discover -s .claude/bin -p test_install.py`.
 
 #### WP-02 · Docs and release
 
@@ -143,6 +146,7 @@ def pins_hit_lines(manifest):  # the error texts of today's pins_errors, whateve
 ```json wp-manifest
 {
   "maintainer": true,
+  "flow_version": "2.28.1",
   "stack": ["python"],
   "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(python3 .claude/bin/agentic.py quality)"],
   "acceptance": {"files": [".claude/bin/test_cycle_zm.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zm.py"},
@@ -175,4 +179,5 @@ def pins_hit_lines(manifest):  # the error texts of today's pins_errors, whateve
 
 ## 11. Risks and open questions
 - A new plan that omits `flow_version` loses the pins error (warning only); the `has no flow_version` warning and the plan-reviewer show it.
+- `stack` prints `dev` in a clone without `plugin.json`; a plan that copies it gets the `flow_version` error and the architect writes the real version.
 - Rollback: install 2.28.0 (plans written before it fail validate again).

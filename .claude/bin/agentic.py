@@ -121,6 +121,7 @@ from verification import acceptance, attribute, baseline, quality, quality_files
 import command_log  # noqa: E402
 import run_history  # noqa: E402
 from units_scan import shared_unit_warnings  # noqa: E402
+from pins_scan import plan_rule_warnings  # noqa: E402
 from stage import (  # noqa: E402
     STAGE_LABELS, agent_acceptance, agent_suite, check_stage, close_stage, open_stage, snapshot, stage_label
 )
@@ -231,7 +232,7 @@ def cmd_validate(args):
     print("Manifest valid.")
     for warning in (complexity_warnings(manifest) + plan_shape_warnings(manifest, text)
                     + wave_reach_warnings(manifest, text) + warnings
-                    + reused_criteria(manifest, text) + shared_unit_warnings(manifest)
+                    + reused_criteria(manifest, text) + shared_unit_warnings(manifest) + plan_rule_warnings(manifest)
                     + command_log.timeout_warnings() + command_log.suite_time_warnings()):
         print(f"warning: {warning}")
 
@@ -428,6 +429,7 @@ def cmd_run_docs(args):
 def cmd_stack(args):
     declared, detected = declared_stack(), detect_stack()
     print(json.dumps({"declared": declared, "detected": detected, "packs": known_packs(),
+                      "flow_version": flow_version(),  # the plan's flow_version (design 0079)
                       "undeclared": sorted(set(detected) - set(declared)) if declared else []}, ensure_ascii=False))
 
 
