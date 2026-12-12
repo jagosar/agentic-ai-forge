@@ -55,7 +55,7 @@ Python 3.9+ (standard library, no annotations: the flow's code has none, against
 | The pins errors | `.claude/bin/pins_scan.py:80-93` | One error per unowned, undeclared hit | read |
 | Where validate calls them | `.claude/bin/manifest_check.py:23`, `.claude/bin/manifest_check.py:101` | `pins_shape_errors(manifest) + (pins_errors(manifest) if references else [])`; 799 of 800 lines | read |
 | Version parsing | `.claude/bin/upgrade.py:686-692` | `version_key("2.28.0")` → `(2, 28, 0)`; None for a non-version | read |
-| The installed version | `.claude/bin/installer.py:46-50` | `flow_version()` reads `plugin.json`; already imported in `agentic.py:128` | read |
+| The installed version | `.claude/bin/installer.py:46-50` | `flow_version()` reads `plugin.json`; already imported in `.claude/bin/agentic.py:128` | read |
 | validate's warnings | `.claude/bin/agentic.py:224-236` | Add `+ plan_rule_warnings(manifest)` | read |
 | stack | `.claude/bin/agentic.py:428-431` | Add `"flow_version": flow_version()` to the JSON | read |
 | A scan module | `.claude/bin/units_scan.py:1-12` | Docstring naming the design; imports only core, upgrade and the standard library | read |
