@@ -80,11 +80,12 @@ const STANDARDS_SCHEMA = obj(['status', 'axis', 'findings', 'not_checked'], {
   not_checked: NOT_CHECKED, diffs_read: DIFFS_READ,
 })
 const VERDICT_SCHEMA = obj(['is_real', 'confidence', 'reasoning'], { is_real: { type: 'boolean' }, confidence: { type: 'number', minimum: 0, maximum: 1 }, reasoning: { type: 'string' } })
+const GAP = obj(['gap', 'evidence'], { gap: { type: 'string' }, evidence: { type: ['string', 'null'] } })  // 0086
 const QA_SCHEMA = obj(['status', 'plan', 'defects', 'gaps', 'needs_validation'], {
   status: { type: 'string', enum: ['PASS', 'FAIL', 'BLOCKER'] },
   plan: { type: 'array', items: { type: 'string' } },
   defects: { type: 'array', items: obj(['tier', 'id', 'severity', 'wp', 'kind', 'section', 'repro', 'fix', 'if_skipped'], { tier: JUDGE_TIER, id: { type: 'string' }, severity: SEVERITY, wp: { type: 'string' }, kind: { type: 'string', enum: ['implementation', 'design'] }, section: { type: 'string' }, repro: { type: 'string' }, fix: { type: 'string' }, if_skipped: { type: 'string' } }) },
-  gaps: { type: 'array', items: { type: 'string' } },
+  gaps: { type: 'array', items: GAP },
   needs_validation: NEEDS_VALIDATION,
   // Optional: a BLOCKER the environment caused (a command refused, a tool missing), and the commands QA could not run.
   blocker_kind: { type: 'string', enum: ['environment', 'design'] },

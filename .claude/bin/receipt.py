@@ -11,6 +11,15 @@ DONE_STATUSES = ("DONE", "DONE_WITH_CONCERNS")
 SECTIONS = ("Goal", "Result", "Changed", "Verified", "Not verified", "Risks", "Approval needed", "Metrics")
 
 
+def _unverified_gaps(result):
+    """Design 0086 (issue 269): QA's gaps with no evidence (a plain string, as before, has none): a person checks them
+    before trusting them."""
+    gaps = _list(_dict(result.get("qa")).get("gaps"))
+    return [g if isinstance(g, str) else str(g.get("gap")) for g in gaps
+            if isinstance(g, str) or (isinstance(g, dict) and not (isinstance(g.get("evidence"), str)
+                                                                   and g["evidence"].strip()))]
+
+
 def _review_unread(result):
     """Design 0078 (issue 249): per review axis, the package diffs of runs/review/index.json it did not report as
     read; only the axes with some, {} without an index or a review record."""
@@ -92,7 +101,8 @@ def build_receipt(result, plan_title=None):
                   "gate_timeouts": _list(result.get("gate_timeouts")),
                   "environment_retries": _list(result.get("environment_retries")),
                   "gaps": _list(_dict(result.get("timings")).get("gaps")),
-                  "review_unread": _review_unread(result)},
+                  "review_unread": _review_unread(result),
+                  "qa_gaps_unverified": _unverified_gaps(result)},
         "approval_needed": _approval(pending),
         "metrics": _metrics(result),
     }

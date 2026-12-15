@@ -627,7 +627,22 @@
         "gaps": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "object",
+            "required": [
+              "gap",
+              "evidence"
+            ],
+            "properties": {
+              "gap": {
+                "type": "string"
+              },
+              "evidence": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
           }
         },
         "needs_validation": {

@@ -134,6 +134,12 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.30.0": [
+        "validate warns when the repo configures a linter and verify has no lint phase, quoting the CI's command "
+        "(#264), and when a package owning one new test file mirrors a file over the line limit (#266).",
+        "Workflow runs' per-agent usage goes to usage.jsonl (save-result --run, or `agentic.py usage --run` for a "
+        "stopped run) and stats sums it per run (#268). QA's gaps carry evidence; the rest show as unverified (#269).",
+    ],
     "2.29.2": [
         "save-result --from <task output> finds the run's result in the Workflow task's output file and reads it as "
         "UTF-8, so the launcher never prints the raw output, which broke a Windows console (#267).",
