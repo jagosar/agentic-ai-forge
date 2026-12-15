@@ -494,6 +494,11 @@ def close_stage(manifest, label, items):
     # In the judge stages a fail or a blocker is a verdict, already in the ledger: only a write outside the zone stops.
     judged = label in ("review", "qa", "docs")
     ok = check_stage(manifest, label) and (judged or all(state in ("done", "pass") for _, state in marks))
+    unmarked = [] if fix or not label.isdigit() else \
+        sorted({o["id"] for o in stage_owners(manifest, label)} - {jid for jid, _ in marks})
+    for jid in unmarked:  # design 0084 (issue 272): every package of the open wave is closed with a state
+        print(f"{jid}: no state given: close-stage {label} needs one for every package of the stage")
+    ok = ok and not unmarked
     files = record_run_files(manifest) if label == "acceptance" else []
     if expect:
         # wave 0 and the test-file repair (--fix, design 0064) run only this run's files; a plain green close, all

@@ -814,7 +814,7 @@ async function repairAcceptance(wave, wpIds, output) {
   run.stages.push({ stage: `acceptance repair (wave ${wave})`, ok: ok(close), check: close && close.output })
   run.acceptance_repairs.push({ wave, wps: blocked, test_author: status })
   if (status !== 'DONE' || !ok(close)) return { stopped: stop(where, NOT_REPAIRED) }
-  const reopen = step(await seqRetry([`open-stage ${wave}`], `open-stage ${wave}`), 0)
+  const reopen = step(await seqRetry([`open-stage ${wave} --only ${blocked.join(',')}`], `open-stage ${wave}`), 0)
   if (!ok(reopen)) return { stopped: stop(where, 'the stage could not be opened') }
   const { closeCmd } = await launchWave(wave, blocked, null)
   const again = step(await seq([closeCmd], `close-stage ${wave}`), 0)

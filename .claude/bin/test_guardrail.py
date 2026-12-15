@@ -162,7 +162,7 @@ class StageGuardTests(RepoCase):
     """From test_acceptance_v24 ac_004: a stage whose files changed with no flow-agent hook call fails."""
 
     def close(self):
-        return self.repo.run("close-stage", "1", "WP-01=done")
+        return self.repo.run("close-stage", "1", "WP-01=done", "WP-02=done")  # every package (design 0084)
 
     def test_a_stage_written_with_no_hook_call_fails(self):
         self.repo.run("open-stage", "1")

@@ -48,7 +48,8 @@ class RepairMixin:
         self.run["acceptance_repairs"].append({"wave": wave, "wps": blocked, "test_author": status})
         if status != "DONE" or not self.ok(close):
             return {"stopped": self.stop(where, "the test-author could not repair the acceptance tests")}
-        if not self.ok(self.step(self.seq_retry([f"open-stage {wave}"], f"open-stage {wave}"), 0)):
+        reopen = f"open-stage {wave} --only {','.join(blocked)}"  # design 0084: the close then names only these
+        if not self.ok(self.step(self.seq_retry([reopen], f"open-stage {wave}"), 0)):
             return {"stopped": self.stop(where, "the stage could not be opened")}
         again = self.step(self.seq([self.launch_wave(wave, blocked, None)], f"close-stage {wave}"), 0)
         if not again:
