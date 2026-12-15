@@ -11,7 +11,8 @@ import os
 import re
 from pathlib import Path
 
-from core import usage_summary
+import compat
+from core import USAGE, usage_summary
 
 RUN_ID_RE = re.compile(r"wf_[A-Za-z0-9-]+")  # matched whole: nothing that could leave the folder
 AGENT_ID_RE = re.compile(r"[A-Za-z0-9_-]+")  # matched whole: the record is not the flow's own file
@@ -114,3 +115,40 @@ def usage_for(run_id, config_dir=None):
         return None, NO_RECORD
     found = usage_of_run(record)
     return (found, "") if found else (None, UNREADABLE)
+
+
+def _has_run(text, run_id):
+    for line in text.splitlines():
+        try:
+            if json.loads(line).get("run") == run_id:
+                return True
+        except (ValueError, AttributeError):
+            continue  # a damaged line costs nothing but itself
+    return False
+
+
+def record_usage(found, run_id):
+    """Design 0086 (issue 268): appends each agent's usage to usage.jsonl with the run id, once per run (checked and
+    written under one lock); returns how many lines it wrote, 0 when the run was there or the file cannot be used.
+    Never raises: save-result saves the result whatever happens here."""
+    lines = [dict(r, run=run_id) for r in found.get("by_agent") or [] if isinstance(r, dict)]
+    try:
+        USAGE.parent.mkdir(parents=True, exist_ok=True)
+        with open(USAGE, "a+", encoding="utf-8") as f, compat.locked(f):
+            f.seek(0)
+            if _has_run(f.read(), run_id):
+                return 0
+            f.write("".join(json.dumps(line) + "\n" for line in lines))
+    except (OSError, ValueError):
+        return 0
+    return len(lines)
+
+
+def usage_by_run(records):
+    """{run id: token totals} of the usage lines that carry a run id."""
+    runs = {}
+    for r in (r for r in records if isinstance(r, dict) and isinstance(r.get("run"), str)):
+        total = runs.setdefault(r["run"], {k: 0 for k in ("input", "cache_read", "cache_write", "output", "turns")})
+        for k in total:
+            total[k] += r.get(k) if isinstance(r.get(k), int) else 0
+    return runs

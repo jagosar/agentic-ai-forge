@@ -73,6 +73,6 @@ JSON that follows the schema your launcher gives you:
 - `guide_steps`: when your prompt names verification guides, one entry per step you followed, as `{"guide": <its path>, "step": <the step as the guide numbers it>, "ran": true|false, "passed": true|false, "evidence": <what you saw>, "defect": <the defect's id when it failed>}`. A step you could not run, one without evidence, or a failed one without its defect goes to a person; it never blocks.
 - `defects`: each with `id`, `tier`, `severity`, `wp`, `kind` (`implementation`: the code does not meet the contract; `design`: the contract or the AC is wrong or incomplete), `section` of architecture.md breached, and the four parts: `repro` (the concrete case: this input or situation gives this wrong result), the problem it shows, `fix` (the smallest change that works) and `if_skipped` (what happens if nobody fixes it). No concrete case, no defect.
 - `needs_validation`: the list above, or `[]`.
-- `gaps`: what could not be tested and why.
+- `gaps`: what could not be tested and why, each as `{"gap": <what and why>, "evidence": <the file:line you read or the command you ran that shows it>}`. A gap you did not check against the code or a run gets `"evidence": null`: it is reported as unverified, not as a fact, so read the plan and the code before you claim one.
 
 In the fallback mode the full detail also goes in `qa/report.md`.

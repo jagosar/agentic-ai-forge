@@ -33,7 +33,10 @@ Subcommands:
   receipt [--json] [FILE]
                       The run's receipt (goal, result, changed, verified, not verified, risks, approval needed,
                       metrics), from .claude/state/runs/workflow-result.json alone; no model (design 0052).
-  stats               The run history: the first-run OK rate per plan and the stops by class and by version (0071).
+  stats               The run history: the first-run OK rate per plan and the stops by class and by version (0071),
+                      and the tokens of each workflow run (usage_by_run, 0086).
+  usage --run RUN_ID  A workflow run's per-agent usage into usage.jsonl, for a run stopped without a result
+                      (0086).
   debt [--json]       The debt ledger: the `shortcut: <limit>, <when to upgrade>` markers in the code. Exit 3 when a
                       marker lacks either part (design 0054).
   briefs              Writes the slice of architecture.md each WP and the test-author need, in .claude/state/briefs/.
@@ -120,9 +123,10 @@ from repo_scan import (  # noqa: E402
 from verification import acceptance, attribute, baseline, quality, quality_files, run_command, verify  # noqa: E402
 import command_log  # noqa: E402
 import run_history  # noqa: E402
-from units_scan import shared_unit_warnings  # noqa: E402
+from units_scan import port_warnings, shared_unit_warnings  # noqa: E402
 from pins_scan import plan_rule_warnings  # noqa: E402
 from plan_rules import reach_findings  # noqa: E402
+from lint_scan import lint_warnings  # noqa: E402
 from stage import (  # noqa: E402
     STAGE_LABELS, agent_acceptance, agent_suite, check_stage, close_stage, open_stage, snapshot, stage_label
 )
@@ -237,9 +241,10 @@ def cmd_validate(args):
     print("Manifest valid.")
     for warning in (complexity_warnings(manifest) + plan_shape_warnings(manifest, text)
                     + reach_warnings + warnings
-                    + reused_criteria(manifest, text) + shared_unit_warnings(manifest) + plan_rule_warnings(manifest)
+                    + reused_criteria(manifest, text) + shared_unit_warnings(manifest) + port_warnings(manifest)
+                    + plan_rule_warnings(manifest)
                     + command_log.timeout_warnings() + command_log.suite_time_warnings()
-                    + command_log.verify_share_warnings(manifest)):
+                    + command_log.verify_share_warnings(manifest) + lint_warnings(manifest)):
         print(f"warning: {warning}")
 
 
@@ -355,6 +360,7 @@ def _usage_note(data, run):
     if not found:
         return f" · usage: not recorded ({reason})"
     data["usage"] = found
+    sibling("workflow_usage").record_usage(found, run)  # design 0086: usage.jsonl in workflow mode too
     missing = f", {found['missing']} without a transcript" if found["missing"] else ""
     return f" · usage: {len(found['by_agent'])} agent(s){missing}"
 
@@ -409,7 +415,24 @@ def cmd_save_result(args):
 def cmd_stats(args):
     if args:
         die("Usage: stats")
-    print(json.dumps(run_history.stats()))
+    try:
+        usage = sibling("workflow_usage").usage_by_run(usage_records())  # design 0086: tokens per workflow run
+    except (OSError, ValueError):
+        usage = {}  # a damaged usage.jsonl never costs the history
+    print(json.dumps(dict(run_history.stats(), usage_by_run=usage)))
+
+
+def cmd_usage(args):
+    """usage --run RUN_ID: a workflow run's per-agent usage into usage.jsonl, for a run stopped without a result."""
+    if len(args) != 2 or args[0] != "--run":
+        die("Usage: usage --run RUN_ID")
+    workflow_usage = sibling("workflow_usage")
+    found, reason = workflow_usage.usage_for(args[1])
+    if not found:
+        die(f"usage: {reason}")
+    written = workflow_usage.record_usage(found, args[1])
+    print(json.dumps({"run": args[1], "total": found["total"], "agents": len(found["by_agent"]),
+                      "recorded": written, "missing": found["missing"]}))
 
 
 def cmd_receipt(args):
@@ -601,6 +624,7 @@ COMMANDS = {
     "stop": cmd_stop, "release": cmd_release,
     "validate": cmd_validate, "run-qa": cmd_run_qa, "pipeline-plan": cmd_pipeline_plan,
     "quality": cmd_quality, "open-stage": cmd_open_stage, "seq-result": cmd_seq_result, "stats": cmd_stats,
+    "usage": cmd_usage,
     "close-stage": cmd_close_stage, "briefs": cmd_briefs, "seq": cmd_seq, "run-pipeline": cmd_run_pipeline,
     "verify": cmd_verify, "baseline": cmd_baseline, "save-result": cmd_save_result,
     "sync-permissions": cmd_sync_permissions, "run-docs": cmd_run_docs, "stack": cmd_stack,
