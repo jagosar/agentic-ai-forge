@@ -127,7 +127,7 @@ class SaveResultTests(unittest.TestCase):
                 self.repo.write(".agentic-result.json", '{"result": "OK"}')
                 r = self.repo.run("save-result", ".agentic-result.json", *args)
                 self.assertEqual(r.returncode, 1)
-                self.assertIn("Uso: save-result [FILE] [--run RUN_ID]", r.stderr)
+                self.assertIn("Uso: save-result [FILE | --from TASK_OUTPUT] [--run RUN_ID]", r.stderr)
 
     def not_recorded(self, config, run=RUN):
         r, saved = self.save(config, "--run", run)

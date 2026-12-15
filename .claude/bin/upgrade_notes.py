@@ -134,6 +134,10 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.29.2": [
+        "save-result --from <task output> finds the run's result in the Workflow task's output file and reads it as "
+        "UTF-8, so the launcher never prints the raw output, which broke a Windows console (#267).",
+    ],
     "2.29.1": [
         "A relaunch's open-stage --only no longer narrows the next run: pipeline-plan plans every package of every "
         "wave and clears the marker, and a wave's close fails when a package of the open stage has no state (#272).",

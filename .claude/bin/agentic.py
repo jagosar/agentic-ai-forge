@@ -26,7 +26,7 @@ Subcommands:
                       with the work packages that own what a failure mentions ("suspects"). --scope, with the
                       manifest's scoped_tests: only those packages' tests and this run's acceptance files (0063).
   sync-permissions    Adds to .claude/settings.local.json the permissions the agents need.
-  save-result [FILE] [--run RUN_ID]
+  save-result [FILE | --from TASK_OUTPUT] [--run RUN_ID]
                       Saves the workflow JSON in .claude/state/runs/workflow-result.json (from FILE, which it
                       deletes, or from stdin). The launcher cannot write in .claude/, a protected path. With --run,
                       adds the token usage of that workflow run, read from Claude Code's own files when they are there.
@@ -310,21 +310,40 @@ def cmd_baseline(args):
     baseline(require_valid())
 
 
-SAVE_RESULT_USAGE = "Uso: save-result [FILE] [--run RUN_ID]"
+SAVE_RESULT_USAGE = "Uso: save-result [FILE | --from TASK_OUTPUT] [--run RUN_ID]"
 
 
 def _save_result_args(args):
-    """(FILE or None, RUN_ID or None) of save-result's command line: at most one of each, in either order."""
-    rest, run = list(args), None
-    if "--run" in rest:
-        i = rest.index("--run")
-        if i + 1 >= len(rest) or rest[i + 1].startswith("--"):
-            die(SAVE_RESULT_USAGE)
-        run = rest[i + 1]
-        del rest[i:i + 2]
-    if len(rest) > 1 or any(a.startswith("--") for a in rest):
+    """(FILE or None, RUN_ID or None, TASK_OUTPUT or None) of save-result's command line: at most one of each, in any
+    order, and never both FILE and --from."""
+    rest, found = list(args), {}
+    for flag in ("--run", "--from"):
+        if flag in rest:
+            i = rest.index(flag)
+            if i + 1 >= len(rest) or rest[i + 1].startswith("--"):
+                die(SAVE_RESULT_USAGE)
+            found[flag] = rest[i + 1]
+            del rest[i:i + 2]
+    if len(rest) > 1 or any(a.startswith("--") for a in rest) or (rest and "--from" in found):
         die(SAVE_RESULT_USAGE)
-    return (rest[0] if rest else None), run
+    return (rest[0] if rest else None), found.get("--run"), found.get("--from")
+
+
+def _result_in(text):
+    """Design 0085 (issue 267): the run's result in a Workflow task's output, which also holds other lines: the whole
+    text when it is that JSON, else the last JSON object starting a line that holds "result", the Workflow wrapper
+    first. None when none does."""
+    decoder, found, wrapper = json.JSONDecoder(), None, None
+    starts = [0] + [i + 1 for i, ch in enumerate(text) if ch == "\n" and text[i + 1:i + 2] == "{"]
+    for start in starts:
+        try:
+            value, _ = decoder.raw_decode(text, start)
+        except ValueError:
+            continue
+        if isinstance(value, dict) and "result" in value:
+            found = value
+            wrapper = value if any(k in value for k in WORKFLOW_WRAPPER_KEYS) else wrapper
+    return wrapper or found
 
 
 def _usage_note(data, run):
@@ -356,12 +375,19 @@ def cmd_save_result(args):
     # The launcher cannot write in .claude/ (a protected path): this saves the workflow JSON here, read from stdin.
     # With FILE (e.g. .agentic-result.json at the root), it reads and deletes it; without it, it reads stdin.
     # With --run, the workflow run's token usage is read from Claude Code's files and saved with it.
-    name, run = _save_result_args(args)
+    name, run, task_output = _save_result_args(args)
     src = (ROOT / name) if name else None  # an absolute name stays absolute
     if src is not None and (src.resolve() != (ROOT / RESULT_FILE).resolve() or not src.is_file()):
         die(f"save-result: only {RESULT_FILE}, at the repo root, is read (and then deleted).")
     try:
-        data = json.loads(src.read_text(encoding="utf-8")) if src else json.loads(compat.read_stdin_text())
+        if task_output:  # read as UTF-8 here, never printed by the launcher (design 0085); the file stays
+            data = _result_in(Path(task_output).read_text(encoding="utf-8", errors="replace"))
+            if data is None:
+                die(f"save-result: no run result (a JSON object with \"result\") in {task_output}.")
+        else:
+            data = json.loads(src.read_text(encoding="utf-8")) if src else json.loads(compat.read_stdin_text())
+    except OSError as e:
+        die(f"save-result: cannot read {task_output}: {e.strerror or e}")
     except json.JSONDecodeError as e:
         die(f"save-result: not valid JSON: {e}")
     if not isinstance(data, dict):
