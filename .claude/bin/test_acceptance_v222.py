@@ -150,7 +150,7 @@ class RepairTests(EngineCase):
         gates = self.fallback(REPAIRED)["gates"]
         repair = gates.index("open-stage acceptance", gates.index("close-stage 1 WP-01=done WP-02=blocker"))
         closed = gates.index("close-stage acceptance AT=done", repair)
-        reopened = gates.index("open-stage 1", closed)
+        reopened = gates.index("open-stage 1 --only WP-02", closed)  # --only since design 0084
         again = next(i for i, g in enumerate(gates) if i > reopened and g.startswith("close-stage 1 "))
         self.assertIn("WP-02=done", gates[again])
         self.assertNotIn("WP-01", gates[again])

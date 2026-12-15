@@ -134,6 +134,10 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.29.1": [
+        "A relaunch's open-stage --only no longer narrows the next run: pipeline-plan plans every package of every "
+        "wave and clears the marker, and a wave's close fails when a package of the open stage has no state (#272).",
+    ],
     "2.29.0": [
         "verify's acceptance phase runs in a gatekeeper call of its own (`verify --no-acceptance`, then "
         "`verify --acceptance-only`), so it gets the whole Bash budget; validate warns when the other phases crowd one "

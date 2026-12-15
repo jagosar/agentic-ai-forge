@@ -151,7 +151,7 @@ class MirrorTests(unittest.TestCase):
         repo.write("src/a.py", "a = 1\n")
         self.assertEqual(repo.run("open-stage", "1").returncode, 0)
         repo.as_agent("WP-01")
-        r = repo.run("close-stage", "1", "WP-01=done")
+        r = repo.run("close-stage", "1", "WP-01=done", "WP-02=done")  # every package of the wave (design 0084)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(repo.run("briefs").returncode, 0)
         self.assertEqual(repo.run("pipeline-plan").returncode, 0)
