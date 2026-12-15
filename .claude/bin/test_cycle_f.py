@@ -28,7 +28,7 @@ PACKAGE = "a finding on a package's file is not the test-author's"
 KEPT = "a re-review that keeps a test-file finding"
 REPAIRS = ("a wave blocked by the acceptance tests is repaired and resumed",
            "writes outside ownership are never repaired",
-           "the acceptance repair runs once per run", "a test-author that cannot repair stops the run",
+           "the acceptance repair runs once per wave", "a test-author that cannot repair stops the run",
            "a repair that does not fit the budget stops as before")
 COMPARED = ("result", "failed_stage", "detail", "gates", "gate_calls", "agents", "pending", "test_file_repairs")
 AUTHOR = "test-author:test-author (findings)"

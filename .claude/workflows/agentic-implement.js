@@ -488,7 +488,7 @@ const needsItem = (source, i) => ({ type: 'needs validation', source, wp: i.wp, 
 let needsReview = []  // the last review's needs-validation items
 const concernPending = []  // DONE_WITH_CONCERNS doubts, kept across cycles and handed to every review
 const contextGiven = new Set()  // packages already re-dispatched once with the whole document
-let repaired = false  // the acceptance repair runs once per run (design 0032)
+const repairedWaves = new Set()  // the acceptance repair runs once per wave (designs 0032, 0082)
 let testFilesRepaired = false  // the test-file repair runs once per run (design 0046)
 // A pending item for a DONE_WITH_CONCERNS doubt: no severity, so it never blocks; the reviewer weighs it.
 const concernItem = (wp, text) => ({ type: 'concern', source: wp, wp, problem: text })
@@ -720,12 +720,18 @@ async function withWholeDocument(wpIds, reports, fixing) {
 // pipeline_repair.verify_tail (design 0063): after a fix cycle that follows a failed verification, a scoped verify
 // of the fixed packages; when it passes, the full verify with the review's opening, as always.
 let scopeNext = null
+// Acceptance gets a gatekeeper call of its own (design 0080): pipeline_parts.VERIFY_HEAD, VERIFY_TAIL, full_verify.
+const fullVerify = async () => {
+  if (!plan.acceptance) return seq(WAVE_TAIL, 'verify')
+  const head = await seq(['verify --no-acceptance'], 'verify')
+  return ok(step(head, 0)) ? seq(['verify --acceptance-only', 'open-stage review', 'callers'], 'verify') : head
+}
 const verifyTail = async () => {
   const wps = scopeNext
   scopeNext = null
-  if (!plan.verify_scoped || !wps) return seq(WAVE_TAIL, 'verify')
+  if (!plan.verify_scoped || !wps) return fullVerify()
   const scoped = await seq([`verify --scope ${wps.join(' ')}`], 'verify')
-  return ok(step(scoped, 0)) ? seq(WAVE_TAIL, 'verify') : scoped
+  return ok(step(scoped, 0)) ? fullVerify() : scoped
 }
 async function runWaves(waves, byWave, defectsByWp, opened) {
   const fixing = !!defectsByWp
@@ -785,22 +791,22 @@ const fitsRepair = (wave, blocked) => {
 }
 const NOT_REPAIRED = 'the test-author could not repair the acceptance tests'
 const WAVE_STOPPED = 'the wave ended with blockers, missing reports or writes outside ownership'
-// A wave blocked only by the acceptance tests, once per run: the test-author repairs them, then the blocked packages
-// run again. null when it does not apply; { stopped } or { ok } otherwise.
+// A wave blocked only by the acceptance tests, once per wave (design 0082): the test-author repairs them, then the
+// blocked packages run again. null when it does not apply; { stopped } or { ok } otherwise.
 async function repairAcceptance(wave, wpIds, output) {
   const blocked = acceptanceBlocked(wpIds, wpIds.map(wp => run.work_packages[wp]))
   const strays = String(output || '').includes('OUTSIDE OWNERSHIP')
-  if (repaired || !blocked.length || strays || !fitsRepair(wave, blocked)) return null
-  repaired = true
+  if (repairedWaves.has(wave) || !blocked.length || strays || !fitsRepair(wave, blocked)) return null
+  repairedWaves.add(wave)
   const where = `wave ${wave}`
   const open = step(await seqRetry(['open-stage acceptance'], 'open-stage acceptance'), 0)
   if (!ok(open)) return { stopped: stop(where, 'the acceptance stage could not be reopened to repair the tests') }
   const blockers = blocked.map(wp => ({ wp, missing: run.work_packages[wp].blocker.missing ?? null }))
   const at = await report(`Repair the acceptance tests (your brief is ${brief('AT')}). The code of wave ${wave} is ` +
     'written, and these packages could not finish because the acceptance tests themselves fail, as JSON:\n' +
-    `${JSON.stringify(blockers)}\nFix the tests or their doubles in your zone so that they test what the criteria ` +
-    'say. Do not weaken what a criterion checks and do not touch production code. Run the acceptance command ' +
-    'before you report.',
+    `${JSON.stringify(blockers)}\nFix only the tests these blockers name, or their doubles, so that they test ` +
+    'what the criteria say. Do not weaken what a criterion checks and do not touch production code. ' +
+    'Run the acceptance command before you report.',
   { agentType: 'test-author', label: 'test-author (repair)', schema: AT_SCHEMA })
   const status = at ? at.status : null
   const cmd = `close-stage acceptance AT=${status === 'DONE' ? 'done' : 'blocker'}`
@@ -1178,7 +1184,8 @@ const reviewStage = post => (reviewed ? reReviewStage(post) : fullReview(post))
 const NO_OWNER = 'a verification phase fails and no work package owns the failure (see verification)'
 // pipeline_parts.verification_stop_detail: the phases cut by time, by name, else NO_OWNER.
 const verificationStopDetail = (v, note) => {
-  const timed = ((v && v.phases) || []).filter(p => p && p.timed_out).map(p => `${p.name} after ${p.timeout_s} s`)
+  const timed = ((v && v.phases) || []).filter(p => p && p.timed_out)
+    .map(p => `${p.name} after ${p.timeout_s} s${p.budget_shared ? ', Bash budget shared' : ''}`)
   return (timed.length ? `verification timed out (${timed.join(', ')}): raise command_timeout_s in .claude/agentic.json, ` +
     'and BASH_MAX_TIMEOUT_MS in .claude/settings.json if it does not fit' : NO_OWNER) + note
 }
@@ -1218,7 +1225,7 @@ const repairQaTests = async v => {
   const eligible = impl.length ? splitByLimit(impl) : []
   const fixed = eligible.length ? await fixCycle(eligible, false) : null
   if (fixed) return fixed.stopped ? { end: fixed.stopped } : { again: true, post: fixed.post }
-  const tail = await seq(WAVE_TAIL, 'verify')
+  const tail = await fullVerify()
   return { again: true, post: tail ? tail.steps : [] }
 }
 let atTestsRepaired = false // pipeline_repair.repair_at_tests: an old acceptance test no package owns (0064)
@@ -1242,7 +1249,7 @@ const repairAtTests = async v => {
   if (status !== 'DONE') return null
   const failed = "the test-author's repair of old tests did not pass the close of the acceptance stage"
   if (!closed) return { end: stop('verification', failed) }
-  const tail = await seq(WAVE_TAIL, 'verify')
+  const tail = await fullVerify()
   return { again: true, post: tail ? tail.steps : [] }
 }
 // pipeline_repair.close_mechanical: pending reflex findings on a quality limit that hold now are closed (0062).
@@ -1273,8 +1280,8 @@ async function failedVerification(v) {
     const seen = run.qa_known_failures.some(x => x.phase === k.phase && x.line === k.line)
     if (!seen) run.qa_known_failures.push({ fix_cycle: run.fix_cycles, ...k })
   }
-  if (t.all_cleared && v.cmd !== 'verify') {  // design 0063: a scoped verify is confirmed by a full one first
-    const full = await seq(WAVE_TAIL, 'verify')
+  if (t.all_cleared && String(v.cmd).startsWith('verify --scope')) {  // design 0063: a scoped one is confirmed
+    const full = await fullVerify()
     return { again: true, post: (full && full.steps) || [] }
   }
   if (t.all_cleared) {

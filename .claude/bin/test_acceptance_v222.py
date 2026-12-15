@@ -171,12 +171,12 @@ class RepairTests(EngineCase):
                 self.assertEqual(s["acceptance_repairs"], [])
                 self.both_agree(name)
 
-    def test_ac_005_the_repair_runs_once_per_run(self):
-        name = "the acceptance repair runs once per run"
+    def test_ac_005_the_repair_runs_once_per_wave(self):
+        name = "the acceptance repair runs once per wave"  # once per run until design 0082 (issue 262)
         s = self.fallback(name)
         self.assertEqual(s["failed_stage"], "wave 2")
         self.assertEqual(s["detail"], WAVE_STOP)
-        self.assertEqual(len([a for a in s["agents"] if a.startswith(REPAIR)]), 1)
+        self.assertEqual(len([a for a in s["agents"] if a.startswith(REPAIR)]), 2, "wave 1 and wave 2, once each")
         self.both_agree(name)
 
     def test_ac_005_a_test_author_that_cannot_repair_stops_the_run(self):

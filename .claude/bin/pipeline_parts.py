@@ -52,6 +52,9 @@ def threaded(thunks):
 
 # verify and baseline run the whole suite: each goes in a gatekeeper call of its own, so it fits in one Bash timeout.
 WAVE_TAIL = ["verify", "open-stage review", "callers"]
+VERIFY_HEAD = "verify --no-acceptance"  # design 0080: acceptance gets a gatekeeper call of its own
+VERIFY_TAIL = ["verify --acceptance-only", "open-stage review", "callers"]
+SHARED = ", Bash budget shared"  # a phase cut short by the call's budget (design 0080)
 ANSWERED = (0, 1, 3)  # agentic.py's own exits: success, die(), a refusal; any other with no JSON is a crash
 RETRY_OUTPUT = 300  # characters of a crashed step's output kept in environment_retries
 NOT_RUN_RE = re.compile(r"^\s*not run:", re.I)  # an implementer check it could not run
@@ -178,7 +181,7 @@ def open_defects_note(open_):
 def verification_stop_detail(v, open_):
     """Why a failed verification with no owner stops: the phases cut by time, by name, or NO_OWNER (design 0042)."""
     phases = (v.get("phases") if isinstance(v, dict) else None) or []
-    timed = [f"{p.get('name')} after {p.get('timeout_s')} s"
+    timed = [f"{p.get('name')} after {p.get('timeout_s')} s" + (SHARED if p.get("budget_shared") else "")
              for p in phases if isinstance(p, dict) and p.get("timed_out")]
     head = f"verification timed out ({', '.join(timed)}): {TIMED_OUT_HINT}" if timed else NO_OWNER
     return head + open_defects_note(open_)

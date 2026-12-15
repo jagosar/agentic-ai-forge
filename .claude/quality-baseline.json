@@ -51,6 +51,10 @@
       "lines": 242,
       "long_lines": 7
     },
+    ".claude/bin/upgrade_notes.py": {
+      "lines": 626,
+      "long_lines": 7
+    },
     ".claude/workflows/agentic-implement.js": {
       "lines": 1400,
       "long_lines": 64

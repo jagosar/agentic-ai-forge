@@ -2186,7 +2186,7 @@
       ]
     },
     {
-      "name": "the acceptance repair runs once per run",
+      "name": "the acceptance repair runs once per wave",
       "reports": {
         "implementer": {
           "WP-02": [
@@ -2201,6 +2201,14 @@
             {}
           ],
           "WP-03": [
+            {
+              "status": "BLOCKED",
+              "blocker": {
+                "missing": "test_ac_003 dies in its double",
+                "section": "8",
+                "in": "acceptance"
+              }
+            },
             {
               "status": "BLOCKED",
               "blocker": {
@@ -4473,6 +4481,9 @@
           ]
         }
       ]
+    },
+    {
+      "name": "verification runs acceptance in a call of its own"
     }
   ]
 }

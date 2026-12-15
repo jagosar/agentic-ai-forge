@@ -3,9 +3,11 @@ rule added after that version only warns for that plan, so an upgrade never turn
 without the key predates it, and is treated as written before every dated rule. It imports only upgrade and the standard
 library; pins_scan imports it.
 """
+import re
+
 from upgrade import version_key
 
-RULES_SINCE = {"pins": "2.28.0"}  # the validate rules that can refuse a plan approved before them
+RULES_SINCE = {"pins": "2.28.0", "reach": "2.29.0"}  # the validate rules that can refuse an older plan
 NO_VERSION = ("the plan has no flow_version: rules added since it was written only warn; /architect writes it from "
               "`agentic.py stack`")
 
@@ -24,7 +26,33 @@ def _version(value):
 
 
 def version_errors(manifest):
-    """flow_version, when given, must be a version."""
+    """flow_version, when given, must be a version; reach, when given, must be well formed (design 0083)."""
+    errors = []
     if "flow_version" in manifest and _version(manifest["flow_version"]) is None:
-        return ["flow_version: must be a version such as 2.28.1."]
-    return []
+        errors.append("flow_version: must be a version such as 2.28.1.")
+    reach = manifest.get("reach", [])
+    if not isinstance(reach, list) or not all(isinstance(r, dict) and all(isinstance(r.get(k), str) and r[k].strip()
+                                                                          for k in REACH_KEYS) for r in reach):
+        errors.append('reach: a list of {"ac", "file", "reason"}, each a non-empty string.')
+    return errors
+
+
+REACH_KEYS = ("ac", "file", "reason")
+REACH_RE = re.compile(r"^(AC-\d+) \(.*?\) names (\S+), a file of ")
+REACH_HOW = (" (declare in the manifest's reach how its test tolerates the missing file, or move the criterion or the "
+             "package to the right wave)")
+
+
+def _reach_key(finding):
+    m = REACH_RE.match(finding)
+    return (m.group(1), m.group(2)) if m else None
+
+
+def reach_findings(manifest, findings):
+    """Design 0083 (issue 265): the wave-reach findings of validate, as (errors, warnings). A finding the plan
+    declares in reach is neither; for a plan written before the rule, the others warn, as before."""
+    declared = {(r.get("ac"), r.get("file")) for r in manifest.get("reach") or [] if isinstance(r, dict)}
+    left = [f for f in findings if _reach_key(f) not in declared]
+    if written_before(manifest, "reach"):
+        return [], left
+    return [f + REACH_HOW for f in left], []

@@ -63,7 +63,7 @@ class Pipeline(RepairMixin):
         self.needs_review = []  # the last review's needs-validation items
         self.concern_pending = []  # DONE_WITH_CONCERNS doubts, kept across cycles and handed to every review
         self.context_given = set()  # packages already re-dispatched once with the whole document
-        self.repaired = False  # the acceptance repair runs once per run (design 0032)
+        self.repaired_waves = set()  # the acceptance repair runs once per wave (designs 0032, 0082)
         self.test_files_repaired = False  # the test-file repair runs once per run (design 0046)
         self.qa_tests_repaired = False  # the QA test repair runs once per run (design 0062)
         self.at_tests_repaired = False  # the repair of old acceptance tests, once per run (design 0064)
@@ -644,8 +644,8 @@ class Pipeline(RepairMixin):
         for k in triage["known"]:
             if not any(x["phase"] == k["phase"] and x["line"] == k["line"] for x in run["qa_known_failures"]):
                 run["qa_known_failures"].append({"fix_cycle": run["fix_cycles"], **k})
-        if triage["all_cleared"] and v.get("cmd") != "verify":  # design 0063: a scoped verify is confirmed first
-            return "again", (self.seq(WAVE_TAIL, "verify") or {}).get("steps") or []
+        if triage["all_cleared"] and str(v.get("cmd")).startswith("verify --scope"):  # design 0063: confirm it
+            return "again", (self.full_verify() or {}).get("steps") or []
         if triage["all_cleared"]:
             res = self.seq(["open-stage review", "callers"], "open-stage review")
             if not self.ok(self.step(res, 0)):

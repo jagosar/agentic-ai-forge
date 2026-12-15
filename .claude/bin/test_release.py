@@ -153,7 +153,7 @@ class NotesCommandTests(unittest.TestCase):
     def setUp(self):
         self.repo = Copy("1.0.0")
         self.addCleanup(shutil.rmtree, self.repo.dir, ignore_errors=True)
-        upgrade = self.repo.dir / ".claude/bin/upgrade.py"  # the copy's notes: this test owns them
+        upgrade = self.repo.dir / ".claude/bin/upgrade_notes.py"  # the copy's notes (design 0080: their own module)
         notes = 'NOTES = {\n    "1.0.0": ["first", "second"],'
         text = upgrade.read_text(encoding="utf-8").replace("NOTES = {", notes, 1)
         upgrade.write_text(text, encoding="utf-8")

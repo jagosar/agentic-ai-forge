@@ -1,6 +1,6 @@
 """The test-author's repairs, as a mixin of the Python engine's Pipeline (designs 0032 and 0046).
 
-The acceptance repair: a wave blocked only by the acceptance tests sends the test-author to fix them, once per run.
+The acceptance repair: a wave blocked only by the acceptance tests sends the test-author to fix them, once per wave.
 The test-file repair: a confirmed review finding on an acceptance file that no package owns sends the test-author to
 fix it, once per run; the acceptance suite must stay green and a clean-context re-review checks each finding against
 the test-author's diff. Both mirror agentic-implement.js. The mixin uses Pipeline's step, ok, seq, seq_retry,
@@ -8,7 +8,8 @@ close_seq, call, stop, launch_wave and add_gate_denials; it never imports pipeli
 """
 from findings import blocks, mechanical_args, mechanical_key, owned
 from pipeline_parts import (
-    AXES, AXIS_NAMES, LOST, RE_REVIEW_SCHEMA, REVIEW_SOURCES, WAVE_TAIL, acceptance_blocked, brief, compact,
+    AXES, AXIS_NAMES, LOST, RE_REVIEW_SCHEMA, REVIEW_SOURCES, WAVE_TAIL, VERIFY_HEAD, VERIFY_TAIL, acceptance_blocked,
+    brief, compact,
     lines_json, pending_key, render
 )
 
@@ -24,14 +25,15 @@ AT_REPAIR_FAILED = "the test-author's repair of old tests did not pass the close
 
 class RepairMixin:
     def repair_acceptance(self, wave, wp_ids, output):
-        """A wave blocked only by the acceptance tests, once per run: the test-author repairs them with the blockers,
+        """A wave blocked only by the acceptance tests, once per wave (design 0082): the test-author repairs them,
         then only the blocked packages run again. None when it does not apply; {"stopped"} or {"ok"} otherwise."""
         reports = [self.run["work_packages"].get(wp) for wp in wp_ids]
         blocked = acceptance_blocked(wp_ids, reports)
         strays = "OUTSIDE OWNERSHIP" in str(output or "")
-        if self.repaired or not blocked or strays or not self.fits_repair(wave, blocked):
+        if wave in self.repaired_waves or not blocked or strays or not self.fits_repair(wave, blocked):
             return None
-        self.repaired, where = True, f"wave {wave}"
+        self.repaired_waves.add(wave)
+        where = f"wave {wave}"
         open_ = self.step(self.seq_retry(["open-stage acceptance"], "open-stage acceptance"), 0)
         if not self.ok(open_):
             return {"stopped": self.stop(where, "the acceptance stage could not be reopened to repair the tests")}
@@ -191,7 +193,7 @@ class RepairMixin:
         if eligible:
             fixed = self.fix_cycle(eligible, False)
             return ("end", fixed["stopped"]) if fixed.get("stopped") else ("again", fixed["post"])
-        tail = self.seq(WAVE_TAIL, "verify")
+        tail = self.full_verify()
         return "again", (tail or {}).get("steps") or []
 
     def repair_at_tests(self, verification):
@@ -217,7 +219,7 @@ class RepairMixin:
             return None
         if not closed:
             return "end", self.stop("verification", AT_REPAIR_FAILED)
-        tail = self.seq(WAVE_TAIL, "verify")
+        tail = self.full_verify()
         return "again", (tail or {}).get("steps") or []
 
     def close_mechanical(self, impl):
@@ -241,11 +243,19 @@ class RepairMixin:
         self.run["pending"] = self.pending_now()
         return [d for d in impl if not shut(d)]
 
+    def full_verify(self):
+        """The full verify and the review's opening; with acceptance tests, acceptance in a gatekeeper call of its
+        own after the other phases pass (design 0080, issue 261)."""
+        if not self.plan.get("acceptance"):
+            return self.seq(WAVE_TAIL, "verify")
+        head = self.seq([VERIFY_HEAD], "verify")
+        return self.seq(VERIFY_TAIL, "verify") if self.ok(self.step(head, 0)) else head
+
     def verify_tail(self):
         """The verify after a stage (design 0063): after a fix cycle that follows a failed verification, a scoped
         verify of the fixed packages; when it passes, the full verify with the review's opening, as always."""
         wps, self.scope_next = self.scope_next, None
         if not self.plan.get("verify_scoped") or not wps:
-            return self.seq(WAVE_TAIL, "verify")
+            return self.full_verify()
         scoped = self.seq([f"verify --scope {' '.join(wps)}"], "verify")
-        return self.seq(WAVE_TAIL, "verify") if self.ok(self.step(scoped, 0)) else scoped
+        return self.full_verify() if self.ok(self.step(scoped, 0)) else scoped

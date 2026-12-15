@@ -140,9 +140,10 @@ def runs():
 
 
 def follows(gates, scoped):
-    """True when `scoped` is followed at once by the full verify, the review's opening and the callers."""
+    """True when `scoped` is followed at once by the full verify (in two calls since design 0080), the review's
+    opening and the callers."""
     i = gates.index(scoped)
-    return gates[i + 1:i + 4] == ["verify", "open-stage review", "callers"]
+    return gates[i + 1:i + 5] == ["verify --no-acceptance", "verify --acceptance-only", "open-stage review", "callers"]
 
 
 class EngineTests(unittest.TestCase):

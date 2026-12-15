@@ -80,7 +80,7 @@ class DocsTests(unittest.TestCase):
     def test_ac_004_release_2_28_1(self):
         import upgrade
         version = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))["version"]
-        self.assertEqual(version, "2.28.1")
+        self.assertGreaterEqual(upgrade.version_key(version), (2, 28, 1))
         note = " ".join(upgrade.NOTES["2.28.1"])
         self.assertTrue("259" in note and "flow_version" in note, note)
         older = " ".join(upgrade.NOTES["2.28.0"])

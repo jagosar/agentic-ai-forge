@@ -21,7 +21,7 @@ Subcommands:
                       Runs several of the commands above in order, stopping at the first that fails; one JSON line out.
   seq-result --tag N  The saved answer of this run's `seq --tag N`, printed as seq printed it (a garbled reply).
   baseline            Baseline: the verify phases BEFORE touching anything (separates regressions from existing failures).
-  verify [--scope WP...]
+  verify [--scope WP... | --no-acceptance | --acceptance-only]
                       Build/types/lint/tests/security phases + green acceptance, compared with the baseline. JSON,
                       with the work packages that own what a failure mentions ("suspects"). --scope, with the
                       manifest's scoped_tests: only those packages' tests and this run's acceptance files (0063).
@@ -122,6 +122,7 @@ import command_log  # noqa: E402
 import run_history  # noqa: E402
 from units_scan import shared_unit_warnings  # noqa: E402
 from pins_scan import plan_rule_warnings  # noqa: E402
+from plan_rules import reach_findings  # noqa: E402
 from stage import (  # noqa: E402
     STAGE_LABELS, agent_acceptance, agent_suite, check_stage, close_stage, open_stage, snapshot, stage_label
 )
@@ -229,11 +230,16 @@ def cmd_validate(args):
     manifest = require_valid(references=True, dirty=dirty)
     warnings = moved_mirror_warnings(manifest, dirty) + plan_provenance(references=True, dirty=dirty)
     text = ARCH.read_text(encoding="utf-8") if ARCH.exists() else ""
+    reach_errors, reach_warnings = reach_findings(manifest, wave_reach_warnings(manifest, text))  # design 0083
+    if reach_errors:
+        print("Invalid manifest:\n  " + "\n  ".join(reach_errors), file=sys.stderr)
+        sys.exit(1)
     print("Manifest valid.")
     for warning in (complexity_warnings(manifest) + plan_shape_warnings(manifest, text)
-                    + wave_reach_warnings(manifest, text) + warnings
+                    + reach_warnings + warnings
                     + reused_criteria(manifest, text) + shared_unit_warnings(manifest) + plan_rule_warnings(manifest)
-                    + command_log.timeout_warnings() + command_log.suite_time_warnings()):
+                    + command_log.timeout_warnings() + command_log.suite_time_warnings()
+                    + command_log.verify_share_warnings(manifest)):
         print(f"warning: {warning}")
 
 
@@ -289,6 +295,9 @@ def cmd_run_pipeline(args):
 def cmd_verify(args):
     manifest = require_valid()
     scope = None
+    parts = {"--no-acceptance": "head", "--acceptance-only": "acceptance"}  # design 0080
+    if args[:1] and args[0] in parts and len(args) == 1:
+        verify(manifest, None, parts[args[0]])
     if args:
         known = set(wps(manifest))
         if args[0] != "--scope" or len(args) < 2 or any(a not in known for a in args[1:]):

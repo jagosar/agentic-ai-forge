@@ -80,7 +80,7 @@ Then run `python3 .claude/bin/agentic.py receipt` and show its output first: the
 - **QA test repairs (`qa_test_repairs`):** each time a failing test of QA's zone went back to QA: its files, QA's status and the defects it reported.
 - **Old acceptance test repairs (`at_test_repairs`):** each time failing acceptance tests no package owned went back to the test-author: its files and the test-author's status. `BLOCKED` means it kept the tests and the run stopped for a person.
 - **Mechanical findings closed (`mechanical_closed`):** reflex findings on a quality limit (line width, function or file length) that hold now and left `pending`.
-- **Acceptance repairs (`acceptance_repairs`):** each wave whose packages were blocked only by the acceptance tests: the wave, the packages relaunched and the test-author's status. At most one per run; a repair whose test-author answered `BLOCKER` stopped the run, and the person reviews the tests.
+- **Acceptance repairs (`acceptance_repairs`):** each wave whose packages were blocked only by the acceptance tests: the wave, the packages relaunched and the test-author's status. At most one per wave; a repair whose test-author answered `BLOCKER` stopped the run, and the person reviews the tests.
 - **Gate denials (`gate_denials`):** per WP, how many times the stop gate refused a finished report because its acceptance tests failed; an `AT` or `QA` entry means the test-author or QA was held to the quality limits of its own files. A package with denials and no later fix cycle is a good sign; one at the cap of two deserves a look at its tests.
 - **Failed verifications (`verification_failures`):** each one's blocking phases and suspects, when a verification sent packages to a fix cycle.
 
