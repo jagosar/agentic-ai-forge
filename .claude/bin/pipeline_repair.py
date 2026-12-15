@@ -8,7 +8,8 @@ close_seq, call, stop, launch_wave and add_gate_denials; it never imports pipeli
 """
 from findings import blocks, mechanical_args, mechanical_key, owned
 from pipeline_parts import (
-    AXES, AXIS_NAMES, LOST, RE_REVIEW_SCHEMA, REVIEW_SOURCES, WAVE_TAIL, acceptance_blocked, brief, compact,
+    AXES, AXIS_NAMES, LOST, RE_REVIEW_SCHEMA, REVIEW_SOURCES, WAVE_TAIL, VERIFY_HEAD, VERIFY_TAIL, acceptance_blocked,
+    brief, compact,
     lines_json, pending_key, render
 )
 
@@ -191,7 +192,7 @@ class RepairMixin:
         if eligible:
             fixed = self.fix_cycle(eligible, False)
             return ("end", fixed["stopped"]) if fixed.get("stopped") else ("again", fixed["post"])
-        tail = self.seq(WAVE_TAIL, "verify")
+        tail = self.full_verify()
         return "again", (tail or {}).get("steps") or []
 
     def repair_at_tests(self, verification):
@@ -217,7 +218,7 @@ class RepairMixin:
             return None
         if not closed:
             return "end", self.stop("verification", AT_REPAIR_FAILED)
-        tail = self.seq(WAVE_TAIL, "verify")
+        tail = self.full_verify()
         return "again", (tail or {}).get("steps") or []
 
     def close_mechanical(self, impl):
@@ -241,11 +242,19 @@ class RepairMixin:
         self.run["pending"] = self.pending_now()
         return [d for d in impl if not shut(d)]
 
+    def full_verify(self):
+        """The full verify and the review's opening; with acceptance tests, acceptance in a gatekeeper call of its
+        own after the other phases pass (design 0080, issue 261)."""
+        if not self.plan.get("acceptance"):
+            return self.seq(WAVE_TAIL, "verify")
+        head = self.seq([VERIFY_HEAD], "verify")
+        return self.seq(VERIFY_TAIL, "verify") if self.ok(self.step(head, 0)) else head
+
     def verify_tail(self):
         """The verify after a stage (design 0063): after a fix cycle that follows a failed verification, a scoped
         verify of the fixed packages; when it passes, the full verify with the review's opening, as always."""
         wps, self.scope_next = self.scope_next, None
         if not self.plan.get("verify_scoped") or not wps:
-            return self.seq(WAVE_TAIL, "verify")
+            return self.full_verify()
         scoped = self.seq([f"verify --scope {' '.join(wps)}"], "verify")
-        return self.seq(WAVE_TAIL, "verify") if self.ok(self.step(scoped, 0)) else scoped
+        return self.full_verify() if self.ok(self.step(scoped, 0)) else scoped

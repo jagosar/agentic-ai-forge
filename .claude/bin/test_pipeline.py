@@ -36,6 +36,19 @@ def forced_reply(forced, kind, i, entry, cmds):
     return isinstance(entry, str) or "times" not in entry or forced[(kind, i)] <= entry["times"]
 
 
+def answers(cmd, decl, state):
+    """Whether a verify command takes the scenario's next verify answer: always, except the head call of design 0080,
+    which takes only a failure on another phase than acceptance (the tail takes the rest)."""
+    if cmd != "verify --no-acceptance":
+        return True
+    items = decl["verify"]
+    v = items[min(state["verifies"] + 1, len(items)) - 1]
+    if not isinstance(v, dict):
+        return False
+    blocking = v["output"].get("blocking") if isinstance(v.get("output"), dict) else None
+    return v.get("exit_code") != 0 and not (blocking and all(b == "acceptance" for b in blocking))
+
+
 def world(decl):
     """The simulated world of one scenario: the same defaults and overrides that test_workflow.mjs builds."""
     state = {"gate_calls": 0, "gates": [], "calls": [], "verifies": 0, "reviews": 0, "standards": 0, "qas": 0,
@@ -56,7 +69,7 @@ def world(decl):
         for i, f in enumerate(decl.get("gate_fail", [])):
             if applies("fail", i, f, [cmd]):
                 return {"exit_code": f["exit_code"], "output": text(f["output"])}
-        if cmd.split(" ")[0] == "verify" and decl.get("verify"):  # verify --scope too (design 0063)
+        if cmd.split(" ")[0] == "verify" and decl.get("verify") and answers(cmd, decl, state):  # --scope too (0063)
             state["verifies"] += 1
             v = pick(decl["verify"], state["verifies"])
             if v:

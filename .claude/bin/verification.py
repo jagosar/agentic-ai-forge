@@ -452,8 +452,12 @@ def run_phases(manifest, by, started, classify=None, overrides=None):
     return phases
 
 def timed(phase, code, timeout):
-    """A phase cut by time says so: timed_out and the timeout it was given."""
-    return dict(phase, timed_out=True, timeout_s=max(timeout, 0)) if code == 124 else phase
+    """A phase cut by time says so: timed_out and the timeout it was given; budget_shared when the Bash call's
+    budget, spent by the phases before it, cut it short of command_timeout_s (design 0080)."""
+    if code != 124:
+        return phase
+    shared = {"budget_shared": True} if timeout < command_log.command_timeout_s() else {}
+    return dict(phase, timed_out=True, timeout_s=max(timeout, 0), **shared)
 
 def acceptance_phase(manifest, started, argv=None):
     """verify's green acceptance within the same Bash call: the whole command, or `argv` (a scoped verify's
@@ -672,10 +676,12 @@ def _scope_argv(template, files):
     return argv
 
 
-def verify(manifest, scope=None):
+def verify(manifest, scope=None, part=None):
     """The verify phases and green acceptance. With a baseline, a phase that already failed is a 'pre-existing failure'
     (reported, does not block) and one that passed and now fails is a 'regression' (blocks). JSON output. scope: the
-    packages a fix cycle touched; with the manifest's scoped_tests, a scoped verify (design 0063)."""
+    packages a fix cycle touched; with the manifest's scoped_tests, a scoped verify (design 0063). part (design 0080,
+    issue 261): "head" runs every phase but acceptance, "acceptance" runs acceptance after the head's phases, so
+    acceptance gets a Bash call of its own."""
     started = time.monotonic()
     scoped = sorted(set(scope)) if scope and manifest.get("scoped_tests") else None
     tests, acceptance = scoped_selection(manifest, scoped) if scoped else ([], [])
@@ -688,25 +694,38 @@ def verify(manifest, scope=None):
         _classify(phase, base)
         return phase, phase["status"] in ("regression", "fails")
 
-    phases = run_phases(manifest, "verify", started, classify, overrides)
+    phases = command_log.verify_head() if part == "acceptance" else None
+    if phases is None:
+        phases = run_phases(manifest, "verify", started, classify, overrides)
     cut = next((p["cut_after"] for p in phases if p.get("cut_after")), None)
+    if part == "head":
+        command_log.save_verify_head(phases)
+        if not cut:
+            _print_verify(manifest, phases, scoped, tests, acceptance, head=True)
     if at_entity(manifest)["command"]:
+        start = time.monotonic() if part == "acceptance" else started  # the tail call's budget is whole
         scoped_acc = acceptance_argv(manifest, acceptance) if scoped else None
-        phase = None if cut else retry_flaky(manifest, acceptance_phase(manifest, started, scoped_acc), started)
+        phase = None if cut else retry_flaky(manifest, acceptance_phase(manifest, start, scoped_acc), start)
         phases.append({"name": "acceptance", "skipped": True, "cut_after": cut} if cut
                       else dict(phase, scoped=True) if scoped_acc else phase)
+    _print_verify(manifest, phases, scoped, tests, acceptance)
+
+
+def _print_verify(manifest, phases, scoped, tests, acceptance, head=False):
+    """Prints verify's JSON and exits: 0 when nothing blocks, else 3. A head that passed leaves the ledger alone."""
     blocking = [p["name"] for p in phases if p.get("status") in ("regression", "fails")]
     suspects, zone_suspects, qa_suspects, at_suspects = _suspects(manifest, phases)
     preexisting = [p["name"] for p in phases if p.get("status") == "pre-existing failure"]
     ok = not blocking
     mark = " (scoped)" if scoped else ""
-    ledger_stage("verification", f"OK{mark}" if ok else f"REVIEW{mark}: " + ", ".join(blocking))
+    if not head:
+        ledger_stage("verification", f"OK{mark}" if ok else f"REVIEW{mark}: " + ", ".join(blocking))
     print_bounded({"ok": ok, "blocking": blocking, "preexisting_failures": preexisting, "suspects": suspects,
                    "scope": {"wps": scoped, "tests": tests, "acceptance": acceptance} if scoped else None,
                    "zone_suspects": zone_suspects, "qa_suspects": qa_suspects, "at_suspects": at_suspects,
                    "timed_out": [p["name"] for p in phases if p.get("timed_out")],
                    "flaky": [{"phase": p["name"], "tests": p["flaky"]} for p in phases if p.get("flaky")],
-                   "phases": phases}, "verify.json")
+                   "phases": phases, **({"acceptance": "next"} if head else {})}, "verify.json")
     sys.exit(0 if ok else 3)
 
 

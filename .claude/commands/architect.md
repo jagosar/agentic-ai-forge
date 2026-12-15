@@ -197,7 +197,7 @@ At the end of section 8 goes the manifest the guardrails read. It is mandatory a
 
     ```json wp-manifest
     {
-      "flow_version": "2.28.1",
+      "flow_version": "2.29.0",
       "stack": ["python"],
       "allow_bash": ["Bash(python3 -m pytest:*)"],
       "acceptance": {"files": ["acceptance/"], "command": "python3 -m pytest acceptance -q"},

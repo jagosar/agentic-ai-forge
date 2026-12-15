@@ -4473,6 +4473,9 @@
           ]
         }
       ]
+    },
+    {
+      "name": "verification runs acceptance in a call of its own"
     }
   ]
 }

@@ -160,7 +160,7 @@ test('happy path: wave 0, two waves, verification, review and QA in OK', async (
   assert.ok(gates.includes('close-stage 1 WP-01=done WP-02=done'))
   assert.ok(gates.includes('close-stage 2 WP-03=done'))
   assert.deepEqual(calls.filter(c => c.type === 'implementer').map(c => c.label), ['WP-01', 'WP-02', 'WP-03'])
-  assert.ok(gates.indexOf('verify') > gates.indexOf('close-stage 2 WP-03=done'), 'verification comes after the waves')
+  assert.ok(gates.indexOf('verify --no-acceptance') > gates.indexOf('close-stage 2 WP-03=done'), 'verification comes after the waves')
 })
 
 test('test-author with BLOCKER: stops at wave 0 without launching implementers', async () => {
@@ -184,7 +184,7 @@ test('a wave in REVIEW stops the pipeline before the next one', async () => {
 
 test('failed verification: stops before reviewing', async () => {
   const { result, calls } = await simulate({
-    gate: cmd => (cmd === 'verify' ? { exit_code: 3, output: JSON.stringify({ ok: false, phases: [{ name: 'tests', passed: false }] }) } : null),
+    gate: cmd => (cmd.startsWith('verify') ? { exit_code: 3, output: JSON.stringify({ ok: false, phases: [{ name: 'tests', passed: false }] }) } : null),
   })
   assert.equal(result.failed_stage, 'verification')
   assert.ok(!calls.some(c => c.type === 'reviewer'))
@@ -370,11 +370,12 @@ test("the gatekeeper is told the plan's Bash timeout", async () => {
 
 test('gatekeeper calls are batched: close-stage travels with the next open-stage', async () => {
   const { gates, gateCalls } = await simulate()
-  assert.equal(gateCalls, 10, `a run with two waves needs 10 gatekeeper calls, not one per command (${gates.length} commands)`)
+  // 11 since design 0080: acceptance has a call of its own
+  assert.equal(gateCalls, 11, `a run with two waves needs 11 gatekeeper calls, not one per command (${gates.length} commands)`)
   assert.deepEqual(gates, [
     'hooks-check', 'pipeline-plan', 'briefs', 'baseline', 'open-stage acceptance', 'close-stage acceptance AT=done --expect red', 'open-stage 1',
     'close-stage 1 WP-01=done WP-02=done', 'open-stage 2',
-    'close-stage 2 WP-03=done', 'verify', 'open-stage review', 'callers',
+    'close-stage 2 WP-03=done', 'verify --no-acceptance', 'verify --acceptance-only', 'open-stage review', 'callers',
     'close-stage review REVIEW=pass', 'open-stage qa', 'close-stage qa QA=pass',
   ])
 })
@@ -386,7 +387,7 @@ test('baseline and verify run the whole suite: each travels without another long
   const withBaseline = prompts.filter(p => /(^|[ +])baseline( |$)/.test(p))
   const withVerify = prompts.filter(p => /(^|[ +])verify( |$)/.test(p))
   assert.deepEqual(withBaseline, ['baseline'])
-  assert.deepEqual(withVerify, ['seq verify + open-stage review + callers'])
+  assert.deepEqual(withVerify, ['verify --no-acceptance', 'seq verify --acceptance-only + open-stage review + callers'])
 })
 
 test('briefs that cannot be written stop the run before anything starts', async () => {
@@ -488,7 +489,7 @@ test('verification that fails on a package: that package is fixed, then verifica
   let verifies = 0
   const { result, calls, gates } = await simulate({
     gate: cmd => {
-      if (cmd !== 'verify') return null
+      if (cmd !== 'verify --no-acceptance') return null
       verifies += 1
       return verifies === 1 ? { exit_code: 3, output: JSON.stringify(suspectsOf('WP-02')) } : null
     },
@@ -504,12 +505,12 @@ test('verification that fails on a package: that package is fixed, then verifica
 })
 
 test('verification that fails with no owner: stops, as there is nobody to fix it', async () => {
-  const { result } = await simulate({ gate: cmd => (cmd === 'verify' ? { exit_code: 3, output: JSON.stringify({ ok: false, suspects: {}, phases: [] }) } : null) })
+  const { result } = await simulate({ gate: cmd => (cmd.startsWith('verify') ? { exit_code: 3, output: JSON.stringify({ ok: false, suspects: {}, phases: [] }) } : null) })
   assert.equal(result.failed_stage, 'verification')
 })
 
 test('verification that never gets fixed: capped per package and left pending', async () => {
-  const { result, calls } = await simulate({ gate: cmd => (cmd === 'verify' ? { exit_code: 3, output: JSON.stringify(suspectsOf('WP-01')) } : null) })
+  const { result, calls } = await simulate({ gate: cmd => (cmd.startsWith('verify') ? { exit_code: 3, output: JSON.stringify(suspectsOf('WP-01')) } : null) })
   assert.equal(result.result, 'REVIEW')
   assert.equal(calls.filter(c => c.label === 'WP-01 (fix)').length, 2)
   assert.ok(result.pending.some(p => p.type === 'fix limit reached' && p.wp === 'WP-01'))
@@ -581,6 +582,8 @@ test('test-auditor: without a report the run stops; in a refactor it is not used
 // The scenarios of conformance.json are described declaratively so that pipeline.py can run them too.
 // `node test_workflow.mjs --dump` prints what this engine did in each one; test_pipeline.py compares it with its own.
 const pickRound = (list, round) => list[Math.min(round, list.length) - 1]
+const headFails = v => !!v && v.exit_code !== 0 &&
+  !(v.output && Array.isArray(v.output.blocking) && v.output.blocking.length && v.output.blocking.every(b => b === 'acceptance'))
 function fromDecl(d) {
   let verifies = 0
   const text = o => (typeof o === 'string' ? o : JSON.stringify(o))
@@ -596,6 +599,8 @@ function fromDecl(d) {
     plan: d.plan,
     gate: cmd => {
       for (const [i, f] of (d.gate_fail || []).entries()) if (applies('fail', i, f, [cmd])) return { exit_code: f.exit_code, output: text(f.output) }
+      // design 0080: the head call takes the next answer only when it fails on another phase than acceptance
+      if (cmd === 'verify --no-acceptance' && d.verify && !headFails(pickRound(d.verify, verifies + 1))) return null
       if (cmd.split(' ')[0] === 'verify' && d.verify) {  // verify --scope too (design 0063)
         const v = pickRound(d.verify, verifies + 1)
         verifies += 1

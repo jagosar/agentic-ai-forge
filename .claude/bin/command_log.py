@@ -245,6 +245,44 @@ def log_output(state_dir, owner, event, lines, chars, kept_chars, cut):
         pass
 
 
+VERIFY_HEAD_FILE = STATE / "verify-head.json"  # design 0080: the phases of `verify --no-acceptance`, for the next call
+
+
+def save_verify_head(phases):
+    STATE.mkdir(parents=True, exist_ok=True)
+    VERIFY_HEAD_FILE.write_text(json.dumps({"tree": tree_key(), "phases": phases}), encoding="utf-8")
+
+
+def verify_head():
+    """The phases `verify --no-acceptance` saved, when they are of the current tree; None otherwise."""
+    try:
+        head = json.loads(VERIFY_HEAD_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    tree = tree_key()
+    fresh = isinstance(head, dict) and tree is not None and head.get("tree") == tree
+    return head["phases"] if fresh and isinstance(head.get("phases"), list) else None
+
+
+def verify_share_warnings(manifest):
+    """Design 0080 (issue 261): one warning when the last run's verify phases other than acceptance, each at its
+    longest, took NEAR_TIMEOUT_SHARE or more of one Bash call, which they share."""
+    acceptance = " ".join(str((manifest.get("acceptance") or {}).get("command") or "").split())
+    longest = {}
+    for line in _lines():
+        seconds, command = line.get("seconds"), line.get("command")
+        if line.get("by") != "verify" or not isinstance(command, str) or isinstance(seconds, bool) \
+                or not isinstance(seconds, (int, float)) or " ".join(command.split()) == acceptance:
+            continue
+        longest[command] = max(seconds, longest.get(command, 0))
+    total, budget = round(sum(longest.values())), budget_s()
+    if total < NEAR_TIMEOUT_SHARE * budget:
+        return []
+    return [f"verify's phases other than acceptance took {total} s in the last run, {round(100 * total / budget)} % "
+            f"of one Bash call ({budget} s): raise BASH_MAX_TIMEOUT_MS in .claude/settings.json, or scope the suite "
+            "(scoped_tests)"]
+
+
 def _lines():
     try:
         raw = COMMAND_LOG.read_text(encoding="utf-8").splitlines()

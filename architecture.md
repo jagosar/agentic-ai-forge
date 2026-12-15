@@ -42,6 +42,14 @@ Python 3.9+ (standard library, no annotations: the flow's code has none, against
 .claude/bin/pipeline_repair.py           WP-02  full_verify (the mixin); its call sites
 .claude/bin/test_pipeline.py             WP-02  the simulator answers the head call
 .claude/bin/test_workflow.mjs            WP-02  the simulator answers the head call; tests that match `verify`
+.claude/bin/conformance.json             WP-02  the scenario of AC-003
+.claude/bin/test_cycle_x.py              WP-02  follows(): the full verify is two calls
+.claude/bin/upgrade_notes.py             WP-03  new: NOTES moved out of upgrade.py (800 lines), re-exported by it
+.claude/bin/installer.py                 WP-03  INSTALL_BIN gains upgrade_notes
+.claude/bin/test_release.py              WP-03  patches the notes in upgrade_notes.py
+.claude/bin/test_cycle_zm.py             WP-03  the version check becomes >= 2.28.1
+.claude/commands/architect.md            WP-03  the example's flow_version
+.claude/quality-baseline.json            maintainer  upgrade_notes.py inherits upgrade.py's 7 long lines
 docs/how-it-works.md                     WP-03
 .claude/bin/upgrade.py                   WP-03  NOTES["2.29.0"]
 .claude-plugin/plugin.json               WP-03  2.29.0
@@ -76,7 +84,9 @@ def verify(manifest, scope=None, part=None):
     "acceptance": "next" and exits 0, without touching the ledger. part "acceptance": the head's phases from
     VERIFY_HEAD when its tree is the current tree (else it runs them now, as part None would), then the acceptance
     phase with a fresh `started`, then the complete result as today."""
-# A timed-out phase whose timeout_s < command_timeout_s() also carries "budget_shared": true.
+# timed(phase, code, timeout) adds "budget_shared": true when code == 124 and timeout < command_timeout_s().
+# The head's saved phases live in command_log (VERIFY_HEAD_FILE, save_verify_head, verify_head), as
+# verification.py is near 800 lines.
 
 # .claude/bin/command_log.py
 def verify_share_warnings(manifest):  # -> list of str
@@ -91,6 +101,9 @@ VERIFY_TAIL = ["verify --acceptance-only", "open-stage review", "callers"]
 # full_verify / fullVerify: no acceptance in the plan → seq(WAVE_TAIL, 'verify') as today; else seq([VERIFY_HEAD]),
 # and when it is ok, seq(VERIFY_TAIL, 'verify'); when it is not, the head's result.
 # The timed label: f"{name} after {timeout_s} s" + (", Bash budget shared" if budget_shared).
+# A scoped verify is told apart by its command starting with "verify --scope" (not by being other than "verify"),
+# at agentic-implement.js QA triage and pipeline.py judge: otherwise a full verify, now two calls, would loop.
+# Simulators: the head call takes the scenario's next answer only when it fails on another phase than acceptance.
 ```
 
 ## 7. Conventions

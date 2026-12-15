@@ -644,8 +644,8 @@ class Pipeline(RepairMixin):
         for k in triage["known"]:
             if not any(x["phase"] == k["phase"] and x["line"] == k["line"] for x in run["qa_known_failures"]):
                 run["qa_known_failures"].append({"fix_cycle": run["fix_cycles"], **k})
-        if triage["all_cleared"] and v.get("cmd") != "verify":  # design 0063: a scoped verify is confirmed first
-            return "again", (self.seq(WAVE_TAIL, "verify") or {}).get("steps") or []
+        if triage["all_cleared"] and str(v.get("cmd")).startswith("verify --scope"):  # design 0063: confirm it
+            return "again", (self.full_verify() or {}).get("steps") or []
         if triage["all_cleared"]:
             res = self.seq(["open-stage review", "callers"], "open-stage review")
             if not self.ok(self.step(res, 0)):
