@@ -1,183 +1,191 @@
-# Architecture: a plan records the flow version that wrote it, and a validate rule newer than the plan only warns (issue 259; agentic-flow 2.28.1)
+# Architecture: verify's acceptance phase gets a gatekeeper call of its own, and validate warns when verify's phases crowd one call (issue 261; lot 270; agentic-flow 2.29.0)
 Type: fix · Size: standard
 
 ## 1. Goal
 
-2.28.0 added the pins scan (#242) as a `validate` error. A plan approved under an earlier version (xmm-next's cycle 38 plan, design 0062) now fails `validate` with 4 `pins:` errors, so the post-install check of the 2.28.0 upgrade reports `FAILED` and every `/implement` on that plan is refused, although the plan did not change. After this change:
-- The manifest takes an optional `flow_version` (`"2.28.1"`): the flow version `/architect` wrote the plan with. `agentic.py stack`, which the architect already runs, prints it, and `architect.md` says to copy it.
-- `plan_rules.RULES_SINCE = {"pins": "2.28.0"}` dates each rule that can turn an existing plan invalid. A plan whose `flow_version` is older than a rule's version, or that has no `flow_version` (every plan written before this change), gets that rule's findings as **warnings**, not errors.
-- A plan without `flow_version` also gets one warning saying so, so a new plan that forgot the key is visible.
-- A `flow_version` that is not a version (`x.y.z`) is an error.
+Every verify phase runs inside one gatekeeper Bash call (`WAVE_TAIL = verify + open-stage review + callers`), and each command's timeout is what is left of that call (`command_log.timeout_for`). In xmm-next cycle 39 run 3 (2.28.1), build, types and tests used about 9 minutes, and acceptance was cut at 1164 s on green code; the stop was classed `environment`. After this change:
+- When the plan has acceptance tests, the engines verify in two gatekeeper calls: `verify --no-acceptance` (the other phases), then, if it passed, `verify --acceptance-only` + `open-stage review` + `callers`. The second call starts with the whole Bash budget, and its output is the complete verify result, as today.
+- A phase cut because the call's budget ran out before `command_timeout_s` carries `budget_shared: true`, and both engines' stop detail names it (`tests after 600 s, Bash budget shared`), with the remedies (`BASH_MAX_TIMEOUT_MS`, scope the suite).
+- `validate` warns when the last run's verify phases other than acceptance add up to 80 % or more of one Bash call.
 
 Hypotheses:
-1. The pins errors come from a rule newer than the plan: confirmed, `pins_errors` (`pins_scan.py:80-93`) reports every hit whatever wrote the plan.
-2. Nothing in a plan says which version wrote it: confirmed, no manifest key holds it.
-3. The installer's post-install `validate` turns that into `FAILED`: confirmed, `installer.py:285-290`.
+1. Acceptance shares the call with the earlier phases: confirmed, `verification.verify` runs it after `run_phases` with the same `started` (`verification.py:675-697`).
+2. No warning compares the sum of the phases with the call: confirmed, `suite_time_warnings` compares each command with its own limit (`command_log.py:89-105`).
 
-Reproduction: a `Repo` with a package owning `docs/guide.md` and an unowned `tests/test_docs.py` that reads it; no `flow_version`. `agentic.py validate` exits 1 with `pins: tests/test_docs.py names docs/guide.md …`.
+Reproduction: `BASH_MAX_TIMEOUT_MS` such that the budget is 100 s, a tests phase of 60 s and an acceptance of 60 s: acceptance gets 40 s and is cut (`timed_out`), although each fits alone.
 
 ## 2. Scope
 
 ### Included
-- A new module `plan_rules.py` (`RULES_SINCE`, `written_before`, `version_errors`, `plan_rule_warnings`).
-- `pins_scan.pins_errors` returns `[]` for a plan written before the pins rule; `manifest_check.validate` adds `version_errors`; `cmd_validate` prints `plan_rule_warnings`; `cmd_stack` prints `flow_version`.
-- `architect.md` (the `flow_version` field and the stack step), the installer's list, `plugin.json` 2.28.1, a 2.28.1 note, the budget.
-- The old tests that assume a pins error without `flow_version`: `test_cycle_zf.py` gets `flow_version` in its `validate` helper.
+- `verification.verify(manifest, scope=None, part=None)`: `part` `"head"` or `"acceptance"`; `budget_shared` on a phase cut short by the budget.
+- `agentic.py verify --no-acceptance | --acceptance-only` (with `--scope` unchanged and alone).
+- `command_log.verify_share_warnings(manifest)`, printed by `cmd_validate`.
+- Both engines: `full_verify` replaces `seq(WAVE_TAIL, 'verify')`; the timed-out stop detail names a shared budget. Both simulators answer the head call.
+- Docs, notes, budget.
 
 ### Excluded (non-goals)
-- Migrating plans (adding `pins.untouched` on upgrade).
-- Dating the rules that came before 2.28.0.
-- `validate` writing to `architecture.md`.
+- The scoped verify (`--scope`, design 0063): it stays one call (it is the short one).
+- One call per phase.
+- A new stop class: the detail says it; the class stays `environment`.
 
 ## 3. Stack
-Python 3.9+ (standard library, no annotations: the flow's code has none, against `.claude/rules/agentic/python.md`; the plan wins).
+Python 3.9+ (standard library, no annotations: the flow's code has none, against `.claude/rules/agentic/python.md`; the plan wins) and Node for the native workflow.
 
 ## 4. Repository structure
 ```
-.claude/bin/plan_rules.py          WP-01  new
-.claude/bin/pins_scan.py           WP-01  pins_errors skips an older plan; re-exports version_errors
-.claude/bin/manifest_check.py      WP-01  validate adds version_errors (no new line: the file is at 799)
-.claude/bin/agentic.py             WP-01  cmd_validate prints plan_rule_warnings; cmd_stack prints flow_version
-.claude/bin/installer.py           WP-01  INSTALL_BIN gains plan_rules
-.claude/bin/test_cycle_zf.py       WP-01  its validate helper states flow_version "2.28.0"
-.claude/bin/test_definitions.py    WP-02  MANIFEST_FIELDS gains flow_version
-.claude/commands/architect.md      WP-02  the field, the stack step and the manifest example
-.claude-plugin/plugin.json         WP-02  2.28.1
-.claude/bin/upgrade.py             WP-02  NOTES["2.28.1"]
-.claude/flow-budget.json           WP-02
-.claude/bin/test_cycle_zm.py       AT
+.claude/bin/verification.py              WP-01  verify(part); budget_shared; the saved head result
+.claude/bin/command_log.py               WP-01  verify_share_warnings
+.claude/bin/agentic.py                   WP-01  cmd_verify flags; cmd_validate prints the warning
+.claude/workflows/agentic-implement.js   WP-02  fullVerify; the stop detail
+.claude/bin/pipeline_parts.py            WP-02  VERIFY_HEAD, VERIFY_TAIL; verification_stop_detail
+.claude/bin/pipeline.py                  WP-02  full_verify at its call site
+.claude/bin/pipeline_repair.py           WP-02  full_verify (the mixin); its call sites
+.claude/bin/test_pipeline.py             WP-02  the simulator answers the head call
+.claude/bin/test_workflow.mjs            WP-02  the simulator answers the head call; tests that match `verify`
+docs/how-it-works.md                     WP-03
+.claude/bin/upgrade.py                   WP-03  NOTES["2.29.0"]
+.claude-plugin/plugin.json               WP-03  2.29.0
+.claude/flow-budget.json                 WP-03
+.claude/bin/test_cycle_zn.py             AT
 ```
 
 ## 4b. Existing code context
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| The pins errors | `.claude/bin/pins_scan.py:80-93` | One error per unowned, undeclared hit | read |
-| Where validate calls them | `.claude/bin/manifest_check.py:23`, `.claude/bin/manifest_check.py:101` | `pins_shape_errors(manifest) + (pins_errors(manifest) if references else [])`; 799 of 800 lines | read |
-| Version parsing | `.claude/bin/upgrade.py:686-692` | `version_key("2.28.0")` → `(2, 28, 0)`; None for a non-version | read |
-| The installed version | `.claude/bin/installer.py:46-50` | `flow_version()` reads `plugin.json`; already imported in `.claude/bin/agentic.py:128` | read |
-| validate's warnings | `.claude/bin/agentic.py:224-236` | Add `+ plan_rule_warnings(manifest)` | read |
-| stack | `.claude/bin/agentic.py:428-431` | Add `"flow_version": flow_version()` to the JSON | read |
-| A scan module | `.claude/bin/units_scan.py:1-12` | Docstring naming the design; imports only core, upgrade and the standard library | read |
-| Old tests | `.claude/bin/test_cycle_zf.py:93-125` | The `validate` helper expects pins errors: give it `flow_version="2.28.0"` | read |
-| Field docs | `.claude/commands/architect.md:215`, `.claude/commands/architect.md:233`, `.claude/commands/architect.md:65` | One bullet per field; the stack step | read |
-| Documented fields | `.claude/bin/test_definitions.py:48-51` | Every field must appear in architect.md | read |
-| The installer's check | `.claude/bin/installer.py:285-290` | Unchanged: it passes once validate exits 0 | read |
-| Release notes | `.claude/bin/upgrade.py:155-166` | 800 lines: make room by tightening the 2.28.0 notes | read |
+| verify | `.claude/bin/verification.py:675-710` | Phases, then acceptance with the same `started`; prints `verify.json` and exits 0/3 | read |
+| A phase cut by time | `.claude/bin/verification.py:454-456` | `timed()` adds `timed_out`, `timeout_s` | read |
+| Timeouts | `.claude/bin/command_log.py:68-87` | `timeout_for(spent)`, `budget_s()`, `command_timeout_s()` | read |
+| Per-command warning | `.claude/bin/command_log.py:89-105` | `_lines()` of the last run; `by` | read |
+| The command | `.claude/bin/agentic.py:289-297`, `.claude/bin/agentic.py:224-236` | `verify [--scope …]`; validate's warnings | read |
+| Engine call sites | `.claude/workflows/agentic-implement.js:719-729`, `.claude/workflows/agentic-implement.js:1221`, `.claude/workflows/agentic-implement.js:1245`, `.claude/workflows/agentic-implement.js:1277`, `.claude/bin/pipeline_repair.py:194`, `.claude/bin/pipeline_repair.py:220`, `.claude/bin/pipeline_repair.py:244-251`, `.claude/bin/pipeline.py:648` | Each `seq(WAVE_TAIL, 'verify')` becomes `fullVerify()` / `self.full_verify()` | read |
+| The stop detail | `.claude/workflows/agentic-implement.js:1178-1184`, `.claude/bin/pipeline_parts.py:157-185` | `${name} after ${timeout_s} s`; TIMED_OUT_HINT | read |
+| Simulators | `.claude/bin/test_pipeline.py:54-70`, `.claude/bin/test_workflow.mjs:30-40` | A `verify…` command consumes the scenario's next verify answer | read |
+| JS size | `.claude/quality-baseline.json:54-57` | 1422 of 1430 lines; long lines ≤64 | read |
 
 ## 5. Data model
-`"flow_version": "2.28.1"` (optional, a string `version_key` parses).
+`.claude/state/verify-head.json`: `{"tree": <command_log.tree_key()>, "phases": [...]}` written by the head call.
 
 ## 6. Contracts between modules
 
 ```python
-# .claude/bin/plan_rules.py
-RULES_SINCE = {"pins": "2.28.0"}
-NO_VERSION = ("the plan has no flow_version: rules added since it was written only warn; /architect writes it from "
-              "`agentic.py stack`")
+# .claude/bin/verification.py
+def verify(manifest, scope=None, part=None):
+    """part None: as today. part "head": the phases without acceptance; saves VERIFY_HEAD; when a phase blocks it
+    prints and exits as today (acceptance skipped with cut_after); otherwise it prints the result with "ok": true and
+    "acceptance": "next" and exits 0, without touching the ledger. part "acceptance": the head's phases from
+    VERIFY_HEAD when its tree is the current tree (else it runs them now, as part None would), then the acceptance
+    phase with a fresh `started`, then the complete result as today."""
+# A timed-out phase whose timeout_s < command_timeout_s() also carries "budget_shared": true.
 
-def written_before(manifest, rule):  # -> bool
-    """True when the plan's flow_version is missing, or older than RULES_SINCE[rule]."""
+# .claude/bin/command_log.py
+def verify_share_warnings(manifest):  # -> list of str
+    """One warning when the last run's longest times of the commands logged by "verify", other than the acceptance
+    command, add up to NEAR_TIMEOUT_SHARE (0.8) or more of budget_s():
+    f"verify's phases other than acceptance took {total} s in the last run, {pct} % of one Bash call ({budget} s):
+    raise BASH_MAX_TIMEOUT_MS in .claude/settings.json, or scope the suite (scoped_tests)"."""
 
-def version_errors(manifest):  # -> list of str
-    """["flow_version: must be a version such as 2.28.1."] when the key is present and version_key gives None."""
-
-# plan_rules imports only upgrade; pins_scan imports plan_rules (one way). A flow_version that is not a string version
-# is not older (version_errors refuses it, so the rule keeps its errors).
-# .claude/bin/pins_scan.py
-def plan_rule_warnings(manifest):  # -> list of str
-    """[NO_VERSION] when the key is missing, plus, for a plan written before the pins rule, each pins error text
-    prefixed: f"written before {RULES_SINCE['pins']} (a warning for this plan): " + error."""
-
-# .claude/bin/pins_scan.py
-def pins_errors(manifest):  # [] when written_before(manifest, "pins"); otherwise as today
-def pins_hit_lines(manifest):  # the error texts of today's pins_errors, whatever version wrote the plan
+# .claude/bin/pipeline_parts.py and JS
+VERIFY_HEAD = "verify --no-acceptance"
+VERIFY_TAIL = ["verify --acceptance-only", "open-stage review", "callers"]
+# full_verify / fullVerify: no acceptance in the plan → seq(WAVE_TAIL, 'verify') as today; else seq([VERIFY_HEAD]),
+# and when it is ok, seq(VERIFY_TAIL, 'verify'); when it is not, the head's result.
+# The timed label: f"{name} after {timeout_s} s" + (", Bash budget shared" if budget_shared).
 ```
 
 ## 7. Conventions
-- Mirror the modules' style; lines ≤120, functions ≤60, files ≤800.
+- Mirror the modules' style; lines ≤120, functions ≤60, files ≤800 (JS ≤1430).
 - Tests named `test_ac_00N_<behaviour>`.
-- On `fix/259-plan-flow-version`; archived as `docs/architecture/0079-plan-flow-version.md`.
+- On `release/2.29`; archived as `docs/architecture/0080-verify-acceptance-call.md`.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · A plan written before the pins rule gets its hits as warnings
-  - Scenario: the reproduction of section 1.
-  - Expected: with no `flow_version`, `validate` exits 0 and prints `warning: ` lines holding the `pins:` hit and `written before 2.28.0`, and one holding `has no flow_version`; with `"flow_version": "2.27.5"`, exit 0 and the pins warning, no `has no flow_version`.
-  - Must not: refuse the plan; hide the hit.
-  - Check: `test_cycle_zm.py`. Fails before the change.
+- AC-001 · Acceptance runs with its own budget
+  - Scenario: a `Repo` with `verify.tests` and an acceptance command, both passing.
+  - Expected: `verify --no-acceptance` exits 0, prints `"acceptance": "next"`, has no acceptance phase and writes `verify-head.json`; `verify --acceptance-only` then exits 0 with the tests phase from the head and an acceptance phase, and `ok: true`. With a failing tests phase, `--no-acceptance` exits 3 with acceptance `skipped` / `cut_after`.
+  - Must not: rerun the tests phase in `--acceptance-only` on an unchanged tree; change plain `verify`.
+  - Check: `test_cycle_zn.py`. Fails before the change.
   - WP: WP-01
 
-- AC-002 · A plan written with the rule keeps the error
-  - Expected: `"flow_version": "2.28.0"` or `"2.28.1"` → exit 1 with the `pins:` error; `"flow_version": "next"` → exit 1 with `flow_version: must be a version`.
-  - Must not: warn `has no flow_version`.
-  - Check: `test_cycle_zm.py`; `test_cycle_zf.py` (updated) stays green.
+- AC-002 · A phase cut by the shared budget says so, and validate warns
+  - Expected: a phase with `timed_out` and `timeout_s` below `command_timeout_s()` has `budget_shared: true`; with log lines of `by: "verify"` summing to 90 % of `budget_s()`, `verify_share_warnings` returns one warning naming `BASH_MAX_TIMEOUT_MS`; the acceptance command's lines are not counted.
+  - Check: `test_cycle_zn.py`.
   - WP: WP-01
 
-- AC-003 · stack prints the version and the architect writes it
-  - Expected: `agentic.py stack` JSON has `flow_version` equal to `plugin.json`'s version; `architect.md` documents `flow_version` and its stack step says to copy it; `MANIFEST_FIELDS` holds it; `plan_rules` is in `INSTALL_BIN`.
-  - Check: `test_cycle_zm.py` (docs parts skipped outside the flow's repo); `test_definitions.py`.
-  - WP: WP-01 (stack, installer), WP-02 (docs)
-
-- AC-004 · Release 2.28.1
-  - Expected: `plugin.json` is `2.28.1`; `NOTES["2.28.1"]` names 259 and `flow_version`; `NOTES["2.28.0"]` keeps 239-242, 249, 252, 255, 256.
-  - Must not: drop older notes.
-  - Check: `test_cycle_zm.py`; `test_releases.py`.
+- AC-003 · Both engines verify in two calls
+  - Expected: in a conformance scenario with acceptance, both engines' gates hold `verify --no-acceptance` before `verify --acceptance-only`; a failing head skips the tail; both agree; the stop detail of a timed-out phase with `budget_shared` names `Bash budget shared`.
+  - Must not: add a call when the plan has no acceptance.
+  - Check: `test_cycle_zn.py`; `test_pipeline.py`; `node .claude/bin/test_workflow.mjs`.
   - WP: WP-02
+
+- AC-004 · Docs and release
+  - Expected: `docs/how-it-works.md` names `--acceptance-only`; `NOTES["2.29.0"]` names 261; `plugin.json` is 2.29.0.
+  - Check: `test_cycle_zn.py`, skipped outside the flow's repo.
+  - WP: WP-03
 
 ### Work packages
 
-#### WP-01 · The rule dates
+#### WP-01 · verify in parts
+- Wave: 1. Files: `verification.py`, `command_log.py`, `agentic.py`. ACs: AC-001, AC-002.
+- Patterns to mirror: `.claude/bin/verification.py:675-710`, `.claude/bin/command_log.py:89-105`.
+- Gotchas: keep `verify` ≤60 lines (extract the printing); `verification.py` ≤800 lines.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zn.py -k ac_001 -k ac_002`.
 
-- Wave: 1. Files: `plan_rules.py`, `pins_scan.py`, `manifest_check.py`, `agentic.py`, `installer.py`, `test_cycle_zf.py`. ACs: AC-001, AC-002, AC-003.
-- Patterns to mirror: `.claude/bin/units_scan.py:1-12`, `.claude/bin/pins_scan.py:80-93`.
-- Gotchas: `from upgrade import version_key`; manifest_check at 799 lines: change line 23's import and line 101 only; the warnings recompute the hits only for an older plan.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zm.py -k ac_001 -k ac_002 -k ac_003`; `python3 -m unittest discover -s .claude/bin -p test_cycle_zf.py`; `python3 -m unittest discover -s .claude/bin -p test_install.py`.
+#### WP-02 · The engines
+- Wave: 1. Files: the JS, `pipeline_parts.py`, `pipeline.py`, `pipeline_repair.py`, both simulators. ACs: AC-003.
+- Patterns to mirror: `.claude/workflows/agentic-implement.js:719-729`, `.claude/bin/pipeline_repair.py:244-251`.
+- Gotchas: the simulators answer `verify --no-acceptance` with the scenario's next verify answer only when that answer fails; otherwise with an ok head, so each verification still consumes one answer. JS is 8 lines from its limit; pipeline.py at 798.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`; `node .claude/bin/test_workflow.mjs`.
 
-#### WP-02 · Docs and release
-
-- Wave: 2 (the budget counts WP-01's code). Files: `test_definitions.py`, `architect.md`, `plugin.json`, `upgrade.py`, `flow-budget.json`. ACs: AC-003, AC-004.
-- Patterns to mirror: `.claude/commands/architect.md:233`, `.claude/bin/upgrade.py:155-166`.
-- Gotchas: upgrade.py at 800 lines; budget from `test_lean.py`, `why` "2.28.1: design 0079 (issue 259) …".
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_definitions.py`; `python3 -m unittest discover -s .claude/bin -p test_lean.py`; `python3 -m unittest discover -s .claude/bin -p test_releases.py`.
+#### WP-03 · Docs and release
+- Wave: 2. Files: `docs/how-it-works.md`, `upgrade.py`, `plugin.json`, `flow-budget.json`. ACs: AC-004.
+- Patterns to mirror: `.claude/bin/upgrade.py:155-166`.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_lean.py`; `python3 -m unittest discover -s .claude/bin -p test_releases.py`.
 
 ```json wp-manifest
 {
   "maintainer": true,
   "flow_version": "2.28.1",
-  "stack": ["python"],
-  "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(python3 .claude/bin/agentic.py quality)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_zm.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zm.py"},
+  "stack": ["python", "typescript"],
+  "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(node .claude/bin/test_workflow.mjs)", "Bash(python3 .claude/bin/agentic.py quality)"],
+  "acceptance": {"files": [".claude/bin/test_cycle_zn.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zn.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
-  "pins": {"untouched": [{"file": "bench/acceptance/test_acceptance_bench.py", "reason": "it reads the version from plugin.json, whatever it is"}, {"file": "bench/test_bench.py", "reason": "it writes its own plugin.json in a temp dir"}]},
+  "pins": {"untouched": [{"file": "acceptance/test_docs.py", "reason": "it checks only that README links docs/how-it-works.md, which stays"}, {"file": "bench/acceptance/test_acceptance_bench.py", "reason": "it reads the version from plugin.json, whatever it is"}, {"file": "bench/test_bench.py", "reason": "it writes its own plugin.json in a temp dir"}]},
   "work_packages": [
-    {"id": "WP-01", "wave": 1, "depends_on": [],
-     "files": [".claude/bin/plan_rules.py", ".claude/bin/pins_scan.py", ".claude/bin/manifest_check.py", ".claude/bin/agentic.py", ".claude/bin/installer.py", ".claude/bin/test_cycle_zf.py"],
-     "acs": ["AC-001", "AC-002", "AC-003"], "mirror": [".claude/bin/units_scan.py:1-12", ".claude/bin/pins_scan.py:80-93"]},
-    {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"],
-     "files": [".claude/bin/test_definitions.py", ".claude/commands/architect.md", ".claude-plugin/plugin.json", ".claude/bin/upgrade.py", ".claude/flow-budget.json"],
-     "acs": ["AC-003", "AC-004"], "mirror": [".claude/commands/architect.md:233", ".claude/bin/upgrade.py:155-166"]}
+    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/verification.py", ".claude/bin/command_log.py", ".claude/bin/agentic.py"],
+     "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/verification.py:675-710", ".claude/bin/command_log.py:89-105"]},
+    {"id": "WP-02", "wave": 1, "depends_on": [],
+     "files": [".claude/workflows/agentic-implement.js", ".claude/bin/pipeline_parts.py", ".claude/bin/pipeline.py", ".claude/bin/pipeline_repair.py", ".claude/bin/test_pipeline.py", ".claude/bin/test_workflow.mjs"],
+     "acs": ["AC-003"], "mirror": [".claude/workflows/agentic-implement.js:719-729", ".claude/bin/pipeline_repair.py:244-251"]},
+    {"id": "WP-03", "wave": 2, "depends_on": ["WP-01", "WP-02"],
+     "files": ["docs/how-it-works.md", ".claude/bin/upgrade.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
+     "acs": ["AC-004"], "mirror": [".claude/bin/upgrade.py:155-166"]}
   ]
 }
 ```
 
 ## 9. Test strategy
-- `test_cycle_zm.py` first: `Repo` validate runs as in `test_cycle_zf.py`, the stack output, the docs and notes.
+- `test_cycle_zn.py` first: `Repo` verify runs with fake commands, `command_log` with a temp log, the conformance helper, the docs.
 - Executed by hand by the maintainer.
 
 ## 10. Decisions
 
 | Decision | Discarded | Why |
 |---|---|---|
-| Dated rules: an older plan gets warnings (user) | Migrate plans on upgrade; only a note | No edit to an approved plan, and it covers future rules too |
-| No `flow_version` counts as old, with a warning (user) | Errors | Every plan before this change has none; the warning shows a new plan that forgot it |
-| `stack` prints the version for the architect (user) | validate writes it | validate never edits the plan |
-| Only `pins` is dated | Date older rules | Only rules newer than existing plans break them; earlier ones already held when those plans were approved |
+| Acceptance in its own call, plus the warning (user) | Warning only; one call per phase | Acceptance is the long phase; one more gatekeeper call per verification, not five |
+| The tail call reads the head's phases from disk | Pass them through the engine | The engines cannot carry files; the tree key guards against a stale head |
+| The class stays `environment`, the detail says "Bash budget shared" | A new stop class | `stats` keeps its classes; the detail names the cause and the remedy |
 
 ## 11. Risks and open questions
-- A new plan that omits `flow_version` loses the pins error (warning only); the `has no flow_version` warning and the plan-reviewer show it.
-- `stack` prints `dev` in a clone without `plugin.json`; a plan that copies it gets the `flow_version` error and the architect writes the real version.
-- Rollback: install 2.28.0 (plans written before it fail validate again).
+- One more gatekeeper call per full verification (#250 counts them).
+- A head result left from another tree is ignored: the tail then runs every phase, as a plain verify.
+- Rollback: install 2.28.1.
+
+## Annex A · Conflict scan
+
+| Pair | Shared contract | Conflict |
+|---|---|---|
+| WP-01 · WP-02 | the commands `verify --no-acceptance` and `verify --acceptance-only` and their exit codes | None: WP-02 sends them, WP-01 implements them; same wave by signature |
