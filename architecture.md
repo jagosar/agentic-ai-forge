@@ -1,99 +1,97 @@
-# Architecture: a relaunch's only-N.json never narrows a later run, and a wave's close needs every package's state (issue 272; agentic-flow 2.29.1)
+# Architecture: save-result reads the Workflow task's output file itself, as UTF-8 (issue 267; lot 270; agentic-flow 2.29.2)
 Type: fix · Size: small
 
-Executed by hand by the maintainer, tests first: the regression tests failed on main 18912fb and pass with the fix.
+Executed by hand by the maintainer, tests first: `test_cycle_zs.py` failed on main 20e3fdb and passes with the fix.
 
 ## 1. Goal
 
-Design 0077 (#239) made `open-stage N --only` write `.claude/state/only-N.json`, which `stage_owners` reads, and only a later plain `open-stage N` removes it. In xmm-next cycle 41 a relaunch left `only-2.json = ["WP-03"]`; the next fresh run's `pipeline-plan` built `work_packages` through `stage_owners` and planned wave 2 as `["WP-03"]`, so WP-02 never ran, and `close-stage 2 WP-03=done` passed because a close only checks the states it is given. After this change:
-- `pipeline-plan` builds `work_packages` from the manifest's waves and deletes every `only-*.json` (a relaunch writes its own again when it opens its first wave).
-- A wave's `close-stage` (not `--fix`) fails, printing `<ID>: no state given: …`, when a package of the open stage (all of the wave, or the `--only` ones) has no state.
-- The acceptance repair reopens its wave with `open-stage N --only <blocked>` in both engines, since its close names only the blocked packages.
+On Windows, the launcher extracted the run's result from the Workflow task's output file (which also holds other lines, with characters such as `│` and `✓` outside cp1252) and printed or piped it, and the console raised `UnicodeEncodeError` (xmm-next cycle 40, 2.28.1). After this change `save-result --from <task output> [--run RUN_ID]` reads that file itself as UTF-8 (errors replaced), takes the whole text when it is the JSON, else the last JSON object starting a line that holds `result`, unwraps it as today, saves it, and leaves the file in place. `/implement` uses it whenever the completion names the output file; writing `.agentic-result.json` stays the fallback.
 
-Hypotheses (both confirmed by reading main d30ff6e and reproduced by the tests):
-1. `pipeline-plan` reads the stale marker through `stage_owners` (`launch.py:779`).
-2. `close_stage` checks only the marks it receives (`stage.py:462-496`).
+Hypotheses:
+1. The error is in the launcher's printing, not in `save-result`: `agentic.py` already sets UTF-8 stdio (`compat.utf8_stdio`, called first in `main`) and reads files as UTF-8.
+2. Nothing lets `save-result` read the task's file: confirmed, it reads only `.agentic-result.json` or stdin (`agentic.py:355-368`).
 
-Reproduction: `open-stage 1`, `close-stage 1 WP-01=done WP-02=blocker`, `open-stage 1 --only WP-02`, then `pipeline-plan`: wave 1 is `["WP-02"]`.
+Reproduction: a task output with a banner line, the wrapped result JSON and a closing line, all with `│` and `✓`; `save-result --from <it>` under `PYTHONIOENCODING=cp1252` is a usage error today.
 
 ## 2. Scope
 
 ### Included
-- `launch.pipeline_plan`, `stage.close_stage`, both engines' repair reopen, the tests that closed a wave with part of its packages, a note, 2.29.1.
+- `agentic.py`: `--from` in `_save_result_args`, `_result_in(text)`, the read in `cmd_save_result`; the usage text.
+- `implement.md` section 3, a note, 2.29.2, the budget.
 
 ### Excluded (non-goals)
-- Fix waves (`--fix`) keep closing with the packages they fixed.
+- Deleting the task's file (it is Claude Code's).
+- The fallback engine, which saves its result itself.
 
 ## 4. Repository structure
 ```
-.claude/bin/launch.py                    WP-01  pipeline_plan: manifest waves; clears only-*.json
-.claude/bin/stage.py                     WP-01  close_stage: every owner of the open wave needs a state
-.claude/workflows/agentic-implement.js   WP-01  the repair reopens with --only
-.claude/bin/pipeline_repair.py           WP-01  the same
-.claude/bin/test_acceptance_v222.py      WP-01  the reopen gate is now --only
-.claude/bin/test_cycle_b.py              WP-01  closes with every package
-.claude/bin/test_guardrail.py            WP-01  closes with every package
-docs/how-it-works.md                     WP-01
-.claude/bin/upgrade_notes.py             WP-01  NOTES["2.29.1"]
-.claude-plugin/plugin.json               WP-01  2.29.1
-.claude/flow-budget.json                 WP-01
-.claude/bin/test_cycle_zr.py             AT
+.claude/bin/agentic.py              WP-01  save-result --from; _result_in
+.claude/commands/implement.md       WP-01  section 3 uses --from
+.claude/bin/upgrade_notes.py        WP-01  NOTES["2.29.2"]
+.claude-plugin/plugin.json          WP-01  2.29.2
+.claude/flow-budget.json            WP-01  measured; 0085 in the why
+.claude/bin/test_native_usage.py   WP-01  pins the usage text: updated
+.claude/bin/test_cycle_zs.py        AT
 ```
 
 ## 4b. Existing code context
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| The plan's waves | `.claude/bin/launch.py:756-783` | `work_packages` built per wave | read |
-| The marker | `.claude/bin/stage.py:70-76`, `.claude/bin/stage.py:436-460` | written by `--only`, removed by a plain open | read |
-| The close | `.claude/bin/stage.py:462-505` | `marks`, `fix`, `judged` | read |
+| save-result | `.claude/bin/agentic.py:313-395` | `_save_result_args`, `_unwrapped`, `cmd_save_result` | read |
+| UTF-8 stdio | `.claude/bin/compat.py:104-109` | Called first in `main` | read |
+| The existing tests | `.claude/bin/test_cycle_q.py:66-90` | Only `.agentic-result.json` at the root is read and deleted | read |
+
+## 6. Contracts between modules
+
+```python
+# .claude/bin/agentic.py
+def _save_result_args(args):  # -> (FILE or None, RUN_ID or None, TASK_OUTPUT or None); FILE and --from exclude
+def _result_in(text):  # -> dict or None: the whole text as JSON, else the last JSON object starting a line with "result"
+# save-result --from PATH: no result → exit 1, "save-result: no run result (a JSON object with "result") in PATH."
+```
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · A fresh run plans every package
-  - Expected: after the reproduction, `pipeline-plan`'s wave 1 is `["WP-01", "WP-02"]` and `only-1.json` is gone.
-  - Must not: narrow a wave from a marker.
-  - Check: `test_cycle_zr.py`. Fails before the change.
+- AC-001 · The result is found and saved from the task's file
+  - Expected: a file with other lines around the wrapped result, or the bare JSON, under `PYTHONIOENCODING=cp1252`: exit 0, `runs/workflow-result.json` holds `result: OK` and the `│ ✓` detail, and the file still exists.
+  - Must not: print the raw output; delete the task's file.
+  - Check: `test_cycle_zs.py`. Fails before the change.
   - WP: WP-01
 
-- AC-002 · A close without a package's state fails
-  - Expected: `open-stage 1` then `close-stage 1 WP-02=done` exits 3 with `WP-01: no state given`; after `open-stage 1 --only WP-02`, `close-stage 1 WP-02=done` exits 0; a `--fix` close is not held to it.
-  - Check: `test_cycle_zr.py`.
+- AC-002 · Errors
+  - Expected: a file with no JSON object holding `result` exits 1 with `no run result` and saves nothing; a FILE with `--from` is a usage error.
+  - Check: `test_cycle_zs.py`.
   - WP: WP-01
 
-- AC-003 · The repair reopens with --only
-  - Expected: both engines' gates in `a wave blocked by the acceptance tests is repaired and resumed` hold `open-stage 1 --only WP-02`, and the run ends OK.
-  - Check: `test_cycle_zr.py`.
-  - WP: WP-01
-
-- AC-004 · The note
-  - Expected: `NOTES["2.29.1"]` names 272.
-  - Check: `test_cycle_zr.py`.
+- AC-003 · The launcher and the note
+  - Expected: implement.md says `save-result --from`; `NOTES["2.29.2"]` names 267.
+  - Check: `test_cycle_zs.py`.
   - WP: WP-01
 
 ### Work packages
 
-#### WP-01 · The fix
-- Wave: 1. Files: section 4. ACs: AC-001 .. AC-004.
-- Patterns to mirror: `.claude/bin/stage.py:462-505`.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zr.py`; the whole suite.
+#### WP-01 · save-result --from
+- Wave: 1. Files: section 4. ACs: AC-001 .. AC-003.
+- Patterns to mirror: `.claude/bin/agentic.py:313-395`.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zs.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_q.py`.
 
 ```json wp-manifest
 {
   "maintainer": true,
-  "flow_version": "2.29.1",
-  "stack": ["python", "typescript"],
-  "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(node .claude/bin/test_workflow.mjs)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_zr.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zr.py"},
+  "flow_version": "2.29.2",
+  "stack": ["python"],
+  "allow_bash": ["Bash(python3 -m unittest:*)"],
+  "acceptance": {"files": [".claude/bin/test_cycle_zs.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zs.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
-  "pins": {"untouched": [{"file": "acceptance/test_docs.py", "reason": "it checks only that README links docs/how-it-works.md, which stays"}, {"file": "bench/acceptance/test_acceptance_bench.py", "reason": "it reads the version from plugin.json, whatever it is"}, {"file": "bench/test_bench.py", "reason": "it writes its own plugin.json in a temp dir"}]},
+  "pins": {"literals": ["Uso: save-result [FILE] [--run RUN_ID]"], "untouched": [{"file": "bench/acceptance/test_acceptance_bench.py", "reason": "it reads the version from plugin.json, whatever it is"}, {"file": "bench/test_bench.py", "reason": "it writes its own plugin.json in a temp dir"}]},
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
-     "files": [".claude/bin/launch.py", ".claude/bin/stage.py", ".claude/workflows/agentic-implement.js", ".claude/bin/pipeline_repair.py", ".claude/bin/test_acceptance_v222.py", ".claude/bin/test_cycle_b.py", ".claude/bin/test_guardrail.py", "docs/how-it-works.md", ".claude/bin/upgrade_notes.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
-     "acs": ["AC-001", "AC-002", "AC-003", "AC-004"], "mirror": [".claude/bin/stage.py:462-505"]}
+     "files": [".claude/bin/agentic.py", ".claude/bin/test_native_usage.py", ".claude/commands/implement.md", ".claude/bin/upgrade_notes.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
+     "acs": ["AC-001", "AC-002", "AC-003"], "mirror": [".claude/bin/agentic.py:313-395"]}
   ]
 }
 ```
@@ -102,10 +100,9 @@ docs/how-it-works.md                     WP-01
 
 | Decision | Discarded | Why |
 |---|---|---|
-| Plan from the manifest and clear the markers at pipeline-plan | Only clear them | Both: the plan never depends on state left by another run |
-| The close needs every owner's state | Compare with the ledger | The ledger survives runs, so a package done in an earlier run would pass unlaunched |
-| The repair reopens with --only | Exempt the repair's close | One rule for every wave close; the ledger shows the others done after the failed close |
+| `--from` reads the task's file | Tell the launcher to set PYTHONIOENCODING | The launcher's own printing is the problem; this removes the step |
+| The last JSON object starting a line that holds `result` | A stricter parser of the task's format | The format is Claude Code's and may change; this needs only the JSON to start a line |
 
 ## 11. Risks and open questions
-- A hand-run `close-stage N` with part of the wave now fails: name every package, or open with `--only`.
-- Rollback: install 2.29.0.
+- A log line starting with `{` and holding `result` is not taken over the Workflow wrapper (`summary`, `agentCount`, `logs`), which wins when present; the test covers a stray line after it.
+- Rollback: install 2.29.1.

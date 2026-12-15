@@ -47,8 +47,8 @@ While it runs:
 # 3. Present the result (the human gate)
 
 The workflow returns a JSON. Save it first, because it is the full record of the run, QA report included:
-1. Write it as it is with the Write tool to `.agentic-result.json`, at the repo root.
-2. Run `python3 .claude/bin/agentic.py save-result .agentic-result.json --run <runId>`, with the `runId` (`wf_…`) the Workflow tool gave when it launched the workflow; without one, leave `--run` out. It moves the result to `.claude/state/runs/workflow-result.json` and adds each agent's token usage, read from Claude Code's files.
+1. When the completion names the workflow task's output file, run `python3 .claude/bin/agentic.py save-result --from <that file> --run <runId>`: it finds the result in the file itself and reads it as UTF-8, so you never print or copy the raw output (on Windows its characters break a cp1252 console). The file stays where it is. If there is no such file, write the JSON as it is with the Write tool to `.agentic-result.json`, at the repo root, and run `python3 .claude/bin/agentic.py save-result .agentic-result.json --run <runId>`.
+2. The `runId` (`wf_…`) is the one the Workflow tool gave when it launched the workflow; without one, leave `--run` out. `save-result` writes the result to `.claude/state/runs/workflow-result.json` and adds each agent's token usage, read from Claude Code's files.
 
 Do not write it directly into `.claude/`, which is a protected path, and do not pass it through a heredoc, because Bash's safety filter blocks it. (In the fallback mode the engine has already saved the same JSON there: read it and skip these two steps.)
 
