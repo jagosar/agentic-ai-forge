@@ -1,6 +1,6 @@
 """The test-author's repairs, as a mixin of the Python engine's Pipeline (designs 0032 and 0046).
 
-The acceptance repair: a wave blocked only by the acceptance tests sends the test-author to fix them, once per run.
+The acceptance repair: a wave blocked only by the acceptance tests sends the test-author to fix them, once per wave.
 The test-file repair: a confirmed review finding on an acceptance file that no package owns sends the test-author to
 fix it, once per run; the acceptance suite must stay green and a clean-context re-review checks each finding against
 the test-author's diff. Both mirror agentic-implement.js. The mixin uses Pipeline's step, ok, seq, seq_retry,
@@ -25,14 +25,15 @@ AT_REPAIR_FAILED = "the test-author's repair of old tests did not pass the close
 
 class RepairMixin:
     def repair_acceptance(self, wave, wp_ids, output):
-        """A wave blocked only by the acceptance tests, once per run: the test-author repairs them with the blockers,
+        """A wave blocked only by the acceptance tests, once per wave (design 0082): the test-author repairs them,
         then only the blocked packages run again. None when it does not apply; {"stopped"} or {"ok"} otherwise."""
         reports = [self.run["work_packages"].get(wp) for wp in wp_ids]
         blocked = acceptance_blocked(wp_ids, reports)
         strays = "OUTSIDE OWNERSHIP" in str(output or "")
-        if self.repaired or not blocked or strays or not self.fits_repair(wave, blocked):
+        if wave in self.repaired_waves or not blocked or strays or not self.fits_repair(wave, blocked):
             return None
-        self.repaired, where = True, f"wave {wave}"
+        self.repaired_waves.add(wave)
+        where = f"wave {wave}"
         open_ = self.step(self.seq_retry(["open-stage acceptance"], "open-stage acceptance"), 0)
         if not self.ok(open_):
             return {"stopped": self.stop(where, "the acceptance stage could not be reopened to repair the tests")}

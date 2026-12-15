@@ -488,7 +488,7 @@ const needsItem = (source, i) => ({ type: 'needs validation', source, wp: i.wp, 
 let needsReview = []  // the last review's needs-validation items
 const concernPending = []  // DONE_WITH_CONCERNS doubts, kept across cycles and handed to every review
 const contextGiven = new Set()  // packages already re-dispatched once with the whole document
-let repaired = false  // the acceptance repair runs once per run (design 0032)
+const repairedWaves = new Set()  // the acceptance repair runs once per wave (designs 0032, 0082)
 let testFilesRepaired = false  // the test-file repair runs once per run (design 0046)
 // A pending item for a DONE_WITH_CONCERNS doubt: no severity, so it never blocks; the reviewer weighs it.
 const concernItem = (wp, text) => ({ type: 'concern', source: wp, wp, problem: text })
@@ -791,22 +791,22 @@ const fitsRepair = (wave, blocked) => {
 }
 const NOT_REPAIRED = 'the test-author could not repair the acceptance tests'
 const WAVE_STOPPED = 'the wave ended with blockers, missing reports or writes outside ownership'
-// A wave blocked only by the acceptance tests, once per run: the test-author repairs them, then the blocked packages
-// run again. null when it does not apply; { stopped } or { ok } otherwise.
+// A wave blocked only by the acceptance tests, once per wave (design 0082): the test-author repairs them, then the
+// blocked packages run again. null when it does not apply; { stopped } or { ok } otherwise.
 async function repairAcceptance(wave, wpIds, output) {
   const blocked = acceptanceBlocked(wpIds, wpIds.map(wp => run.work_packages[wp]))
   const strays = String(output || '').includes('OUTSIDE OWNERSHIP')
-  if (repaired || !blocked.length || strays || !fitsRepair(wave, blocked)) return null
-  repaired = true
+  if (repairedWaves.has(wave) || !blocked.length || strays || !fitsRepair(wave, blocked)) return null
+  repairedWaves.add(wave)
   const where = `wave ${wave}`
   const open = step(await seqRetry(['open-stage acceptance'], 'open-stage acceptance'), 0)
   if (!ok(open)) return { stopped: stop(where, 'the acceptance stage could not be reopened to repair the tests') }
   const blockers = blocked.map(wp => ({ wp, missing: run.work_packages[wp].blocker.missing ?? null }))
   const at = await report(`Repair the acceptance tests (your brief is ${brief('AT')}). The code of wave ${wave} is ` +
     'written, and these packages could not finish because the acceptance tests themselves fail, as JSON:\n' +
-    `${JSON.stringify(blockers)}\nFix the tests or their doubles in your zone so that they test what the criteria ` +
-    'say. Do not weaken what a criterion checks and do not touch production code. Run the acceptance command ' +
-    'before you report.',
+    `${JSON.stringify(blockers)}\nFix only the tests these blockers name, or their doubles, so that they test ` +
+    'what the criteria say. Do not weaken what a criterion checks and do not touch production code. ' +
+    'Run the acceptance command before you report.',
   { agentType: 'test-author', label: 'test-author (repair)', schema: AT_SCHEMA })
   const status = at ? at.status : null
   const cmd = `close-stage acceptance AT=${status === 'DONE' ? 'done' : 'blocker'}`
