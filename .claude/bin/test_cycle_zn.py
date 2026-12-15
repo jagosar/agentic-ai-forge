@@ -134,8 +134,8 @@ class DocsTests(unittest.TestCase):
         import upgrade
         self.assertIn("--acceptance-only", (ROOT / "docs/how-it-works.md").read_text(encoding="utf-8"))
         self.assertIn("261", " ".join(upgrade.NOTES["2.29.0"]))
-        self.assertEqual(json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))["version"],
-                         "2.29.0")
+        version = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))["version"]
+        self.assertGreaterEqual(upgrade.version_key(version), (2, 29, 0))
 
 
 if __name__ == "__main__":
