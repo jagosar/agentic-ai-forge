@@ -138,6 +138,7 @@ NOTES = {
         "verify's acceptance phase runs in a gatekeeper call of its own (`verify --no-acceptance`, then "
         "`verify --acceptance-only`), so it gets the whole Bash budget; validate warns when the other phases crowd one "
         "call, and a phase cut by the shared budget says so (#261).",
+        "The pins scan skips tests that are not in HEAD, such as a relaunched cycle's own acceptance tests (#263).",
     ],
     "2.28.1": [
         "A plan records the flow_version /architect wrote it with (`agentic.py stack` prints it); a validate rule "

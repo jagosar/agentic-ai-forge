@@ -4,6 +4,7 @@ pins.untouched, or the plan is refused: an old test that pins what the cycle cha
 It imports core, plan_rules (design 0079: a plan older than the rule only warns) and the standard library.
 """
 import re
+import subprocess
 
 from core import ROOT, TEST_PATH_RE, at_entity, owns, qa_entity, source_files
 from plan_rules import NO_VERSION, RULES_SINCE, version_errors, written_before  # noqa: F401 - version_errors
@@ -50,6 +51,16 @@ def _pattern(path, names):
     return re.compile("|".join(alternatives))
 
 
+def in_head():
+    """The files of HEAD, or None without git or a first commit (design 0081, issue 263): a test that is not in HEAD
+    is new in this cycle, such as the acceptance tests its wave 0 wrote, so it pins no old value."""
+    try:
+        r = subprocess.run(["git", "ls-tree", "-r", "--name-only", "-z", "HEAD"], cwd=ROOT, capture_output=True)
+    except OSError:
+        return None
+    return set(r.stdout.decode("utf-8", "replace").split("\0")) - {""} if r.returncode == 0 else None
+
+
 def _read(rel):
     try:
         return (ROOT / rel).read_text(encoding="utf-8", errors="replace")
@@ -68,7 +79,8 @@ def pin_hits(manifest, texts=None, files=None):
     names = [rel.rsplit("/", 1)[-1] for rel in files]
     changed = [(path, wid, _pattern(path, names)) for path, wid in candidates if path in present]
     if texts is None:
-        texts = {rel: _read(rel) for rel in test_files(manifest, files)}
+        old = in_head()
+        texts = {rel: _read(rel) for rel in test_files(manifest, files) if old is None or rel in old}
     hits = set()
     for test, text in texts.items():
         if text is None:
