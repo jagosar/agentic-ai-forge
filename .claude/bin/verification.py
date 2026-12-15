@@ -339,6 +339,7 @@ def normal_failure(line):
     return " ".join(counted.split())[:MAX_TAIL_LINE]
 
 SECURITY_PHASE = "security"  # design 0055: its tools print findings without failure words
+PATH_ONLY_PHASES = ("quality", "lint", "security")  # design 0087: their findings name the file at fault
 FINDING_PATH_RE = re.compile(r"[\w.-]+(?:/[\w.-]+)*\.[A-Za-z]\w*")
 POSITION_RE = re.compile(r"(\.[A-Za-z]\w*):\d+(?::\d+)?")
 ADVISORY_RE = re.compile(r"\b(?:CVE-\d{4}-\d+|GHSA(?:-\w{4}){3}|RUSTSEC-\d{4}-\d+|GO-\d{4}-\d+|PYSEC-\d{4}-\d+)\b")
@@ -762,12 +763,13 @@ def _suspects(manifest, phases):
             quality = ph["name"] == "quality"  # its lines name the file at fault: the owner by path, or a zone
             if quality:
                 zone_suspects = {z: {"phases": ["quality"], "files": f} for z, f in zone_files(manifest, scan).items()}
-            for wid, info in attribute(manifest, scan, by_criteria=not quality).items():
+            by_criteria = ph["name"] not in PATH_ONLY_PHASES
+            for wid, info in attribute(manifest, scan, by_criteria=by_criteria).items():
                 entry = suspects.setdefault(wid, {"phases": [], "files": [], "acs": []})
                 entry["phases"].append(ph["name"])
                 entry["files"] = sorted(set(entry["files"]) | set(info["files"]))
                 entry["acs"] = sorted(set(entry["acs"]) | set(info["acs"]))
-            own_lines(manifest, suspects, ph["name"], scan, not quality)
+            own_lines(manifest, suspects, ph["name"], scan, by_criteria)
             if not quality:
                 zone_lines(qa_suspects, ph["name"], scan, qa_entity(manifest)["files"])
                 zone_lines(at_suspects, ph["name"], scan, at_entity(manifest)["files"])

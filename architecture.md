@@ -1,130 +1,139 @@
-# Architecture: the rest of lot 270: lint and port warnings, usage in workflow mode, QA gaps with evidence (issues 264, 266, 268, 269; agentic-flow 2.30.0)
-Type: change · Size: standard
+# Architecture: P0 of #244: lint and security findings go by path only; validate --finished for a plan whose cycle already ran (issues 277, 276; agentic-flow 2.31.0)
+Type: fix · Size: small
 
-Executed by hand by the maintainer, tests first (`test_cycle_zt.py` .. `test_cycle_zw.py` failed on main 0976f55); this plan records it for the independent review.
+Executed by hand by the maintainer, tests first: `test_cycle_zx.py` and `test_cycle_zy.py` failed on main 9695dd6 and pass with the fix.
+
+Reproduction: on 9695dd6, `_suspects` with `[acceptance/vehicle_ac003_test.go:45] - G104` in the security phase returned `{"WP-03": ...}`; `agentic.py validate` on a plan whose mirror names a deleted file exited 1 with `WP-01: mirror points to a file that does not exist: src/gone.py`, and the installer reported that as a failed install.
 
 ## 1. Goal
 
-Four findings of xmm-next cycle 40 (2.28.1), as one release:
-- **#264:** golangci-lint in the MR pipeline blocked twice after a green run; verify had no lint phase. `validate` now warns when the repository configures a linter and `verify.lint` is empty, quoting the linter's command from a CI file when one runs it.
-- **#266:** a package owning one new test file ported a large legacy file into it and hit the 800-line limit, with no other file to split into. `validate` now warns when a package's only file is a new test file and it mirrors a file over the line limit.
-- **#268:** workflow mode recorded no per-agent usage, and a stopped run lost its tokens. `save-result --run` now appends each agent's usage to `usage.jsonl` with the run id (once per run), `agentic.py usage --run` does it for a run stopped without a result, and `stats` sums tokens per run.
-- **#269:** QA reported a gap that did not exist. Each QA gap now carries the evidence QA checked; the receipt lists the gaps without it as unverified.
+Issue 277: `verification.attribute` reads `AC-NNN` anywhere in a failing line, so 4 gosec findings in `acceptance/vehicle_ac003_test.go` sent package AC-003's owner to a fix cycle for a file it cannot write (the "ac003" in the path). After this change the `lint` and `security` phases attribute by file path only, as `quality` already did: such a finding is the acceptance zone's (`at_suspects`). The `tests`, `acceptance`, `build` and `types` phases still attribute by criterion too.
+
+Narrowed after the final code review (user's choice): blanking criterion numbers read in zone paths in the test phases was both incomplete (Go prints base names, pytest's JUnit dotted module names, Go package paths have no extension) and regressive (a test in `acceptance/test_ac003.py` without the AC in its name became unowned, so the 0076 retry could hide a regression; a type error in an acceptance file over a symbol a package did not export stopped reaching that package). The racy harness self-test of the issue stays open on #277: from the output alone it cannot be told from a real regression of WP-03.
+
+Issue 276: after a cycle, the plan left in `architecture.md` points at a tree the cycle changed (mirrors deleted or shortened, 4b ranges, pins hits), so the installer's post-install `validate` (and xmm-next's update script) failed on a finished plan. After this change `validate --finished` keeps shape errors as errors and turns every finding that `references=True` adds (in the manifest and in section 4b), and the reach errors, into warnings prefixed `finished plan: `. A 4b row's shape (its Source) still fails. The installer uses it.
 
 ## 2. Scope
 
 ### Included
-- `lint_scan.py` (new), `units_scan.port_warnings`, `workflow_usage.record_usage` and `usage_by_run`, `agentic.py` (validate's warnings, `usage`, `stats`, save-result), `receipt._unverified_gaps`, the QA schema (JS and spec) and `qa.md`, docs, notes, 2.30.0, the installer list, the command count.
+- `verification.py`: `PATH_ONLY_PHASES`; `_suspects` attributes by criterion only outside them.
+- `agentic.py`: `finished_warnings(dirty)`, `validate [--finished]`, the usage text.
+- `installer.py`: post-install `validate --finished`.
+- how-it-works, `NOTES["2.31.0"]`, `plugin.json` 2.31.0, the budget.
 
 ### Excluded (non-goals)
-- Running the CI's lint command, or comparing an existing `verify.lint` with CI's.
-- Linter settings inside `pyproject.toml` (`[tool.ruff]`) or `package.json` (`eslintConfig`): only dedicated config files are detected.
-- Cost in dollars for workflow runs (Claude Code's files carry tokens, not prices).
-- Incremental usage written by the workflow while it runs (the user chose save-result plus `usage --run`).
+- Changing xmm-next's update script (another repo): the note says to pass `--finished`.
+- Recording that a plan is finished in the plan itself: the caller knows.
+- A failing test of the acceptance zone that is the harness's own fault (#277's self-test): stays open.
+- Lint lines without a failure word reaching `at_suspects` (pre-existing in `zone_lines`).
 
 ## 3. Stack
-Python 3.9+ (standard library, no annotations: the flow's style wins over `.claude/rules/agentic/python.md`) and Node for the workflow.
+Python 3.9+, standard library only, `unittest`. See section 7 for the style.
 
 ## 4. Repository structure
 ```
-.claude/bin/lint_scan.py              WP-01  new: lint_warnings
-.claude/bin/units_scan.py             WP-01  port_warnings
-.claude/bin/workflow_usage.py         WP-01  record_usage, usage_by_run
-.claude/bin/agentic.py                WP-01  validate prints both warnings; usage; stats; save-result records usage
-.claude/bin/receipt.py                WP-01  risks.qa_gaps_unverified
-.claude/bin/installer.py              WP-01  INSTALL_BIN gains lint_scan
-.claude/bin/test_definitions.py       WP-01  46 commands
-.claude/workflows/agentic-implement.js   WP-01  QA gaps: {gap, evidence}
-.claude/workflows/pipeline-spec.json     WP-01  the same
-.claude/agents/qa.md                  WP-01  the gaps rule
-docs/how-it-works.md                  WP-01
-.claude/commands/implement.md         WP-01
-.claude/bin/upgrade_notes.py          WP-01  NOTES["2.30.0"]
-.claude-plugin/plugin.json            WP-01  2.30.0
-.claude/flow-budget.json              WP-01
-.claude/bin/test_cycle_zt.py .. test_cycle_zw.py   AT
+.claude/bin/verification.py     WP-01  PATH_ONLY_PHASES
+.claude/bin/agentic.py          WP-01  finished_warnings; validate [--finished]
+.claude/bin/installer.py        WP-01  validate --finished after install; validate_line counts its warnings
+.claude/bin/upgrade_notes.py    WP-01  NOTES["2.31.0"]
+.claude-plugin/plugin.json      WP-01  2.31.0
+.claude/flow-budget.json        WP-01  code_lines from test_lean; 0087 in the why
+docs/how-it-works.md            WP-01  attribution and finished plans
+.claude/bin/test_cycle_zx.py    AT     issue 277
+.claude/bin/test_cycle_zy.py    AT     issue 276
 ```
 
 ## 4b. Existing code context
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| A scan module | `.claude/bin/units_scan.py:1-12` | Imports core and the standard library | read |
-| validate's warnings | `.claude/bin/agentic.py:226-250` | One list printed as `warning:` lines | read |
-| Workflow usage | `.claude/bin/workflow_usage.py:1-115` | `usage_for(run_id)` → (usage, reason) | read |
-| usage.jsonl | `.claude/bin/core.py:455-470`, `.claude/bin/launch.py:265-268` | Locked append; the fallback writes one line per agent | read |
-| The QA schema | `.claude/workflows/agentic-implement.js:83-95` | Mirrors `pipeline-spec.json` (`test_workflow.mjs` checks) | read |
-| The receipt | `.claude/bin/receipt.py:60-100` | `risks` dict, never raises | read |
+| Attribution of a failing line | `.claude/bin/verification.py:474-493` | Paths first (`FINDING_PATH_RE`, `owns`), then `AC-NNN` through each package's `acs` | read |
+| Suspects per phase | `.claude/bin/verification.py:756-776` | `_suspects` calls `attribute` and `own_lines` per failing phase | read |
+| 4b provenance | `.claude/bin/manifest_check.py:721-738` | `provenance_problems(text, references, dirty)` -> (errors, warnings) | read |
+| validate | `.claude/bin/agentic.py:234-271` | `require_valid`, `moved_mirror_warnings`, `plan_provenance`, `reach_findings` | read |
+| Installer's check | `.claude/bin/installer.py:248-291` | `install_report` runs `agentic.py validate` in the target and reports its output | read |
 
 ## 6. Contracts between modules
 
 ```python
-lint_scan.lint_warnings(manifest, files=None)   # [] with verify.lint or no config; else one warning
-units_scan.port_warnings(manifest)              # one warning per package: one new test file, a mirror over the limit
-workflow_usage.record_usage(found, run_id)      # lines written to usage.jsonl, 0 when the run is already there or the
-                                                # file cannot be used; checked and written under one lock; never raises
-workflow_usage.usage_by_run(records)            # {run id: token totals}
-# agentic.py usage --run RUN_ID: prints {"run", "total", "agents", "recorded", "missing"}; unknown run → exit 1
-# QA gap: {"gap": str, "evidence": str or null}; receipt.risks.qa_gaps_unverified: gaps without evidence (old string
-# gaps included)
+# .claude/bin/verification.py
+PATH_ONLY_PHASES = ("quality", "lint", "security")
+# _suspects: attribute(manifest, scan, by_criteria=phase not in PATH_ONLY_PHASES); attribute itself is unchanged
+# .claude/bin/agentic.py
+def finished_warnings(dirty):  # -> (manifest, warnings). Shape errors exit 1 (require_valid, plan_provenance with
+#   references=False); what validate(references=True) and provenance_problems(references=True) add is "finished plan: <it>"
+# validate [--finished]; any other argument: exit 1, "Usage: validate [--finished]"
+# With --finished, cmd_validate turns reach_findings' errors into "finished plan: <error>" warnings. The warnings
+# plain validate already prints without references (moved mirrors, 4b's Source column) stay unprefixed.
 ```
+
+## 7. Conventions
+The flow's own style wins over `.claude/rules/agentic/python.md`: no type annotations, standard library only, lines up to 120, functions up to 60 and files up to 800 lines (`.claude/quality-baseline.json`).
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · Lint config without a lint phase warns, naming CI's command
-  - Expected: `svc/.golangci.yml` and no `verify.lint` → one warning naming it; with `.gitlab-ci.yml` running `golangci-lint run --new-from-merge-base=origin/main ./...`, the warning quotes that line and the file.
-  - Must not: warn with `verify.lint` set, or with no config.
-  - Check: `test_cycle_zt.py`. Fails before the change.
+- AC-001 · A lint or security finding in an acceptance file is the zone's
+  - Scenario: a plan whose WP-03 answers for AC-003.
+  - Action: `_suspects` with a security line and a lint line in `acceptance/vehicle_ac003_test.go`.
+  - Expected: no package; for the security line the acceptance zone's suspects hold that file. A `tests` failure `test_ac_003_saves`, an `acceptance` line `vehicle_ac003_test.go:30:` and a `types` error in `acceptance/ac003.spec.ts` still give WP-03.
+  - Must not: send WP-03 to a fix cycle for a lint or security finding in the zone's file; stop attributing test, build or type failures by criterion.
+  - Check: `test_cycle_zx.py`. Fails before the change.
   - WP: WP-01
-- AC-002 · Other linters
-  - Expected: ESLint, Ruff, RuboCop and SwiftLint configs warn too.
-  - Check: `test_cycle_zt.py`.
+
+- AC-002 · Non-test phases go by path only
+  - Scenario: WP-01 answers for AC-001; WP-03 owns `src/c.py`.
+  - Action: `_suspects` with one failing `lint` line and one `security` line.
+  - Expected: a lint line in `src/c.py` that mentions `test_ac_001` gives WP-03 (the path's owner), not WP-01; a security line with no file gives `{}`.
+  - Must not: attribute by an `AC-NNN` in a lint, security, types or build line.
+  - Check: `test_cycle_zx.py`.
   - WP: WP-01
-- AC-003 · Note
-  - Expected: `NOTES["2.30.0"]` names 264, 266, 268, 269.
-  - Check: `test_cycle_zt.py`, `test_cycle_zw.py`.
+
+- AC-003 · A finished plan's references only warn
+  - Scenario: a mirror at a deleted file, a mirror range past a shortened file, a 4b `read` row at a deleted file, or an undeclared wave reach in a plan of 2.29.0.
+  - Action: `agentic.py validate`, then `agentic.py validate --finished`.
+  - Expected: the first exits 1; the second exits 0, prints `Manifest valid.` and a `warning: finished plan: ` line naming the file.
+  - Must not: hide the finding.
+  - Check: `test_cycle_zy.py`. Fails before the change.
   - WP: WP-01
-- AC-004 · The port warning
-  - Expected: one new test file mirroring a 900-line file warns `(900 lines, over the 800-line limit)`; a short mirror, two files, or a non-test file do not.
-  - Check: `test_cycle_zu.py`.
+
+- AC-004 · Shape still fails
+  - Expected: overlapping zones, or a 4b row whose Source is neither read nor inferred, exit 1 with `--finished`; `validate --done` exits non-zero with `validate [--finished]`.
+  - Must not: let `--finished` pass a malformed plan.
+  - Check: `test_cycle_zy.py`.
   - WP: WP-01
-- AC-005 · Usage in workflow mode
-  - Expected: `save-result --run` writes one line per agent with `run`; `usage --run` twice writes them once; `stats.usage_by_run[run].output` is 950 in the fixture; an unknown run exits 1 with the reason.
-  - Must not: record a run twice; let a damaged usage.jsonl stop save-result or stats.
-  - Check: `test_cycle_zv.py`.
-  - WP: WP-01
-- AC-006 · QA gaps
-  - Expected: gaps with null or blank evidence, and old string gaps, are in `qa_gaps_unverified`; the schema requires `gap` and `evidence`.
-  - Check: `test_cycle_zw.py`.
-  - WP: WP-01
-- AC-007 · Prompts and docs
-  - Expected: qa.md's `gaps` rule says unverified; how-it-works names `verify.lint`, `agentic.py usage --run`, `qa_gaps_unverified` and the port warning.
-  - Check: `test_cycle_zw.py`.
+
+- AC-005 · The installer validates as finished
+  - Scenario: a target whose `architecture.md` has a mirror at a deleted file.
+  - Action: install into it.
+  - Expected: the install report says `validate: OK (1 finished-plan warning: WP-01: mirror points to a file that does not exist: src/gone.py)`.
+  - Must not: report a finished plan as a failed validate, or hide its findings behind a bare `validate: OK`.
+  - Check: `test_cycle_zy.py`.
   - WP: WP-01
 
 ### Work packages
 
-#### WP-01 · The four changes
-- Wave: 1. Files: section 4. ACs: all.
-- Patterns to mirror: `.claude/bin/units_scan.py:1-12`.
-- Validation: `python3 -m unittest discover -s .claude/bin -p "test_cycle_z[t-w].py"`; the whole suite.
+#### WP-01 · Attribution and finished plans
+- Wave: 1. Files: section 4. ACs: AC-001 .. AC-005.
+- Patterns to mirror: `.claude/bin/verification.py:474-493`, `.claude/bin/agentic.py:234-271`.
+- Gotchas: `verification.py` is close to the 800-line file limit (section 7).
+- Validation: `python3 -m unittest discover -s .claude/bin -p "test_cycle_z[xy].py"`; the full verify.
 
 ```json wp-manifest
 {
   "maintainer": true,
-  "flow_version": "2.30.0",
-  "stack": ["python", "typescript"],
-  "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(node .claude/bin/test_workflow.mjs)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_zt.py", ".claude/bin/test_cycle_zu.py", ".claude/bin/test_cycle_zv.py", ".claude/bin/test_cycle_zw.py"], "command": "python3 -m unittest discover -s .claude/bin -p \"test_cycle_z[t-w].py\""},
+  "flow_version": "2.31.0",
+  "stack": ["python"],
+  "allow_bash": ["Bash(python3 -m unittest:*)"],
+  "acceptance": {"files": [".claude/bin/test_cycle_zx.py", ".claude/bin/test_cycle_zy.py"], "command": "python3 -m unittest discover -s .claude/bin -p \"test_cycle_z[xy].py\""},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
-  "pins": {"untouched": [{"file": "acceptance/test_docs.py", "reason": "it checks only that README links docs/how-it-works.md, which stays"}, {"file": "bench/acceptance/test_acceptance_bench.py", "reason": "it reads the version from plugin.json, whatever it is"}, {"file": "bench/test_bench.py", "reason": "it writes its own plugin.json in a temp dir"}]},
+  "pins": {"literals": ["Usage: validate"], "untouched": [{"file": "acceptance/test_docs.py", "reason": "it checks only that README links docs/how-it-works.md, which stays"}, {"file": "bench/acceptance/test_acceptance_bench.py", "reason": "it reads the version from plugin.json, whatever it is"}, {"file": "bench/test_bench.py", "reason": "it writes its own plugin.json in a temp dir"}]},
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
-     "files": [".claude/bin/lint_scan.py", ".claude/bin/units_scan.py", ".claude/bin/workflow_usage.py", ".claude/bin/agentic.py", ".claude/bin/receipt.py", ".claude/bin/installer.py", ".claude/bin/test_definitions.py", ".claude/workflows/agentic-implement.js", ".claude/workflows/pipeline-spec.json", ".claude/agents/qa.md", "docs/how-it-works.md", ".claude/commands/implement.md", ".claude/bin/upgrade_notes.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
-     "acs": ["AC-001", "AC-002", "AC-003", "AC-004", "AC-005", "AC-006", "AC-007"], "mirror": [".claude/bin/units_scan.py:1-12"]}
+     "files": [".claude/bin/verification.py", ".claude/bin/agentic.py", ".claude/bin/installer.py", ".claude/bin/upgrade_notes.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json", "docs/how-it-works.md"],
+     "acs": ["AC-001", "AC-002", "AC-003", "AC-004", "AC-005"], "mirror": [".claude/bin/verification.py:474-493", ".claude/bin/agentic.py:234-271"]}
   ]
 }
 ```
@@ -133,12 +142,12 @@ workflow_usage.usage_by_run(records)            # {run id: token totals}
 
 | Decision | Discarded | Why |
 |---|---|---|
-| One release for the four (user) | One per issue | Fewer releases to install in xmm-next |
-| Usage from save-result and `usage --run` (user) | Incremental from the workflow | Uses files Claude Code already writes; no gatekeeper calls added |
-| Gaps without evidence are unverified (user) | A prompt rule only | The receipt can tell them apart, as reviewer findings already are |
-| Lint and port checks are warnings | Errors | Both depend on intent (a project may lint in CI only; a port may be planned) |
+| Lint and security go by path only (user's choice after the final review) | Blank criterion numbers read in zone paths in every phase (the first version) | Incomplete for Go and JUnit output and regressive for the 0076 retry and type errors; the gosec case needs only the path |
+| Build and types keep the criterion | Path only there too | A type error in an acceptance file over a symbol a package did not export belongs to that package |
+| `--finished` flag, the installer passes it (user's choice) | Detect a finished plan from the run history | The caller knows; history can be missing after a fresh clone |
+| Findings added by `references=True` become warnings | A list of rules to relax | Future reference rules are covered without a new list |
 
 ## 11. Risks and open questions
-- A linter config inside a vendored folder warns too; `source_files` already skips dependency folders.
-- Claude Code's workflow files are undocumented (design 0027): when they move, `usage --run` says why and records nothing.
-- Rollback: install 2.29.2; the `run` field it leaves in usage.jsonl lines is ignored by older code.
+- #277's racy harness self-test still blames the package whose criterion the file's name carries.
+- A real defect in a mirror of a plan not yet run is hidden only if the caller passes `--finished`; `/architect` and the engines never do.
+- Rollback: install 2.30.0.

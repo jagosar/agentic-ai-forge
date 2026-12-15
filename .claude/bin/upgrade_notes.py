@@ -134,6 +134,12 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.31.0": [
+        "Lint and security findings go by file path only: one in an acceptance file no longer blames the package whose "
+        "criterion number the file's name carries (#277).",
+        "`validate --finished` checks a plan whose cycle already ran: its references to the tree only warn. The "
+        "installer uses it; an update script that validates the plan it leaves should pass it too (#276).",
+    ],
     "2.30.0": [
         "validate warns when the repo configures a linter and verify has no lint phase, quoting the CI's command "
         "(#264), and when a package owning one new test file mirrors a file over the line limit (#266).",
