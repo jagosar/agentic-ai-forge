@@ -140,6 +140,8 @@ NOTES = {
         "call, and a phase cut by the shared budget says so (#261).",
         "The pins scan skips tests that are not in HEAD, such as a relaunched cycle's own acceptance tests (#263).",
         "The acceptance repair runs once per wave, not once per run, on the tests the blockers name (#262).",
+        "validate refuses a criterion that reads a later wave's file unless the manifest's reach declares how its test "
+        "tolerates it; a plan written before 2.29.0 keeps the warning (#265).",
     ],
     "2.28.1": [
         "A plan records the flow_version /architect wrote it with (`agentic.py stack` prints it); a validate rule "

@@ -1,102 +1,115 @@
-# Architecture: the acceptance repair runs once per wave, on the tests the blockers name (issue 262; lot 270; agentic-flow 2.29.0)
+# Architecture: a criterion that reads a later wave's file is a validate error unless the plan declares it in `reach` (issue 265; lot 270; agentic-flow 2.29.0)
 Type: change · Size: standard
+
+Executed by hand by the maintainer: the tests were written first, then the code; this plan records it.
 
 ## 1. Goal
 
-When every package of a wave is done except those blocked only by the acceptance tests themselves (`blocker.in: "acceptance"`), the engines reopen the acceptance stage, run the test-author with the blockers and relaunch the blocked packages (design 0032). That repair runs **once per run**. In xmm-next cycle 40 (2.28.1), wave 2 blocked on a small acceptance-test defect after the run's one repair was spent; the only clean way on was a relaunch from wave 0, about 1.4 M tokens. After this change the repair runs **once per wave**, and the test-author's prompt limits it to the tests the blockers name.
-
-Executed by hand by the maintainer: the code was written with the tests first and this plan records it (the plan review saw it already in place).
+`validate` warns when a criterion names, in backticks, a file of a package in a later wave than every package that answers for it (design 0060). In xmm-next cycle 40 (2.28.1) two such warnings went unread and the run blocked in wave 2. After this change:
+- The finding is an **error**, unless the manifest's new `reach` list declares it: `{"ac", "file", "reason"}`, the reason saying how the test tolerates the missing file (a skip until the writer's wave).
+- The rule is dated (design 0079): `RULES_SINCE["reach"] = "2.29.0"`. A plan written before, or with no `flow_version`, keeps the warning.
+- `reach` is checked for shape: a list of objects with non-empty `ac`, `file` and `reason`.
 
 ## 2. Scope
 
 ### Included
-- Both engines: the once-per-run flag becomes a set of repaired waves; the repair prompt (JS and `pipeline-spec.json`) says to fix only the tests the blockers name.
-- The conformance scenario `the acceptance repair runs once per run` becomes `… once per wave` (two waves, one repair each; a second block in a wave still stops), and the two tests that name it.
-- Docs (`how-it-works.md`, `implement.md`) and a note.
+- `plan_rules`: `RULES_SINCE["reach"]`, `reach_findings(manifest, findings)`, the shape check in `version_errors`.
+- `cmd_validate`: reach errors refuse the plan ("Invalid manifest:", exit 1); the rest stay warnings.
+- `architect.md` (the `reach` field), `MANIFEST_FIELDS`, `how-it-works.md`, a note, the budget.
 
 ### Excluded (non-goals)
-- The other once-per-run repairs (test files, QA tests, old acceptance tests).
-- A documented manual path (the user chose the automatic repair per wave).
-- Enforcing the scope by zone: the prompt limits it; the close checks the acceptance zone as today.
+- Checking that the test really tolerates the file: the reason is the architect's word, read by the plan reviewer.
+- The pipeline stages: they never read `architecture.md`'s text, so the rule is `validate`'s alone, as the warning was.
 
 ## 3. Stack
-Python 3.9+ and Node; no annotations in Python.
+Python 3.9+, standard library; no annotations (the flow's style, which wins over `.claude/rules/agentic/python.md`).
 
 ## 4. Repository structure
 ```
-.claude/workflows/agentic-implement.js   WP-01  repairedWaves; the prompt
-.claude/workflows/pipeline-spec.json     WP-01  prompts.test_author_repair
-.claude/bin/pipeline.py                  WP-01  repaired_waves
-.claude/bin/pipeline_repair.py           WP-01  repair_acceptance
-.claude/bin/conformance.json             WP-01  the scenario, renamed
-.claude/bin/test_acceptance_v222.py      WP-01  test_ac_005: two repairs
-.claude/bin/test_cycle_f.py              WP-01  the scenario's name
-docs/how-it-works.md                     WP-02
-.claude/commands/implement.md            WP-02
-.claude/bin/upgrade_notes.py             WP-02
-.claude/flow-budget.json                 WP-02  measured code_lines and prompt_bytes; 0082 in the why
-.claude/bin/test_cycle_zp.py             AT
+.claude/bin/plan_rules.py          WP-01  RULES_SINCE["reach"], reach_findings, the reach shape check
+.claude/bin/agentic.py             WP-01  cmd_validate refuses reach errors
+.claude/bin/test_definitions.py    WP-02  MANIFEST_FIELDS gains reach
+.claude/commands/architect.md      WP-02  the reach field; self-validation rule 8 says validate refuses
+docs/how-it-works.md               WP-02  the wave reach bullet
+.claude/bin/upgrade_notes.py       WP-02  a line in NOTES["2.29.0"]
+.claude/flow-budget.json           WP-02  measured code_lines and prompt_bytes; 0083 in the why
+.claude/bin/test_cycle_zq.py       AT
 ```
 
 ## 4b. Existing code context
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| The JS repair | `.claude/workflows/agentic-implement.js:794-826` | `repaired` flag; the test-author prompt | read |
-| The Python repair | `.claude/bin/pipeline_repair.py:27-66`, `.claude/bin/pipeline.py:60-70` | `self.repaired` | read |
-| The pinned scenario and tests | `.claude/bin/test_acceptance_v222.py:174-180`, `.claude/bin/test_cycle_f.py:26-33` | Once per run today | read |
+| The finding's text | `.claude/bin/manifest_check.py:205-224` | `"{ac} ({owner}, wave N) names {path}, a file of {other} in wave M: …"`; manifest_check is at 799 lines, so it is parsed, not changed | read |
+| Dated rules | `.claude/bin/plan_rules.py:1-30` | `written_before(manifest, rule)` | read |
+| validate | `.claude/bin/agentic.py:224-246` | Errors go to stderr after "Invalid manifest:", exit 1 | read |
+| The warning's tests | `.claude/bin/test_cycle_u.py:25-70` | Plans without flow_version: they keep the warning | read |
 
 ## 6. Contracts between modules
-No new contract: `repairAcceptance(wave, wpIds, output)` / `repair_acceptance(self, wave, wp_ids, output)` keep their signatures; they return None when `wave` was already repaired.
+
+```python
+# .claude/bin/plan_rules.py
+RULES_SINCE = {"pins": "2.28.0", "reach": "2.29.0"}
+def reach_findings(manifest, findings):  # -> (errors, warnings)
+    """findings: wave_reach_warnings's texts. Those declared in reach (by AC and file) drop out; for a plan written
+    before the rule the rest are warnings, else errors, each followed by how to fix it."""
+# A declared file is a bare path, without :lines (the finding's path has its line range stripped). A reach entry
+# that matches no finding is accepted silently.
+# version_errors(manifest) also returns 'reach: a list of {"ac", "file", "reason"}, each a non-empty string.'
+```
 
 ## 7. Conventions
-- Mirror the modules; JS ≤1430 lines and ≤64 long lines. Archived as `docs/architecture/0082-repair-per-wave.md`.
+- Mirror the modules; lines ≤120. Archived as `docs/architecture/0083-wave-reach-error.md`.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · Each wave gets its repair, scoped to the blockers' tests
-  - Expected: in `the acceptance repair runs once per wave`, both engines agree, run the repair twice (waves 1 and 2) and stop at wave 2 when it blocks again; both prompts hold `Fix only the tests these blockers name`.
-  - Must not: repair a wave twice; repair in a fix wave.
-  - Check: `test_cycle_zp.py` (fails on the code before the change); the fix-wave case by `test_acceptance_v222.py` `test_ac_006`.
+- AC-001 · A new plan is refused; a declared or older plan is not
+  - Expected: a plan with `flow_version` 2.29.0 whose AC-001 reads `src/c.py` (wave 2) exits 1 with the finding and `reach` on stderr; with `reach` declaring AC-001 and `src/c.py`, exit 0 and no finding; with `flow_version` 2.28.1 or none, exit 0 and the warning.
+  - Must not: refuse a plan written before 2.29.0.
+  - Check: `test_cycle_zq.py`. Fails before the change.
   - WP: WP-01
 
-- AC-002 · Docs and note
-  - Expected: how-it-works says once per wave; implement.md says `At most one per wave`; `NOTES["2.29.0"]` names 262.
-  - Must not: change the other once-per-run repairs (test files, QA tests, old acceptance tests).
-  - Check: `test_cycle_zp.py`.
+- AC-002 · The shape of reach
+  - Expected: a well-formed list gives no `reach` error; `"x"`, an entry without `reason`, or an empty `ac` give exactly one.
+  - Check: `test_cycle_zq.py`.
+  - WP: WP-01
+
+- AC-003 · Docs and note
+  - Expected: architect.md documents `reach`; `NOTES["2.29.0"]` names 265.
+  - Must not: drop the 261-263 notes.
+  - Check: `test_cycle_zq.py`; `test_definitions.py`.
   - WP: WP-02
 
 ### Work packages
 
-#### WP-01 · Once per wave
-- Wave: 1. Files: the engines, the spec, conformance and the two pinned tests. ACs: AC-001.
-- Patterns to mirror: `.claude/workflows/agentic-implement.js:794-826`, `.claude/bin/pipeline_repair.py:27-66`.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`; `node .claude/bin/test_workflow.mjs`.
+#### WP-01 · The error
+- Wave: 1. Files: `plan_rules.py`, `agentic.py`. ACs: AC-001, AC-002.
+- Patterns to mirror: `.claude/bin/plan_rules.py:1-30`.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zq.py`; `python3 -m unittest discover -s .claude/bin -p test_cycle_u.py`.
 
-#### WP-02 · Docs and note
-- Wave: 2. Files: docs, notes, budget. ACs: AC-002.
-- Patterns to mirror: `.claude/bin/upgrade_notes.py:136-146`.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_lean.py`.
+#### WP-02 · Docs
+- Wave: 2. Files: as section 4. ACs: AC-003.
+- Patterns to mirror: `.claude/commands/architect.md:233`.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_definitions.py`; `python3 -m unittest discover -s .claude/bin -p test_lean.py`.
 
 ```json wp-manifest
 {
   "maintainer": true,
   "flow_version": "2.29.0",
-  "stack": ["python", "typescript"],
-  "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(node .claude/bin/test_workflow.mjs)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_zp.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zp.py"},
+  "stack": ["python"],
+  "allow_bash": ["Bash(python3 -m unittest:*)"],
+  "acceptance": {"files": [".claude/bin/test_cycle_zq.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zq.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": ["docs/assets/"], "codemap": null},
   "pins": {"untouched": [{"file": "acceptance/test_docs.py", "reason": "it checks only that README links docs/how-it-works.md, which stays"}]},
   "work_packages": [
-    {"id": "WP-01", "wave": 1, "depends_on": [],
-     "files": [".claude/workflows/agentic-implement.js", ".claude/workflows/pipeline-spec.json", ".claude/bin/pipeline.py", ".claude/bin/pipeline_repair.py", ".claude/bin/conformance.json", ".claude/bin/test_acceptance_v222.py", ".claude/bin/test_cycle_f.py"],
-     "acs": ["AC-001"], "mirror": [".claude/workflows/agentic-implement.js:794-826", ".claude/bin/pipeline_repair.py:27-66"]},
+    {"id": "WP-01", "wave": 1, "depends_on": [], "files": [".claude/bin/plan_rules.py", ".claude/bin/agentic.py"],
+     "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/plan_rules.py:1-30"]},
     {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"],
-     "files": ["docs/how-it-works.md", ".claude/commands/implement.md", ".claude/bin/upgrade_notes.py", ".claude/flow-budget.json"],
-     "acs": ["AC-002"], "mirror": [".claude/bin/upgrade_notes.py:136-146"]}
+     "files": [".claude/bin/test_definitions.py", ".claude/commands/architect.md", "docs/how-it-works.md", ".claude/bin/upgrade_notes.py", ".claude/flow-budget.json"],
+     "acs": ["AC-003"], "mirror": [".claude/commands/architect.md:233"]}
   ]
 }
 ```
@@ -105,9 +118,10 @@ No new contract: `repairAcceptance(wave, wpIds, output)` / `repair_acceptance(se
 
 | Decision | Discarded | Why |
 |---|---|---|
-| Automatic repair once per wave (user) | A documented manual path | No person needed; one test-author call per repair, against a relaunch from wave 0 |
-| Scope by prompt | A narrower zone for the repair | The close already refuses writes outside the acceptance zone; a per-file zone needs new stage machinery |
+| Error unless declared in `reach` (user) | A plain error | Some plans read a later file on purpose, with a test that skips until then |
+| Dated by flow_version | Error for every plan | An upgrade never refuses an approved plan (design 0079) |
+| Parse the finding's text | Change manifest_check | It is at 799 of 800 lines |
 
 ## 11. Risks and open questions
-- A plan with many waves and broken tests can now spend one test-author call per wave; `fits_repair` still checks the budget.
+- A change to the finding's wording in manifest_check breaks the parse; `test_cycle_zq.py` would fail.
 - Rollback: install 2.28.1.

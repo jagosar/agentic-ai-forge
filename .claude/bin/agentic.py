@@ -122,6 +122,7 @@ import command_log  # noqa: E402
 import run_history  # noqa: E402
 from units_scan import shared_unit_warnings  # noqa: E402
 from pins_scan import plan_rule_warnings  # noqa: E402
+from plan_rules import reach_findings  # noqa: E402
 from stage import (  # noqa: E402
     STAGE_LABELS, agent_acceptance, agent_suite, check_stage, close_stage, open_stage, snapshot, stage_label
 )
@@ -229,9 +230,13 @@ def cmd_validate(args):
     manifest = require_valid(references=True, dirty=dirty)
     warnings = moved_mirror_warnings(manifest, dirty) + plan_provenance(references=True, dirty=dirty)
     text = ARCH.read_text(encoding="utf-8") if ARCH.exists() else ""
+    reach_errors, reach_warnings = reach_findings(manifest, wave_reach_warnings(manifest, text))  # design 0083
+    if reach_errors:
+        print("Invalid manifest:\n  " + "\n  ".join(reach_errors), file=sys.stderr)
+        sys.exit(1)
     print("Manifest valid.")
     for warning in (complexity_warnings(manifest) + plan_shape_warnings(manifest, text)
-                    + wave_reach_warnings(manifest, text) + warnings
+                    + reach_warnings + warnings
                     + reused_criteria(manifest, text) + shared_unit_warnings(manifest) + plan_rule_warnings(manifest)
                     + command_log.timeout_warnings() + command_log.suite_time_warnings()
                     + command_log.verify_share_warnings(manifest)):
