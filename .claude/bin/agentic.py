@@ -2,7 +2,9 @@
 """Guardrails and parallel launcher for the agentic flow.
 
 Subcommands:
-  validate            Validates the manifest in architecture.md.
+  validate [--finished]
+                      Validates the manifest in architecture.md. --finished: a plan whose cycle already ran; its
+                      references to the tree (mirrors, 4b ranges, pins, reach) only warn (design 0087).
   snapshot L          Saves the state of the files before stage L (a wave number, or "qa").
   check-wave L        Checks that stage L only touched files its owners may write.
   run-wave N [WP...] [--fix [--all]]
@@ -229,12 +231,33 @@ def plan_provenance(references, dirty=None):
     return warnings
 
 
+def finished_warnings(dirty):
+    """validate --finished (design 0087, issue 276): a plan whose cycle already ran is history, not a contract with
+    the current tree. Its shape still has to hold (exit 1 otherwise); what depends on the files the cycle changed
+    (mirrors, section 4b's ranges, pins) only warns. Returns (manifest, those warnings)."""
+    manifest = require_valid(references=False)
+    shape = set(validate(manifest, references=False))
+    later = [e for e in validate(manifest, references=True, dirty=dirty) if e not in shape]
+    shape_4b = plan_provenance(references=False)  # dies on a row's shape
+    text = ARCH.read_text(encoding="utf-8") if ARCH.exists() else ""
+    errors_4b, warnings_4b = provenance_problems(text, references=True, dirty=dirty) if text else ([], [])
+    later += errors_4b + [w for w in warnings_4b if w not in shape_4b]
+    return manifest, shape_4b + moved_mirror_warnings(manifest, dirty) + [f"finished plan: {e}" for e in later]
+
+
 def cmd_validate(args):
+    if args not in ([], ["--finished"]):
+        die("Usage: validate [--finished]")
     dirty = dirty_files()  # once per validate: a range the run's own edits moved is a warning (design 0048)
-    manifest = require_valid(references=True, dirty=dirty)
-    warnings = moved_mirror_warnings(manifest, dirty) + plan_provenance(references=True, dirty=dirty)
+    if args:
+        manifest, warnings = finished_warnings(dirty)
+    else:
+        manifest = require_valid(references=True, dirty=dirty)
+        warnings = moved_mirror_warnings(manifest, dirty) + plan_provenance(references=True, dirty=dirty)
     text = ARCH.read_text(encoding="utf-8") if ARCH.exists() else ""
     reach_errors, reach_warnings = reach_findings(manifest, wave_reach_warnings(manifest, text))  # design 0083
+    if args:  # a finished plan's reach is history too
+        reach_errors, reach_warnings = [], reach_warnings + [f"finished plan: {e}" for e in reach_errors]
     if reach_errors:
         print("Invalid manifest:\n  " + "\n  ".join(reach_errors), file=sys.stderr)
         sys.exit(1)

@@ -283,15 +283,25 @@ def install_report(target, prep, written, dry_run, problems):
         for problem in problems:
             print(f"warning: {problem}")
     elif (target / "architecture.md").exists():
-        r = subprocess.run([sys.executable, str(ENTRY), "validate"], cwd=target, capture_output=True,
+        r = subprocess.run([sys.executable, str(ENTRY), "validate", "--finished"], cwd=target, capture_output=True,
                            text=True, encoding="utf-8", errors="replace", env=env)
         errors = [line.strip() for line in r.stderr.splitlines()
                   if line.strip() and line.strip() != "Invalid manifest:"]
-        print("validate: OK" if r.returncode == 0 else f"validate: FAILED: {(errors or ['no detail'])[0]}")
+        print(validate_line(r.returncode, errors, r.stdout))
     print("RESULT: OK")
 
 
 # ---------- flow history ----------
+
+def validate_line(code, errors, out):
+    """The install report's validate line. A finished plan's findings (design 0087) are counted, never hidden."""
+    if code:
+        return f"validate: FAILED: {(errors or ['no detail'])[0]}"
+    finished = [x.split("finished plan: ", 1)[1] for x in out.splitlines() if x.startswith("warning: finished plan: ")]
+    if not finished:
+        return "validate: OK"
+    return f"validate: OK ({len(finished)} finished-plan warning{'s' * (len(finished) > 1)}: {finished[0]})"
+
 
 def flow_history():
     """Maintainers: writes .claude/flow-history.json, every content the flow ever shipped, from git. The summary."""
