@@ -273,6 +273,16 @@ def outside_repo_hint(cwd):
     return f" Your shell is in {cwd}, outside the repository: run `cd \"{root}\"` first, then the claim."
 
 
+def sibling_worktree_hint(path):
+    """Design 0088 (issue 202): the hint for a write that lands in another linked worktree of this repository, or "".
+    The guard protects the checkout the session started in, by design: the flow there needs a session started there."""
+    other = linked_worktree(Path(path).parent, ROOT) if linked_worktree is not None else None
+    if other is None or other == ROOT.resolve():
+        return ""
+    return (f" {path} is in the git worktree {other}, but this session's guard protects {ROOT}, the checkout the "
+            f"session started in: to run the flow in that worktree, start the session there (`cd \"{other}\"`).")
+
+
 def at_entity(manifest):
     at = manifest.get("acceptance", {})
     return {"id": "AT", "files": at.get("files", AT_DEFAULT_FILES), "allow_bash": at.get("allow_bash", []),

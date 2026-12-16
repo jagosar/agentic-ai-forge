@@ -216,6 +216,13 @@ def concern_item(wp, text):
     return {"type": "concern", "source": wp, "wp": wp, "problem": text}
 
 
+def weak_test(finding):
+    """Design 0088 (issue 283): a test-auditor finding still open after the revision, as a needs-validation item's
+    keys (the auditor can be wrong: a person checks it, the run goes on)."""
+    return dict(finding, kind="weak test", claim=finding.get("problem"), fact=finding.get("evidence"),
+                how_to_check="run the test against an empty or trivial implementation: it must fail")
+
+
 def untested_items(wp, report):
     """A needs-validation item for each check the implementer reported it could not run (passed false, a detail that
     starts with "not run:"): never a blocker; the person runs it."""

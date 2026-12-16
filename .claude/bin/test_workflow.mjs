@@ -559,11 +559,15 @@ test('test-auditor: a weak test sends the test-author back once, red again, and 
   assert.equal(result.test_audit.rounds, 2)
 })
 
-test('test-auditor: tests that are still weak after the revision stop wave 0; advisory findings do not', async () => {
+test('test-auditor: findings still open after the revision go to a person and the run goes on (design 0088)', async () => {
   const weak = { severity: 'critical', wp: 'AT', file: 'acceptance/test_a.py', problem: 'p', evidence: 'e' }
   const stuck = await simulate({ audit: () => ({ status: 'FAIL', findings: [weak] }) })
-  assert.equal(stuck.result.failed_stage, 'wave 0')
-  assert.equal(stuck.calls.filter(c => c.type === 'implementer').length, 0)
+  assert.notEqual(stuck.result.failed_stage, 'wave 0')
+  assert.ok(stuck.calls.filter(c => c.type === 'implementer').length > 0, 'the waves run')
+  const item = stuck.result.pending.find(p => p.source === 'test-auditor')
+  assert.deepEqual([item.type, item.kind, item.file, item.claim, item.fact], ['needs validation', 'weak test', 'acceptance/test_a.py', 'p', 'e'])
+  assert.equal(item.severity, undefined, 'it never blocks')
+  assert.equal(stuck.result.test_audit.rounds, 2)
   const minor = await simulate({ audit: () => ({ status: 'PASS', findings: [{ ...weak, severity: 'low' }] }) })
   assert.equal(minor.result.result, 'OK')
   assert.equal(minor.calls.filter(c => c.type === 'test-author').length, 1)

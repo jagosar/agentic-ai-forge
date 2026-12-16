@@ -60,6 +60,9 @@ Subcommands:
   install [DIR] [--force] [--dry-run] [--allow-dirty]
                       Installs or upgrades the flow in another repo (used by the plugin). Replaces only intact files,
                       keeps edited ones (new version in .claude/state/upgrade/), refuses over uncommitted changes or a run.
+  update [DIR] [--allow-dirty]
+                      install, then `validate --finished` and `quality` in DIR (design 0088). Commits nothing; exit 1
+                      when a check fails. Run it from a clone of the flow at the version you want.
   flow-history [--check]
                       Maintainers: writes .claude/flow-history.json, every content the flow ever shipped, from git.
                       --check writes nothing: exit 3 if a published version (or plugin.json's untagged one) is missing.
@@ -127,13 +130,14 @@ import command_log  # noqa: E402
 import run_history  # noqa: E402
 from units_scan import port_warnings, shared_unit_warnings  # noqa: E402
 from pins_scan import plan_rule_warnings  # noqa: E402
-from plan_rules import reach_findings  # noqa: E402
+from plan_rules import dated_findings, reach_entries, reach_findings  # noqa: E402
+from plan_text import missing_sections, unowned_files  # noqa: E402
 from lint_scan import lint_warnings  # noqa: E402
 from stage import (  # noqa: E402
     STAGE_LABELS, agent_acceptance, agent_suite, check_stage, close_stage, open_stage, snapshot, stage_label
 )
 from installer import (  # noqa: E402
-    RESULT_FILE, flow_history, flow_history_check, flow_version, install, merge_settings, sync_permissions,
+    RESULT_FILE, flow_history, flow_history_check, flow_version, install, merge_settings, sync_permissions, update,
 )
 from launch import (  # noqa: E402
     load_spec, pipeline_plan, render_prompt, run_acceptance, run_docs, run_pipeline, run_qa,
@@ -245,6 +249,21 @@ def finished_warnings(dirty):
     return manifest, shape_4b + moved_mirror_warnings(manifest, dirty) + [f"finished plan: {e}" for e in later]
 
 
+def dated_plan_findings(manifest, text, finished):
+    """(errors, warnings) of the dated plan rules: wave reach (design 0083) and cited sections (design 0088). A
+    finished plan's are history: warnings. A reach finding adds the entries to paste (issue 281)."""
+    reach = wave_reach_warnings(manifest, text)
+    reach_errors, reach_warnings = reach_findings(manifest, reach)
+    section_errors, section_warnings = dated_findings(manifest, "sections", missing_sections(text))
+    errors, warnings = reach_errors + section_errors, reach_warnings + section_warnings
+    paste = reach_entries([f for f in reach if f in reach_warnings or any(e.startswith(f) for e in reach_errors)])
+    if finished:
+        return [], warnings + [f"finished plan: {e}" for e in errors]
+    if paste:
+        (errors if reach_errors else warnings).append(f"paste into the manifest, then write each reason:\n    {paste}")
+    return errors, warnings
+
+
 def cmd_validate(args):
     if args not in ([], ["--finished"]):
         die("Usage: validate [--finished]")
@@ -255,15 +274,13 @@ def cmd_validate(args):
         manifest = require_valid(references=True, dirty=dirty)
         warnings = moved_mirror_warnings(manifest, dirty) + plan_provenance(references=True, dirty=dirty)
     text = ARCH.read_text(encoding="utf-8") if ARCH.exists() else ""
-    reach_errors, reach_warnings = reach_findings(manifest, wave_reach_warnings(manifest, text))  # design 0083
-    if args:  # a finished plan's reach is history too
-        reach_errors, reach_warnings = [], reach_warnings + [f"finished plan: {e}" for e in reach_errors]
-    if reach_errors:
-        print("Invalid manifest:\n  " + "\n  ".join(reach_errors), file=sys.stderr)
+    errors, dated = dated_plan_findings(manifest, text, finished=bool(args))
+    if errors:
+        print("Invalid manifest:\n  " + "\n  ".join(errors), file=sys.stderr)
         sys.exit(1)
     print("Manifest valid.")
     for warning in (complexity_warnings(manifest) + plan_shape_warnings(manifest, text)
-                    + reach_warnings + warnings
+                    + dated + warnings + unowned_files(manifest, text)
                     + reused_criteria(manifest, text) + shared_unit_warnings(manifest) + port_warnings(manifest)
                     + plan_rule_warnings(manifest)
                     + command_log.timeout_warnings() + command_log.suite_time_warnings()
@@ -557,6 +574,14 @@ def cmd_install(args):
             allow_dirty="--allow-dirty" in flags)
 
 
+def cmd_update(args):
+    flags = {a for a in args if a.startswith("--")}
+    dirs = [a for a in args if not a.startswith("--")]
+    if flags - {"--allow-dirty"} or len(dirs) > 1:
+        die("Usage: update [DIR] [--allow-dirty]")
+    return update(Path(dirs[0] if dirs else os.getcwd()), allow_dirty="--allow-dirty" in flags)
+
+
 def cmd_flow_history(args):
     if args not in ([], ["--check"]):
         die("Uso: flow-history [--check]")
@@ -654,7 +679,7 @@ COMMANDS = {
     "rules-sync": cmd_rules_sync, "callers": cmd_callers, "pinned": cmd_pinned, "codemap": cmd_codemap,
     "mechanical": cmd_mechanical,
     "docs-check": cmd_docs_check,
-    "install": cmd_install, "flow-history": cmd_flow_history, "release-notes": cmd_release_notes,
+    "install": cmd_install, "update": cmd_update, "flow-history": cmd_flow_history, "release-notes": cmd_release_notes,
     "run-acceptance": cmd_run_acceptance, "run-review": cmd_run_review, "acceptance": cmd_acceptance,
     "suite": cmd_suite,
     "snapshot": cmd_snapshot, "check-wave": cmd_check_wave, "run-wave": cmd_run_wave, "doctor": cmd_doctor,
@@ -667,7 +692,7 @@ COMMANDS = {
 TIMED_COMMANDS = SEQ_COMMANDS | {"suite"}
 
 # They act on their target and the source, never on ROOT.
-ROOT_FREE_COMMANDS = {"install", "flow-history", "release-notes"}
+ROOT_FREE_COMMANDS = {"install", "update", "flow-history", "release-notes"}
 
 
 def main():

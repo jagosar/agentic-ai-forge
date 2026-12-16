@@ -20,7 +20,8 @@ from verification import install_quality_baseline  # noqa: E402
 INSTALL_BIN = ("agentic core manifest_check repo_scan verification stage installer launch guardrail hook "
                "quality compat waiting pipeline pipeline_parts brief upgrade doctor plan_picture findings reports "
                "workflow_usage command_log outputs shell_writes idle pipeline_repair inline_code receipt debt "
-               "mechanical gate_guard run_history pins_scan units_scan plan_rules upgrade_notes lint_scan")
+               "mechanical gate_guard run_history pins_scan units_scan plan_rules upgrade_notes lint_scan "
+               "plan_text")
 INSTALL_GLOBS = [f".claude/bin/{name}.py" for name in INSTALL_BIN.split()] + [
     ".claude/agents/*.md",
     ".claude/commands/*.md",
@@ -150,6 +151,35 @@ def install(target, force=False, dry_run=False, allow_dirty=False):
     problems = install_guard(target, prep, dry_run, allow_dirty)
     written = install_write(target, prep, dry_run)
     install_report(target, prep, written, dry_run, problems)
+
+
+UPDATE_STEPS = (["validate", "--finished"], ["quality"])  # what an update checks in the target (design 0088)
+UPDATE_TAIL = 20  # the lines of a failed step shown
+
+
+def update(target, allow_dirty=False):
+    """Design 0088 (issue 285): install (or upgrade) the flow in TARGET, then validate its plan as finished and run the
+    strict quality check there, with this flow (as install's own check). Nothing is committed. Returns 0 when every
+    step passed."""
+    install(target, allow_dirty=allow_dirty)
+    target, failed = target.resolve(), None
+    for step in UPDATE_STEPS:
+        name = " ".join(step)
+        if step[0] == "validate" and not (target / "architecture.md").exists():
+            print(f"update: {name}: skipped (no architecture.md)")
+            continue
+        r = subprocess.run([sys.executable, str(ENTRY), *step], cwd=target,  # the new flow, not a kept old entry
+                           capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           env=dict(os.environ, CLAUDE_PROJECT_DIR=str(target)))
+        out = (r.stdout + r.stderr).strip().splitlines()
+        finished = sum(x.startswith("warning: finished plan: ") for x in out)
+        extra = f" ({finished} finished-plan warning{'s' * (finished > 1)})" if finished else ""
+        print(f"update: {name}: OK{extra}" if r.returncode == 0 else f"update: {name}: FAILED")
+        if r.returncode:
+            print("\n".join(f"  {x}" for x in out[-UPDATE_TAIL:]))
+            failed = failed or name
+    print(f"UPDATE: FAILED: {failed}" if failed else "UPDATE: OK (nothing committed)")
+    return 1 if failed else 0
 
 def install_plan(target, upgrade, force):
     """What install would do: the record, the history, the files to ship and how each is classified, the removals."""
