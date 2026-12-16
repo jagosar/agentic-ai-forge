@@ -141,8 +141,8 @@ NOTES = {
         "of a private update script (#285).",
         "validate: a package citing a missing `### 6.N` section is an error for plans from 2.32.0 (#280); wave-reach "
         "findings print the reach line to paste (#281); a criterion naming a file no zone owns warns (#284).",
-        "The hook refuses verify.build to a package other than acceptance.build.by (#207), and a write into a sibling "
-        "worktree says to start the session there (#202).",
+        "The hook refuses verify.build to the peers of acceptance.build.by and to earlier waves (#207), and a write "
+        "into a sibling worktree says to start the session there (#202).",
     ],
     "2.31.0": [
         "Lint and security findings go by file path only: one in an acceptance file no longer blames the package whose "

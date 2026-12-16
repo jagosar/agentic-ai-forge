@@ -9,7 +9,7 @@ Seven field issues from xmm-next (cycles 43 and 44), relayed through #244:
 - **#280:** `validate` did not check that the `6.N` sections a package cites exist. After this change, a package citing a section with no `### N.M` heading is an error, and a warning for a plan written before 2.32.0.
 - **#281:** wave-reach findings had no ready answer. After this change, `validate` prints the `reach` line to paste. Each entry carries a `<write how ...>` placeholder reason, which `validate` refuses until it is written. The architect is told to fill `reach`.
 - **#284:** `validate` warns when a criterion names an existing file that no zone owns.
-- **#207:** the hook now refuses `verify.build` to any package other than `acceptance.build.by`.
+- **#207:** the hook now refuses `verify.build` to the builder's peers and to packages of earlier waves (`stage.build_waits`); later waves may still rebuild a stale output.
 - **#202:** stays by design (user's choice). A write into a sibling worktree is still refused, now with a hint that names the worktree and says to start the session there.
 - **#283** (P0): an auditor finding still open after the test-author's revision no longer stops wave 0. It goes to `pending` as `needs validation`, and the run goes on (user's choice). Both engines, with conformance.
 - **#285:** the new `agentic.py update [DIR]` installs, then runs `validate --finished` and `quality` in DIR. It commits nothing and makes no network call (user's choice).
@@ -99,8 +99,9 @@ def dated_plan_findings(manifest, text, finished):  # -> (errors, warnings); fin
 #   "update: quality: OK|FAILED", then "UPDATE: OK (nothing committed)" (exit 0) or "UPDATE: FAILED: <step>" (exit 1)
 # installer.py
 def update(target, allow_dirty=False):  # -> 0 or 1
-# guardrail: a WP other than acceptance.build.by typing verify.build whole is refused with
-#   "<WP>: command blocked, <by> builds the acceptance output (acceptance.build.by): <cmd>"
+# guardrail: a WP for which stage.build_waits is true (the builder's wave or earlier) typing verify.build whole is
+#   refused with "<WP>: command blocked, <by> builds the acceptance output (acceptance.build.by) in a later or the
+#   same wave: <cmd>"
 # core.py
 def sibling_worktree_hint(path):  # -> "" or " <path> is in the git worktree <wt>, ... start the session there ..."
 # engines: an open audit finding after the revision is pending
@@ -150,9 +151,9 @@ The flow's own style wins over `.claude/rules/agentic/python.md` and `typescript
 
 - AC-005 · Only the builder builds
   - Scenario: `acceptance.build.by` is WP-02.
-  - Action: the hook gets `verify.build` from WP-03, then from WP-02.
-  - Expected: WP-03 is refused (exit 2, naming WP-02); WP-02, and WP-03's other commands, pass.
-  - Must not: refuse the builder.
+  - Action: the hook gets `verify.build` from WP-01 (wave 1, as WP-02), WP-02 and WP-03 (wave 2).
+  - Expected: WP-01 is refused (exit 2, naming WP-02); WP-02, WP-03 and WP-01's other commands pass.
+  - Must not: refuse the builder, or a later wave that must rebuild a stale output.
   - Check: `test_cycle_zz.py`.
   - WP: WP-01
 
@@ -226,4 +227,8 @@ The flow's own style wins over `.claude/rules/agentic/python.md` and `typescript
 - A build command typed with extra arguments is not refused (the same limit as the whole-suite rule).
 - #283: a weak test that is truly weak now lets a run end OK with a needs-validation item. The receipt and the pending list show it.
 - `guardrail.py` (800 lines) and the workflow (1430 lines) have no room left: a fix that grows them needs a cut, since only a person raises `.claude/quality-baseline.json`.
+- #283: the open audit items live in the run's memory, like the other pending lists: a run relaunched at a later wave does not carry them. The stopped run's result keeps them.
+- `update` runs the checks with the flow it installs from (as install's own check), not the target's own `agentic.py`, which install may have kept as edited.
+- A citation followed by "of" (`section 6.1 of RFC 6749`) and headings inside fences are not counted; a package block ends at the next `###` heading.
+- The placeholder refusal of a reach reason is dated 2.32.0 too.
 - Rollback: install 2.31.0.

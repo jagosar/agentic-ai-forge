@@ -159,7 +159,8 @@ UPDATE_TAIL = 20  # the lines of a failed step shown
 
 def update(target, allow_dirty=False):
     """Design 0088 (issue 285): install (or upgrade) the flow in TARGET, then validate its plan as finished and run the
-    strict quality check there, the installed flow's own. Nothing is committed. Returns 0 when every step passed."""
+    strict quality check there, with this flow (as install's own check). Nothing is committed. Returns 0 when every
+    step passed."""
     install(target, allow_dirty=allow_dirty)
     target, failed = target.resolve(), None
     for step in UPDATE_STEPS:
@@ -167,7 +168,7 @@ def update(target, allow_dirty=False):
         if step[0] == "validate" and not (target / "architecture.md").exists():
             print(f"update: {name}: skipped (no architecture.md)")
             continue
-        r = subprocess.run([sys.executable, str(target / ".claude/bin/agentic.py"), *step], cwd=target,
+        r = subprocess.run([sys.executable, str(ENTRY), *step], cwd=target,  # the new flow, not a kept old entry
                            capture_output=True, text=True, encoding="utf-8", errors="replace",
                            env=dict(os.environ, CLAUDE_PROJECT_DIR=str(target)))
         out = (r.stdout + r.stderr).strip().splitlines()

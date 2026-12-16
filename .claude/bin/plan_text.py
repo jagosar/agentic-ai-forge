@@ -4,7 +4,7 @@ library and the flow's own parsing only.
 """
 import re
 
-from brief import WP_RE, blocks, split
+from brief import WP_RE, blocks, split, subsections
 from core import ROOT, at_entity, docs_entity, ignored, never_owned_problem, owns, qa_entity
 from manifest_check import LINE_SUFFIX_RE, PATH_TOKEN_RE, _criteria_blocks
 
@@ -14,20 +14,30 @@ CITE_RE = re.compile(r"(?:\bsections?\s+|§\s*|\bimplements?\s+)((?:\d+\.\d+(?!\
                      re.I)
 NUMBER_RE = re.compile(r"\d+\.\d+")
 HEADING_RE = re.compile(r"^###\s+(\d+\.\d+)\b", re.M)
+EXTERNAL_RE = re.compile(r"\s*of\b", re.I)  # "section 6.1 of RFC 6749" cites another document
+FENCE_RE = re.compile(r"^\s*(```|~~~).*?^\s*\1[^\n]*$", re.M | re.S)
 
 
 def missing_sections(text):
-    """Each '<WP> cites section N.M, ...' finding: a package's block cites a section with no '### N.M' heading."""
+    """Each '<WP> cites section N.M, ...' finding: a package's block cites a section with no '### N.M' heading. A block
+    ends at the next '###' heading; fenced lines and a citation followed by "of" (another document's) do not count."""
     if not text:
         return []
-    headings = set(HEADING_RE.findall(text))
+    headings = set(HEADING_RE.findall(unfenced(text)))
     body = next((lines for kind, key, lines in split(text) if kind == "section" and key == "8"), [])
     findings = []
-    for wid, lines in blocks(body, WP_RE)[1].items():
-        cited = {n for m in CITE_RE.finditer("".join(lines)) for n in NUMBER_RE.findall(m.group(1))}
-        findings += [f"{wid} cites section {n}, which architecture.md has no '### {n}' heading for"
-                     for n in sorted(cited - headings, key=lambda n: tuple(map(int, n.split("."))))]
+    for chunk in subsections(body):
+        for wid, lines in blocks(chunk, WP_RE)[1].items():
+            prose = unfenced("".join(lines))
+            cited = {n for m in CITE_RE.finditer(prose) if not EXTERNAL_RE.match(prose, m.end())
+                     for n in NUMBER_RE.findall(m.group(1))}
+            findings += [f"{wid} cites section {n}, which architecture.md has no '### {n}' heading for"
+                         for n in sorted(cited - headings, key=lambda n: tuple(map(int, n.split("."))))]
     return findings
+
+
+def unfenced(text):
+    return FENCE_RE.sub("", text)
 
 
 def unowned_files(manifest, text):

@@ -15,7 +15,7 @@ sys.path.insert(0, str(BIN))
 from test_agentic import MANIFEST, PY, Repo, bash_payload  # noqa: E402
 from test_cycle_u import plan  # noqa: E402
 from test_cycle_zq import READS, with_fields  # noqa: E402
-from test_install import InstallCase  # noqa: E402
+from test_install import InstallCase, commit  # noqa: E402
 from test_worktree_hook import (  # noqa: E402
     WorktreeCase, add_worktree, agent, claim_call, main_call, temp_dir, write_call)
 
@@ -50,6 +50,15 @@ class SectionTests(Validate):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("cites section", r.stdout)
 
+    def test_ac_001_external_citations_fences_and_later_notes_do_not_count(self):
+        cites = "Token refresh per section 6.4 of RFC 6749, and § 3.1 of the vendor guide.\n\n```\n### 6.9 x\n```"
+        text = with_section_6(plan(""), cites).replace("```json wp-manifest", "### Notes\n\nSee section 9.3.\n\n"
+                                                       "```json wp-manifest", 1)
+        r = self.run_validate(text)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = self.run_validate(with_section_6(plan(""), "Implements 6.9.\n\n```\n### 6.9 in a fence\n```"))
+        self.assertIn("WP-03 cites section 6.9", r.stderr, "a heading inside a fence is not a heading")
+
     def test_ac_001_an_older_plan_only_warns(self):
         r = self.run_validate(with_section_6(plan(""), "Implements 6.7.", version="2.31.0"))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -70,9 +79,14 @@ class ReachEntryTests(Validate):
         self.assertEqual([(e["ac"], e["file"]) for e in entries], [("AC-001", "src/c.py")])
         self.assertEqual(entries[0]["reason"], "<write how its test tolerates src/c.py missing until wave 2>")
 
+    def test_ac_002_an_older_plan_keeps_its_bracketed_reason(self):
+        old = {"ac": "AC-001", "file": "src/c.py", "reason": "<the test skips until wave 2>"}
+        r = self.run_validate(with_fields(plan(READS), flow_version="2.31.0", reach=[old]))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
     def test_ac_002_a_pasted_placeholder_reason_is_refused(self):
         pasted = {"ac": "AC-001", "file": "src/c.py", "reason": "<write how its test tolerates src/c.py>"}
-        r = self.run_validate(with_fields(plan(READS), flow_version="2.29.0", reach=[pasted]))
+        r = self.run_validate(with_fields(plan(READS), flow_version="2.32.0", reach=[pasted]))
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("reach: write the reason of AC-001", r.stderr)
 
@@ -154,6 +168,16 @@ class UpdateTests(InstallCase):
         self.assertIn("update: quality: OK", lines)
         self.assertEqual(lines[-1], "UPDATE: OK (nothing committed)")
         self.assertEqual(self.commits(target), before)
+
+    def test_ac_007_the_checks_run_with_the_new_flow_even_when_the_target_kept_an_edited_entry(self):
+        target = self.target({})
+        self.assertEqual(self.update(target).returncode, 0)
+        entry = target / ".claude/bin/agentic.py"
+        entry.write_text("import sys\nsys.exit(9)\n", encoding="utf-8")
+        commit(target, "the flow, with an edited entry")
+        r = self.update(target)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("update: quality: OK", r.stdout.splitlines())
 
     def test_ac_007_a_failed_check_fails_the_update(self):
         bad = "```json wp-manifest\n" + json.dumps({"work_packages": []}) + "\n```\n"

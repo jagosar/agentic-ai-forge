@@ -36,7 +36,7 @@ def version_errors(manifest):
     if not isinstance(reach, list) or not all(isinstance(r, dict) and all(isinstance(r.get(k), str) and r[k].strip()
                                                                           for k in REACH_KEYS) for r in reach):
         errors.append('reach: a list of {"ac", "file", "reason"}, each a non-empty string.')
-    elif any(_placeholder(r["reason"]) for r in reach):
+    elif not written_before(manifest, "sections") and any(_placeholder(r["reason"]) for r in reach):
         unwritten = next(r["ac"] for r in reach if _placeholder(r["reason"]))
         errors.append(f"reach: write the reason of {unwritten}: how its test tolerates the missing file.")
     return errors
