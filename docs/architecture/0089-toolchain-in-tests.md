@@ -8,7 +8,7 @@ Executed by hand by the maintainer, tests first: `test_cycle_zza.py` failed on m
 In cycles 41 and 42 of xmm-next, every verify phase was green on Windows, but the MR pipeline on Linux failed with `fork/exec .../tools/go/bin/go: no such file or directory`. The failing test ran the repository's own toolchain by its repo-relative path, and that binary exists only on the developer's system.
 
 After this change:
-- `validate` warns when a test file names a repo-relative program that the manifest's commands run (`verify`, `acceptance.command`, `allow_bash`) and that exists as a file. A name counts either whole, or as its parts quoted in a row (`filepath.Join(root, "tools", "go", "bin", "go")`).
+- `validate` warns when a test file names a repo-relative program that the manifest's commands run (`verify`, `acceptance.command`, and the `allow_bash` of the packages, the acceptance tests and QA) and that exists as a file. A name counts either whole, or as its parts quoted in a row (`filepath.Join(root, "tools", "go", "bin", "go")`).
 - The test-author's rule 10 says to resolve tools the way the production code does: from `PATH` or an environment variable.
 
 Reproduction: on 8053a3a, a repo whose `verify.tests` is `tools/go/bin/go test ./...`, with `svc/gen_test.go` holding `exec.Command("tools/go/bin/go", "run", ".")`, makes `validate` exit 0 with no warning about it.
@@ -18,7 +18,7 @@ Reproduction: on 8053a3a, a repo whose `verify.tests` is `tools/go/bin/go test .
 ### Included
 - `lint_scan.py`: `toolchain_warnings(manifest, files=None)`, `_toolchains` and `_names`.
 - `agentic.py`: the warning in `cmd_validate`.
-- `test-author.md`: rule 10.
+- `test-author.md`: rule 10, and the same line in the common rules (`.claude/rules-library/common.md` and its installed copy), so implementers and QA get it too.
 - How-it-works, `NOTES["2.33.0"]`, `plugin.json` and the budget.
 
 ### Excluded (non-goals)
@@ -33,6 +33,8 @@ Python 3.9+ standard library, `unittest`. See section 7.
 .claude/bin/lint_scan.py          WP-01  toolchain_warnings
 .claude/bin/agentic.py            WP-01  the warning in validate
 .claude/agents/test-author.md     WP-01  rule 10
+.claude/rules-library/common.md   WP-01  the same rule for every agent
+.claude/rules/agentic/common.md   WP-01  its installed copy (rules-sync)
 docs/how-it-works.md              WP-01
 .claude/bin/upgrade_notes.py      WP-01  NOTES["2.33.0"]
 .claude-plugin/plugin.json        WP-01  2.33.0
@@ -101,7 +103,7 @@ The flow's own style wins over `.claude/rules/agentic/python.md`:
   "pins": {"literals": [], "untouched": [{"file": "acceptance/test_docs.py", "reason": "it checks only that README links docs/how-it-works.md, which stays"}, {"file": "bench/acceptance/test_acceptance_bench.py", "reason": "it reads the version from plugin.json, whatever it is"}, {"file": "bench/test_bench.py", "reason": "it writes its own plugin.json in a temp dir"}]},
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
-     "files": [".claude/bin/lint_scan.py", ".claude/bin/agentic.py", ".claude/agents/test-author.md", "docs/how-it-works.md", ".claude/bin/upgrade_notes.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
+     "files": [".claude/bin/lint_scan.py", ".claude/bin/agentic.py", ".claude/agents/test-author.md", ".claude/rules-library/common.md", ".claude/rules/agentic/common.md", "docs/how-it-works.md", ".claude/bin/upgrade_notes.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
      "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/lint_scan.py:53-67"]}
   ]
 }

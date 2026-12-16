@@ -48,6 +48,14 @@ class ToolchainTests(unittest.TestCase):
                 self.assertEqual(len(found), 1, found)
                 self.assertIn(WARNING, found[0])
 
+    def test_ac_001_a_toolchain_only_in_the_zones_permissions_warns(self):
+        for zone in ("acceptance", "qa"):
+            with self.subTest(zone=zone):
+                plan = dict(manifest("make test"), allow_bash=["Bash(make test)"])
+                plan[zone] = dict(plan.get(zone) or {}, allow_bash=[f"Bash({GO} test:*)"])
+                found = self.warnings(plan, {GO: "#!/bin/sh\n", "svc/gen_test.go": f'exec.Command("{GO}")\n'})
+                self.assertEqual(len(found), 1, found)
+
     def test_ac_001_path_tools_code_files_and_missing_toolchains_do_not(self):
         quiet = (
             (manifest("go test ./..."), {"svc/gen_test.go": 'exec.Command("go", "run")\n'}),
@@ -60,6 +68,12 @@ class ToolchainTests(unittest.TestCase):
 
 
 class BriefTests(unittest.TestCase):
+    def test_ac_002_every_agent_s_common_rules_resolve_tools_as_production_code_does(self):
+        for rel in ("rules-library/common.md", "rules/agentic/common.md"):
+            with self.subTest(rel=rel):
+                text = (BIN.parent / rel).read_text(encoding="utf-8")
+                self.assertIn("never by a fixed repo-relative path", text)
+
     def test_ac_002_the_test_author_resolves_tools_as_production_code_does(self):
         text = (BIN.parent / "agents" / "test-author.md").read_text(encoding="utf-8")
         self.assertIn("never by a fixed repo-relative path", text)

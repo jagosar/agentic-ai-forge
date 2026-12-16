@@ -8,7 +8,7 @@ import fnmatch
 import re
 
 import compat
-from core import ROOT, TEST_PATH_RE, source_files
+from core import ROOT, TEST_PATH_RE, at_entity, qa_entity, source_files
 
 BASH_RULE_RE = re.compile(r"^Bash\((.*?)(?::\*)?\)$")
 MAX_TEST_FILES = 3
@@ -69,11 +69,12 @@ def lint_warnings(manifest, files=None):
 
 
 def _toolchains(manifest):
-    """The repo-relative programs the manifest's commands run (verify, acceptance, allow_bash) that exist as files."""
+    """The repo-relative programs the manifest's commands run (verify, acceptance, the allow_bash of the packages, the
+    acceptance tests and QA, as sync_permissions reads them) that exist as files."""
     verify = manifest.get("verify") if isinstance(manifest.get("verify"), dict) else {}
     acceptance = manifest.get("acceptance") if isinstance(manifest.get("acceptance"), dict) else {}
-    rules = [m.group(1) for r in manifest.get("allow_bash", []) if isinstance(r, str)
-             for m in [BASH_RULE_RE.match(r)] if m]
+    allowed = [*manifest.get("allow_bash", []), *at_entity(manifest)["allow_bash"], *qa_entity(manifest)["allow_bash"]]
+    rules = [m.group(1) for r in allowed if isinstance(r, str) for m in [BASH_RULE_RE.match(r)] if m]
     found = set()
     for command in [*verify.values(), acceptance.get("command"), *rules]:
         try:

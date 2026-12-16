@@ -136,7 +136,7 @@ NOTES = {
     ],
     "2.33.0": [
         "validate warns when a test runs the repository's own toolchain (such as tools/go/bin/go) by its fixed path, "
-        "and the test-author resolves tools from PATH or an environment variable instead (#278).",
+        "and the test-author and the common rules resolve tools from PATH or an environment variable (#278).",
     ],
     "2.32.1": [
         "/architect applies only the non-critical improvements the plan reviewer recommends and that are quick to "

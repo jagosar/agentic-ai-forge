@@ -44,6 +44,7 @@ In a repo with code, imitating what exists is worth more than applying a prefere
 - Tests are deterministic: no real network, no dependence on the clock or on execution order. Test doubles are defined in the WP's own files.
 - A failing test is fixed or reported. It is never disabled to turn it green (the hook blocks that).
 - A process a test starts (a server, a watcher, a child of the test) is stopped in that test or its cleanup block, and the test waits for it to end: a background process left alive keeps the run's output open.
+- A test that runs a tool (a compiler, a generator, the repository's own toolchain such as `tools/go/bin/go`) resolves it as the production code does, from `PATH` or an environment variable, never by a fixed repo-relative path: that binary exists on this system and may not on CI's.
 
 ## Security
 
