@@ -1,10 +1,17 @@
-"""The lint-phase warning of validate (design 0086, issue 264): a repository that configures a linter, with no lint
-phase in verify, lets lint issues reach CI after a green run. The warning names the linter's command as the CI runs
-it, when a CI file does, so the flow's verdict can match the pipeline's. It imports only core and the standard library.
+"""validate's warnings for what passes here and fails in CI. The lint phase (design 0086, issue 264): a repository that
+configures a linter, with no lint phase in verify, lets lint issues reach CI after a green run; the warning names the
+linter's command as the CI runs it. The toolchain (design 0089, issue 278): a test that runs the repository's own
+toolchain by its fixed path passes where that binary exists and fails on CI's system. It imports only core, compat
+and the standard library.
 """
 import fnmatch
+import re
 
-from core import ROOT, source_files
+import compat
+from core import ROOT, TEST_PATH_RE, source_files
+
+BASH_RULE_RE = re.compile(r"^Bash\((.*?)(?::\*)?\)$")
+MAX_TEST_FILES = 3
 
 # (linter, the word its command holds, the config file names that configure it)
 LINTERS = (
@@ -58,3 +65,52 @@ def lint_warnings(manifest, files=None):
     hint = f", e.g. what CI runs: `{ci[0]}` ({ci[1]})" if ci else ""
     return [f"{configs} configure {linters} but verify has no 'lint' phase: lint issues reach CI after a green run; "
             f"add verify.lint{hint}"]
+
+
+def _toolchains(manifest):
+    """The repo-relative programs the manifest's commands run (verify, acceptance, allow_bash) that exist as files."""
+    verify = manifest.get("verify") if isinstance(manifest.get("verify"), dict) else {}
+    acceptance = manifest.get("acceptance") if isinstance(manifest.get("acceptance"), dict) else {}
+    rules = [m.group(1) for r in manifest.get("allow_bash", []) if isinstance(r, str)
+             for m in [BASH_RULE_RE.match(r)] if m]
+    found = set()
+    for command in [*verify.values(), acceptance.get("command"), *rules]:
+        try:
+            program = compat.split(command)[0] if isinstance(command, str) and command.strip() else ""
+        except (ValueError, IndexError):
+            continue
+        program = program[2:] if program.startswith("./") else program
+        if "/" in program and not program.startswith("/") and ".." not in program and (ROOT / program).is_file():
+            found.add(program)
+    return sorted(found)
+
+
+def _names(text, program):
+    """The text names the program's path whole, or as its parts quoted in a row (filepath.Join(root, "tools", ...))."""
+    parts = program.split("/")
+    joined = r"""['"]\s*,\s*['"]""".join(map(re.escape, parts))
+    whole = r"[/\\]+".join(map(re.escape, parts))
+    return re.search(rf"""['"]{joined}['"]|(?<![\w.-]){whole}(?![\w.-])""", text) is not None
+
+
+def toolchain_warnings(manifest, files=None):
+    """Design 0089 (issue 278): one warning per repo toolchain that test files run by its fixed path."""
+    programs = _toolchains(manifest)
+    if not programs:
+        return []
+    tests = [f for f in (source_files() if files is None else files) if TEST_PATH_RE.search(f)]
+    warnings = []
+    for program in programs:
+        hits = [rel for rel in sorted(tests) if _names(_read(rel), program)]
+        if hits:
+            warnings.append(f"{', '.join(hits[:MAX_TEST_FILES])} run the repository's toolchain {program} by its path: "
+                            "it exists on this system and may not on CI's; resolve it as the production code does "
+                            "(PATH or an environment variable)")
+    return warnings
+
+
+def _read(rel):
+    try:
+        return (ROOT / rel).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""

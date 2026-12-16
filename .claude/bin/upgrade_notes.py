@@ -134,6 +134,10 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.33.0": [
+        "validate warns when a test runs the repository's own toolchain (such as tools/go/bin/go) by its fixed path, "
+        "and the test-author resolves tools from PATH or an environment variable instead (#278).",
+    ],
     "2.32.1": [
         "/architect applies only the non-critical improvements the plan reviewer recommends and that are quick to "
         "apply; the rest go to section 11 (the old wording, \"the clear, cheap ones\", read as the cheapest option).",
