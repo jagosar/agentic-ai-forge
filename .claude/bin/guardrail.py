@@ -25,7 +25,7 @@ import gate_guard  # noqa: E402
 from reports import report_paths  # noqa: E402
 from inline_code import inline_refusal  # noqa: E402
 from shell_writes import write_targets  # noqa: E402
-from stage import DEFAULT_IGNORE, gate_check, gate_denials, zone_gate_check  # noqa: E402
+from stage import DEFAULT_IGNORE, build_waits, gate_check, gate_denials, zone_gate_check  # noqa: E402
 
 NOBODY_WRITES = ("is not written by any agent of the flow (plan, configuration, decision archive or generated map). "
                  "If it has to change, return the blocked status your schema allows (BLOCKED for an implementer, "
@@ -375,24 +375,24 @@ def require_claim(data, agent_id, owner_id):
                   "(or QA, AT, REVIEW, DOCS)." + outside_repo_hint(data.get("cwd")))
 
 def whole_commands(cmd):
-    """(the command's arguments up to its first shell operator, the acceptance entity, the verify commands by phase),
-    or None when the command or the manifest cannot be read: then nothing is judged."""
+    """(the command's arguments up to its first shell operator, the manifest, its verify commands by phase), or None
+    when the command or the manifest cannot be read: then nothing is judged."""
     try:
         head, manifest = compat.split(HEAD_RE.split(cmd, 1)[0]), load_manifest()
         verify = manifest.get("verify", {})
-        return head, at_entity(manifest), verify if isinstance(verify, dict) else {}
+        return head, manifest, verify if isinstance(verify, dict) else {}
     except (ManifestError, OSError, ValueError):
         return None
 
 def whole_suite_rule(owner_id, cmd):
     """A whole manifest command typed by an agent (designs 0037, 0044): the writers are sent to the run's acceptance
     tests (the whole test suite is refused too) and QA to the suite, both reused on unchanged code; any other whole
-    run is let through and counted. A subset of a command is never judged. Only acceptance.build.by may build (0088)."""
+    run is let through and counted. A subset of a command is never judged. The builder's peers never build (0088)."""
     found = whole_commands(cmd)
     if not found:
         return
-    head, at, verify = found
-    acceptance, build = at["command"], at["build"] if isinstance(at["build"], dict) else {}
+    head, manifest, verify = found
+    acceptance = at_entity(manifest)["command"]
 
     def whole(command):
         try:
@@ -400,9 +400,9 @@ def whole_suite_rule(owner_id, cmd):
         except ValueError:
             return False
     writer = owner_id == "AT" or bool(WP_ID_RE.fullmatch(owner_id))
-    if WP_ID_RE.fullmatch(owner_id) and isinstance(build.get("by"), str) and owner_id != build["by"] \
-            and whole(verify.get("build")):
-        block(f"{owner_id}: command blocked, {build['by']} builds the acceptance output (acceptance.build.by): {cmd}")
+    if build_waits(manifest, owner_id) and whole(verify.get("build")):  # before the builder's output exists
+        block(f"{owner_id}: command blocked, {at_entity(manifest)['build']['by']} builds the acceptance output "
+              f"(acceptance.build.by) in a later or the same wave: {cmd}")
     if writer and whole(verify.get("tests")):  # design 0044: never the whole suite in a wave
         block(f"{owner_id}: command blocked, the whole suite runs at verification after the wave: run your own tests "
               f"(a file or a selection) or `{AGENT_ACCEPTANCE}`: {cmd}")

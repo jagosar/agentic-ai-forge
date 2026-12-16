@@ -102,14 +102,15 @@ class BuilderTests(unittest.TestCase):
     def bash(self, command, owner):
         return self.repo.run("hook", stdin=json.dumps(bash_payload(command)), env={"AGENTIC_WP": owner})
 
-    def test_ac_005_a_package_that_is_not_the_builder_cannot_build(self):
-        r = self.bash(BUILD, "WP-03")
+    def test_ac_005_a_peer_of_the_builder_cannot_build(self):
+        r = self.bash(BUILD, "WP-01")  # wave 1, as the builder WP-02
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn("WP-02 builds the acceptance output (acceptance.build.by)", r.stderr)
 
-    def test_ac_005_the_builder_and_other_commands_pass(self):
+    def test_ac_005_the_builder_a_later_wave_and_other_commands_pass(self):
         self.assertEqual(self.bash(BUILD, "WP-02").returncode, 0)
-        self.assertEqual(self.bash(f"{PY} -m unittest tests.test_a", "WP-03").returncode, 0)
+        self.assertEqual(self.bash(BUILD, "WP-03").returncode, 0, "wave 2 rebuilds a stale output")
+        self.assertEqual(self.bash(f"{PY} -m unittest tests.test_a", "WP-01").returncode, 0)
 
 
 class SiblingWorktreeTests(WorktreeCase):
