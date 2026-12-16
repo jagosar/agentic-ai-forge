@@ -41,6 +41,13 @@ class ToolchainTests(unittest.TestCase):
                 self.assertIn(rel, found[0])
                 self.assertIn(WARNING, found[0])
 
+    def test_ac_001_a_windows_toolchain_with_its_extension_warns_under_the_manifest_s_name(self):
+        for ext in (".exe", ".cmd", ".bat"):
+            with self.subTest(ext=ext):
+                found = self.warnings(manifest(), {GO + ext: "MZ", "svc/gen_test.go": f'exec.Command("{GO}{ext}")\n'})
+                self.assertEqual(len(found), 1, found)
+                self.assertIn(WARNING, found[0])
+
     def test_ac_001_path_tools_code_files_and_missing_toolchains_do_not(self):
         quiet = (
             (manifest("go test ./..."), {"svc/gen_test.go": 'exec.Command("go", "run")\n'}),
@@ -56,6 +63,8 @@ class BriefTests(unittest.TestCase):
     def test_ac_002_the_test_author_resolves_tools_as_production_code_does(self):
         text = (BIN.parent / "agents" / "test-author.md").read_text(encoding="utf-8")
         self.assertIn("never by a fixed repo-relative path", text)
+        for rule in range(1, 10):
+            self.assertIn(f"\n{rule}. **", text, f"rule {rule} is kept")
 
 
 if __name__ == "__main__":

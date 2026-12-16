@@ -46,7 +46,9 @@ docs/how-it-works.md              WP-01
 |---|---|---|---|
 | The lint warning, same family | `.claude/bin/lint_scan.py:53-67` | A list of warning strings, `source_files()` | read |
 | Test paths | `.claude/bin/core.py:135-136` | `TEST_PATH_RE` | read |
-| validate's warnings | `.claude/bin/agentic.py:281-295` | Concatenated lists printed as `warning:` | read |
+| validate's warnings | `.claude/bin/agentic.py:282-289` | Concatenated lists printed as `warning:` | read |
+| Splitting a command | `.claude/bin/compat.py:89-93` | `compat.split` turns Windows backslashes into forward slashes | read |
+| The test fixture | `.claude/bin/test_agentic.py:34-75` | `Repo(manifest)`, `repo.write`, `repo.run("validate")`, `MANIFEST` | read |
 
 ## 6. Contracts between modules
 
@@ -58,7 +60,7 @@ def toolchain_warnings(manifest, files=None):  # -> ["<test files> run the repos
 
 ## 7. Conventions
 The flow's own style wins over `.claude/rules/agentic/python.md`:
-- no type annotations;
+- no type annotations in `lint_scan.py` and `agentic.py`, as the rest of them;
 - standard library only;
 - lines up to 120 characters, functions up to 60 lines, files up to 800 lines.
 
@@ -69,14 +71,14 @@ The flow's own style wins over `.claude/rules/agentic/python.md`:
 - AC-001 · A test that runs the repo toolchain by its path warns
   - Scenario: `verify.tests` is `tools/go/bin/go test ./...` and the file `tools/go/bin/go` exists.
   - Action: `agentic.py validate`, with `svc/gen_test.go` naming `"tools/go/bin/go"`, or with `svc/join_test.go` joining `"tools", "go", "bin", "go"`.
-  - Expected: exit 0, and exactly one warning that names the test file and says `run the repository's toolchain tools/go/bin/go by its path`.
-  - Must not: warn when the manifest runs `go` from `PATH`, when only a code file names the path, or when the toolchain file does not exist.
+  - Expected: exit 0, and exactly one warning that names the test file and says `run the repository's toolchain tools/go/bin/go by its path`. The same holds when only `tools/go/bin/go.exe`, `.cmd` or `.bat` exists (Windows adds the extension), and the warning keeps the manifest's spelling.
+  - Must not: warn when the manifest runs `go` from `PATH`, when only a code file names the path, or when no such file exists with or without those extensions.
   - Check: `test_cycle_zza.py`.
   - WP: WP-01
 
 - AC-002 · The test-author resolves tools as the production code does
   - Expected: `test-author.md` says `never by a fixed repo-relative path`.
-  - Must not: drop the existing rules.
+  - Must not: drop rules 1 to 9 (the test checks that each `N. **` line is still there).
   - Check: `test_cycle_zza.py`.
   - WP: WP-01
 
@@ -95,7 +97,7 @@ The flow's own style wins over `.claude/rules/agentic/python.md`:
   "allow_bash": ["Bash(python3 -m unittest:*)"],
   "acceptance": {"files": [".claude/bin/test_cycle_zza.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zza.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
-  "docs": {"files": ["docs/assets/"], "codemap": null},
+  "docs": {"files": [], "codemap": null},
   "pins": {"literals": [], "untouched": [{"file": "acceptance/test_docs.py", "reason": "it checks only that README links docs/how-it-works.md, which stays"}, {"file": "bench/acceptance/test_acceptance_bench.py", "reason": "it reads the version from plugin.json, whatever it is"}, {"file": "bench/test_bench.py", "reason": "it writes its own plugin.json in a temp dir"}]},
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
@@ -116,4 +118,5 @@ The flow's own style wins over `.claude/rules/agentic/python.md`:
 ## 11. Risks and open questions
 - A test that builds the path another way (a variable per part, string formatting) is not caught. The test-author rule covers that case.
 - `validate` runs before wave 0, so it warns about tests from earlier cycles. The cycle where this happened twice in a row is exactly that case.
+- Only the first word of a command is read: `FOO=1 tools/go/bin/go test`, `cd svc && ../tools/go/bin/go` and `sh -c "..."` are not detected.
 - Rollback: install 2.32.1.

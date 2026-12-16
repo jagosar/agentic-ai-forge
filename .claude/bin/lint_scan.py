@@ -12,6 +12,7 @@ from core import ROOT, TEST_PATH_RE, source_files
 
 BASH_RULE_RE = re.compile(r"^Bash\((.*?)(?::\*)?\)$")
 MAX_TEST_FILES = 3
+WINDOWS_EXTS = ("", ".exe", ".cmd", ".bat")  # Windows runs tools/go/bin/go.exe when a command says tools/go/bin/go
 
 # (linter, the word its command holds, the config file names that configure it)
 LINTERS = (
@@ -80,17 +81,20 @@ def _toolchains(manifest):
         except (ValueError, IndexError):
             continue
         program = program[2:] if program.startswith("./") else program
-        if "/" in program and not program.startswith("/") and ".." not in program and (ROOT / program).is_file():
+        exists = any((ROOT / (program + ext)).is_file() for ext in WINDOWS_EXTS)
+        if "/" in program and not program.startswith("/") and ".." not in program and exists:
             found.add(program)
     return sorted(found)
 
 
 def _names(text, program):
-    """The text names the program's path whole, or as its parts quoted in a row (filepath.Join(root, "tools", ...))."""
+    """The text names the program's path whole, or as its parts quoted in a row (filepath.Join(root, "tools", ...)),
+    with or without a Windows extension."""
     parts = program.split("/")
     joined = r"""['"]\s*,\s*['"]""".join(map(re.escape, parts))
     whole = r"[/\\]+".join(map(re.escape, parts))
-    return re.search(rf"""['"]{joined}['"]|(?<![\w.-]){whole}(?![\w.-])""", text) is not None
+    ext = r"(?:\.(?:exe|cmd|bat))?"
+    return re.search(rf"""['"]{joined}{ext}['"]|(?<![\w.-]){whole}{ext}(?![\w.-])""", text) is not None
 
 
 def toolchain_warnings(manifest, files=None):
