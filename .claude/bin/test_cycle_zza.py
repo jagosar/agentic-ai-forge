@@ -5,6 +5,7 @@ AC-001 .. AC-002 of docs/architecture/0089-toolchain-in-tests.md.
 
 Run: python3 -m unittest discover -s .claude/bin -p test_cycle_zza.py
 """
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -56,6 +57,18 @@ class ToolchainTests(unittest.TestCase):
                 found = self.warnings(plan, {GO: "#!/bin/sh\n", "svc/gen_test.go": f'exec.Command("{GO}")\n'})
                 self.assertEqual(len(found), 1, found)
 
+    def test_ac_001_a_committed_script_exists_on_ci_and_does_not_warn(self):
+        repo = Repo(manifest())
+        self.addCleanup(repo.cleanup)
+        repo.write(GO, "#!/bin/sh\n")
+        repo.write("svc/gen_test.go", f'exec.Command("{GO}")\n')
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(git + ["add", GO], cwd=repo.dir, check=True)
+        subprocess.run(git + ["commit", "-qm", "toolchain"], cwd=repo.dir, check=True)
+        r = repo.run("validate")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("toolchain", r.stdout)
+
     def test_ac_001_path_tools_code_files_and_missing_toolchains_do_not(self):
         quiet = (
             (manifest("go test ./..."), {"svc/gen_test.go": 'exec.Command("go", "run")\n'}),
@@ -69,10 +82,8 @@ class ToolchainTests(unittest.TestCase):
 
 class BriefTests(unittest.TestCase):
     def test_ac_002_every_agent_s_common_rules_resolve_tools_as_production_code_does(self):
-        for rel in ("rules-library/common.md", "rules/agentic/common.md"):
-            with self.subTest(rel=rel):
-                text = (BIN.parent / rel).read_text(encoding="utf-8")
-                self.assertIn("never by a fixed repo-relative path", text)
+        text = (BIN.parent / "rules-library" / "common.md").read_text(encoding="utf-8")  # rules-sync installs it
+        self.assertIn("never by a fixed repo-relative path", text)
 
     def test_ac_002_the_test_author_resolves_tools_as_production_code_does(self):
         text = (BIN.parent / "agents" / "test-author.md").read_text(encoding="utf-8")

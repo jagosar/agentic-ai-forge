@@ -8,7 +8,7 @@ Executed by hand by the maintainer, tests first: `test_cycle_zza.py` failed on m
 In cycles 41 and 42 of xmm-next, every verify phase was green on Windows, but the MR pipeline on Linux failed with `fork/exec .../tools/go/bin/go: no such file or directory`. The failing test ran the repository's own toolchain by its repo-relative path, and that binary exists only on the developer's system.
 
 After this change:
-- `validate` warns when a test file names a repo-relative program that the manifest's commands run (`verify`, `acceptance.command`, and the `allow_bash` of the packages, the acceptance tests and QA) and that exists as a file. A name counts either whole, or as its parts quoted in a row (`filepath.Join(root, "tools", "go", "bin", "go")`).
+- `validate` warns when a test file names a repo-relative program that the manifest's commands run (`verify`, `acceptance.command`, and the `allow_bash` of the packages, the acceptance tests and QA) and that exists here as a file git does not track (a committed script reaches CI with the checkout; a downloaded toolchain does not). A name counts either whole, or as its parts quoted in a row (`filepath.Join(root, "tools", "go", "bin", "go")`).
 - The test-author's rule 10 says to resolve tools the way the production code does: from `PATH` or an environment variable.
 
 Reproduction: on 8053a3a, a repo whose `verify.tests` is `tools/go/bin/go test ./...`, with `svc/gen_test.go` holding `exec.Command("tools/go/bin/go", "run", ".")`, makes `validate` exit 0 with no warning about it.
@@ -18,7 +18,7 @@ Reproduction: on 8053a3a, a repo whose `verify.tests` is `tools/go/bin/go test .
 ### Included
 - `lint_scan.py`: `toolchain_warnings(manifest, files=None)`, `_toolchains` and `_names`.
 - `agentic.py`: the warning in `cmd_validate`.
-- `test-author.md`: rule 10, and the same line in the common rules (`.claude/rules-library/common.md` and its installed copy), so implementers and QA get it too.
+- `test-author.md`: rule 10, and the same line in the common rules (`.claude/rules-library/common.md`, which rules-sync installs), so implementers and QA get it too.
 - How-it-works, `NOTES["2.33.0"]`, `plugin.json` and the budget.
 
 ### Excluded (non-goals)
@@ -34,7 +34,6 @@ Python 3.9+ standard library, `unittest`. See section 7.
 .claude/bin/agentic.py            WP-01  the warning in validate
 .claude/agents/test-author.md     WP-01  rule 10
 .claude/rules-library/common.md   WP-01  the same rule for every agent
-.claude/rules/agentic/common.md   WP-01  its installed copy (rules-sync)
 docs/how-it-works.md              WP-01
 .claude/bin/upgrade_notes.py      WP-01  NOTES["2.33.0"]
 .claude-plugin/plugin.json        WP-01  2.33.0
@@ -74,7 +73,7 @@ The flow's own style wins over `.claude/rules/agentic/python.md`:
   - Scenario: `verify.tests` is `tools/go/bin/go test ./...` and the file `tools/go/bin/go` exists.
   - Action: `agentic.py validate`, with `svc/gen_test.go` naming `"tools/go/bin/go"`, or with `svc/join_test.go` joining `"tools", "go", "bin", "go"`.
   - Expected: exit 0, and exactly one warning that names the test file and says `run the repository's toolchain tools/go/bin/go by its path`. The same holds when only `tools/go/bin/go.exe`, `.cmd` or `.bat` exists (Windows adds the extension), and the warning keeps the manifest's spelling.
-  - Must not: warn when the manifest runs `go` from `PATH`, when only a code file names the path, or when no such file exists with or without those extensions.
+  - Must not: warn when the manifest runs `go` from `PATH`, when only a code file names the path, when no such file exists with or without those extensions, or when git tracks it.
   - Check: `test_cycle_zza.py`.
   - WP: WP-01
 
@@ -103,7 +102,7 @@ The flow's own style wins over `.claude/rules/agentic/python.md`:
   "pins": {"literals": [], "untouched": [{"file": "acceptance/test_docs.py", "reason": "it checks only that README links docs/how-it-works.md, which stays"}, {"file": "bench/acceptance/test_acceptance_bench.py", "reason": "it reads the version from plugin.json, whatever it is"}, {"file": "bench/test_bench.py", "reason": "it writes its own plugin.json in a temp dir"}]},
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
-     "files": [".claude/bin/lint_scan.py", ".claude/bin/agentic.py", ".claude/agents/test-author.md", ".claude/rules-library/common.md", ".claude/rules/agentic/common.md", "docs/how-it-works.md", ".claude/bin/upgrade_notes.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
+     "files": [".claude/bin/lint_scan.py", ".claude/bin/agentic.py", ".claude/agents/test-author.md", ".claude/rules-library/common.md", "docs/how-it-works.md", ".claude/bin/upgrade_notes.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
      "acs": ["AC-001", "AC-002"], "mirror": [".claude/bin/lint_scan.py:53-67"]}
   ]
 }
@@ -121,4 +120,5 @@ The flow's own style wins over `.claude/rules/agentic/python.md`:
 - A test that builds the path another way (a variable per part, string formatting) is not caught. The test-author rule covers that case.
 - `validate` runs before wave 0, so it warns about tests from earlier cycles. The cycle where this happened twice in a row is exactly that case.
 - Only the first word of a command is read: `FOO=1 tools/go/bin/go test`, `cd svc && ../tools/go/bin/go` and `sh -c "..."` are not detected.
+- Any mention of the path in a test file counts, not only a call: a test that reads an untracked toolchain's text would warn too (rare; it is a warning).
 - Rollback: install 2.32.1.

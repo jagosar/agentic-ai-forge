@@ -6,6 +6,7 @@ and the standard library.
 """
 import fnmatch
 import re
+import subprocess
 
 import compat
 from core import ROOT, TEST_PATH_RE, at_entity, qa_entity, source_files
@@ -70,19 +71,20 @@ def lint_warnings(manifest, files=None):
 
 def _toolchains(manifest):
     """The repo-relative programs the manifest's commands run (verify, acceptance, the allow_bash of the packages, the
-    acceptance tests and QA, as sync_permissions reads them) that exist as files."""
+    acceptance tests and QA, as sync_permissions reads them) that exist here as files git does not track: a committed
+    script reaches CI with the checkout, a downloaded toolchain does not."""
     verify = manifest.get("verify") if isinstance(manifest.get("verify"), dict) else {}
     acceptance = manifest.get("acceptance") if isinstance(manifest.get("acceptance"), dict) else {}
     allowed = [*manifest.get("allow_bash", []), *at_entity(manifest)["allow_bash"], *qa_entity(manifest)["allow_bash"]]
     rules = [m.group(1) for r in allowed if isinstance(r, str) for m in [BASH_RULE_RE.match(r)] if m]
-    found = set()
+    found, tracked = set(), _tracked()
     for command in [*verify.values(), acceptance.get("command"), *rules]:
         try:
             program = compat.split(command)[0] if isinstance(command, str) and command.strip() else ""
         except (ValueError, IndexError):
             continue
         program = program[2:] if program.startswith("./") else program
-        exists = any((ROOT / (program + ext)).is_file() for ext in WINDOWS_EXTS)
+        exists = any((ROOT / (program + ext)).is_file() and program + ext not in tracked for ext in WINDOWS_EXTS)
         if "/" in program and not program.startswith("/") and ".." not in program and exists:
             found.add(program)
     return sorted(found)
@@ -119,3 +121,12 @@ def _read(rel):
         return (ROOT / rel).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return ""
+
+
+def _tracked():
+    """The files git tracks, or an empty set when there is no git."""
+    try:
+        out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True).stdout
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return set()
+    return {p for p in out.decode("utf-8", "replace").split("\0") if p}
