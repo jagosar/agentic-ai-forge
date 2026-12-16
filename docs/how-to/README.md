@@ -183,6 +183,7 @@ python3 .claude/bin/agentic.py doctor [--fix]          # what the flow left stal
 python3 .claude/bin/agentic.py plan-picture            # the manifest as a picture in .claude/state/plan.html
 python3 .claude/bin/agentic.py docs-check              # links, anchors and paths in the documentation
 python3 .claude/bin/agentic.py install ../other-repo   # installs or updates the flow in another repo
+python3 .claude/bin/agentic.py update ../other-repo    # install, then validate --finished and quality there; no commit
 python3 .claude/bin/agentic.py briefs                  # writes each agent's slice of architecture.md in .claude/state/briefs/
 python3 .claude/bin/agentic.py status                  # the ledger: every agent and stage, with tokens and cost; `stats`: the run history
 python3 .claude/bin/agentic.py stop [WP-02]            # stops every running agent, or only the one named; `release [QA]` frees its claim

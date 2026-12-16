@@ -1,6 +1,6 @@
 """Acceptance tests of design 0088 (lot P1 of #244): validate checks that the 6.N sections a package cites exist (issue
 280), prints ready-to-paste reach entries (issue 281) and warns when a criterion names a file no package owns (issue
-284). AC-001 .. AC-004 of docs/architecture/0088-lot-p1-244.md.
+284), and more of the lot. AC-001 .. AC-007 of docs/architecture/0088-lot-p1-244.md.
 
 Run: python3 -m unittest discover -s .claude/bin -p test_cycle_zz.py
 """

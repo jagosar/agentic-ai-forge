@@ -56,6 +56,7 @@ Python 3.9+ standard library and Node built-ins, `unittest` and `node test_workf
 .claude/commands/architect.md          WP-01  reach and the new checks
 docs/how-it-works.md                   WP-01
 docs/how-to/plugin.md                  WP-01  update
+docs/how-to/README.md                  WP-01  update in the command list
 .claude/bin/upgrade_notes.py           WP-01  NOTES["2.32.0"]
 .claude-plugin/plugin.json             WP-01  2.32.0
 .claude/flow-budget.json               WP-01  code_lines and prompt_bytes from test_lean; 0088 in the why
@@ -72,8 +73,8 @@ docs/how-to/plugin.md                  WP-01  update
 | Whole-command rule | `.claude/bin/guardrail.py:377-415` | `whole(command)` compares the split head with the split command | read |
 | Write outside the repo | `.claude/bin/guardrail.py:460-470` | `block(...)` | read |
 | Linked worktree | `.claude/bin/hook.py:44-63` | `linked_worktree(start, project)` | read |
-| Audit loop | `.claude/workflows/agentic-implement.js:1336-1360` | Revise once, then stop (old behaviour) | read |
-| Pending items | `.claude/workflows/agentic-implement.js:485-495` | `needsItem` and the pending lists | read |
+| Audit loop | `.claude/workflows/agentic-implement.js:1336-1360` | Revise once, then pending (design 0088) | read |
+| Pending items | `.claude/workflows/agentic-implement.js:482-495` | `needsItem` and the pending lists | read |
 | Install | `.claude/bin/installer.py:144-190` | `install`, and the report's validate | read |
 
 ## 6. Contracts between modules
@@ -92,8 +93,9 @@ def reach_entries(findings):  # -> '"reach": [{"ac", "file", "reason": "TODO: ..
 # agentic.py
 def dated_plan_findings(manifest, text, finished):  # -> (errors, warnings); finished: errors become
 #   "finished plan: ..." warnings
-# update [DIR] [--allow-dirty]: lines "update: <step>: OK|FAILED|skipped (...)", then "UPDATE: OK (nothing
-#   committed)" (exit 0) or "UPDATE: FAILED: <step>" (exit 1)
+# update [DIR] [--allow-dirty]: install's own output first (a refusal of install, such as a dirty target or a run in
+#   progress, exits 1 there, before any UPDATE line); then one line per step, "update: validate --finished: ..." and
+#   "update: quality: OK|FAILED", then "UPDATE: OK (nothing committed)" (exit 0) or "UPDATE: FAILED: <step>" (exit 1)
 # installer.py
 def update(target, allow_dirty=False):  # -> 0 or 1
 # guardrail: a WP other than acceptance.build.by typing verify.build whole is refused with
@@ -161,7 +163,7 @@ The flow's own style wins over `.claude/rules/agentic/python.md` and `typescript
 
 - AC-007 · update
   - Expected:
-    - a finished plan with a dead mirror: exit 0, `update: validate --finished: OK (1 finished-plan warning)`, `update: quality: OK`, `UPDATE: OK (nothing committed)`, and the commit count unchanged;
+    - a finished plan whose `mirror` names a file that does not exist: exit 0, `update: validate --finished: OK (1 finished-plan warning)`, `update: quality: OK`, `UPDATE: OK (nothing committed)`, and the commit count unchanged;
     - an invalid plan: exit 1 and `UPDATE: FAILED: validate --finished`;
     - no plan: validate is skipped;
     - `--force`: refused with the usage text.
@@ -172,7 +174,7 @@ The flow's own style wins over `.claude/rules/agentic/python.md` and `typescript
 - AC-008 · An open audit finding goes to a person
   - Expected: in the simulator, an audit that stays FAIL lets the waves run. `pending` holds `{type: needs validation, source: test-auditor, kind: weak test, claim, fact}` with no severity, and `test_audit.rounds` is 2. Both engines agree on every conformance scenario.
   - Must not: stop wave 0; block on the item.
-  - Check: `node .claude/bin/test_workflow.mjs`; `test_pipeline.py`.
+  - Check: `node .claude/bin/test_workflow.mjs`; `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`. Its test lives in `test_workflow.mjs`, which WP-01 owns (the simulator is the flow's own), so `acceptance.command` does not run it; `verify.lint` does.
   - WP: WP-01
 
 ### Work packages
@@ -197,7 +199,7 @@ The flow's own style wins over `.claude/rules/agentic/python.md` and `typescript
   "pins": {"literals": ["still weak after one revision"], "untouched": [{"file": "acceptance/test_docs.py", "reason": "it checks only that README links docs/how-it-works.md, which stays"}, {"file": "bench/acceptance/test_acceptance_bench.py", "reason": "it reads the version from plugin.json, whatever it is"}, {"file": "bench/test_bench.py", "reason": "it writes its own plugin.json in a temp dir"}]},
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
-     "files": [".claude/bin/plan_text.py", ".claude/bin/plan_rules.py", ".claude/bin/agentic.py", ".claude/bin/installer.py", ".claude/bin/guardrail.py", ".claude/bin/core.py", ".claude/workflows/agentic-implement.js", ".claude/bin/pipeline.py", ".claude/bin/pipeline_parts.py", ".claude/bin/test_workflow.mjs", ".claude/bin/test_definitions.py", ".claude/commands/architect.md", "docs/how-it-works.md", "docs/how-to/plugin.md", ".claude/bin/upgrade_notes.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
+     "files": [".claude/bin/plan_text.py", ".claude/bin/plan_rules.py", ".claude/bin/agentic.py", ".claude/bin/installer.py", ".claude/bin/guardrail.py", ".claude/bin/core.py", ".claude/workflows/agentic-implement.js", ".claude/bin/pipeline.py", ".claude/bin/pipeline_parts.py", ".claude/bin/test_workflow.mjs", ".claude/bin/test_definitions.py", ".claude/commands/architect.md", "docs/how-it-works.md", "docs/how-to/plugin.md", "docs/how-to/README.md", ".claude/bin/upgrade_notes.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
      "acs": ["AC-001", "AC-002", "AC-003", "AC-004", "AC-005", "AC-006", "AC-007", "AC-008"],
      "mirror": [".claude/bin/plan_rules.py:30-78", ".claude/bin/guardrail.py:387-415"]}
   ]
@@ -222,4 +224,5 @@ The flow's own style wins over `.claude/rules/agentic/python.md` and `typescript
 - A citation written another way ("see 6.7") is not checked.
 - A build command typed with extra arguments is not refused (the same limit as the whole-suite rule).
 - #283: a weak test that is truly weak now lets a run end OK with a needs-validation item. The receipt and the pending list show it.
+- `guardrail.py` (800 lines) and the workflow (1430 lines) have no room left: a fix that grows them needs a cut, since only a person raises `.claude/quality-baseline.json`.
 - Rollback: install 2.31.0.
