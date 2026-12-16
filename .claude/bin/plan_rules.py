@@ -36,17 +36,22 @@ def version_errors(manifest):
     if not isinstance(reach, list) or not all(isinstance(r, dict) and all(isinstance(r.get(k), str) and r[k].strip()
                                                                           for k in REACH_KEYS) for r in reach):
         errors.append('reach: a list of {"ac", "file", "reason"}, each a non-empty string.')
-    elif any(r["reason"].strip().upper().startswith(TODO) for r in reach):
-        todo = next(r["ac"] for r in reach if r["reason"].strip().upper().startswith(TODO))
-        errors.append(f"reach: replace the TODO reason of {todo} with how its test tolerates the missing file.")
+    elif any(_placeholder(r["reason"]) for r in reach):
+        unwritten = next(r["ac"] for r in reach if _placeholder(r["reason"]))
+        errors.append(f"reach: write the reason of {unwritten}: how its test tolerates the missing file.")
     return errors
 
 
 REACH_KEYS = ("ac", "file", "reason")
-TODO = "TODO"
+PLACEHOLDER = "<write how its test tolerates {file} missing until wave {wave}>"  # design 0088: validate refuses it
 REACH_RE = re.compile(r"^(AC-\d+) \(.*?\) names (\S+), a file of \S+ in wave (\d+)")
 REACH_HOW = (" (declare in the manifest's reach how its test tolerates the missing file, or move the criterion or the "
              "package to the right wave)")
+
+
+def _placeholder(reason):
+    text = reason.strip()
+    return text.startswith("<") and text.endswith(">")
 
 
 def _reach_key(finding):
@@ -56,10 +61,10 @@ def _reach_key(finding):
 
 def reach_entries(findings):
     """Design 0088 (issue 281): the reach line to paste into the manifest for these wave-reach findings, each with a
-    TODO reason that validate refuses until the architect writes how the test tolerates the missing file."""
+    placeholder reason that validate refuses until the architect writes how the test tolerates the missing file."""
     found = [REACH_RE.match(f) for f in findings]
     entries = [{"ac": m.group(1), "file": m.group(2),
-                "reason": f"{TODO}: how its test tolerates {m.group(2)} missing until wave {m.group(3)}"}
+                "reason": PLACEHOLDER.format(file=m.group(2), wave=m.group(3))}
                for m in found if m]
     return f'"reach": {json.dumps(entries)}' if entries else ""
 

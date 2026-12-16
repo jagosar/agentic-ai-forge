@@ -29,7 +29,6 @@ STOP_TABLE = (
     ("the test-author's fix did not pass", "project"),
     ("the test-author's repair of old tests did not pass", "project"),
     ("the existing suite is not green before the refactor", "project"),
-    ("the acceptance tests are still weak", "project"),
     ("pipeline-plan failed: the manifest is not valid", "project"),
     ("the fix ended with blockers", "project"),
     ("the test-author cannot test some criterion", "project"),

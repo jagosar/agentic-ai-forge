@@ -7,7 +7,7 @@ Executed by hand by the maintainer, tests first: every test of `test_cycle_zz.py
 
 Seven field issues from xmm-next (cycles 43 and 44), relayed through #244:
 - **#280:** `validate` did not check that the `6.N` sections a package cites exist. After this change, a package citing a section with no `### N.M` heading is an error, and a warning for a plan written before 2.32.0.
-- **#281:** wave-reach findings had no ready answer. After this change, `validate` prints the `reach` line to paste. Each entry carries a `TODO` reason, which `validate` refuses until it is written. The architect is told to fill `reach`.
+- **#281:** wave-reach findings had no ready answer. After this change, `validate` prints the `reach` line to paste. Each entry carries a `<write how ...>` placeholder reason, which `validate` refuses until it is written. The architect is told to fill `reach`.
 - **#284:** `validate` warns when a criterion names an existing file that no zone owns.
 - **#207:** the hook now refuses `verify.build` to any package other than `acceptance.build.by`.
 - **#202:** stays by design (user's choice). A write into a sibling worktree is still refused, now with a hint that names the worktree and says to start the session there.
@@ -23,7 +23,7 @@ Reproduction, on c0bce2e:
 
 ### Included
 - `plan_text.py` (new): `missing_sections(text)` and `unowned_files(manifest, text)`.
-- `plan_rules.py`: the `sections` rule dated 2.32.0, `dated_findings`, `reach_entries`, and the refusal of a `TODO` reason.
+- `plan_rules.py`: the `sections` rule dated 2.32.0, `dated_findings`, `reach_entries`, and the refusal of a placeholder reason.
 - `agentic.py`: `dated_plan_findings`, the new warnings in `cmd_validate`, `cmd_update`, and the usage text.
 - `installer.py`: `update`, and `plan_text` in `INSTALL_BIN`.
 - `guardrail.py`: the builder rule in `whole_suite_rule`, and the sibling-worktree hint on a write outside the repo. `core.py`: `sibling_worktree_hint`.
@@ -43,7 +43,7 @@ Python 3.9+ standard library and Node built-ins, `unittest` and `node test_workf
 ## 4. Repository structure
 ```
 .claude/bin/plan_text.py               WP-01  new: missing_sections, unowned_files
-.claude/bin/plan_rules.py              WP-01  sections rule, dated_findings, reach_entries, TODO refusal
+.claude/bin/plan_rules.py              WP-01  sections rule, dated_findings, reach_entries, placeholder refusal
 .claude/bin/agentic.py                 WP-01  dated_plan_findings, cmd_validate, cmd_update, usage
 .claude/bin/installer.py               WP-01  update; plan_text installed
 .claude/bin/guardrail.py               WP-01  builder rule; sibling hint
@@ -51,6 +51,7 @@ Python 3.9+ standard library and Node built-ins, `unittest` and `node test_workf
 .claude/workflows/agentic-implement.js WP-01  auditPending
 .claude/bin/pipeline.py                WP-01  audit_pending
 .claude/bin/pipeline_parts.py          WP-01  weak_test
+.claude/bin/run_history.py             WP-01  the stop row of the old audit stop goes (no engine emits it)
 .claude/bin/test_workflow.mjs          WP-01  the audit test now expects the run to go on
 .claude/bin/test_definitions.py        WP-01  47 commands
 .claude/commands/architect.md          WP-01  reach and the new checks
@@ -88,8 +89,8 @@ def unowned_files(manifest, text):  # -> ["AC-001 names src/x.py, a file no pack
 # plan_rules.py
 RULES_SINCE["sections"] == "2.32.0"
 def dated_findings(manifest, rule, findings):  # -> (errors, warnings)
-def reach_entries(findings):  # -> '"reach": [{"ac", "file", "reason": "TODO: ..."}]' or ""
-# version_errors: a reach reason that starts with TODO -> "reach: replace the TODO reason of AC-NNN ..."
+def reach_entries(findings):  # -> '"reach": [{"ac", "file", "reason": "<write how ...>"}]' or ""
+# version_errors: a reach reason inside <...> -> "reach: write the reason of AC-NNN: ..."
 # agentic.py
 def dated_plan_findings(manifest, text, finished):  # -> (errors, warnings); finished: errors become
 #   "finished plan: ..." warnings
@@ -130,7 +131,7 @@ The flow's own style wins over `.claude/rules/agentic/python.md` and `typescript
   - WP: WP-01
 
 - AC-002 · Reach entries to paste
-  - Expected: a wave-reach error prints `"reach": [{"ac": "AC-001", "file": "src/c.py", "reason": "TODO: ..."}]`. A pasted `TODO` reason exits 1 with `reach: replace the TODO reason of AC-001`.
+  - Expected: a wave-reach error prints `"reach": [{"ac": "AC-001", "file": "src/c.py", "reason": "<write how its test tolerates src/c.py missing until wave 2>"}]`. A pasted placeholder exits 1 with `reach: write the reason of AC-001`.
   - Must not: accept an unwritten reason.
   - Check: `test_cycle_zz.py`.
   - WP: WP-01
@@ -199,7 +200,7 @@ The flow's own style wins over `.claude/rules/agentic/python.md` and `typescript
   "pins": {"literals": ["still weak after one revision"], "untouched": [{"file": "acceptance/test_docs.py", "reason": "it checks only that README links docs/how-it-works.md, which stays"}, {"file": "bench/acceptance/test_acceptance_bench.py", "reason": "it reads the version from plugin.json, whatever it is"}, {"file": "bench/test_bench.py", "reason": "it writes its own plugin.json in a temp dir"}]},
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
-     "files": [".claude/bin/plan_text.py", ".claude/bin/plan_rules.py", ".claude/bin/agentic.py", ".claude/bin/installer.py", ".claude/bin/guardrail.py", ".claude/bin/core.py", ".claude/workflows/agentic-implement.js", ".claude/bin/pipeline.py", ".claude/bin/pipeline_parts.py", ".claude/bin/test_workflow.mjs", ".claude/bin/test_definitions.py", ".claude/commands/architect.md", "docs/how-it-works.md", "docs/how-to/plugin.md", "docs/how-to/README.md", ".claude/bin/upgrade_notes.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
+     "files": [".claude/bin/plan_text.py", ".claude/bin/plan_rules.py", ".claude/bin/agentic.py", ".claude/bin/installer.py", ".claude/bin/guardrail.py", ".claude/bin/core.py", ".claude/workflows/agentic-implement.js", ".claude/bin/pipeline.py", ".claude/bin/pipeline_parts.py", ".claude/bin/run_history.py", ".claude/bin/test_workflow.mjs", ".claude/bin/test_definitions.py", ".claude/commands/architect.md", "docs/how-it-works.md", "docs/how-to/plugin.md", "docs/how-to/README.md", ".claude/bin/upgrade_notes.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
      "acs": ["AC-001", "AC-002", "AC-003", "AC-004", "AC-005", "AC-006", "AC-007", "AC-008"],
      "mirror": [".claude/bin/plan_rules.py:30-78", ".claude/bin/guardrail.py:387-415"]}
   ]
@@ -216,7 +217,7 @@ The flow's own style wins over `.claude/rules/agentic/python.md` and `typescript
 | #285: no network, no git (user's choice) | Fetching the newest tag | Simpler and testable; the clone already picks the version. |
 | #280: an error, dated 2.32.0 (decided without asking) | A plain warning | The issue asks for an error. Dating it keeps approved plans valid. |
 | #280: a citation needs "section", "§" or "implements" | Any `N.M` number | `Svelte 5.1` or `Python 3.9` would read as sections. |
-| #281: entries with a `TODO` reason that validate refuses (decided without asking) | Entries with a generic reason | A pasted generic reason would hide the decision the issue is about. |
+| #281: entries with a `<write how ...>` placeholder reason that validate refuses (decided without asking) | Entries with a generic reason | A pasted generic reason would hide the decision the issue is about. |
 | #284: a warning on existing files only (decided without asking) | Any path named | New files and outputs would flood the warnings. |
 | plan_text.py as a new module | Adding to manifest_check.py | manifest_check.py is at 799 lines. |
 

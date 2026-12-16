@@ -68,13 +68,13 @@ class ReachEntryTests(Validate):
         line = next(x for x in r.stderr.splitlines() if x.strip().startswith('"reach":'))
         entries = json.loads("{" + line.strip() + "}")["reach"]
         self.assertEqual([(e["ac"], e["file"]) for e in entries], [("AC-001", "src/c.py")])
-        self.assertTrue(entries[0]["reason"].startswith("TODO"), entries)
+        self.assertEqual(entries[0]["reason"], "<write how its test tolerates src/c.py missing until wave 2>")
 
-    def test_ac_002_a_pasted_todo_reason_is_refused(self):
-        todo = {"ac": "AC-001", "file": "src/c.py", "reason": "TODO: how its test tolerates src/c.py"}
-        r = self.run_validate(with_fields(plan(READS), flow_version="2.29.0", reach=[todo]))
+    def test_ac_002_a_pasted_placeholder_reason_is_refused(self):
+        pasted = {"ac": "AC-001", "file": "src/c.py", "reason": "<write how its test tolerates src/c.py>"}
+        r = self.run_validate(with_fields(plan(READS), flow_version="2.29.0", reach=[pasted]))
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("reach: replace the TODO reason of AC-001", r.stderr)
+        self.assertIn("reach: write the reason of AC-001", r.stderr)
 
 
 class UnownedFileTests(Validate):
