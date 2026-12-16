@@ -508,7 +508,7 @@ class StructureTests(unittest.TestCase):
     def test_commands_match_the_docstring(self):
         listed = set(re.findall(r"^  ([a-z][\w-]+)", agentic.__doc__.split("Subcommands:")[1], re.M))
         self.assertEqual(set(agentic.COMMANDS), listed)
-        self.assertEqual(len(agentic.COMMANDS), 46)  # 0052, 0054, 0062, 0069, 0071 and 0086 added commands
+        self.assertEqual(len(agentic.COMMANDS), 47)  # 0052, 0054, 0062, 0069, 0071, 0086 and 0088 added commands
 
     @FLOW_REPO_ONLY  # a project does not carry the flow's own guides
     def test_docs_list_every_module(self):

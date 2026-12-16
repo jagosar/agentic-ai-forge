@@ -3,11 +3,13 @@ rule added after that version only warns for that plan, so an upgrade never turn
 without the key predates it, and is treated as written before every dated rule. It imports only upgrade and the standard
 library; pins_scan imports it.
 """
+import json
 import re
 
 from upgrade import version_key
 
-RULES_SINCE = {"pins": "2.28.0", "reach": "2.29.0"}  # the validate rules that can refuse an older plan
+# The validate rules that can refuse an older plan.
+RULES_SINCE = {"pins": "2.28.0", "reach": "2.29.0", "sections": "2.32.0"}
 NO_VERSION = ("the plan has no flow_version: rules added since it was written only warn; /architect writes it from "
               "`agentic.py stack`")
 
@@ -34,11 +36,15 @@ def version_errors(manifest):
     if not isinstance(reach, list) or not all(isinstance(r, dict) and all(isinstance(r.get(k), str) and r[k].strip()
                                                                           for k in REACH_KEYS) for r in reach):
         errors.append('reach: a list of {"ac", "file", "reason"}, each a non-empty string.')
+    elif any(r["reason"].strip().upper().startswith(TODO) for r in reach):
+        todo = next(r["ac"] for r in reach if r["reason"].strip().upper().startswith(TODO))
+        errors.append(f"reach: replace the TODO reason of {todo} with how its test tolerates the missing file.")
     return errors
 
 
 REACH_KEYS = ("ac", "file", "reason")
-REACH_RE = re.compile(r"^(AC-\d+) \(.*?\) names (\S+), a file of ")
+TODO = "TODO"
+REACH_RE = re.compile(r"^(AC-\d+) \(.*?\) names (\S+), a file of \S+ in wave (\d+)")
 REACH_HOW = (" (declare in the manifest's reach how its test tolerates the missing file, or move the criterion or the "
              "package to the right wave)")
 
@@ -46,6 +52,16 @@ REACH_HOW = (" (declare in the manifest's reach how its test tolerates the missi
 def _reach_key(finding):
     m = REACH_RE.match(finding)
     return (m.group(1), m.group(2)) if m else None
+
+
+def reach_entries(findings):
+    """Design 0088 (issue 281): the reach line to paste into the manifest for these wave-reach findings, each with a
+    TODO reason that validate refuses until the architect writes how the test tolerates the missing file."""
+    found = [REACH_RE.match(f) for f in findings]
+    entries = [{"ac": m.group(1), "file": m.group(2),
+                "reason": f"{TODO}: how its test tolerates {m.group(2)} missing until wave {m.group(3)}"}
+               for m in found if m]
+    return f'"reach": {json.dumps(entries)}' if entries else ""
 
 
 def reach_findings(manifest, findings):
@@ -56,3 +72,8 @@ def reach_findings(manifest, findings):
     if written_before(manifest, "reach"):
         return [], left
     return [f + REACH_HOW for f in left], []
+
+
+def dated_findings(manifest, rule, findings):
+    """(errors, warnings): a dated rule's findings are errors unless the plan was written before the rule."""
+    return ([], list(findings)) if written_before(manifest, rule) else (list(findings), [])

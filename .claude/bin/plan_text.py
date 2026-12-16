@@ -1,0 +1,46 @@
+"""validate's checks of the plan's prose against itself and the tree (design 0088): the 6.N sections a package cites
+must exist (issue 280), and a criterion that names an existing file no zone owns is a warning (issue 284). Standard
+library and the flow's own parsing only.
+"""
+import re
+
+from brief import WP_RE, blocks, split
+from core import ROOT, at_entity, docs_entity, ignored, never_owned_problem, owns, qa_entity
+from manifest_check import LINE_SUFFIX_RE, PATH_TOKEN_RE, _criteria_blocks
+
+ARCH_NAME = "architecture.md"  # the plan itself, which no zone owns
+# A section number is cited after "section(s)", "§" or "implements"; a list after "sections" runs on with commas/and.
+CITE_RE = re.compile(r"(?:\bsections?\s+|§\s*|\bimplements?\s+)((?:\d+\.\d+(?!\d|\.\d)(?:,\s*|\s+and\s+|\s*&\s*)?)+)",
+                     re.I)
+NUMBER_RE = re.compile(r"\d+\.\d+")
+HEADING_RE = re.compile(r"^###\s+(\d+\.\d+)\b", re.M)
+
+
+def missing_sections(text):
+    """Each '<WP> cites section N.M, ...' finding: a package's block cites a section with no '### N.M' heading."""
+    if not text:
+        return []
+    headings = set(HEADING_RE.findall(text))
+    body = next((lines for kind, key, lines in split(text) if kind == "section" and key == "8"), [])
+    findings = []
+    for wid, lines in blocks(body, WP_RE)[1].items():
+        cited = {n for m in CITE_RE.finditer("".join(lines)) for n in NUMBER_RE.findall(m.group(1))}
+        findings += [f"{wid} cites section {n}, which architecture.md has no '### {n}' heading for"
+                     for n in sorted(cited - headings, key=lambda n: tuple(map(int, n.split("."))))]
+    return findings
+
+
+def unowned_files(manifest, text):
+    """'<AC> names <path>, a file no package owns' for each existing file a criterion names in backticks that no
+    package, acceptance, QA or docs zone owns, and that `ignore` does not cover."""
+    zones = [f for wp in manifest.get("work_packages", []) if isinstance(wp, dict) for f in wp.get("files", [])]
+    zones += list(at_entity(manifest)["files"]) + list(qa_entity(manifest)["files"])
+    zones += list((docs_entity(manifest) or {"files": []})["files"])
+    warnings = []
+    for ac, block in _criteria_blocks(text or "").items():
+        for path in dict.fromkeys(LINE_SUFFIX_RE.sub("", t) for t in PATH_TOKEN_RE.findall(block)):
+            skipped = path == ARCH_NAME or never_owned_problem(path) or ignored(path, manifest.get("ignore", []))
+            if not skipped and (ROOT / path).is_file() and not any(owns(z, path) for z in zones):
+                warnings.append(f"{ac} names {path}, a file no package owns: give it to the package that changes "
+                                "it, or say in the criterion that it stays as it is")
+    return warnings

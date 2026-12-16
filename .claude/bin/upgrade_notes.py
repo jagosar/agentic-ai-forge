@@ -134,6 +134,16 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.32.0": [
+        "An auditor finding still open after the test-author's revision goes to pending as needs validation and the "
+        "run goes on, instead of stopping at wave 0 (#283).",
+        "New `agentic.py update [DIR]`: install, then `validate --finished` and `quality`, no commit; use it instead "
+        "of a private update script (#285).",
+        "validate: a package citing a missing `### 6.N` section is an error for plans from 2.32.0 (#280); wave-reach "
+        "findings print the reach line to paste (#281); a criterion naming a file no zone owns warns (#284).",
+        "The hook refuses verify.build to a package other than acceptance.build.by (#207), and a write into a sibling "
+        "worktree says to start the session there (#202).",
+    ],
     "2.31.0": [
         "Lint and security findings go by file path only: one in an acceptance file no longer blames the package whose "
         "criterion number the file's name carries (#277).",

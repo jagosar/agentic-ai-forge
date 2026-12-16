@@ -18,7 +18,7 @@ from core import (  # noqa: E402
     HOOK_SEEN_MAX_AGE_S, ManifestError, SESSION_SHOWN_CHARS, SESSION_WINDOW_S,
     PROTECTED_CONFIG_RE, READ_ONLY_AGENTS, ROOT, SECRET_RES, SKIP_MARKER_RE, TEST_PATH_RE, WP_ID_RE, at_entity,
     codemap_path, entities, flow_hooks, flow_path_refused, ledger_update, load_manifest, locked_json,
-    ignored, now_hm, outside_repo_hint, owns, shortcut_problems, stage_of, with_claims, wps
+    ignored, now_hm, outside_repo_hint, owns, shortcut_problems, sibling_worktree_hint, stage_of, with_claims, wps
 )
 import command_log  # noqa: E402
 import gate_guard  # noqa: E402
@@ -74,8 +74,7 @@ FORBIDDEN_BASH = [
     (re.compile(r"\b(npm|pnpm|yarn|bun)\s+(install|i|add|remove|uninstall|rm|ci)\b|\byarn\s*(?:$|[;&|])"),
      "dependencies cannot be changed (section 3)"),
     (re.compile(r"\b(pip[\d.]*|uv\s+pip)\s+install\b|\buv\s+(add|sync)\b|\bpoetry\s+(add|install)\b|"
-                r"\bcargo\s+add\b|\bgo\s+get\b"),
-     "dependencies cannot be changed (section 3)"),
+                r"\bcargo\s+add\b|\bgo\s+get\b"), "dependencies cannot be changed (section 3)"),
     (re.compile(r"(?:^|[\s\"'=])\.git[/\\]"), "git's own files (.git/) are not touched"),
     (InOrder(r"\bagentic\.py\b", r"\bquality\b", r"\s--(?:init|update)\b"),
      "the quality baseline is written only by a person (agentic.py quality --init/--update)"),
@@ -376,24 +375,24 @@ def require_claim(data, agent_id, owner_id):
                   "(or QA, AT, REVIEW, DOCS)." + outside_repo_hint(data.get("cwd")))
 
 def whole_commands(cmd):
-    """(the command's arguments up to its first shell operator, the manifest's acceptance command, its verify
-    commands by phase), or None when the command or the manifest cannot be read: then nothing is judged."""
+    """(the command's arguments up to its first shell operator, the acceptance entity, the verify commands by phase),
+    or None when the command or the manifest cannot be read: then nothing is judged."""
     try:
-        head = compat.split(HEAD_RE.split(cmd, 1)[0])
-        manifest = load_manifest()
+        head, manifest = compat.split(HEAD_RE.split(cmd, 1)[0]), load_manifest()
         verify = manifest.get("verify", {})
-        return head, at_entity(manifest)["command"], verify if isinstance(verify, dict) else {}
+        return head, at_entity(manifest), verify if isinstance(verify, dict) else {}
     except (ManifestError, OSError, ValueError):
         return None
 
 def whole_suite_rule(owner_id, cmd):
     """A whole manifest command typed by an agent (designs 0037, 0044): the writers are sent to the run's acceptance
     tests (the whole test suite is refused too) and QA to the suite, both reused on unchanged code; any other whole
-    run is let through and counted. A subset of a command is never judged."""
+    run is let through and counted. A subset of a command is never judged. Only acceptance.build.by may build (0088)."""
     found = whole_commands(cmd)
     if not found:
         return
-    head, acceptance, verify = found
+    head, at, verify = found
+    acceptance, build = at["command"], at["build"] if isinstance(at["build"], dict) else {}
 
     def whole(command):
         try:
@@ -401,6 +400,9 @@ def whole_suite_rule(owner_id, cmd):
         except ValueError:
             return False
     writer = owner_id == "AT" or bool(WP_ID_RE.fullmatch(owner_id))
+    if WP_ID_RE.fullmatch(owner_id) and isinstance(build.get("by"), str) and owner_id != build["by"] \
+            and whole(verify.get("build")):
+        block(f"{owner_id}: command blocked, {build['by']} builds the acceptance output (acceptance.build.by): {cmd}")
     if writer and whole(verify.get("tests")):  # design 0044: never the whole suite in a wave
         block(f"{owner_id}: command blocked, the whole suite runs at verification after the wave: run your own tests "
               f"(a file or a selection) or `{AGENT_ACCEPTANCE}`: {cmd}")
@@ -464,7 +466,7 @@ def write_rules(data, owner_id, tool, tinput):
     try:
         rel = abs_path.resolve().relative_to(ROOT.resolve()).as_posix()
     except ValueError:
-        block(f"{owner_id}: you cannot write outside the repo: {path}")
+        block(f"{owner_id}: you cannot write outside the repo: {path}" + sibling_worktree_hint(abs_path))
     manifest = load_manifest()
     ent = entities(manifest).get(owner_id)
     if not ent:

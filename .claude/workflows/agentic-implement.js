@@ -43,8 +43,7 @@ const NEEDS_VALIDATION = { type: 'array', items: obj(['wp', 'file', 'kind', 'cla
 const AT_SCHEMA = obj(['status', 'coverage', 'blocker', 'not_checked'], {
   status: { type: 'string', enum: ['DONE', 'BLOCKER'] },
   coverage: { type: 'array', items: { type: 'object', required: ['ac', 'tests'], properties: { ac: { type: 'string' }, tests: { type: 'array', items: { type: 'string' } } } } },
-  blocker: { type: ['string', 'null'] },
-  not_checked: NOT_CHECKED,
+  blocker: { type: ['string', 'null'] }, not_checked: NOT_CHECKED,
 })
 const REPORT_SCHEMA = obj(['status', 'wp', 'files', 'checks', 'internal_decisions', 'blocker', 'not_checked',
   'concerns', 'missing_context'], {
@@ -69,24 +68,20 @@ const DIFFS_READ = { type: 'array', items: { type: 'string' } }  // the review d
 const REVIEW_SCHEMA = obj(['status', 'findings', 'needs_validation', 'not_checked'], {
   status: { type: 'string', enum: ['PASS', 'FAIL'] },
   findings: { type: 'array', items: obj(['tier', 'severity', 'provenance', 'wp', 'file', 'problem', 'evidence', 'fix', 'if_skipped'], { tier: JUDGE_TIER, severity: SEVERITY, wp: { type: 'string' }, file: { type: 'string' }, line: { type: 'integer' }, problem: { type: 'string' }, evidence: { type: 'string' }, fix: { type: 'string' }, if_skipped: { type: 'string' }, provenance: PROVENANCE }) },
-  needs_validation: NEEDS_VALIDATION,
-  not_checked: NOT_CHECKED, diffs_read: DIFFS_READ,
+  needs_validation: NEEDS_VALIDATION, not_checked: NOT_CHECKED, diffs_read: DIFFS_READ,
 })
 // The Standards axis: breaches of a written rule (reflex) and notes (finish); "axis" tells its report from the others.
 const STANDARDS_SCHEMA = obj(['status', 'axis', 'findings', 'not_checked'], {
-  status: { type: 'string', enum: ['PASS', 'FAIL'] },
-  axis: { type: 'string', enum: ['standards'] },
+  status: { type: 'string', enum: ['PASS', 'FAIL'] }, axis: { type: 'string', enum: ['standards'] },
   findings: { type: 'array', items: obj(['tier', 'rule', 'provenance', 'wp', 'file', 'problem', 'evidence', 'fix', 'if_skipped'], { tier: { type: 'string', enum: ['reflex', 'finish'] }, rule: { type: 'string' }, provenance: PROVENANCE, wp: { type: 'string' }, file: { type: 'string' }, line: { type: 'integer' }, problem: { type: 'string' }, evidence: { type: 'string' }, fix: { type: 'string' }, if_skipped: { type: 'string' } }) },
   not_checked: NOT_CHECKED, diffs_read: DIFFS_READ,
 })
 const VERDICT_SCHEMA = obj(['is_real', 'confidence', 'reasoning'], { is_real: { type: 'boolean' }, confidence: { type: 'number', minimum: 0, maximum: 1 }, reasoning: { type: 'string' } })
 const GAP = obj(['gap', 'evidence'], { gap: { type: 'string' }, evidence: { type: ['string', 'null'] } })  // 0086
 const QA_SCHEMA = obj(['status', 'plan', 'defects', 'gaps', 'needs_validation'], {
-  status: { type: 'string', enum: ['PASS', 'FAIL', 'BLOCKER'] },
-  plan: { type: 'array', items: { type: 'string' } },
+  status: { type: 'string', enum: ['PASS', 'FAIL', 'BLOCKER'] }, plan: { type: 'array', items: { type: 'string' } },
   defects: { type: 'array', items: obj(['tier', 'id', 'severity', 'wp', 'kind', 'section', 'repro', 'fix', 'if_skipped'], { tier: JUDGE_TIER, id: { type: 'string' }, severity: SEVERITY, wp: { type: 'string' }, kind: { type: 'string', enum: ['implementation', 'design'] }, section: { type: 'string' }, repro: { type: 'string' }, fix: { type: 'string' }, if_skipped: { type: 'string' } }) },
-  gaps: { type: 'array', items: GAP },
-  needs_validation: NEEDS_VALIDATION,
+  gaps: { type: 'array', items: GAP }, needs_validation: NEEDS_VALIDATION,
   // Optional: a BLOCKER the environment caused (a command refused, a tool missing), and the commands QA could not run.
   blocker_kind: { type: 'string', enum: ['environment', 'design'] },
   not_run: { type: 'array', items: { type: 'string' } },
@@ -103,8 +98,7 @@ const VERDICT_ITEM = obj(['fingerprint', 'verdict', 'evidence'], { fingerprint: 
 const NEW_FINDING = obj(['tier', 'wp', 'file', 'problem', 'evidence'], { tier: { type: 'string', enum: ['floor', 'reflex', 'finish'] }, wp: TEXT, file: TEXT, problem: TEXT, evidence: TEXT })
 const RE_REVIEW_SCHEMA = obj(['status', 'verdicts', 'new_findings', 'not_checked'], {
   status: { type: 'string', enum: ['PASS', 'FAIL'] },
-  verdicts: { type: 'array', items: VERDICT_ITEM },
-  new_findings: { type: 'array', items: NEW_FINDING },
+  verdicts: { type: 'array', items: VERDICT_ITEM }, new_findings: { type: 'array', items: NEW_FINDING },
   not_checked: NOT_CHECKED,
 })
 const DOCS_SCHEMA = obj(['status', 'files', 'changes', 'unverified', 'blocker'], {
@@ -488,6 +482,7 @@ const report = async (prompt, opts) => {
 const needsItem = (source, i) => ({ type: 'needs validation', source, wp: i.wp, file: i.file, ...(Number.isInteger(i.line) ? { line: i.line } : {}), kind: i.kind, claim: i.claim, fact: i.fact, how_to_check: i.how_to_check })
 let needsReview = []  // the last review's needs-validation items
 const concernPending = []  // DONE_WITH_CONCERNS doubts, kept across cycles and handed to every review
+const auditPending = []  // weak-test findings left after the revision: a person checks them (design 0088, #283)
 const contextGiven = new Set()  // packages already re-dispatched once with the whole document
 const repairedWaves = new Set()  // the acceptance repair runs once per wave (designs 0032, 0082)
 let testFilesRepaired = false  // the test-file repair runs once per run (design 0046)
@@ -560,7 +555,7 @@ const outsideZonePending = []  // files QA left outside its zone: kept across QA
 const newPending = []  // what a re-review found that was not open: listed, never fixed in this run
 const pendingNow = () => [
   ...qaPending, ...outsideZonePending, ...limitPending, ...flakyPending, ...conflictPending, ...concernPending,
-  ...newPending]
+  ...newPending, ...auditPending]
 // Pipeline.qa_outside_zone: a close that failed only for files outside QA's zone leaves them pending (design 0041).
 const qaOutsideZone = async (closed, wave) => {
   const out = closed ? closed.output : null
@@ -1348,7 +1343,12 @@ if (startWave === null && plan.acceptance) {
       const weak = audit.findings.filter(f => blocks(f))
       run.test_audit = { rounds: round + 1, weak, advisory: audit.findings.filter(f => !blocks(f)) }
       if (!weak.length) break
-      if (round >= 1) return stop('wave 0', 'the acceptance tests are still weak after one revision: architecture.md or the criteria need review', { test_audit: run.test_audit })
+      if (round >= 1) {  // design 0088: the auditor can be wrong; a person checks, the run goes on
+        auditPending.push(...weak.map(f => needsItem('test-auditor', { ...f, kind: 'weak test', claim: f.problem, fact: f.evidence,
+          how_to_check: 'run the test against an empty or trivial implementation: it must fail' })))
+        run.pending = pendingNow()
+        break
+      }
       const reopen = step(await seqRetry(['open-stage acceptance'], 'open-stage acceptance'), 0)
       if (!ok(reopen)) return stop('wave 0', 'the acceptance stage could not be reopened', { gate: reopen })
       prompt = `Revise the acceptance tests (your brief is ${brief('AT')}). An independent auditor found these weak points, as JSON:\n` +

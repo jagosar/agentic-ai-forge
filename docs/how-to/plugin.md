@@ -70,7 +70,7 @@ The same command installs and upgrades, whether the repo installed the flow with
 claude plugin update agentic-flow@agentic-flow
 ```
 
-Restart the session and run `/agentic-flow:init` again (or, without the plugin, `python3 <a clone of agentic-flow>/.claude/bin/agentic.py install <repo>`). Use `--dry-run` first to see what it would do.
+Restart the session and run `/agentic-flow:init` again (or, without the plugin, `python3 <a clone of agentic-flow>/.claude/bin/agentic.py install <repo>`). Use `--dry-run` first to see what it would do. To also check the repo afterwards, use `agentic.py update <repo>` instead: it installs, then runs `validate --finished` and `quality` there, commits nothing and exits 1 if a check fails, so an update script needs nothing else before its own commit.
 
 `init` refreshes the agents, commands, workflow, `agentic.py`, the rules library and the settings entries. Each of the flow's files ends in one of these states:
 

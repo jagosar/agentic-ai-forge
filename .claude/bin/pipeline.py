@@ -21,7 +21,7 @@ from findings import (
 )
 from pipeline_parts import (  # noqa: F401 - re-exported: launch.py and the tests read them as pipeline.<name>
     lines_json, compact, PLACEHOLDER_RE, render, brief, threaded, WAVE_TAIL, ANSWERED, RETRY_OUTPUT, NOT_RUN_RE,
-    open_command, first_wave_only, WP_WORD_RE, diffs_read,
+    open_command, first_wave_only, WP_WORD_RE, diffs_read, weak_test,
     HOOKS_DEAD, LOST, Halted, CALLERS_PROMPT, CALLERS_TRUNCATED, callers_of, CONCERNS_PROMPT, wave_states,
     failing_lines, gate_line, concern_item, untested_items, not_run, missing_context, pending_key, REVIEW_SOURCES,
     AXES, AXIS_NAMES, NO_RE_REVIEW, RE_REVIEW_SCHEMA, POINTED_RULES, rules_of, acceptance_blocked,
@@ -62,6 +62,7 @@ class Pipeline(RepairMixin):
         self.conflict_pending = []  # Standards findings an acceptance test pins: listed, never fixed in this run
         self.needs_review = []  # the last review's needs-validation items
         self.concern_pending = []  # DONE_WITH_CONCERNS doubts, kept across cycles and handed to every review
+        self.audit_pending = []  # weak-test findings left after the revision: a person checks them (design 0088)
         self.context_given = set()  # packages already re-dispatched once with the whole document
         self.repaired_waves = set()  # the acceptance repair runs once per wave (designs 0032, 0082)
         self.test_files_repaired = False  # the test-file repair runs once per run (design 0046)
@@ -168,7 +169,7 @@ class Pipeline(RepairMixin):
 
     def pending_now(self):
         return (self.qa_pending + self.outside_zone_pending + list(self.limit_pending) + list(self.flaky_pending)
-                + self.conflict_pending + list(self.concern_pending) + list(self.new_pending))
+                + self.conflict_pending + list(self.concern_pending) + list(self.new_pending) + self.audit_pending)
 
     def split_by_limit(self, defects):
         eligible = []
@@ -303,9 +304,10 @@ class Pipeline(RepairMixin):
                                       "advisory": [f for f in audit["findings"] if not blocks(f, self.blocking)]}
             if not weak:
                 return None
-            if round_ >= self.spec["constants"]["audit_rounds"] - 1:
-                return self.stop("wave 0", "the acceptance tests are still weak after one revision: architecture.md or "
-                                 "the criteria need review", test_audit=self.run["test_audit"])
+            if round_ >= self.spec["constants"]["audit_rounds"] - 1:  # design 0088: the auditor can be wrong
+                self.audit_pending += [self.needs_item("test-auditor", weak_test(f)) for f in weak]
+                self.run["pending"] = self.pending_now()
+                return None
             reopen = self.step(self.seq_retry(["open-stage acceptance"], "open-stage acceptance"), 0)
             if not self.ok(reopen):
                 return self.stop("wave 0", "the acceptance stage could not be reopened", gate=reopen)
@@ -508,8 +510,7 @@ class Pipeline(RepairMixin):
                                                truncated=CALLERS_TRUNCATED if truncated else ""))
         prompts = (render(self.prompts["reviewer"], concerns=concerns, callers=callers),
                    render(self.prompts["standards_reviewer"], rules=self.rules))
-        spec_r, std_r = self.parallel([
-            lambda: self.call("reviewer", "reviewer", prompts[0], "REVIEW"),
+        spec_r, std_r = self.parallel([lambda: self.call("reviewer", "reviewer", prompts[0], "REVIEW"),
             lambda: self.call("standards-reviewer", "standards-reviewer", prompts[1], "REVIEW")])
         if not spec_r:
             return {"stopped": self.stop("review", "the reviewer returned no report")}
