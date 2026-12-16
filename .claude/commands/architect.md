@@ -260,7 +260,7 @@ Your own validation is not enough: whoever writes a plan tends to believe it. La
 The reviewer has not seen this conversation, on purpose.
 
 - **If it returns CRITICAL items:** fix them in the document, validate again and repeat the review. At most 2 rounds. If any remain, present them to the user as open risks.
-- **IMPROVEMENTS:** apply the clear, cheap ones. Mention the rest.
+- **IMPROVEMENTS:** apply only the ones the reviewer recommends, and of those, the ones that are quick to apply. List the rest in section 11 and mention them to the user. They do not block.
 
 ## 6. Wrap-up and archive
 

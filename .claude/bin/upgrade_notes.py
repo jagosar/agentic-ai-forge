@@ -134,6 +134,10 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.32.1": [
+        "/architect applies only the non-critical improvements the plan reviewer recommends and that are quick to "
+        "apply; the rest go to section 11 (the old wording, \"the clear, cheap ones\", read as the cheapest option).",
+    ],
     "2.32.0": [
         "An auditor finding still open after the test-author's revision goes to pending as needs validation and the "
         "run goes on, instead of stopping at wave 0 (#283).",
