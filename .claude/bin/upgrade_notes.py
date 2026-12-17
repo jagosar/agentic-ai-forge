@@ -134,6 +134,14 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.36.0": [
+        "The run history keeps each stop's detail, and each run's whole result is kept under "
+        ".claude/state/runs/results/ (#296).",
+        "validate warns about a package validation command over the whole module, such as go vet ./... (#292).",
+        "/architect runs `agentic.py plan-round` before each plan review: from round 2 the reviewer checks the last "
+        "round's edits first (#293).",
+        "sessions-check counts only sessions that write in the folder: a read-only session no longer blocks (#294).",
+    ],
     "2.35.0": [
         "The test-auditor checks that each branch of a test double is exercised with the real call's shape (arity "
         "and argument order of the production call site or the contract) (#289).",

@@ -2,10 +2,12 @@
 must exist (issue 280), and a criterion that names an existing file no zone owns is a warning (issue 284). Standard
 library and the flow's own parsing only.
 """
+import difflib
+import json
 import re
 
 from brief import WP_RE, blocks, split, subsections
-from core import ROOT, at_entity, docs_entity, ignored, never_owned_problem, owns, qa_entity
+from core import ROOT, STATE, at_entity, docs_entity, ignored, never_owned_problem, owns, qa_entity
 from manifest_check import LINE_SUFFIX_RE, PATH_TOKEN_RE, _criteria_blocks
 
 ARCH_NAME = "architecture.md"  # the plan itself, which no zone owns
@@ -54,3 +56,74 @@ def unowned_files(manifest, text):
                 warnings.append(f"{ac} names {path}, a file no package owns: give it to the package that changes "
                                 "it, or say in the criterion that it stays as it is")
     return warnings
+
+
+VALIDATION_LINE_RE = re.compile(r"^\s*-\s*(?:\*\*)?(?:WP )?validation(?:\*\*)?\s*:(.*)$", re.I | re.M)
+CODE_RE = re.compile(r"`([^`]+)`")
+# Design 0092 (issue 292): a command over the whole module or project, not over the package's own paths.
+END = r"(?=\s|$|[;&|])"  # a word ends: a space, the end, or a shell operator
+WHOLE_SCOPE_RES = (
+    re.compile(r"(?:^|\s)\./\.\.\." + END),  # go vet ./..., golangci-lint run ./...
+    # tsc over the whole project: no -p naming a folder or config other than the root's, and no source file
+    re.compile(r"\btsc\b(?![^;&|]*(?:\s(?:-p|--project)\s+(?!\.?/?tsconfig\.json\b|\.(?:\s|$))\S+|\s\S+\.tsx?\b))"),
+    re.compile(r"\bgolangci-lint\s+run\b(?![^;&|]*\s\.?/?[\w.-]+/)"),  # no path argument
+    re.compile(r"\bcargo\s+(?:check|clippy|build)\b(?![^;&|]*\s(?:-p|--package)\b)"),
+    re.compile(r"\b(?:eslint|ruff(?:\s+check)?|flake8|mypy|pylint|prettier\s+--check)\b[^;&|]*?\s\." + END))
+
+
+def whole_scope_validations(manifest, text):
+    """Each package's validation command (in backticks on its "Validation:" line) that runs over the whole module,
+    when the plan has packages in more than one wave: a package's own check cannot pass while another wave's files
+    are not written or do not compile yet."""
+    waves = {wp.get("wave") for wp in manifest.get("work_packages", []) if isinstance(wp, dict)}
+    if len(waves) < 2 or not text:
+        return []
+    body = next((lines for kind, key, lines in split(text) if kind == "section" and key == "8"), [])
+    warnings = []
+    for chunk in subsections(body):
+        for wid, lines in blocks(chunk, WP_RE)[1].items():
+            warnings += [f"{wid}'s validation command `{command}` covers the whole module, files of other waves "
+                         "included: scope it to the package's own paths" for command in _validations("".join(lines))
+                         if any(rx.search(command.strip()) for rx in WHOLE_SCOPE_RES)]
+    return warnings
+
+
+def _validations(block):
+    """The commands in backticks on a package block's Validation lines."""
+    return [c for m in VALIDATION_LINE_RE.finditer(unfenced(block)) for c in CODE_RE.findall(m.group(1))]
+
+
+PLAN_ROUNDS = STATE / "plan-review"  # design 0092 (issue 293): the plan as each review round saw it
+
+
+def plan_round(reset=False):
+    """{"round", "diff", "changed_lines"}: the plan review round about to start. From round 2, `diff` is the path of the
+    unified diff of architecture.md since the last round (the fixes written in between). A plan whose title changed, or
+    --reset, starts again at round 1."""
+    plan = (ROOT / ARCH_NAME).read_text(encoding="utf-8")
+    previous, counter = PLAN_ROUNDS / "previous.md", PLAN_ROUNDS / "round.json"
+    old = previous.read_text(encoding="utf-8") if previous.exists() and not reset else None
+    same_plan = old is not None and old.split("\n", 1)[0] == plan.split("\n", 1)[0]
+    number = _last_round(counter) + 1 if same_plan else 1
+    same_plan = same_plan and number > 1  # a missing or broken counter starts again
+    PLAN_ROUNDS.mkdir(parents=True, exist_ok=True)
+    out = {"round": number, "diff": None, "changed_lines": 0}
+    if same_plan:
+        lines = list(difflib.unified_diff(old.splitlines(keepends=True), plan.splitlines(keepends=True),
+                                          "architecture.md (last round)", "architecture.md"))
+        diff = PLAN_ROUNDS / f"round-{number}.diff"
+        diff.write_text("".join(lines), encoding="utf-8")
+        out.update(diff=diff.relative_to(ROOT).as_posix(),
+                   changed_lines=sum(1 for x in lines if x[:1] in "+-" and x[:3] not in ("+++", "---")))
+    previous.write_text(plan, encoding="utf-8")
+    counter.write_text(json.dumps({"round": number}), encoding="utf-8")
+    return out
+
+
+def _last_round(counter):
+    """The round number the counter holds, or 0 when it is missing or broken."""
+    try:
+        found = json.loads(counter.read_text(encoding="utf-8")).get("round")
+    except (OSError, ValueError, AttributeError):
+        return 0
+    return found if isinstance(found, int) and not isinstance(found, bool) and found > 0 else 0
