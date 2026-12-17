@@ -195,7 +195,8 @@ def _changed():
     found = set()
     for args in (["diff", "--name-only", "--relative", "HEAD"], ["ls-files", "--others", "--exclude-standard"]):
         try:
-            out = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+            out = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+                                 errors="replace", check=True).stdout
         except (subprocess.CalledProcessError, FileNotFoundError):
             continue
         found |= {p for p in out.splitlines() if p}
