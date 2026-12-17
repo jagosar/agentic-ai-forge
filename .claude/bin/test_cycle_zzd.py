@@ -16,6 +16,7 @@ BIN = Path(__file__).resolve().parent
 sys.path.insert(0, str(BIN))
 import run_history  # noqa: E402
 from test_agentic import Repo  # noqa: E402
+from test_cycle_u import plan  # noqa: E402
 
 
 class HistoryTests(unittest.TestCase):
@@ -49,6 +50,29 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(len(list(self.results.glob("*.json"))), run_history.RESULTS_KEPT)
         self.record("../../escape")
         self.assertFalse((self.results.parent.parent / "escape.json").exists())
+
+
+class ValidationScopeTests(unittest.TestCase):
+    def warnings(self, validation):
+        repo = Repo()
+        self.addCleanup(repo.cleanup)
+        (repo.dir / "architecture.md").write_text(plan("", wp_extra=f"\n- Validation: {validation}"), encoding="utf-8")
+        r = repo.run("validate")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return [x for x in r.stdout.splitlines() if "covers the whole" in x]
+
+    def test_ac_002_a_whole_module_validation_command_warns(self):
+        for command in ("go vet ./...", "golangci-lint run", "npx tsc --noEmit", "npx eslint .", "ruff check ."):
+            with self.subTest(command=command):
+                found = self.warnings(f"`{command}` and `python3 -m unittest tests.test_c`")
+                self.assertEqual(len(found), 1, found)
+                self.assertIn(f"WP-03's validation command `{command}` covers the whole", found[0])
+
+    def test_ac_002_scoped_commands_do_not(self):
+        for command in ("go vet ./internal/c/...", "golangci-lint run ./internal/c/...", "npx eslint src/c.ts",
+                        "ruff check src/c.py", "python3 -m unittest tests.test_c"):
+            with self.subTest(command=command):
+                self.assertEqual(self.warnings(f"`{command}`"), [])
 
 
 SEEN = ".claude/state/hook-seen.json"

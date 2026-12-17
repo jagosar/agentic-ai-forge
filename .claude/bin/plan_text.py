@@ -54,3 +54,31 @@ def unowned_files(manifest, text):
                 warnings.append(f"{ac} names {path}, a file no package owns: give it to the package that changes "
                                 "it, or say in the criterion that it stays as it is")
     return warnings
+
+
+VALIDATION_LINE_RE = re.compile(r"^\s*-\s*(?:\*\*)?(?:WP )?validation(?:\*\*)?\s*:(.*)$", re.I | re.M)
+CODE_RE = re.compile(r"`([^`]+)`")
+# Design 0092 (issue 292): a command over the whole module or project, not over the package's own paths.
+WHOLE_SCOPE_RES = (re.compile(r"(?:^|\s)\./\.\.\.(?:\s|$)"), re.compile(r"\btsc\b(?!.*\.\w+\b)"),
+                   re.compile(r"\bgolangci-lint\s+run\s*$"),
+                   re.compile(r"\bcargo\s+(?:check|clippy|build)\b(?!.*\s-p\s)"),
+                   re.compile(r"\b(?:eslint|ruff(?:\s+check)?|flake8|mypy|pylint|prettier\s+--check)\s+\.\s*$"))
+
+
+def whole_scope_validations(manifest, text):
+    """Each package's validation command (in backticks on its "Validation:" line) that runs over the whole module,
+    when the plan has packages in more than one wave: a package's own check cannot pass while another wave's files
+    are not written or do not compile yet."""
+    waves = {wp.get("wave") for wp in manifest.get("work_packages", []) if isinstance(wp, dict)}
+    if len(waves) < 2 or not text:
+        return []
+    body = next((lines for kind, key, lines in split(text) if kind == "section" and key == "8"), [])
+    warnings = []
+    for chunk in subsections(body):
+        for wid, lines in blocks(chunk, WP_RE)[1].items():
+            for m in VALIDATION_LINE_RE.finditer(unfenced("".join(lines))):
+                for command in CODE_RE.findall(m.group(1)):
+                    if any(rx.search(command.strip()) for rx in WHOLE_SCOPE_RES):
+                        warnings.append(f"{wid}'s validation command `{command}` covers the whole module, files of "
+                                        "other waves included: scope it to the package's own paths")
+    return warnings
