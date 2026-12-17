@@ -618,6 +618,18 @@ const verificationDefects = v => Object.entries((v && v.suspects) || {}).filter(
 }))
 
 // Living documentation, only with accepted behaviour (reflex items may stay open): codemap, doc-updater, docs-check.
+// Design 0090 (#290): the doc-updater fixes, once, the lines the project's checks report on its files.
+const DOC_CHECKS_PROMPT = 'Fix the documentation you wrote: the project\'s checks (lint, quality) report ' +
+  'these lines on your files, as JSON:\n%s\nChange only what they name.'
+const recheckDocs = async lines => {
+  if (!ok(step(await seqRetry(['open-stage docs'], 'open-stage docs'), 0))) return
+  const fix = await report(DOC_CHECKS_PROMPT.replace('%s', JSON.stringify(lines)),
+    { agentType: 'doc-updater', label: 'doc-updater (checks)', schema: DOCS_SCHEMA })
+  const state = fix && fix.status === 'DONE' ? 'done' : 'blocker'
+  const fin = await seq([`close-stage docs DOCS=${state}`, 'docs-check'], 'close-stage docs')
+  run.docs.ownership_ok = run.docs.ownership_ok && ok(step(fin, 0))
+  if (step(fin, 1)) run.docs.check = lastJson(step(fin, 1).output)
+}
 // A documentation problem becomes pending unless a write left its zone. `steps`: [codemap, open-stage docs] results.
 async function documentStage(steps) {
   phase('Documentation')
@@ -641,6 +653,10 @@ async function documentStage(steps) {
   if (ok(close) && !run.docs.check) {
     run.pending.push({ type: 'documentation', severity: 'medium', problem: 'the documentation check did not run or its output could not be read' })
   }
+  const checksOf = () => (run.docs.check && run.docs.check.checks) || []
+  if (ok(close) && doc && doc.status === 'DONE' && checksOf().length) await recheckDocs(checksOf())
+  if (checksOf().length) run.pending.push({ type: 'documentation', severity: 'high', checks: checksOf(),
+    problem: 'the project\'s checks fail on the documentation' })
   run.stages.push({ stage: 'documentation', ok: run.docs.ownership_ok && ok(check), check: close && close.output })
   const ghost = unchangedClaims(doc, close && close.output, 'DOCS')
   if (doc && doc.status === 'DONE' && ghost.length) {

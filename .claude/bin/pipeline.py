@@ -769,8 +769,7 @@ class Pipeline(RepairMixin):
         run["docs"] = {"codemap": None, "report": None, "ownership_ok": False, "check": None}
         i = 0
         if plan.get("codemap"):
-            cm = self.step({"steps": steps}, i)
-            i += 1
+            cm, i = self.step({"steps": steps}, i), i + 1
             run["docs"]["codemap"] = lines_json(cm["output"]) if self.ok(cm) else None
         if not self.ok(self.step({"steps": steps}, i)):
             note("the documentation stage could not be opened")
@@ -779,11 +778,12 @@ class Pipeline(RepairMixin):
         fin = self.seq([f"close-stage docs DOCS={'done' if doc and doc.get('status') == 'DONE' else 'blocker'}", "docs-check"],
                        "close-stage docs")
         close, check = self.step(fin, 0), self.step(fin, 1)
-        run["docs"]["report"] = doc
-        run["docs"]["ownership_ok"] = self.ok(close)
+        run["docs"].update(report=doc, ownership_ok=self.ok(close))
         run["docs"]["check"] = lines_json(check["output"]) if check else None
         if self.ok(close) and not run["docs"]["check"]:
             note("the documentation check did not run or its output could not be read")
+        if self.recheck_docs(doc, close):  # design 0090
+            note("the project's checks fail on the documentation", "high", checks=run["docs"]["check"]["checks"])
         run["stages"].append({"stage": "documentation", "ok": run["docs"]["ownership_ok"] and self.ok(check),
                               "check": close["output"]})
         ghost = self.unchanged_claims(doc, close and close["output"], "DOCS")

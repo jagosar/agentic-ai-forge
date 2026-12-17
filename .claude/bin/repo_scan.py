@@ -472,7 +472,10 @@ def docs_check(manifest):
                 first = cited.split("/", 1)[0]
                 if first in top_dirs and first not in SKIP_DIRS and not (ROOT / cited).exists():
                     broken.append({"file": rel, "line": n, "target": cited, "kind": "path"})
-    ok = not broken
-    ledger_stage("docs-check", "OK" if ok else f"REVIEW: {len(broken)} broken reference(s)")
-    print(json.dumps({"ok": ok, "checked": len(files), "broken": broken}, ensure_ascii=False))
+    from lint_scan import doc_checks  # design 0090: the project's checks on the doc-updater's files
+    checks = doc_checks(manifest) if manifest else []
+    ok = not broken and not checks
+    ledger_stage("docs-check", "OK" if ok else
+                 f"REVIEW: {len(broken)} broken reference(s), {len(checks)} check line(s)")
+    print(json.dumps({"ok": ok, "checked": len(files), "broken": broken, "checks": checks}, ensure_ascii=False))
     sys.exit(0 if ok else 3)

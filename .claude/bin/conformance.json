@@ -4595,6 +4595,49 @@
           "times": 1
         }
       ]
+    },
+    {
+      "name": "the doc-updater fixes the lines the project's checks report on its files",
+      "plan": {
+        "docs": true,
+        "codemap": "docs/CODEMAP.md"
+      },
+      "gate_fail": [
+        {
+          "prefix": "docs-check",
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "checked": 2,
+            "broken": [],
+            "checks": [
+              "lint: CHANGELOG.md:3:1: non-ASCII character U+2014"
+            ]
+          },
+          "times": 1
+        }
+      ]
+    },
+    {
+      "name": "documentation the project's checks still reject is pending",
+      "plan": {
+        "docs": true,
+        "codemap": "docs/CODEMAP.md"
+      },
+      "gate_fail": [
+        {
+          "prefix": "docs-check",
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "checked": 2,
+            "broken": [],
+            "checks": [
+              "lint: CHANGELOG.md:3:1: non-ASCII character U+2014"
+            ]
+          }
+        }
+      ]
     }
   ]
 }

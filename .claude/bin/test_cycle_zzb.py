@@ -48,7 +48,7 @@ class ReviewIndexTests(unittest.TestCase):
         self.addCleanup(repo.cleanup)
         repo.write("src/a.py", "a = 1\n")
         commit(repo.dir, "base")
-        repo.write("src/a.py", "a = 2\n")
+        repo.write("src/a.py", "a = 2  # another size: git sees the change in the same second (racy git)\n")
         r = repo.run("open-stage", "review")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         diffs = json.loads(r.stdout.strip().splitlines()[-1])["diffs"]
@@ -85,6 +85,35 @@ class AcceptanceLintTests(unittest.TestCase):
         self.addCleanup(repo.cleanup)
         r = repo.run("at-lint")
         self.assertEqual(json.loads(r.stdout.strip().splitlines()[-1])["findings"], [])
+
+
+DOC_LINT = "CHANGELOG.md:3:1: non-ASCII character U+2014\nREADME.md:1:1: non-ASCII character U+00E9\n"
+
+
+class DocChecksTests(unittest.TestCase):
+    def docs_check(self, verify=None, change=True):
+        docs = {"files": ["README.md", "CHANGELOG.md"], "codemap": None}
+        repo = Repo(dict(MANIFEST, docs=docs, **({"verify": verify} if verify else {})))
+        self.addCleanup(repo.cleanup)
+        repo.write("lint.py", f"import sys\nsys.stdout.write({DOC_LINT!r})\nsys.exit(1)\n")
+        repo.write("README.md", "# r\n")
+        repo.write("CHANGELOG.md", "# c\n")
+        commit(repo.dir, "base")
+        if change:
+            repo.write("CHANGELOG.md", "# c\n\n- new\n")
+        r = repo.run("docs-check")
+        return r.returncode, json.loads(r.stdout.strip().splitlines()[-1])
+
+    def test_ac_004_lint_lines_on_the_doc_updater_s_files_fail_the_docs_check(self):
+        code, out = self.docs_check({"lint": f"{PY} lint.py"})
+        self.assertEqual(code, 3, out)
+        self.assertEqual(out["checks"], ["lint: CHANGELOG.md:3:1: non-ASCII character U+2014"])
+
+    def test_ac_004_unchanged_docs_or_no_lint_phase_pass(self):
+        for verify, change in (({"lint": f"{PY} lint.py"}, False), (None, True)):
+            with self.subTest(verify=verify, change=change):
+                code, out = self.docs_check(verify, change)
+                self.assertEqual((code, out["checks"]), (0, []), out)
 
 
 if __name__ == "__main__":

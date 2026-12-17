@@ -9,7 +9,7 @@ import re
 import subprocess
 
 import compat
-from core import ROOT, TEST_PATH_RE, at_entity, owns, qa_entity, source_files
+from core import ROOT, TEST_PATH_RE, at_entity, docs_entity, owns, qa_entity, source_files
 
 BASH_RULE_RE = re.compile(r"^Bash\((.*?)(?::\*)?\)$")
 MAX_TEST_FILES = 3
@@ -151,5 +151,39 @@ def at_lint_findings(manifest):
         files = [p for p in paths if any(owns(z, p) for z in zone)]
         if files:
             findings.append({"tier": "floor", "severity": "high", "wp": "AT", "file": files[0],
-                             "problem": f"lint: {text}", "evidence": "verify.lint reports this line in your file: fix it"})
+                             "problem": f"lint: {text}",
+                             "evidence": "verify.lint reports this line in your file: fix it"})
     return findings
+
+
+def doc_checks(manifest):
+    """Design 0090 (issue 290): the lint and quality lines on the files of the docs zone that changed against HEAD (the
+    doc-updater's), as "lint: <line>" / "quality: <line>"; [] when none changed or no check names them."""
+    docs = (docs_entity(manifest) or {}).get("files") or []
+    changed = sorted(f for f in _changed() if any(owns(z, f) for z in docs))
+    if not changed:
+        return []
+    import time
+    import verification  # lazy: validate and the hook never load it
+    command = (manifest.get("verify") or {}).get("lint") if isinstance(manifest.get("verify"), dict) else None
+    phases = [verification.run_phase(manifest, "lint", command, "DOCS", time.monotonic())] if command else []
+    phases += [p for p in [verification.quality_phase()] if p]
+    found = []
+    for phase in (p for p in phases if not p.get("passed")):
+        for line in phase.get("_scan") or []:
+            text = line.replace("\\", "/").replace(ROOT.as_posix() + "/", "")
+            if any(re.search(rf"(?<![\w./-]){re.escape(f)}(?![\w-])", text) for f in changed):
+                found.append(f"{phase['name']}: {text}")
+    return list(dict.fromkeys(found))
+
+
+def _changed():
+    """The files changed against HEAD, new ones included."""
+    found = set()
+    for args in (["diff", "--name-only", "--relative", "HEAD"], ["ls-files", "--others", "--exclude-standard"]):
+        try:
+            out = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+        except (subprocess.CalledProcessError, FileNotFoundError):
+            continue
+        found |= {p for p in out.splitlines() if p}
+    return found

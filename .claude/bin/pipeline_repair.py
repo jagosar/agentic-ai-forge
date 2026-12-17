@@ -24,9 +24,29 @@ AT_REPAIR_FAILED = "the test-author's repair of old tests did not pass the close
 UNREAD_PROMPT = ("You left these package diffs unread, as JSON: {unread}. Read each one whole with the Read tool, "
                  "in parts of about 400 lines, report your findings on them and list them in diffs_read.")
 UNREAD_KEYS = ("findings", "diffs_read", "needs_validation")
+DOC_CHECKS_PROMPT = ("Fix the documentation you wrote: the project's checks (lint, quality) report "
+                     "these lines on your files, as JSON:\n{lines}\nChange only what they name.")
 
 
 class RepairMixin:
+    def recheck_docs(self, doc, close):
+        """Design 0090 (issue 290): the doc-updater fixes, once, the lines the project's checks report on its files.
+        Returns the lines still failing."""
+        docs = self.run["docs"]
+        lines = (docs["check"] or {}).get("checks") or []
+        done = doc and doc.get("status") == "DONE"
+        opened = lines and done and self.ok(close) and self.ok(self.step(
+            self.seq_retry(["open-stage docs"], "open-stage docs"), 0))
+        if opened:
+            prompt = DOC_CHECKS_PROMPT.format(lines=compact(lines))
+            fix = self.call("doc-updater", "doc-updater (checks)", prompt, "DOCS")
+            state = "done" if fix and fix.get("status") == "DONE" else "blocker"
+            fin = self.seq([f"close-stage docs DOCS={state}", "docs-check"], "close-stage docs")
+            docs["ownership_ok"] = docs["ownership_ok"] and self.ok(self.step(fin, 0))
+            if self.step(fin, 1):
+                docs["check"] = lines_json(self.step(fin, 1)["output"])
+        return (docs["check"] or {}).get("checks") or []
+
     def at_lint(self):
         """Design 0090 (issue 277): verify.lint's findings in the acceptance files, when the plan has a lint phase."""
         if "lint" not in (self.plan.get("verify") or []):
