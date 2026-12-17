@@ -59,7 +59,7 @@ Also excluded:
 
 ## 3. Stack
 - Python 3.9+ standard library and `unittest`.
-- Node built-ins and `node test_workflow.mjs`.
+- Node built-ins and `node .claude/bin/test_workflow.mjs`.
 - See section 7.
 
 ## 4. Repository structure
@@ -76,7 +76,7 @@ Also excluded:
 .claude/bin/testutil.py                 WP-01  fake reviewers' diffs_read
 .claude/bin/conformance.json            WP-01  5 scenarios
 .claude/bin/test_definitions.py         WP-01  48 commands
-.claude/quality-baseline.json           —      workflow lines 1440: never owned; edited at the maintainer's decision
+.claude/quality-baseline.json           —      workflow lines 1440: never owned; edited at the maintainer's decision and already committed before the cycle
 docs/how-it-works.md                    WP-01
 .claude/bin/upgrade_notes.py            WP-01  NOTES["2.34.0"]
 .claude-plugin/plugin.json              WP-01  2.34.0
@@ -102,8 +102,10 @@ docs/how-it-works.md                    WP-01
 
 ```python
 # outputs.py
-REVIEW_DIFF_RE  # git [--no-pager] diff|show, or cat <file>.diff: never cut for the REVIEW owner
-# stage.py: open-stage review prints {"stage", "owners", "diffs": [{"wp", "path", "lines"}]} when it wrote any
+REVIEW_DIFF_RE  # git [--no-pager | -C <dir>] diff|show, or cat <file>.diff: never cut for the REVIEW owner
+SHELL_JOIN_RE   # ; & | ` $( : a compound command is cut as before
+# stage.py: open-stage review prints {"stage", "owners", "diffs": [{"wp", "path", "lines"}]}; the key is left out
+#   when no diff was written (and for every other stage). The engines compare `path` with diffs_read.
 # lint_scan.py
 def at_lint_findings(manifest):  # -> [{"tier": "floor", "severity": "high", "wp": "AT", "file", "problem": "lint: <line>",
 #   "evidence"}]; [] with no verify.lint or when it passes
@@ -111,7 +113,13 @@ def doc_checks(manifest):  # -> ["lint: <line>", "quality: <line>"] naming the c
 # agentic.py: at-lint -> {"findings": [...]}, exit 0
 # docs-check: adds "checks"; ok is false (exit 3) when broken or checks is non-empty
 # engines:
-#   review unread: {type: "review unread", severity: "high", source: <axis agent>, problem, diffs}
+#   review unread: {type: "review unread", severity: "high", source: <axis agent>, diffs,
+#     problem: "<axis agent> did not read these package diffs: <path>, <path>"}
+# prompts, the same text in both engines (UNREAD_PROMPT in the workflow and pipeline_repair.py):
+#   "You left these package diffs unread, as JSON: <paths>. Read each one whole with the Read tool, in parts of about
+#   400 lines, report your findings on them and list them in diffs_read."
+#   DOC_CHECKS_PROMPT: "Fix the documentation you wrote: the project's checks (lint, quality) report these lines on
+#   your files, as JSON:\n<lines>\nChange only what they name."
 #   docs: {type: "documentation", severity: "high", checks, problem: "the project's checks fail on the documentation"}
 #   at-lint: only when plan.verify includes "lint"; its findings join the audit's weak list
 ```
@@ -132,7 +140,7 @@ The two engines send the same prompt texts (`UNREAD_PROMPT`, `DOC_CHECKS_PROMPT`
 - AC-001 · A reviewer's diff read is never cut
   - Action: `outputs.trim` on a long output of `git diff ...`, `git show ...`, `git --no-pager diff` or `cat <...>.diff` by REVIEW, then of `pytest` by REVIEW, `git diff` by WP-01, and `cat src/a.py` by REVIEW.
   - Expected: the first four are not cut (None); the others are cut.
-  - Must not: stop cutting other owners' or other commands' outputs.
+  - Must not: stop cutting other owners' or other commands' outputs, or a compound command (`;`, `&&`, `|`, `$(`), such as `git diff && pytest`. `git -C <dir> diff` counts as a diff read.
   - Check: `test_cycle_zzb.py`.
   - WP: WP-01
 
@@ -158,7 +166,7 @@ The two engines send the same prompt texts (`UNREAD_PROMPT`, `DOC_CHECKS_PROMPT`
 - AC-004 · The project's checks on the docs
   - Expected:
     - `docs-check` exits 3 with `checks` `["lint: CHANGELOG.md:3:1: ..."]` when the changed `CHANGELOG.md` has a lint line, and leaves out the unchanged `README.md`;
-    - unchanged docs, or no lint phase, give `checks` `[]` and exit 0;
+    - unchanged docs, or no lint phase with a passing quality check, give `checks` `[]` and exit 0;
     - in conformance, the doc-updater fixes on its second call (ends `OK`), or the lines stay and the result is `REVIEW` with a documentation pending item.
   - Must not: run lint when no file of the docs zone changed.
   - Check: the same three commands.
@@ -166,13 +174,14 @@ The two engines send the same prompt texts (`UNREAD_PROMPT`, `DOC_CHECKS_PROMPT`
 
 ### Work packages
 
-#### WP-01 · Package A
+#### WP-01 · Every review diff read, acceptance lint at wave 0, the project's checks on the docs
 - Wave: 1. Files: section 4. ACs: AC-001 .. AC-004.
-- Patterns to mirror: `.claude/bin/pipeline_repair.py:26-80`, `.claude/bin/lint_scan.py:53-67`.
+- Patterns to mirror: `.claude/bin/pipeline_repair.py:26-80`, `.claude/bin/verification.py:779-796` (scanning a phase's lines for paths with `FINDING_PATH_RE`).
 - Gotchas:
   - `pipeline.py` is at 800 lines, so the engine logic lives in `pipeline_repair.py`;
   - the workflow is at its new allowance;
-  - the e2e fake reviewers must report `diffs_read`, or every e2e run ends `REVIEW`.
+  - the e2e fake reviewers must report `diffs_read`, or every e2e run ends `REVIEW`;
+  - about 60 tests assert phrases of `docs/how-it-works.md`: only add text there, never reword.
 - Validation: the three commands of AC-002, and the full verify.
 
 ```json wp-manifest
@@ -188,7 +197,7 @@ The two engines send the same prompt texts (`UNREAD_PROMPT`, `DOC_CHECKS_PROMPT`
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
      "files": [".claude/bin/outputs.py", ".claude/bin/stage.py", ".claude/workflows/agentic-implement.js", ".claude/bin/pipeline.py", ".claude/bin/pipeline_repair.py", ".claude/bin/lint_scan.py", ".claude/bin/repo_scan.py", ".claude/bin/agentic.py", ".claude/bin/launch.py", ".claude/bin/testutil.py", ".claude/bin/conformance.json", ".claude/bin/test_definitions.py", "docs/how-it-works.md", ".claude/bin/upgrade_notes.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
-     "acs": ["AC-001", "AC-002", "AC-003", "AC-004"], "mirror": [".claude/bin/pipeline_repair.py:26-80", ".claude/bin/lint_scan.py:53-67"]}
+     "acs": ["AC-001", "AC-002", "AC-003", "AC-004"], "mirror": [".claude/bin/pipeline_repair.py:26-80", ".claude/bin/verification.py:779-796"]}
   ]
 }
 ```
@@ -211,4 +220,6 @@ The two engines send the same prompt texts (`UNREAD_PROMPT`, `DOC_CHECKS_PROMPT`
 - #277: AT lint found only in verification (a later edit) still stops for a person, by the user's choice.
 - #290: xmm-next's ASCII check may live outside lint and quality. If it does, it is not covered.
 - `at-lint` costs one lint run per wave-0 round, and `docs-check` one lint run when docs changed.
+- In this repo `verify.lint` is the workflow suite and `docs.files` is empty, so this plan does not exercise #290 on itself, and `at-lint` reruns the workflow suite on each wave-0 round.
+- `bench/test_bench.py` and `bench/acceptance/` are not in `verify.tests`, as in earlier plans: this change touches nothing they read.
 - Rollback: install 2.33.0.

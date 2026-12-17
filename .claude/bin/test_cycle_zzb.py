@@ -29,13 +29,14 @@ def bash_answer(command, owner):
 class ReviewReadsTests(unittest.TestCase):
     def test_ac_001_a_reviewer_s_diff_read_is_never_cut(self):
         for command in ("git diff HEAD -- src/a.py", "git show --stat HEAD", "cat .claude/state/runs/review/WP-01.diff",
-                        "git --no-pager diff --no-color"):
+                        "git --no-pager diff --no-color", "git -C sub diff HEAD"):
             with self.subTest(command=command):
                 self.assertIsNone(bash_answer(command, "REVIEW"))
 
     def test_ac_001_other_long_outputs_and_other_owners_are_still_cut(self):
         for command, owner in (("python3 -m pytest -q", "REVIEW"), ("git diff HEAD", "WP-01"),
-                               ("cat src/a.py", "REVIEW")):
+                               ("cat src/a.py", "REVIEW"), ("git diff && python3 -m pytest", "REVIEW"),
+                               ("git diff; cat big.log", "REVIEW"), ("git diff | tee out.txt", "REVIEW")):
             with self.subTest(command=command, owner=owner):
                 answer = bash_answer(command, owner)
                 self.assertIsNotNone(answer)

@@ -27,7 +27,8 @@ STDERR_MARK = "--- stderr ---"
 CUT_EVENT, FAILURE_EVENT = "PostToolUse", "PostToolUseFailure"
 # Design 0090 (issue 249): the review's inputs are never cut. A reviewer's diff read stays whole.
 REVIEW_OWNER = "REVIEW"
-REVIEW_DIFF_RE = re.compile(r"^\s*(?:git\s+(?:--no-pager\s+)?(?:diff|show)\b|cat\s+\S+\.diff\s*$)")
+REVIEW_DIFF_RE = re.compile(r"^\s*(?:git\s+(?:--no-pager\s+|-C\s+\S+\s+)*(?:diff|show)\b|cat\s+\S+\.diff\s*$)")
+SHELL_JOIN_RE = re.compile(r"[;&|`]|\$\(")  # a compound command is cut: only the diff read itself stays whole
 
 
 def _claims(state_dir):
@@ -131,7 +132,8 @@ def trim(payload, env, root):
     if "agentic.py" in str(command):
         return None
     owner = owner_of(payload, env, root)
-    if not owner or (owner == REVIEW_OWNER and REVIEW_DIFF_RE.search(str(command))):
+    whole_diff = REVIEW_DIFF_RE.search(str(command)) and not SHELL_JOIN_RE.search(str(command))
+    if not owner or (owner == REVIEW_OWNER and whole_diff):
         return None
     event = payload.get("hook_event_name")
     if event == FAILURE_EVENT:
