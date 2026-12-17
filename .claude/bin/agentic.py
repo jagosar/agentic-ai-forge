@@ -60,6 +60,9 @@ Subcommands:
   install [DIR] [--force] [--dry-run] [--allow-dirty]
                       Installs or upgrades the flow in another repo (used by the plugin). Replaces only intact files,
                       keeps edited ones (new version in .claude/state/upgrade/), refuses over uncommitted changes or a run.
+  plan-round [--reset]
+                      JSON {round, diff, changed_lines}: before each plan review; from round 2, the diff of the
+                      fixes since the last round, for the plan-reviewer to check first (design 0092).
   at-lint             JSON: verify.lint's lines in the acceptance files, as findings for the test-author (design 0090).
   update [DIR] [--allow-dirty]
                       install, then `validate --finished` and `quality` in DIR (design 0088). Commits nothing; exit 1
@@ -132,7 +135,7 @@ import run_history  # noqa: E402
 from units_scan import port_warnings, shared_unit_warnings  # noqa: E402
 from pins_scan import plan_rule_warnings  # noqa: E402
 from plan_rules import dated_findings, reach_entries, reach_findings  # noqa: E402
-from plan_text import missing_sections, unowned_files, whole_scope_validations  # noqa: E402
+from plan_text import missing_sections, plan_round, unowned_files, whole_scope_validations  # noqa: E402
 from lint_scan import at_lint_findings, lint_warnings, toolchain_warnings  # noqa: E402
 from stage import (  # noqa: E402
     STAGE_LABELS, agent_acceptance, agent_suite, check_stage, close_stage, open_stage, snapshot, stage_label
@@ -576,6 +579,15 @@ def cmd_install(args):
             allow_dirty="--allow-dirty" in flags)
 
 
+def cmd_plan_round(args):
+    """Design 0092 (issue 293): JSON {"round", "diff", "changed_lines"} for the plan review about to start."""
+    if args not in ([], ["--reset"]):
+        die("Usage: plan-round [--reset]")
+    if not ARCH.exists():
+        die(f"{ARCH} does not exist. Run /architect first.")
+    print(json.dumps(plan_round(reset=bool(args))))
+
+
 def cmd_at_lint(args):
     """Design 0090 (issue 277): JSON {"findings": [...]}: verify.lint's lines in the acceptance zone; always exit 0."""
     if args:
@@ -689,7 +701,7 @@ COMMANDS = {
     "mechanical": cmd_mechanical,
     "docs-check": cmd_docs_check,
     "install": cmd_install, "update": cmd_update, "flow-history": cmd_flow_history, "release-notes": cmd_release_notes,
-    "at-lint": cmd_at_lint,
+    "at-lint": cmd_at_lint, "plan-round": cmd_plan_round,
     "run-acceptance": cmd_run_acceptance, "run-review": cmd_run_review, "acceptance": cmd_acceptance,
     "suite": cmd_suite,
     "snapshot": cmd_snapshot, "check-wave": cmd_check_wave, "run-wave": cmd_run_wave, "doctor": cmd_doctor,

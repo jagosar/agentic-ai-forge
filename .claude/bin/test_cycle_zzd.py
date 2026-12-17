@@ -75,6 +75,44 @@ class ValidationScopeTests(unittest.TestCase):
                 self.assertEqual(self.warnings(f"`{command}`"), [])
 
 
+class PlanRoundTests(unittest.TestCase):
+    def setUp(self):
+        self.repo = Repo()
+        self.addCleanup(self.repo.cleanup)
+        self.arch = self.repo.dir / "architecture.md"
+
+    def round(self, *args):
+        r = self.repo.run("plan-round", *args)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return json.loads(r.stdout.strip().splitlines()[-1])
+
+    def test_ac_003_round_2_gets_the_diff_of_round_1_s_fixes(self):
+        self.assertEqual(self.round(), {"round": 1, "diff": None, "changed_lines": 0})
+        self.arch.write_text(self.arch.read_text(encoding="utf-8") + "\nA fix sentence added in round 1.\n",
+                             encoding="utf-8")
+        second = self.round()
+        self.assertEqual((second["round"], second["changed_lines"]), (2, 2))
+        diff = (self.repo.dir / second["diff"]).read_text(encoding="utf-8")
+        self.assertIn("+A fix sentence added in round 1.", diff)
+        self.assertEqual(self.round()["changed_lines"], 0, "nothing changed since round 2")
+
+    def test_ac_003_a_new_plan_or_reset_starts_at_round_1(self):
+        self.round()
+        self.round()
+        self.arch.write_text("# Architecture: another design\n", encoding="utf-8")
+        self.assertEqual(self.round()["round"], 1)
+        self.round()
+        self.assertEqual(self.round("--reset")["round"], 1)
+
+    def test_ac_003_the_architect_and_the_reviewer_use_the_round_s_diff(self):
+        agents = BIN.parent
+        architect = (agents / "commands" / "architect.md").read_text(encoding="utf-8")
+        reviewer = (agents / "agents" / "plan-reviewer.md").read_text(encoding="utf-8")
+        self.assertIn("agentic.py plan-round", architect)
+        self.assertIn("the edits since the last round are in", architect)
+        self.assertIn("check the edited sentences first", reviewer)
+
+
 SEEN = ".claude/state/hook-seen.json"
 
 

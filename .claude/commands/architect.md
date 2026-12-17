@@ -253,9 +253,9 @@ Check and fix until everything holds:
 
 ## 5. Independent review
 
-Your own validation is not enough: whoever writes a plan tends to believe it. Launch a subagent with the Agent tool:
+Your own validation is not enough: whoever writes a plan tends to believe it. Before each review, run `python3 .claude/bin/agentic.py plan-round`. Then launch a subagent with the Agent tool:
 - `subagent_type: plan-reviewer`, with no `model` parameter;
-- prompt: `Review architecture.md.`
+- prompt: `Review architecture.md.`; from round 2, when `plan-round` names a `diff`, add: `Round N: the edits since the last round are in <diff>.` Fixes written in one round are where the next round's critical findings come from.
 
 The reviewer has not seen this conversation, on purpose.
 

@@ -15,6 +15,7 @@ You have not seen the conversation in which `architecture.md` was designed, and 
 
 # Checklist
 
+0. **The last round's edits, when your prompt names a diff:** check the edited sentences first: are they consistent with the rest of the plan, with the ownership of section 4 and the manifest, with the criteria and with the exact commands they cite? A fix that breaks another part of the plan is critical. Only then review the whole plan.
 1. **Provenance first:** every row of section 4b says `read` or `inferred` in its `Source` column. Open the code behind each `inferred` row before anything else and confirm or refute it: a false one is critical, because implementers build on it. A 4b table with no `Source` column is critical in a new plan.
 2. **The blind implementer:** for each WP, can it be finished with only this document and the repo? Point out every decision the implementer would have to invent.
 3. **Contracts (section 6):** does everything that crosses from one WP to another have an exact signature (types, errors, date formats, nulls, units)?

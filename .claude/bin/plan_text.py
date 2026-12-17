@@ -2,10 +2,12 @@
 must exist (issue 280), and a criterion that names an existing file no zone owns is a warning (issue 284). Standard
 library and the flow's own parsing only.
 """
+import difflib
+import json
 import re
 
 from brief import WP_RE, blocks, split, subsections
-from core import ROOT, at_entity, docs_entity, ignored, never_owned_problem, owns, qa_entity
+from core import ROOT, STATE, at_entity, docs_entity, ignored, never_owned_problem, owns, qa_entity
 from manifest_check import LINE_SUFFIX_RE, PATH_TOKEN_RE, _criteria_blocks
 
 ARCH_NAME = "architecture.md"  # the plan itself, which no zone owns
@@ -76,9 +78,38 @@ def whole_scope_validations(manifest, text):
     warnings = []
     for chunk in subsections(body):
         for wid, lines in blocks(chunk, WP_RE)[1].items():
-            for m in VALIDATION_LINE_RE.finditer(unfenced("".join(lines))):
-                for command in CODE_RE.findall(m.group(1)):
-                    if any(rx.search(command.strip()) for rx in WHOLE_SCOPE_RES):
-                        warnings.append(f"{wid}'s validation command `{command}` covers the whole module, files of "
-                                        "other waves included: scope it to the package's own paths")
+            warnings += [f"{wid}'s validation command `{command}` covers the whole module, files of other waves "
+                         "included: scope it to the package's own paths" for command in _validations("".join(lines))
+                         if any(rx.search(command.strip()) for rx in WHOLE_SCOPE_RES)]
     return warnings
+
+
+def _validations(block):
+    """The commands in backticks on a package block's Validation lines."""
+    return [c for m in VALIDATION_LINE_RE.finditer(unfenced(block)) for c in CODE_RE.findall(m.group(1))]
+
+
+PLAN_ROUNDS = STATE / "plan-review"  # design 0092 (issue 293): the plan as each review round saw it
+
+
+def plan_round(reset=False):
+    """{"round", "diff", "changed_lines"}: the plan review round about to start. From round 2, `diff` is the path of the
+    unified diff of architecture.md since the last round (the fixes written in between). A plan whose title changed, or
+    --reset, starts again at round 1."""
+    plan = (ROOT / ARCH_NAME).read_text(encoding="utf-8")
+    previous, counter = PLAN_ROUNDS / "previous.md", PLAN_ROUNDS / "round.json"
+    old = previous.read_text(encoding="utf-8") if previous.exists() and not reset else None
+    same_plan = old is not None and old.split("\n", 1)[0] == plan.split("\n", 1)[0]
+    number = (json.loads(counter.read_text(encoding="utf-8")).get("round", 1) + 1) if same_plan else 1
+    PLAN_ROUNDS.mkdir(parents=True, exist_ok=True)
+    out = {"round": number, "diff": None, "changed_lines": 0}
+    if same_plan:
+        lines = list(difflib.unified_diff(old.splitlines(keepends=True), plan.splitlines(keepends=True),
+                                          "architecture.md (last round)", "architecture.md"))
+        diff = PLAN_ROUNDS / f"round-{number}.diff"
+        diff.write_text("".join(lines), encoding="utf-8")
+        out.update(diff=diff.relative_to(ROOT).as_posix(),
+                   changed_lines=sum(1 for x in lines if x[:1] in "+-" and x[:3] not in ("+++", "---")))
+    previous.write_text(plan, encoding="utf-8")
+    counter.write_text(json.dumps({"round": number}), encoding="utf-8")
+    return out
