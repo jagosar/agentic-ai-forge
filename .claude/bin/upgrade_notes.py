@@ -134,6 +134,12 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.35.0": [
+        "The test-auditor checks that each branch of a test double is exercised with the real call's shape (arity "
+        "and argument order of the production call site or the contract) (#289).",
+        "After a design amendment, relaunch with start_wave and amended_acs (run-pipeline --amended AC-NNN): wave 0 "
+        "rewrites only those criteria's acceptance tests, red and audited, before the waves resume (#291).",
+    ],
     "2.34.0": [
         "A review axis that leaves a package diff unread reads it once more; still unread, it is a high pending item, "
         "so the run never ends OK with an unread diff. A reviewer's git diff/show output is never cut (#249).",

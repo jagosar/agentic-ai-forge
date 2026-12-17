@@ -20,6 +20,11 @@ export const meta = {
 const opts = args || {}
 const startWave = /^\d+$/.test(String(opts.start_wave ?? '')) ? Number(opts.start_wave) : null  // 2 or "2"
 const onlyWps = startWave === null || !Array.isArray(opts.only_wps) ? [] : opts.only_wps.filter(w => /^[\w-]+$/.test(w))
+// Design 0091 (#291): with start_wave, amended_acs reruns wave 0 for those criteria only, red and audited.
+const amended = startWave === null || !Array.isArray(opts.amended_acs) ? []
+  : opts.amended_acs.filter(a => /^AC-\d+$/.test(a))
+const [AMEND, SCOPE] = amended.length
+  ? [' --amended', ` Only these amended criteria are in scope: ${amended.join(', ')}.`] : ['', '']
 const openCommand = (wave, fixing) => `open-stage ${wave}` +  // relaunch (design 0077): pipeline_parts twin
   (!fixing && wave === startWave && onlyWps.length ? ` --only ${onlyWps.join(',')}` : '')
 const firstWaveOnly = byWave => !onlyWps.length || startWave === null || !byWave[startWave] ? byWave
@@ -101,8 +106,7 @@ const RE_REVIEW_SCHEMA = obj(['status', 'verdicts', 'new_findings', 'not_checked
 })
 const DOCS_SCHEMA = obj(['status', 'files', 'changes', 'unverified', 'blocker'], {
   status: { type: 'string', enum: ['DONE', 'BLOCKER'] }, files: { type: 'array', items: { type: 'string' } },
-  changes: { type: 'array', items: { type: 'string' } },
-  unverified: { type: 'array', items: { type: 'string' } },
+  changes: { type: 'array', items: { type: 'string' } }, unverified: { type: 'array', items: { type: 'string' } },
   blocker: { type: ['string', 'null'] },
 })
 
@@ -445,6 +449,10 @@ const HOOKS_DEAD = 'the guardrail hook is not running in this session: run `agen
 const RELAUNCH = 'relaunch the run, not a resume (which would replay this answer): with no `start_wave` if it ' +
   'stopped at prepare, baseline or wave 0, else with `start_wave` set to the wave after the last one that closed, ' +
   'and with `only_wps` listing the blocked packages when the others of that wave are done'
+// Design 0091: a relaunch with amended_acs that stops at wave 0 keeps its start_wave and its criteria.
+const RELAUNCH_AMENDED = RELAUNCH.replace('with no `start_wave` if it stopped at prepare, baseline or wave 0',
+  'if it stopped at wave 0, with the same `start_wave` and `amended_acs` (an earlier `start_wave` when an amended ' +
+  'criterion\'s tests were already green)')
 // The gatekeeper runs in the session's directory: away from the root, `python3 .claude/bin/agentic.py` is not found.
 const NOT_AT_ROOT = 'the gatekeeper could not find .claude/bin/agentic.py: it runs in the directory the session is ' +
   'in, so launch /implement from the repository root (cd there, or start Claude Code there), then '
@@ -540,7 +548,7 @@ const gateTimeoutNote = labels => (labels.length
   : '')
 const stop = (stage, detail, extra) =>
   ({ ...run, result: 'REVIEW', failed_stage: stage, detail: detail + gateTimeoutNote(run.gate_timeouts),
-    relaunch: RELAUNCH, ...(extra || {}) })
+    relaunch: amended.length ? RELAUNCH_AMENDED : RELAUNCH, ...(extra || {}) })
 
 // Fix attempts are counted per work package: a package that used up its attempts is left pending, the others go on.
 const fixCount = {}
@@ -905,9 +913,7 @@ async function repairTestFiles(confirmed) {
     : 'close-stage acceptance AT=blocker'
   const close = step(await closeSeq([cmd], 'close-stage acceptance'), 0)
   run.stages.push({ stage: 'acceptance findings', ok: ok(close), check: close && close.output })
-  if (status === 'DONE' && !ok(close)) {
-    return { stopped: stop('review', FIX_FAILED_CLOSE) }
-  }
+  if (status === 'DONE' && !ok(close)) return { stopped: stop('review', FIX_FAILED_CLOSE) }
   let addressed = []
   if (status === 'DONE') {
     const checked = await reReviewTestFiles(mine)
@@ -944,9 +950,7 @@ async function fixCycle(defects, opened) {
   run.fix_cycles += 1
   phase('Fixes')
   const by = groupByWp(defects)
-  for (const wp of Object.keys(by)) {
-    fixHistory[wp] = [...(fixHistory[wp] || []), by[wp]]
-  }
+  for (const wp of Object.keys(by)) fixHistory[wp] = [...(fixHistory[wp] || []), by[wp]]
   const waves = wavesOf(by)
   const byWave = {}
   for (const w of waves) byWave[w] = Object.keys(by).filter(wp => plan.wave_of[wp] === w).sort()
@@ -963,7 +967,7 @@ async function fixCycle(defects, opened) {
 const budgetAtStart = () => {
   const most = plan.max_agent_calls
   if (most === null || most === undefined) return null
-  const wave0 = startWave === null && plan.acceptance && plan.type !== 'refactor' ? 2 : 0
+  const wave0 = (startWave === null || amended.length) && plan.acceptance && plan.type !== 'refactor' ? 2 : 0
   const packages = Object.entries(firstWaveOnly(plan.work_packages))
     .filter(([w]) => startWave === null || Number(w) >= startWave).reduce((n, [, wps]) => n + wps.length, 0)
   const minimum = wave0 + packages + 2 + 1 + (plan.docs ? 1 : 0)
@@ -1352,7 +1356,7 @@ if (startWave === null) {
 }
 
 // ---------- Wave 0 ----------
-if (startWave === null && plan.acceptance) {
+if ((startWave === null || amended.length) && plan.acceptance) {
   phase('Wave 0')
   if (plan.type === 'refactor') {
     // In a refactor, acceptance is the existing suite: it must be green before anything changes.
@@ -1362,11 +1366,13 @@ if (startWave === null && plan.acceptance) {
   } else {
     const open = step(await seqRetry(['open-stage acceptance'], 'open-stage acceptance'), 0)
     if (!ok(open)) return stop('wave 0', 'the acceptance stage could not be opened', { gate: open })
-    let prompt = `Write the acceptance tests. Your brief is ${brief('AT')}: the parts of architecture.md they need.`
+    let prompt = amended.length ? `Rewrite only the acceptance tests of these amended criteria: ${amended.join(', ')}.` +
+      ` Your brief is ${brief('AT')}. Leave the other criteria's tests as they are.`
+      : `Write the acceptance tests. Your brief is ${brief('AT')}: the parts of architecture.md they need.`
     for (let round = 0; ; round += 1) {
       const at = await report(prompt, { agentType: 'test-author', label: round ? 'test-author (revision)' : 'test-author', schema: AT_SCHEMA })
       const state = at && at.status === 'DONE' ? 'done' : 'blocker'
-      const close = step(await closeSeq([`close-stage acceptance AT=${state} --expect red`], 'close-stage acceptance'), 0)
+      const close = step(await closeSeq([`close-stage acceptance AT=${state} --expect red${AMEND}`], 'close-stage acceptance'), 0)
       run.stages.push({ stage: round ? 'wave 0 (revision)' : 'wave 0', ok: ok(close), test_author: at, check: close && close.output })
       if (!ok(close)) {
         return stop('wave 0', at && at.status === 'BLOCKER'
@@ -1375,7 +1381,7 @@ if (startWave === null && plan.acceptance) {
       }
       if (!at || at.status !== 'DONE') return stop('wave 0', 'the test-author returned no usable report', { test_author: at })
       // Red is not enough: a test can fail only because the code does not exist yet and still pass an empty stub.
-      const audit = await report(`Audit the acceptance tests against the brief they were written from, ${brief('AT')}. The test-author reports this coverage, as JSON:\n${JSON.stringify(at.coverage)}`,
+      const audit = await report(`Audit the acceptance tests against the brief they were written from, ${brief('AT')}. The test-author reports this coverage, as JSON:\n${JSON.stringify(at.coverage)}${SCOPE}`,
         { agentType: 'test-auditor', label: round ? 'test-auditor (revision)' : 'test-auditor', schema: AUDIT_SCHEMA })
       if (!audit) return stop('wave 0', 'the test-auditor returned no report')
       // Design 0090 (#277): verify.lint's findings in the acceptance files go back with the auditor's.
@@ -1393,7 +1399,7 @@ if (startWave === null && plan.acceptance) {
       if (!ok(reopen)) return stop('wave 0', 'the acceptance stage could not be reopened', { gate: reopen })
       prompt = `Revise the acceptance tests (your brief is ${brief('AT')}). An independent auditor found these weak points, as JSON:\n` +
         `${JSON.stringify(weak)}\nStrengthen them: the tests of each criterion must fail against an empty or trivial implementation (a stub that returns nothing, ` +
-        'None or a constant) and must cover the criterion\'s "must not". Keep them red for the right reason.'
+        'None or a constant) and must cover the criterion\'s "must not". Keep them red for the right reason.' + SCOPE
     }
   }
 }

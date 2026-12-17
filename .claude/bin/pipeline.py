@@ -21,13 +21,13 @@ from findings import (
 )
 from pipeline_parts import (  # noqa: F401 - re-exported: launch.py and the tests read them as pipeline.<name>
     lines_json, compact, PLACEHOLDER_RE, render, brief, threaded, WAVE_TAIL, ANSWERED, RETRY_OUTPUT, NOT_RUN_RE,
-    open_command, first_wave_only, WP_WORD_RE, diffs_read, weak_test,
+    open_command, first_wave_only, WP_WORD_RE, AC_WORD_RE, diffs_read, weak_test,
     HOOKS_DEAD, LOST, Halted, CALLERS_PROMPT, CALLERS_TRUNCATED, callers_of, CONCERNS_PROMPT, wave_states,
     failing_lines, gate_line, concern_item, untested_items, not_run, missing_context, pending_key, REVIEW_SOURCES,
     AXES, AXIS_NAMES, NO_RE_REVIEW, RE_REVIEW_SCHEMA, POINTED_RULES, rules_of, acceptance_blocked,
     OUTSIDE_ZONE_PROBLEM, outside_zone_files, only_outside_zone, NO_OWNER, open_defects_note, verification_stop_detail,
-    gate_timeout_note, BASELINE_ERROR, FLAKY_PROBLEM, RETRIED_PROBLEM, is_flaky, guides_sentence, RELAUNCH
-)
+    gate_timeout_note, BASELINE_ERROR, FLAKY_PROBLEM, RETRIED_PROBLEM, is_flaky, guides_sentence, RELAUNCH,
+    RELAUNCH_AMENDED, wave0_texts)
 
 
 def without_cleared(v, cleared):
@@ -44,7 +44,7 @@ def without_cleared(v, cleared):
 
 class Pipeline(RepairMixin):
     def __init__(self, spec, gate, agent, parallel=threaded, log=lambda m: None, start_wave=None, phase=lambda t: None,
-                 wave_done=lambda wave: None, only_wps=None):
+                 wave_done=lambda wave: None, only_wps=None, amended_acs=None):
         self.spec = spec
         self.prompts = spec["prompts"]
         self.blocking = set(spec["constants"]["blocking"])
@@ -54,6 +54,7 @@ class Pipeline(RepairMixin):
         self.start_wave = int(start_wave) if isinstance(start_wave, str) and start_wave.isdigit() else start_wave
         self.wave_done = wave_done
         self.only_wps = [w for w in only_wps or [] if WP_WORD_RE.fullmatch(str(w))] if self.start_wave is not None else []
+        self.amended = [a for a in amended_acs or [] if AC_WORD_RE.fullmatch(str(a))] if self.start_wave is not None else []
         self.plan = None
         self.rules = ""
         self.fix_count, self.fix_history, self.limit_pending, self.flaky_pending = {}, {}, [], []
@@ -85,7 +86,7 @@ class Pipeline(RepairMixin):
     # ---------- utilities ----------
     def stop(self, stage, detail, **extra):
         detail += gate_timeout_note(self.run["gate_timeouts"])
-        return {**self.run, "result": "REVIEW", "failed_stage": stage, "detail": detail, "relaunch": RELAUNCH, **extra}
+        return {**self.run, "result": "REVIEW", "failed_stage": stage, "detail": detail, "relaunch": RELAUNCH_AMENDED if self.amended else RELAUNCH, **extra}
 
     def seq(self, cmds, label):
         """Several commands in one call; None if the gate failed. Stops at the first step that fails."""
@@ -252,7 +253,7 @@ class Pipeline(RepairMixin):
             if not self.ok(base):
                 return self.stop("baseline", BASELINE_ERROR, gate=base)
 
-        if self.start_wave is None and plan["acceptance"]:
+        if (self.start_wave is None or self.amended) and plan["acceptance"]:  # design 0091: the amended criteria
             stopped = self.wave_zero()
             if stopped:
                 return stopped
@@ -277,13 +278,13 @@ class Pipeline(RepairMixin):
         open_ = self.step(self.seq_retry(["open-stage acceptance"], "open-stage acceptance"), 0)
         if not self.ok(open_):
             return self.stop("wave 0", "the acceptance stage could not be opened", gate=open_)
-        prompt = render(self.prompts["test_author"], brief=brief("AT"))
+        prompt, amend, scope = wave0_texts(self.prompts, self.amended, brief("AT"))  # design 0091
         round_ = 0
         while True:
             label = "test-author (revision)" if round_ else "test-author"
             at = self.call("test-author", label, prompt, "AT")
             state = "done" if at and at.get("status") == "DONE" else "blocker"
-            close = self.step(self.close_seq([f"close-stage acceptance AT={state} --expect red"], "close-stage acceptance"), 0)
+            close = self.step(self.close_seq([f"close-stage acceptance AT={state} --expect red{amend}"], "close-stage acceptance"), 0)
             self.run["stages"].append({"stage": "wave 0 (revision)" if round_ else "wave 0", "ok": self.ok(close),
                                        "test_author": at, "check": close["output"]})
             if not self.ok(close):
@@ -295,7 +296,7 @@ class Pipeline(RepairMixin):
                 return self.stop("wave 0", "the test-author returned no usable report", test_author=at)
             # Red is not enough: a test can fail only because the code does not exist yet and still pass an empty stub.
             audit = self.call("test-auditor", "test-auditor (revision)" if round_ else "test-auditor",
-                              render(self.prompts["test_auditor"], brief=brief("AT"), coverage=compact(at.get("coverage"))),
+                              render(self.prompts["test_auditor"], brief=brief("AT"), coverage=compact(at.get("coverage"))) + scope,
                               "REVIEW")
             if not audit:
                 return self.stop("wave 0", "the test-auditor returned no report")
@@ -311,7 +312,7 @@ class Pipeline(RepairMixin):
             reopen = self.step(self.seq_retry(["open-stage acceptance"], "open-stage acceptance"), 0)
             if not self.ok(reopen):
                 return self.stop("wave 0", "the acceptance stage could not be reopened", gate=reopen)
-            prompt = render(self.prompts["test_author_revision"], brief=brief("AT"), weak=compact(weak))
+            prompt = render(self.prompts["test_author_revision"], brief=brief("AT"), weak=compact(weak)) + scope
             round_ += 1
 
     def launch_wave(self, wave, wp_ids, defects_by_wp):
@@ -465,7 +466,7 @@ class Pipeline(RepairMixin):
         plan, most = self.plan, self.plan.get("max_agent_calls")
         if most is None:
             return None
-        wave0 = 2 if self.start_wave is None and plan["acceptance"] and plan["type"] != "refactor" else 0
+        wave0 = 2 if (self.start_wave is None or self.amended) and plan["acceptance"] and plan["type"] != "refactor" else 0
         by_wave = first_wave_only({int(k): v for k, v in plan["work_packages"].items()}, self.start_wave, self.only_wps)
         packages = sum(len(wps) for w, wps in by_wave.items() if self.start_wave is None or w >= self.start_wave)
         minimum = wave0 + packages + 2 + 1 + (1 if plan.get("docs") else 0)
@@ -524,11 +525,9 @@ class Pipeline(RepairMixin):
         own = lambda items: owned(items, self.plan.get("owners"), self.plan.get("root"))  # noqa: E731 - issue 159
         waived = own([{**f, "waiver": w["reason"]} for f in axes["standards"] for w in [waiver_for(f, waivers)] if w])
         graves = [f for f in axes["spec"] + axes["standards"] if blocks(f, self.blocking, waivers)]
-        verdicts = self.parallel([
-            (lambda f=f: self.call("verifier", f"verify {f['file']}",
-                                   render(self.prompts["verifier"], finding=compact(f)), "REVIEW",
-                                   model=self.plan.get("verifier_model")))
-            for f in graves])
+        ask = lambda f: self.call("verifier", f"verify {f['file']}", render(self.prompts["verifier"],  # noqa: E731
+                                  finding=compact(f)), "REVIEW", model=self.plan.get("verifier_model"))
+        verdicts = self.parallel([lambda f=f: ask(f) for f in graves])
         # A finding is only dismissed if the verifier refutes it with confidence. Uncertainty never downgrades a blocker.
         refuted = [f for f, vd in zip(graves, verdicts)
                    if vd and vd.get("is_real") is False and vd.get("confidence", 0) >= self.refute_confidence]

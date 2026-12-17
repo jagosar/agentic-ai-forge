@@ -64,9 +64,25 @@ HOOKS_DEAD = ("the guardrail hook is not running in this session: run `agentic.p
 RELAUNCH = ("relaunch the run, not a resume (which would replay this answer): with no `start_wave` if it stopped at "
             "prepare, baseline or wave 0, else with `start_wave` set to the wave after the last one that closed, "
             "and with `only_wps` listing the blocked packages when the others of that wave are done")
+# Design 0091: a relaunch with amended_acs that stops at wave 0 keeps its start_wave and its criteria.
+RELAUNCH_AMENDED = RELAUNCH.replace(
+    "with no `start_wave` if it stopped at prepare, baseline or wave 0",
+    "if it stopped at wave 0, with the same `start_wave` and `amended_acs` (an earlier `start_wave` when an amended "
+    "criterion's tests were already green)")
+AMENDED_SCOPE = " Only these amended criteria are in scope: {acs}."
+
+
+def wave0_texts(prompts, amended, at_brief):
+    """Design 0091: (the test-author's first prompt, the flag of wave 0's close, the scope the audit and revision
+    prompts end with) for a run, amended or not."""
+    if not amended:
+        return render(prompts["test_author"], brief=at_brief), "", ""
+    acs = ", ".join(amended)
+    return render(prompts["test_author_amended"], acs=acs, brief=at_brief), " --amended", AMENDED_SCOPE.format(acs=acs)
 
 
 WP_WORD_RE = re.compile(r"[\w-]+")  # an only_wps id: safe on the gate's command line
+AC_WORD_RE = re.compile(r"AC-\d+")  # an amended criterion (design 0091)
 
 
 def diffs_read(spec_r, std_r):

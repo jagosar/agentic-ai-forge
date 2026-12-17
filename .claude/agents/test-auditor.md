@@ -27,6 +27,7 @@ The test-author wrote the acceptance tests and they are red. Red only proves tha
    - **Pins the code's form:** a test that reads a production file as text and asserts a fragment of it. High when the fragment holds a form that section 7 or the rules forbid (the fix the Standards reviewer would ask for breaks the test); medium when the behaviour could be observed through section 6 instead.
    - Do the tests depend on each other or on the order they run in?
    - **Untested helpers and doubles:** a helper or test double (a fake, a stub, a builder) that no test exercises on its own, run against a trivial input, is high when a criterion's test relies on it: a fake that always answers the same thing lets a stub pass.
+   - **Doubles out of shape:** a double with branches (it answers by arguments, a command or a route) must have each branch exercised with the real call's shape: the arity, argument order and types that the production call site or the contract of section 6 uses. A branch reached only by a shape no real caller sends (a `get-state` answered with more than 3 arguments when the client sends exactly 3) is high: the double passes its own test and blocks the package that calls it the real way.
 4. Do not judge style, and do not ask for more tests than the criteria need.
 
 # Severity
