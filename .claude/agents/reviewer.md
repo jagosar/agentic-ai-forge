@@ -96,6 +96,13 @@ Some claims the code alone cannot settle. They go in `needs_validation`, not in 
 
 Each item names the `claim` (what would be wrong if the fact holds), the exact missing `fact`, and `how_to_check` it in one safe step. It carries no severity, and it never blocks: the person checks the fact.
 
+# Implementers' concerns
+
+When your prompt lists the implementers' concerns about their own work, each with an `id` (`C1`, `C2`...), return one item per concern in `concern_verdicts`: `id`, `verdict` and `evidence`.
+- **confirmed:** the concern is real; also report it as a finding with its severity.
+- **dismissed:** the work is right; `evidence` is a `file:line` you read that shows it, or a command you ran and its output. A dismissal without evidence counts as no verdict.
+- Leave out a concern you cannot settle either way: it goes to a person as a `needs validation` item.
+
 # Re-review
 
 When your prompt is a re-review, it gives the findings confirmed before a fix, each with its `fingerprint`, and the diffs of that fix. Judge only those fingerprints, on your axis, against the diffs and the code they changed:
@@ -105,4 +112,4 @@ When your prompt is a re-review, it gives the findings confirmed before a fix, e
 
 # Report (final answer, under 400 words)
 
-JSON that follows the schema your launcher gives you: `status` (`FAIL` only if there is a critical or high finding with proof, else `PASS`); `findings`, each with `tier`, `severity`, `provenance`, `wp`, `file`, `line`, `problem`, `evidence`, `fix` and `if_skipped` (one finding per package: a problem that spans files owned by different packages is reported once per owning package, each with its own `wp` and `file`, and its evidence names whole paths); `needs_validation` (the list above, or `[]`); and `not_checked` (what you did not check, skipped, or see as a risk; `[]` when nothing).
+JSON that follows the schema your launcher gives you: `status` (`FAIL` only if there is a critical or high finding with proof, else `PASS`); `findings`, each with `tier`, `severity`, `provenance`, `wp`, `file`, `line`, `problem`, `evidence`, `fix` and `if_skipped` (one finding per package: a problem that spans files owned by different packages is reported once per owning package, each with its own `wp` and `file`, and its evidence names whole paths); `needs_validation` (the list above, or `[]`); `concern_verdicts` (when your prompt lists concerns); and `not_checked` (what you did not check, skipped, or see as a risk; `[]` when nothing).

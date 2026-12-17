@@ -880,6 +880,15 @@
               "the retry loop in src/a.py may spin"
             ]
           }
+        },
+        "reviewer": {
+          "concern_verdicts": [
+            {
+              "id": "C1",
+              "verdict": "dismissed",
+              "evidence": "src/a.py:12 stops the retry loop after 3 tries"
+            }
+          ]
         }
       }
     },
@@ -4816,6 +4825,19 @@
           }
         }
       ]
+    },
+    {
+      "name": "a concern without a verdict goes to a person",
+      "reports": {
+        "implementer": {
+          "WP-01": {
+            "status": "DONE_WITH_CONCERNS",
+            "concerns": [
+              "79 covered rows may be wrong"
+            ]
+          }
+        }
+      }
     }
   ]
 }

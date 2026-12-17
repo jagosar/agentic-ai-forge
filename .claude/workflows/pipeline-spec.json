@@ -424,6 +424,32 @@
           "items": {
             "type": "string"
           }
+        },
+        "concern_verdicts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "verdict",
+              "evidence"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "verdict": {
+                "type": "string",
+                "enum": [
+                  "confirmed",
+                  "dismissed"
+                ]
+              },
+              "evidence": {
+                "type": "string"
+              }
+            }
+          }
         }
       }
     },

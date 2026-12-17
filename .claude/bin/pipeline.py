@@ -27,7 +27,7 @@ from pipeline_parts import (  # noqa: F401 - re-exported: launch.py and the test
     AXES, AXIS_NAMES, NO_RE_REVIEW, RE_REVIEW_SCHEMA, POINTED_RULES, rules_of, acceptance_blocked,
     OUTSIDE_ZONE_PROBLEM, outside_zone_files, only_outside_zone, NO_OWNER, open_defects_note, verification_stop_detail,
     gate_timeout_note, BASELINE_ERROR, FLAKY_PROBLEM, RETRIED_PROBLEM, is_flaky, guides_sentence, RELAUNCH,
-    RELAUNCH_AMENDED, wave0_texts)
+    RELAUNCH_AMENDED, wave0_texts, concerns_prompt, concern_verdicts)
 
 
 def without_cleared(v, cleared):
@@ -170,7 +170,8 @@ class Pipeline(RepairMixin):
 
     def pending_now(self):
         return [*self.qa_pending, *self.outside_zone_pending, *self.limit_pending, *self.flaky_pending,
-                *self.conflict_pending, *self.concern_pending, *self.new_pending, *self.audit_pending, *self.unread_pending]
+                *self.conflict_pending, *concern_verdicts(self.concern_pending, []), *self.new_pending,
+                *self.audit_pending, *self.unread_pending]
 
     def split_by_limit(self, defects):
         eligible = []
@@ -504,8 +505,7 @@ class Pipeline(RepairMixin):
         """Both reviewers in parallel, one verifier per finding that blocks, the record per axis (never reranked).
         Returns {"confirmed": [...]} or {"stopped": <result>}."""
         self.phase("Review")
-        concerns = ("" if not self.concern_pending else render(
-            CONCERNS_PROMPT, items=compact([{"wp": c["wp"], "problem": c["problem"]} for c in self.concern_pending])))
+        concerns = concerns_prompt(self.concern_pending)  # design 0094: only concerns still without a verdict
         found, truncated = callers_of(post[2] if len(post) > 2 else None)
         callers = ("" if not found else render(CALLERS_PROMPT, items=compact(found),
                                                truncated=CALLERS_TRUNCATED if truncated else ""))
@@ -518,6 +518,7 @@ class Pipeline(RepairMixin):
         if not std_r:
             return {"stopped": self.stop("review", "the standards reviewer returned no report")}
         spec_r, std_r = self.read_unread(post, spec_r, std_r, prompts)  # design 0090
+        self.concern_pending = concern_verdicts(self.concern_pending, spec_r.get("concern_verdicts"), spec_r["findings"])
         waivers = self.plan.get("waivers") or []
         marked = with_fingerprints([{**f, "axis": "spec"} for f in spec_r["findings"]]
                                    + [{**f, "axis": "standards"} for f in std_r["findings"]])

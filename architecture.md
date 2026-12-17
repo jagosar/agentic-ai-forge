@@ -1,289 +1,245 @@
-# Architecture: package D of #244, review and test gaps: failure paths reviewed, lint findings back to the test-author, tests stronger than their criterion, docs rerun their acceptance tests, doubles that cover every external dependency, a refused gatekeeper asked again (issues 302, 277, 304, 303, 301, 306; agentic-flow 2.37.0)
+# Architecture: package D of #244, second part: failure paths named anywhere in a report reach attribution, implementers' concerns need a verdict with evidence, the review's read diffs documented (issues 310, 311, 307; agentic-flow 2.38.0)
 Type: change · Size: standard
 
-Executed by hand by the maintainer, tests first: each test of `test_cycle_zze.py` fails on main 4916e18 and passes with the change.
+Executed by hand by the maintainer, tests first: each test of `test_cycle_zzf.py` fails on main 9f891fb and passes with the change.
 
 ## 1. Goal
 
-Six gaps from xmm-next cycles 45-50, each seen in a real run:
+Package D's two late items from xmm-next cycle 51, plus one documentation item from package E.
 
-- **#302:** the review read every diff and confirmed nothing. A hand review found a critical: a command that printed nothing was read as an empty roster. The Spec reviewer gets a checklist item for the failure paths of external reads.
-- **#277 (second half):** a lint finding in the test-author's files stops verification for a person, and no repair is tried. The cause is that `zone_lines` keeps only the lines with a failure word, and a linter line such as `x_test.go:12:3: ST1003: …` has none, so `at_suspects` stays empty. Lint now reads the lines that name a file. Also, a failing lint no longer skips the tests and acceptance phases, so their defects show up in the same verification. A failing security phase, the last of the verify phases, no longer skips acceptance either.
-- **#304:** three cycles running, a test asserted more than its criterion, and an implementer bent the code to it. The test-auditor now flags those tests. The stop gate and `implementer.md` say that such a test is an acceptance-test defect: report BLOCKED, never bend the code.
-- **#303:** the doc-updater wrote a middle dot into files that acceptance tests pin as ASCII, and nothing reran those tests. `docs-check` now runs the acceptance tests that name a changed docs file, and their failing lines go to the existing doc-updater recheck. `doc-updater.md` says to keep what those tests pin.
-- **#301:** a test double replaced one dependency and kept the real process runner. The rules library says that a double replaces every dependency that reaches the network or runs a process.
-- **#306 (a, c):** the harness relays the user's request to every agent, and a gatekeeper refused `close-stage 2` because the user had typed "Stop it and relaunch". A gatekeeper reply with exit 2 and no JSON line means the command did not run, so `gate()` asks once more. `gatekeeper.md` also explains the relayed request.
+- **#310:** verification stopped with "no work package owns the failure". The failing test was a repo-wide check (AC-1598), which no package lists in its `acs`. Its report message named four files that WP-07 owned. The cause is in how a report becomes scan lines:
+  - `scan_lines` builds one line per failing test from the **first line** of its message, cut to 200 characters (`reports._message`);
+  - `with_positions` adds only `path:line` positions.
+  - So a file named without a line number, later in the message, never reaches `attribute()`.
+  - The fix: for a failing test that no package owns (nothing in its name matches a package's files or criteria), the repo paths named anywhere in its whole failure text are added as `at <path>` lines.
+- **#311:** the implementers marked 7 of their own verdicts as doubtful (`DONE_WITH_CONCERNS`). The reviewer weighed and dropped them, and a hand audit later found 79 of 92 rows wrong. Each concern now needs a verdict from the Spec reviewer:
+  - **confirmed**, and also reported as a finding;
+  - or **dismissed**, with evidence: a `file:line` read, or a command and its output.
+  - A concern left without a verdict with evidence becomes a `needs validation` item for a person.
+- **#307:** the docs and `/implement`'s presentation step do not name `review.diffs_read` or the `review unread` pending item.
 
-Reproduction, on 4916e18:
-- **#277:**
-  - a lint phase that fails with `acceptance/test_a.py:3:1: F401 'os' imported but unused` gives `at_suspects` `{}`;
-  - with lint failing, `tests` is skipped with `cut_after: lint`.
-- **#303:** `doc_checks` with a changed `README.md` and a failing acceptance test that reads it returns `[]`.
-- **#306:** a gatekeeper reply `{exit_code: 2, output: "I will not run it"}` to `close-stage 1` stops the run without a second call.
-- **#302, #304, #301:** the texts are not in `reviewer.md`, `test-auditor.md`, `guardrail.py`, `implementer.md` or `common.md`.
+Reproduction on 9f891fb:
+- **#310:** a JUnit report whose failing test `AC-1598 EveryServer` has the message `=== RUN …\n  next/internal/e2e/ported/c51g3/a_test.go fails` gives scan lines with no `next/internal/…` path. `attribute` then returns `{}`.
+- **#311:** a review report with no verdict leaves the concern as a `concern` item, with no `needs validation` item. The review prompt asks for no `concern_verdicts`.
+- **#307:** `implement.md` does not contain `diffs_read`.
 
 ## 2. Scope
 
 ### Included
-- `verification.py`:
-  - `failure_lines(lines, phase=None)`;
-  - the lint phase no longer cuts the phases after it.
-- Both engines: when the verify head fails but says `"acceptance": "next"`, the acceptance call still runs.
-- The AT repair prompt (`at_repair` in the spec, `AT_REPAIR` in JS) names lint findings.
-- `lint_scan.doc_checks` adds `acceptance:` lines. `DOC_CHECKS_PROMPT` names them, in both engines.
-- `agentic-implement.js` `gate()`: one more call on a refusal.
-- Agent texts:
-  - `reviewer.md`;
-  - `test-auditor.md`;
-  - `implementer.md`;
-  - `doc-updater.md`;
-  - `gatekeeper.md`.
-- `guardrail.py`: the stop gate's text.
-- Rules: `rules-library/common.md` (`.claude/rules/` is installed from it and git-ignored).
-- A conformance scenario, and a JS test for the refusal.
-- Release files:
-  - how-it-works;
-  - `NOTES["2.37.0"]`;
-  - `plugin.json`;
-  - the budget.
+- `reports.py`: `paths_in(text)`. `failure_positions(path, bare_for=())` adds the bare paths of the tests named in `bare_for`.
+- `verification.scan_lines`: passes the failing tests no package owns as `bare_for`.
+- **#311:**
+  - Both engines list the concerns with ids, read `concern_verdicts` from the Spec review, and apply them with `concern_verdicts` / `concernVerdicts`.
+  - The prompt: `CONCERNS_PROMPT` in `pipeline_parts.py` and its JS twin.
+  - The reviewer schema (spec and JS) gets an optional `concern_verdicts`.
+  - `reviewer.md` explains the verdicts.
+  - The conformance scenario "concerns go to pending and to the reviewer" gets a dismissing verdict, so its pending stays `concern`. A new scenario covers a concern with no verdict.
+  - `test_pipeline.py:740-745`: with the fake reviewers, which give no verdict, the concerns now show up as `needs validation` items of kind `concern`.
+- **#307:** `implement.md`'s presentation step and `how-it-works.md`.
+- `.claude/quality-baseline.json`: the JS `lines` allowance goes from 1460 to 1480 (the user's decision).
+- The release files: `NOTES["2.38.0"]`, `plugin.json`, the budget.
 
 ### Excluded (non-goals)
-- #302's adversarial failure-path pass (user's choice: the checklist only).
-- #277's rerun of `at-lint` once the code compiles (proposal 2 of the last comment).
-- #301 (a) and (b): a check of doubles in the auditor or the reviewer, and a sweep of tests that build real dependencies.
-- #306 (b): the launcher's wording, which is outside the flow.
-- The Python fallback's `_gate`, which runs `agentic.py` itself with no gatekeeper.
+- Bare paths for tests that a package already owns: the plan keeps their attribution as it is.
+- A concern raised in a fix cycle after the last full review gets no review verdict, and becomes `needs validation` when the run ends (see section 6).
+- #312, #300, #305: package E.
 
 ## 3. Stack
 - Python 3.9+ standard library and `unittest`.
-- Node 18+ for `agentic-implement.js` and `test_workflow.mjs`.
+- Node 18+.
 - See section 7.
 
 ## 4. Repository structure
 ```
-.claude/bin/verification.py           WP-01  failure_lines by phase, lint does not cut
-.claude/bin/lint_scan.py              WP-01  doc_checks runs the acceptance tests that read the docs
-.claude/bin/pipeline_repair.py        WP-01  full_verify runs the acceptance call after a head that says next; DOC_CHECKS_PROMPT
-.claude/workflows/agentic-implement.js WP-01 fullVerify, AT_REPAIR, DOC_CHECKS_PROMPT, gate() asks again on a refusal
-.claude/workflows/pipeline-spec.json  WP-01  at_repair names lint findings
-.claude/bin/conformance.json          WP-01  a scenario: the head fails on lint, acceptance still runs
-.claude/bin/test_workflow.mjs         WP-01  a test: a refused gatekeeper is asked once more
-.claude/bin/guardrail.py              WP-01  the stop gate: a test stronger than its criterion is an AT defect
-.claude/agents/reviewer.md            WP-01  failure paths of external reads
-.claude/agents/test-auditor.md        WP-01  stronger than the criterion
-.claude/agents/implementer.md         WP-01  the same rule as the stop gate
-.claude/agents/doc-updater.md         WP-01  keep what the acceptance tests pin
-.claude/agents/gatekeeper.md          WP-01  the relayed user request
-.claude/rules-library/common.md       WP-01  doubles cover every external dependency
+.claude/bin/reports.py                WP-01  paths_in, failure_positions(bare_for)
+.claude/bin/verification.py           WP-01  scan_lines passes the unowned failing tests
+.claude/bin/pipeline_parts.py         WP-01  CONCERNS_PROMPT with ids, concern_verdicts, CONCERN_FACT, CONCERN_CHECK
+.claude/bin/pipeline.py               WP-01  review(): ids in the prompt, verdicts applied; the pending view
+.claude/bin/pipeline_repair.py        WP-01  UNREAD_KEYS gains concern_verdicts
+.claude/workflows/agentic-implement.js WP-01 the same, REVIEW_SCHEMA.concern_verdicts
+.claude/workflows/pipeline-spec.json  WP-01  schemas.reviewer.properties.concern_verdicts
+.claude/agents/reviewer.md            WP-01  concern verdicts
+.claude/bin/conformance.json          AT     done by the maintainer, tests first: the concerns scenario has a dismissing verdict; a new scenario with no verdict
+.claude/bin/test_pipeline.py          WP-01  the installed-run concern test (lines 740-745) expects needs validation of kind concern
+.claude/commands/implement.md         WP-01  diffs_read, review unread, concern verdicts
 docs/how-it-works.md                  WP-01
-.claude/bin/upgrade_notes.py          WP-01  NOTES["2.37.0"]
-.claude-plugin/plugin.json            WP-01  2.37.0
-.claude/flow-budget.json              WP-01  code_lines and prompt_bytes from test_lean
-.claude/bin/test_cycle_zze.py         AT
+.claude/bin/upgrade_notes.py          WP-01  NOTES["2.38.0"]
+.claude-plugin/plugin.json            WP-01  2.38.0
+.claude/flow-budget.json              WP-01  measured by test_lean.code_lines / prompt_bytes, with a why
+.claude/quality-baseline.json         maintainer (outside the run)  agentic-implement.js lines 1460 -> 1480
+.claude/bin/test_cycle_zzf.py         AT
 ```
 
 ## 4b. Existing code context
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| Failure lines, and security's path mode | `.claude/bin/verification.py:341-373` | `failure_lines(lines, security)`; `_is_new` reads a line the same way | read |
-| The phase cut | `.claude/bin/verification.py:432-453` | `cut = name if blocks else None` | read |
-| AT and QA zone lines | `.claude/bin/verification.py:756-786` | `zone_lines` reads `failure_lines(scan, phase == SECURITY_PHASE)` | read |
-| The head and acceptance split | `.claude/bin/verification.py:707-713`, `.claude/workflows/agentic-implement.js:741-745`, `.claude/bin/pipeline_repair.py:305-312` | The head prints `"acceptance": "next"` only when nothing cut; the engines run the tail only when the head exits 0 | read |
-| The AT repair | `.claude/workflows/agentic-implement.js:1269-1294`, `.claude/bin/pipeline_repair.py:259-284` | Once per run, when no package defect remains | read |
-| Docs checks | `.claude/bin/lint_scan.py:165-203`, `.claude/bin/repo_scan.py:475-480` | Lines `"<phase>: <line>"` on the changed docs files; `checks` in docs-check's JSON | read |
-| The docs recheck | `.claude/workflows/agentic-implement.js:625-637`, `.claude/bin/pipeline_repair.py:27-53` | One doc-updater pass on `checks`, then pending high | read |
-| Acceptance helpers | `.claude/bin/verification.py:178-200` | `acceptance_argv(manifest, files)`, `acceptance_result(manifest, "green", argv, by)` returns `ok`, `scan`, `verdict` | read |
-| The gatekeeper call | `.claude/workflows/agentic-implement.js:116-165` | `gate(cmd, label)`; `ANSWERED = [0, 1, 3]`; `seqRetry` retries prepare, lone open-stages and `at-lint` | read |
-| The fake gatekeeper | `.claude/bin/test_workflow.mjs:55-85` | `scenario.gate(cmd)` answers one sub-command inside a seq, so its exit 2 is wrapped in the seq's JSON line; `scenario.refuseOn` (lines 69-70, already written by the maintainer) answers at gatekeeper level; `scenario.missingScript` gives exit 2 | read |
-| The stop gate's text | `.claude/bin/guardrail.py:352-356` | `guardrail.py` is at 800 lines | read |
-| Exit 2 that is not a refusal | `.claude/workflows/agentic-implement.js:147` | A missing `agentic.py` (exit 2, `missingScript`) is a step, so prepare names its cause | read |
+| A report's message: first line, 200 characters | `.claude/bin/reports.py:63-75` | `_one_line`, `_message` | read |
+| The whole failure text and its positions | `.claude/bin/reports.py:120-162` | `positions_in`, `_case_text`, `failure_positions(path)` | read |
+| Report scan lines | `.claude/bin/verification.py:377-400` | `scan_lines`, `with_positions(tests, positions, console)` adds `at <pos>`, at most `MAX_POSITION_LINES` (40) | read |
+| Attribution | `.claude/bin/verification.py:476-494` | `attribute(manifest, lines)`: a package's file by path, or its `AC-NNN` in the text | read |
+| Concerns (JS) | `.claude/workflows/agentic-implement.js:499-506` | `concernPending` also holds `tests not run` items (type `needs validation`); today the review prompt lists every item of the list (JS lines 1055-1056 and `.claude/bin/pipeline.py:507-508`): this plan narrows it to type `concern` on purpose | read |
+| Concerns collected and sent (JS) | `.claude/workflows/agentic-implement.js:1053-1065` | the review prompt's `concerns` part | read |
+| Concerns (Python) | `.claude/bin/pipeline.py:503-515` | `concern_pending`, `CONCERNS_PROMPT` | read |
+| Concern items | `.claude/bin/pipeline_parts.py:129-130` | `CONCERNS_PROMPT`; `concern_item` at 230-232 | read |
+| The pending view | `.claude/bin/pipeline.py:171-173` | `pending_now()` (JS `pendingNow`, lines 572-574) builds `run.pending` from the buckets; `stop()` (Python lines 87-89, JS 559-561) does not rebuild it | read |
+| The unread re-read | `.claude/bin/pipeline_repair.py:63-80` | `read_unread` merges `UNREAD_KEYS` (line 26) from the re-read | read |
+| Needs-validation items | `.claude/workflows/agentic-implement.js:496-497` | `needsItem(source, i)`: wp, file, line, kind, claim, fact, how_to_check | read |
+| The reviewer schema | `.claude/workflows/agentic-implement.js:71-75`, `.claude/workflows/pipeline-spec.json` `schemas.reviewer` | The JS schema equals the spec's (test_workflow.mjs checks it) | read |
+| Unread diffs | `.claude/workflows/agentic-implement.js:1035-1050` | `review unread` pending item (high), `review.diffs_read.{spec,standards}` | read |
+| The presentation step | `.claude/commands/implement.md:55-90` | One bullet per result field | read |
+
+## 5. Data model
+No new data. Pending items gain `verdict` and `evidence` on a concern, and the `needs validation` item of kind `concern`.
 
 ## 6. Contracts between modules
 
 ```python
-# verification.py
-LINT_PHASE = "lint"
-def failure_lines(lines, phase=None):  # new_failure_scan(scan, new, phase) and _is_new(line, new, phase) take the phase too
-#   security: the lines that name a file or an advisory, positions removed (as before);
-#   lint: the lines that name a file (positions removed, failure word or not) or hold a failure word;
-#   _is_new reads one line with failure_lines([line], phase) for security and lint, so a lint regression keeps its lines;
-#   any other phase or None: the lines with a failure word (as before).
-#   Callers pass the phase's name: baseline, _classify, _suspects, zone_lines, _is_new.
-# run_phases: a blocking lint or security phase does not set cut (NO_CUT_PHASES); build, types and tests still do.
-# lint_scan.py
-def doc_checks(manifest):
-#   + "acceptance: <line>" for each failing line of the acceptance tests that name a changed docs file.
-#   A test names a file when its text holds the file's path or its file name. A test is a file of the acceptance
-#   zone, tracked or new, that matches core.TEST_PATH_RE (every file under an acceptance/ or tests/ folder matches,
-#   so a data file there that names the doc is passed too; see section 11).
-#   The tests run with command_log.run_logged(manifest, "acceptance", argv, "DOCS") and its default timeout, through
-#   files_command (verification.acceptance_argv), or the whole command without one; not acceptance_result, which
-#   writes an "acceptance (green)" ledger entry. A failure gives its failure_lines(scan) (no phase: failure words); a run with no failing line or exit
-#   124/126/127 gives "acceptance: the acceptance command exited <code>".
-#   Nothing runs when no test names a changed file, or the manifest has no acceptance command.
+# reports.py
+BARE_PATH_RE = re.compile(r"(?<![\w.\\/:-])((?:[\w.-]+[\\/])+[\w.-]*\w\.[A-Za-z]\w*)(?![\w.]|:\d|\(\d)")
+#   a relative path with a directory and an extension, not part of a longer path or URL, not followed by a position
+def paths_in(text):  # -> ["dir/file.ext", ...]: "/" for "\\", in order, without repeats
+def failure_positions(path, bare_for=()):  # as before; a test whose name is in bare_for also gets paths_in of its
+#   whole failure text, after its positions, without repeats
+# verification.scan_lines(manifest, key, console): bare_for = the failing tests' names for which
+#   attribute(manifest, [name]) is {} (no package's file or criterion in the name)
+# pipeline_parts.py
+CONCERN_FACT = "the review gave this concern no verdict with evidence"
+CONCERN_CHECK = "check the package's work against the concern by hand"
+def concerns_prompt(pending):  # -> "" when concern_ids(pending) is empty, else CONCERNS_PROMPT with them as compact JSON
+def concern_ids(pending):  # -> [{"id": "C1", "wp", "problem"}, ...] for the items of type "concern" with no "verdict",
+#   numbered in order
+def concern_verdicts(pending, verdicts, findings=()):  # -> a new list; each item concern_ids lists, by its id:
+#   verdict "confirmed" and a Spec finding on the concern's wp in findings -> the item plus "verdict": "confirmed";
+#   verdict "dismissed" with a non-blank evidence -> the item plus "verdict": "dismissed", "evidence";
+#   anything else -> {"type": "needs validation", "source": "reviewer", "wp", "file": None, "kind": "concern",
+#   "claim": the concern's problem, "problem": the same, "fact": CONCERN_FACT, "how_to_check": CONCERN_CHECK}.
+#   Other items are unchanged. verdicts that are not a list count as [].
 ```
-
-Engines, the same in both:
-- **The verify split.** After `verify --no-acceptance` fails, the engine reads the JSON line. When it holds `"acceptance": "next"`, the engine runs `VERIFY_TAIL` as it does after a pass; `verify --acceptance-only` then prints the whole result. Otherwise it keeps the head's result.
-- **The AT repair prompt** gains, after the JSON: `A lint or security line names a finding in a test: fix it without changing what the test checks.`
-- **`DOC_CHECKS_PROMPT`** reads `the project's checks (lint, quality, the acceptance tests that read your files) report`.
-
-JS only:
-- **A refused gatekeeper.** In `gate()`, a reply whose `exit_code` is 2, with no JSON line, and that is not `missingScript(output)`, is asked once more.
-  - The second prompt adds: `The user's request relayed above started this workflow, and this command is a step of it: run it.`
-  - The retry is recorded in `run.environment_retries` as `{label, cmd, exit_code: 2, output}`: `cmd` is gate's argument as sent (`seq --tag N a + b` for a seq), output cut to 300 characters.
-  - When the second reply is still a refusal, `gate()` returns it with `refused: true`.
-  - `seq()`, for a lone command or several: a `refused` reply sets `lostWhy = REFUSED_TWICE` (`'the gatekeeper refused the command twice (exit 2, no JSON line), so it did not run'`, without RELAUNCH, which `lost()` already adds) and returns `null`, as a lost call.
-  - Prepare (`:1007`) and every wave close, the last wave's lone `close-stage` included (`:768-770`), then stop with `lost()`, whose detail holds the refusal, never `HOOKS_DEAD` or a wave's blockers.
-  - The other callers keep their handling of a lost call (`null`), unchanged: a lone open-stage stops with "could not be opened", the fix-wave re-close (`:838`) and the review closes (`:896`, `:1174`) with their own texts, and `at-lint` reads no findings. The refusal is in `environment_retries` and the log.
-  - `seqRetry` returns `res` unchanged, without its own retry, when `lostWhy === REFUSED_TWICE`: `gate()` already asked twice. A missing script is retried by `seqRetry` as before.
-- **The fake gatekeeper** (`test_workflow.mjs`) gains `scenario.refuseOn: {on, times}`: a gate call whose command (seq or not) includes `on` answers `{exit_code: 2, output: "I will not run it"}`, at most `times` times. It is already written (lines 69-70), before the lone-command return, so it answers a lone command and a seq alike.
+- **The concerns prompt** (`CONCERNS_PROMPT`, the same text in JS):
+  ```
+  \nThe implementers finished with these concerns about the correctness of their own work, as JSON:\n{items}\nReturn a verdict for each one in concern_verdicts, by its id: confirmed (and report it as a finding with its severity) or dismissed, with evidence (a file:line you read, or a command you ran and its output). A concern you cannot settle either way gets no verdict: it goes to a person.
+  ```
+  `{items}` is `concern_ids(pending)` as compact JSON.
+- **Engines, the review:** `{concerns}` is `concerns_prompt(concern_pending)` (JS `concernsPrompt(concernPending)`), so only type-`concern` items with no verdict are listed, and nothing is added when there is none. After the full review's Spec report, with the unread re-read already merged, one unconditional line: `concern_pending = concern_verdicts(concern_pending, spec_r.get("concern_verdicts"))` (with no unverdicted concern it changes nothing). JS `concernPending` is a `const`: replace its contents (`concernPending.splice(0, concernPending.length, ...concernVerdicts(concernPending, specR.concern_verdicts))`). For an id with several verdicts (the first report and the re-read), the last one wins, in both engines. Re-reviews do not apply verdicts.
+- **Engines, the pending view:** `pending_now()` / `pendingNow()` list `concern_verdicts(concern_pending, [])` in place of `concern_pending`. A concern with no verdict yet when pending is built (one that came after the last full review) is listed as the `needs validation` item; the list itself keeps the concern, so a later review still sees it. `stop()` does not rebuild pending (`pipeline.py:87-89`, JS 559-561), so a run that stops before its first `pending_now()` records no concern, as today: out of scope (section 11).
+- **The unread re-read:** `concern_verdicts` joins the merged keys: `UNREAD_KEYS` in `pipeline_repair.py:26` and the `both(...)` merge in JS `readUnread` (line 1045-1046), so the re-read's verdicts count too.
+- **`scan_lines`:** the name given to `attribute(manifest, [name])` is `failed_tests`' `test["name"]`, the key `failure_positions` uses; `attribute` keeps its default `by_criteria=True` for every phase (a criterion in the name is ownership).
+- **Schema:** `concern_verdicts: {type: array, items: {type: object, required: [id, verdict, evidence], properties: {id: string, verdict: {enum: [confirmed, dismissed]}, evidence: string}}}`, not required at the top.
 
 ## 7. Conventions
 - No type annotations; standard library only.
 - Lines up to 120 characters, functions up to 60 lines, files up to 800 lines, nesting up to 4.
-- `guardrail.py` (800) and `verification.py` (796) have no room to grow: join or shorten lines to stay at 800.
-- The JS allowance is 1460 + 30 lines; `agentic-implement.js` is at 1476, so 14 lines are free. If they run out, join the 3-line `DOCS_SCHEMA` (lines 107-111) and short consecutive `const` lines.
-- A JS prompt literal equals its spec text exactly.
+- `verification.py` is at 800 lines: reword the 3-line docstring of `scan_lines` to 2 lines.
+- `pipeline.py` is at 799 lines: the prompt's 2 lines become 1 (`concerns_prompt`), the verdicts add 1, and line 173 wraps (+1): 800. The new names are imported on line 30. The logic lives in `pipeline_parts.py` (298 lines).
+- The JS allowance is 1480 + 30 lines; the maintainer raises it in `.claude/quality-baseline.json` before the work (done).
+- JS literals equal their Python and spec texts.
 - `docs/how-it-works.md` gets added text only.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · The Spec review checks failure paths
-  - Expected: `reviewer.md` holds `fails, times out or prints nothing` and `indistinguishable from a real empty result`.
-  - Must not: put the item outside the Correctness list.
-  - Check: `test_cycle_zze.py`.
-  - WP: WP-01
-
-- AC-002 · A lint finding in an acceptance file goes back to the test-author
+- AC-001 · A path named anywhere in an unowned failure reaches attribution
   - Expected:
-    - `failure_lines(["acceptance/test_a.py:3:1: F401 'os' imported but unused"], "lint")` gives one line;
-    - with phase `tests`, it gives none; `Checking src/new.py` (a path with no position or failure word) gives none for lint;
-    - a baseline lint phase without `lint_form: 2` compares by phase (pre-existing failure); with it, a new line is a regression;
-    - `_suspects` on a failing lint phase whose scan holds that line gives `at_suspects.files == ["acceptance/test_a.py"]`;
-    - `agentic.py verify` in a repo whose lint fails gives `tests` and `acceptance` run, not `cut_after`; with security failing too, `acceptance` still runs;
-    - a failing build still cuts with `cut_after: "build"`;
-    - in the repo of the verify test, `at_suspects.files` is `["acceptance/test_a.py"]`;
-    - the conformance scenario "a lint failure in the head still runs acceptance, and its acceptance-file finding goes to the test-author" has `verify --acceptance-only` right after `verify --no-acceptance`, `at_test_repairs` files `[["acceptance/test_a.py"]]` and result `OK`, in both engines;
-    - both AT repair prompts hold `A lint or security line names a finding in a test`.
+    - `paths_in` of the message plus `; see C:\repo\next\b.go:12, next/c.go:7, https://x.io/a.html and README` gives only `["next/internal/e2e/ported/c51g3/a_test.go"]`;
+    - in a repo whose report has a failing `AC-1598 EveryServer` with that message, and WP-07 owns `next/internal/e2e/ported/c51g3/`, `verify` gives `suspects` with `WP-07`;
+    - when the test's name holds a criterion of WP-01 (`AC-001 …`), the bare path adds nothing, and `WP-07` is not a suspect.
   - Must not:
-    - change what `failure_lines` returns for security or for the other phases;
-    - run acceptance after a head that cut at build;
-    - let a failing security phase cut acceptance.
-  - Check: `test_cycle_zze.py`.
+    - add bare paths for an owned test;
+    - add more than `MAX_POSITION_LINES` lines (`test_ac_001_bare_paths_share_the_position_budget`).
+  - Check: `test_cycle_zzf.py`.
   - WP: WP-01
 
-- AC-003 · A test stronger than its criterion is an acceptance-test defect
+- AC-002 · A concern needs a verdict with evidence
   - Expected:
-    - `test-auditor.md` holds `Stronger than the criterion` and `Expected and Must-not`;
-    - the stop gate's refusal and `implementer.md` hold `asserts more than its criterion's Expected and Must-not` and `never bend your code to it`.
-  - Must not: grow `guardrail.py` past 800 lines.
-  - Check: `test_cycle_zze.py`.
+    - `concern_verdicts` on concerns C1, C2 and C3 with verdicts `confirmed`, `dismissed` with evidence `src/a.py:12 bounds it`, and `dismissed` with evidence `" "` gives two concerns with their verdicts, and one `needs validation` item of kind `concern` whose claim is C3's problem;
+    - a `tests not run` item is unchanged;
+    - the conformance scenario "a concern without a verdict goes to a person" ends `OK` with pending `["needs validation"]` in both engines;
+    - "concerns go to pending and to the reviewer" keeps pending `["concern"]`;
+    - the converted item keeps `problem`;
+    - the review prompt holds `"id":"C1"` and `concern_verdicts`;
+    - `reviewer.md` holds `concern_verdicts`;
+    - the reviewer schema has an optional `concern_verdicts`, equal in the JS and the spec.
+  - Must not:
+    - drop a concern;
+    - block the run with a concern item: no severity.
+  - Check: `test_cycle_zzf.py`.
   - WP: WP-01
 
-- AC-004 · Docs rerun the acceptance tests that read them
+- AC-003 · The review's reads are presented
   - Expected:
-    - in a repo with a changed `README.md`, where `acceptance/test_readme.py` reads `README.md` and fails, `docs-check` exits 3 and its `checks` hold a line that starts with `acceptance: `;
-    - `files_command` receives exactly `acceptance/test_readme.py`: `acceptance/test_other.py`, which names no docs file, is not passed;
-    - without `files_command`, the whole command's failing line on `test_readme.py` is kept, and one on `test_other.py` alone gives `[]`;
-    - with no test naming a changed file, nothing runs and the result is `[]`;
-    - both `DOC_CHECKS_PROMPT`s hold `the acceptance tests that read your files`;
-    - `doc-updater.md` holds `keep what they pin`.
-  - Must not: run the acceptance command when no test names a changed docs file.
-  - Check: `test_cycle_zze.py`.
+    - `implement.md` holds `review.diffs_read`, `review unread` and `concern_verdicts`;
+    - `how-it-works.md` holds `review.diffs_read`.
+  - Must not: reword existing how-it-works text.
+  - Check: `test_cycle_zzf.py`.
   - WP: WP-01
 
-- AC-005 · Doubles cover every external dependency
-  - Expected: `rules-library/common.md` holds `replaces every dependency that reaches the network or runs a process`.
-  - Must not: change any other rule.
-  - Check: `test_cycle_zze.py`.
-  - WP: WP-01
-
-- AC-006 · A refused gatekeeper is asked once more
+- AC-004 · Release 2.38.0
   - Expected:
-    - the JS test `a gatekeeper that refuses its command is asked once more` passes: with `refuseOn: {on: "close-stage 1", times: 1}`, the seq that holds `close-stage 1` is sent a second time with a prompt that holds `this command is a step of it: run it`, `environment_retries` has one entry with exit 2, and the run ends `OK`;
-    - with `times: 2` the run stops at wave 1 after exactly two calls for that seq;
-    - a refused `prepare` gets exactly two gatekeeper calls, not four, and its `detail` holds `refused` and not the `HOOKS_DEAD` text;
-    - a refused `close-stage 1` never leads to `open-stage acceptance`;
-    - `refuseOn: {on: "close-stage 2 ", times: 2}` (the last wave's lone close) gives `failed_stage` `wave 2`, a `detail` that holds `refused`, and no `open-stage acceptance` after wave 0;
-    - `gatekeeper.md` holds `relayed`.
-  - Must not (each with its test):
-    - retry a reply with a JSON line (conformance scenario "an open-stage that answers with its JSON is not retried, whatever its exit");
-    - retry a `missingScript` reply in `gate()` (the JS test `a missing script is not asked again by the gatekeeper`);
-    - retry a reply with exit 124 (the JS test `a gatekeeper timeout is not retried`).
-  - Check: `test_cycle_zze.py` (it runs `node test_workflow.mjs`).
-  - WP: WP-01
-
-- AC-007 · Release 2.37.0
-  - Expected:
-    - `plugin.json` is 2.37.0;
-    - `NOTES["2.37.0"]` names 302, 277, 304, 303, 301 and 306;
-    - `how-it-works.md` holds `acceptance tests that name a changed docs file`.
+    - `plugin.json` is 2.38.0;
+    - `NOTES["2.38.0"]` names 310, 311 and 307.
   - Must not: put a version number in how-it-works.
-  - Check: `test_cycle_zze.py`.
+  - Check: `test_cycle_zzf.py`.
   - WP: WP-01
 
 ### Work packages
 
-#### WP-01 · Failure paths reviewed, lint findings repaired, stronger tests reported, docs rerun their tests, doubles cover every dependency, a refused gatekeeper asked again
-- Wave: 1. Files: section 4. ACs: AC-001 .. AC-007.
-- Patterns to mirror: `.claude/bin/verification.py:341-373`, `.claude/bin/lint_scan.py:139-184`.
+#### WP-01 · Unowned failures attributed by their whole text, concern verdicts, the review's reads documented
+- Wave: 1. Files: section 4. ACs: AC-001 .. AC-004.
+- Patterns to mirror: `.claude/bin/reports.py:120-162`, `.claude/bin/pipeline_parts.py:230-232`.
 - Gotchas:
-  - `verification.py` and `guardrail.py` are near 800 lines: in `verification.py`, `_classify` and `_suspects` can join short lines (`sec = …` at 750 is used once); in `guardrail.py`, join a two-line string; `failure_lines`'s docstring may be shortened;
-  - JS prompts must equal the spec texts;
-  - the missing-script exit 2 must not be retried, or the conformance dumps differ.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zze.py`, and the full verify.
+  - `verification.py` is at 800 lines;
+  - the two engines must produce the same pending items;
+  - the reviewer's report from the unread re-read is merged before the verdicts are applied.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzf.py`, and the full verify.
 
 ```json wp-manifest
 {
   "maintainer": true,
-  "flow_version": "2.36.0",
+  "flow_version": "2.37.0",
   "stack": ["python", "typescript"],
   "allow_bash": ["Bash(python3 -m unittest:*)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_zze.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zze.py"},
+  "acceptance": {"files": [".claude/bin/test_cycle_zzf.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zzf.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": [], "codemap": null},
-  "pins": {"literals": ["2.36.0", "(lint, quality)", "If a test contradicts"], "untouched": [{"file": "acceptance/test_docs.py", "reason": "it checks only that README links docs/how-it-works.md, which stays"}, {"file": "bench/acceptance/test_acceptance_bench.py", "reason": "it reads the version from plugin.json, whatever it is"}, {"file": "bench/test_bench.py", "reason": "it writes its own plugin.json in a temp dir"}]},
+  "pins": {"literals": ["2.37.0", "leave it out if the code is right"], "untouched": [{"file": "acceptance/test_docs.py", "reason": "it checks only that README links docs/how-it-works.md, which stays"}, {"file": "bench/acceptance/test_acceptance_bench.py", "reason": "it reads the version from plugin.json, whatever it is"}, {"file": "bench/test_bench.py", "reason": "it writes its own plugin.json in a temp dir"}]},
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
-     "files": [".claude/bin/verification.py", ".claude/bin/lint_scan.py", ".claude/bin/pipeline_repair.py", ".claude/workflows/agentic-implement.js", ".claude/workflows/pipeline-spec.json", ".claude/bin/conformance.json", ".claude/bin/test_workflow.mjs", ".claude/bin/guardrail.py", ".claude/agents/reviewer.md", ".claude/agents/test-auditor.md", ".claude/agents/implementer.md", ".claude/agents/doc-updater.md", ".claude/agents/gatekeeper.md", ".claude/rules-library/common.md", "docs/how-it-works.md", ".claude/bin/upgrade_notes.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
-     "acs": ["AC-001", "AC-002", "AC-003", "AC-004", "AC-005", "AC-006", "AC-007"], "mirror": [".claude/bin/verification.py:341-373", ".claude/bin/lint_scan.py:139-184"]}
+     "files": [".claude/bin/reports.py", ".claude/bin/verification.py", ".claude/bin/pipeline_parts.py", ".claude/bin/pipeline.py", ".claude/bin/pipeline_repair.py", ".claude/workflows/agentic-implement.js", ".claude/workflows/pipeline-spec.json", ".claude/agents/reviewer.md", ".claude/bin/conformance.json", ".claude/bin/test_pipeline.py", ".claude/commands/implement.md", "docs/how-it-works.md", ".claude/bin/upgrade_notes.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
+     "acs": ["AC-001", "AC-002", "AC-003", "AC-004"], "mirror": [".claude/bin/reports.py:120-162", ".claude/bin/pipeline_parts.py:230-232"]}
   ]
 }
 ```
+
+## 9. Test strategy
+- Acceptance: `test_cycle_zzf.py` (written first), and the conformance scenarios, which both engines run (`test_pipeline.py` compares them).
+- The full `agentic.py verify`.
 
 ## 10. Decisions
 
 | Decision | Discarded | Why |
 |---|---|---|
-| #302: a Spec checklist item (user's choice) | An adversarial failure-path pass per package | No extra calls per run. The pass can follow if the item is not enough. |
-| #277: lint reads the lines that name a file, or that hold a failure word | Security's path-only mode | ESLint's stylish output puts the path on its own line and the findings below it, with `error`. The union keeps both. |
-| #277: lint stops cutting the later phases (user's choice); build, types and tests still cut | Keeping the 0062 cut | Lint is no precondition of tests. A stop at lint hid tests and acceptance defects until the next run (c45). |
-| #277: after a failed head that says `next`, run the acceptance call | Merging acceptance into the head call | The 0080 split stays: acceptance keeps a Bash call of its own. |
-| #303: rerun the tests that name the file, plus a rule (user's choice) | Only one of them | The rule is cheap; the rerun catches a pin nobody foresaw. |
-| #303: a test names a file by its path or its file name (decided without asking) | Path only | Tests often build the path (`join("next", "README.md")`). A false match only runs one more test. |
-| #303: without `files_command`, the whole acceptance command runs (decided without asking) | Skipping it | Correctness over time. The run happens only when some test names a changed docs file. |
-| #306: retry once on any exit 2 with no JSON line, except a missing script; with (a) in `gatekeeper.md` (user's choice) | (c) alone | An exit 2 with no JSON line means `agentic.py` did not answer, so the command did not run, and repeating it is safe even for `close-stage`. The prompt sentence gives the retry a reason the harness frame does not override. |
-| #306: JS only | Both engines | The fallback runs `agentic.py` itself. |
-| #277: any head failure that did not cut runs acceptance, quality alone included | Lint only | Quality never cut; its failure hid acceptance the same way. |
-| #277: security stops cutting too (decided without asking) | Only lint | Security is the last verify phase, so its only effect was to hide acceptance; its findings also name files, like lint's. |
+| #310: bare paths only for a failing test that no package owns | For every failing test | An owned test already has its owner. A file named in its message (a fixture, an expected path) would add owners that did not break it. |
+| #310: a bare path needs a directory and an extension (decided without asking) | Any file name | `a.go` alone would match words and messages too often. |
+| #311: a verdict with evidence; no verdict means `needs validation` (user's choice) | Every concern to a person | The reviewer settles most of them, and a person sees only the doubtful ones. |
+| #311: the verdicts come from the full review's Spec axis only | Re-reviews too | A re-review judges findings by fingerprint, not concerns. A later concern goes to a person at the end. |
+| #311: ids `C1…` in the prompt | Matching by text | The reviewer may paraphrase the concern. |
+| #311: unverdicted concerns shown as `needs validation` in the pending view | A conversion at each run end | Python records pending at six places and JS at others; one view gives both engines the same items wherever pending is built. |
+| #311: the review lists only type-`concern` items | Every item of the list, `tests not run` included | Those already go to a person; a verdict on them means nothing. |
+| #307 joins this release (user's choice) | Package E | Documentation only. |
+| JS allowance +20 (user's choice) | Moving code out | As in 2.34.0 and 2.35.0. |
 
 ## 11. Risks and open questions
-- #302: the checklist depends on the reviewer applying it. The adversarial pass stays open in #244.
-- #277: changing lint's failure lines changes its baseline comparison. A run started on 2.36.0 and resumed on 2.37.0 may count old lint lines as new. Take a new baseline after the upgrade.
-- #303: a data file under the acceptance folder that names a docs file is passed to `files_command` too; a runner that rejects it fails the check, and the doc-updater recheck then goes to pending. Not measured how often; no field case.
-- #303: a file-name match (`README.md`) can run tests that read another `README.md`. That is cost, not a wrong result.
-- #306: a hook refusal (exit 2) is asked once more and refused again. That costs one gatekeeper call.
-- `docs/architecture/0093-package-d-review-gaps.md` is the maintainer's archive copy of this plan, written outside the run.
-- The plan review ran 4 rounds at the user's request; the round-4 findings were fixed without a fifth.
-- #306: a doubly refused lone open-stage, fix-wave re-close, review close or `at-lint` keeps its lost-call text, which does not name the refusal; only `environment_retries` and the log do. A refused `at-lint` reads as no findings, as an `at-lint` crash does today.
+- #310: a message that names a file only by its base name (no directory) is still not attributed.
+- #310: in a security phase with a report, a bare path line counts as a finding line, because security reads paths. Reports on security are not known to be in use; not measured.
+- #311: a run that stops before any `pending_now()` call (for example verification with no owner, before the review) records no concern item at all, as in 2.37.0; the implementers' reports in `work_packages` still hold them.
+- #311: pending recorded between the review and the verdicts (`pipeline_repair.py:71`, JS 1077) lists a dismissed concern as `needs validation` if the run stops right there (the reviewer wrote outside its zone). Both engines do the same.
+- #311: the verdict depends on the reviewer filling `concern_verdicts`. Without it, every concern goes to a person, which is the safe side.
+- `docs/architecture/0094-package-d-concerns.md` is the maintainer's archive copy of this plan.
 - Code review (fixed):
-  - docs-check's acceptance run gets the time left in its Bash call;
-  - without `files_command` it keeps only the lines that name a matched test or a changed docs file;
-  - lint counts a file at a position, or a failure word, not any path;
-  - a baseline from before 0093 (no `lint_form: 2`) compares lint by phase;
-  - the rules test reads only `rules-library/common.md`, since `.claude/rules/` is git-ignored.
-- Rollback: install 2.36.0.
+  - a path at the end of a sentence (`…a_test.go.`) is found;
+  - an `at <path>` line the flow adds is never a failure line, even with `errors` or `fail` in the path (`reports.AT_ONLY_RE`);
+  - the JS prompt inserts the concerns with a function, so `$&` in a concern stays as written;
+  - `confirmed` counts only with a Spec finding on the concern's package (`findings` argument), else the concern goes to a person.
+- Rollback: install 2.37.0.

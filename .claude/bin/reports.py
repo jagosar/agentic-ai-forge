@@ -21,6 +21,9 @@ NUNIT_FAILED = ("failure", "error", "failed")  # a test-case's result, lowercase
 # A file position in a failure's text (design 0070): path:line[:col] (svelte-check, eslint) or path(line,col) (tsc).
 POSITION_TEXT_RE = re.compile(r"([\w./\\:-]*[\w-]\.[A-Za-z]\w*)(?::(\d+)(?::\d+)?|\((\d+),\d+\))")
 TEXT_CHILDREN = ("stack-trace", "system-out", "system-err", "output")  # a case's children whose text is read
+AT_ONLY_RE = re.compile(r"^at \S+$")  # a position or path line the flow adds to a report's scan: never a failure
+# A relative path with a directory and an extension, not part of a longer path or URL, with no position (design 0094).
+BARE_PATH_RE = re.compile(r"(?<![\w.\\/:-])((?:[\w.-]+[\\/])+[\w.-]*\w\.[A-Za-z]\w*)(?!\w|\.\w|:\d|\(\d)")
 
 
 def _reports(manifest):
@@ -127,6 +130,17 @@ def positions_in(text):
     return found
 
 
+def paths_in(text):
+    """Design 0094 (issue 310): the relative paths a text names without a position, "/" for "\\", in order, without
+    repeats."""
+    found = []
+    for m in BARE_PATH_RE.finditer(text or ""):
+        path = m.group(1).replace(chr(92), "/")
+        if path not in found:
+            found.append(path)
+    return found
+
+
 def _case_text(case):
     """The whole failure text of a test case: its failure or error children's message and text, and TEXT_CHILDREN."""
     parts = []
@@ -138,10 +152,11 @@ def _case_text(case):
     return "\n".join(parts)
 
 
-def failure_positions(path):
+def failure_positions(path, bare_for=()):
     """Design 0070 (issue 246): {test name: ["<path>:<line>", ...]} for every failing test of a report, the name as
     failed_tests writes it, the positions from the whole failure text; tests with the same name share an entry.
-    {} when the report is missing, too large or unreadable."""
+    A test named in bare_for also gets the paths named with no position (design 0094, issue 310). {} when the report
+    is missing, too large or unreadable."""
     path = Path(path)
     try:
         if not path.is_file() or path.stat().st_size > MAX_REPORT_BYTES:
@@ -158,8 +173,9 @@ def failure_positions(path):
         cases = list(zip(_nunit(root, [], []), failing))
     found = {}
     for test, case in cases:
-        mine = found.setdefault(test["name"], [])
-        mine += [p for p in positions_in(_case_text(case)) if p not in mine]
+        mine, text = found.setdefault(test["name"], []), _case_text(case)
+        more = positions_in(text) + (paths_in(text) if test["name"] in bare_for else [])
+        mine += [p for p in more if p not in mine]
     return found
 
 
