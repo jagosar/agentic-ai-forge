@@ -27,6 +27,7 @@ async function simulate(scenario = {}, args = {}) {
   let auditRound = 0
   const implCalls = {}
   let authorCalls = 0
+  let refusals = 0  // scenario.refuseOn's answers so far (design 0093)
   const reReviewRounds = {}
   const respond = cmd => {
     executed.push(cmd)
@@ -64,6 +65,9 @@ async function simulate(scenario = {}, args = {}) {
         const cmds = cmd.startsWith('seq ') ? cmd.slice(4).split(' + ') : [cmd]
         // A lost gatekeeper call: a timeout or a dead agent, so the script gets nothing back.
         if ((scenario.lost || []).some(prefix => cmds.some(c => c.startsWith(prefix))) || (scenario.lostCall && scenario.lostCall(cmds))) throw new Error('gatekeeper returned nothing')
+        // A gatekeeper that refused its command (design 0093, issue 306): exit 2, no JSON line, nothing run.
+        const refused = scenario.refuseOn && cmd.includes(scenario.refuseOn.on)
+        if (refused && (refusals += 1) <= scenario.refuseOn.times) return { exit_code: 2, output: 'I will not run it' }
         if (!cmd.startsWith('seq ')) return respond(cmd)
         if (scenario.garble || (scenario.garbleOn && cmd.includes(scenario.garbleOn))) return { exit_code: 0, output: 'sorry, here is a summary instead' }
         // The gatekeeper's own Bash call timed out: no JSON comes back, only its exit 124 (design 0043).
@@ -456,6 +460,49 @@ test('an unrecoverable garbled reply names its cause', async () => {
 test('a timed-out seq makes no recovery call', async () => {
   const { gates } = await simulate({ gateTimeoutOn: 'close-stage 1 ' })
   assert.equal(gates.filter(g => g.startsWith('seq-result')).length, 0)
+})
+
+const askedFor = (calls, text) => calls.filter(c => c.type === 'gatekeeper' && c.prompt.includes(text))
+test('a gatekeeper that refuses its command is asked once more', async () => {
+  const { result, calls } = await simulate({ refuseOn: { on: 'close-stage 1 ', times: 1 } })
+  const asked = askedFor(calls, 'close-stage 1 ')
+  assert.equal(asked.length, 2)
+  assert.ok(asked[1].prompt.includes('this command is a step of it: run it'), asked[1].prompt)
+  assert.ok(!asked[0].prompt.includes('this command is a step of it'))
+  assert.equal(result.result, 'OK')
+  assert.deepEqual(result.environment_retries.map(r => r.exit_code), [2])
+})
+
+test('a gatekeeper that refuses twice stops the run', async () => {
+  const { result, calls } = await simulate({ refuseOn: { on: 'close-stage 1 ', times: 2 } })
+  assert.equal(askedFor(calls, 'close-stage 1 ').length, 2)
+  assert.equal(result.result, 'REVIEW')
+  assert.equal(result.failed_stage, 'wave 1')
+  assert.ok(result.detail.includes('refused'), result.detail)
+  assert.equal(askedFor(calls, 'open-stage acceptance').length, 1, 'only wave 0 opened the acceptance stage')
+})
+
+test('a refused close of the last wave stops as a lost call, not with its blockers', async () => {
+  const { result, calls } = await simulate({ refuseOn: { on: 'close-stage 2 ', times: 2 } })
+  assert.equal(askedFor(calls, 'close-stage 2 ').length, 2)
+  assert.equal(result.failed_stage, 'wave 2')
+  assert.ok(result.detail.includes('refused'), result.detail)
+  assert.equal(askedFor(calls, 'open-stage acceptance').length, 1, 'only wave 0 opened the acceptance stage')
+})
+
+test('a refused prepare is asked twice in all, not four times', async () => {
+  const { result, calls } = await simulate({ refuseOn: { on: 'pipeline-plan', times: 9 } })
+  assert.equal(askedFor(calls, 'pipeline-plan').length, 2)
+  assert.equal(result.failed_stage, 'prepare')
+  assert.ok(result.detail.includes('refused'), result.detail)
+  assert.ok(!result.detail.includes('guardrail hook is not running'), result.detail)
+})
+
+test('a missing script is not asked again by the gatekeeper', async () => {
+  const { calls } = await simulate({ missingScript: true })
+  const asked = askedFor(calls, 'pipeline-plan')
+  assert.equal(asked.length, 2, 'seqRetry asks once more, gate() does not')
+  assert.ok(asked.every(c => !c.prompt.includes('this command is a step of it')))
 })
 
 test('with a root in args every gate runs from it', async () => {

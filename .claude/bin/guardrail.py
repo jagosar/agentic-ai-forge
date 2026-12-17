@@ -348,12 +348,12 @@ def report_gate(owner_id, tinput):
             if failing[0].startswith("STALE BUILD"):  # design 0065: the tests would read an old build output
                 block(f"{owner_id}: the report says {tinput.get('status')} but the build output is older than its "
                       f"sources (denial {denials} of {GATE_MAX_DENIALS}):\n  {failing[0]}\nRun the build, then "
-                      f"`{AGENT_ACCEPTANCE}`, and submit the report again. If the build is refused, return BLOCKED "
-                      "and say so.")
+                      f"`{AGENT_ACCEPTANCE}`, and submit the report again. If it is refused, return BLOCKED.")
             block(f"{owner_id}: the report says {tinput.get('status')} but the acceptance tests of your package fail "
                   f"(denial {denials} of {GATE_MAX_DENIALS}). Failing lines:\n  " + "\n  ".join(failing)
                   + f"\nRun `{AGENT_ACCEPTANCE}`, fix your files and submit the report again. If a test contradicts "
-                  "architecture.md, return BLOCKED and say which.")
+                  "architecture.md, or asserts more than its criterion's Expected and Must-not, return BLOCKED and "
+                  "say which: that is a defect of the acceptance test, so never bend your code to it.")
         package_quality_gate(owner_id, tinput.get("status"))
         return
     over = zone_gate_check(owner_id, tinput.get("status"))

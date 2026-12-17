@@ -49,7 +49,7 @@ Your report ends in one of four statuses. Pick the one that is true; never retry
 
 # The gate
 
-Before your report is accepted, a hook runs the acceptance tests of this run: a report that says DONE while the acceptance tests of your criteria fail is refused, twice at most, with the failing lines. Fix your files and submit again; if a test contradicts `architecture.md`, return `BLOCKED` and say which.
+Before your report is accepted, a hook runs the acceptance tests of this run: a report that says DONE while the acceptance tests of your criteria fail is refused, twice at most, with the failing lines. Fix your files and submit again; if a test contradicts `architecture.md`, or asserts more than its criterion's Expected and Must-not, return `BLOCKED` and say which: that is a defect of the acceptance test, so never bend your code to it.
 
 # Active guardrails
 

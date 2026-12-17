@@ -134,6 +134,19 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.37.0": [
+        "The Spec reviewer checks the failure paths of external reads: a failed, timed-out or silent read must not "
+        "look like a real empty result (#302).",
+        "A lint finding in an acceptance file goes back to the test-author at verification, and a failing lint or "
+        "security phase no longer skips the tests and acceptance phases (#277).",
+        "The test-auditor flags a test stronger than its criterion; the stop gate tells implementers to report it as "
+        "an acceptance-test defect, never to bend the code (#304).",
+        "docs-check reruns the acceptance tests that name a changed docs file, and the doc-updater fixes their "
+        "failures once (#303).",
+        "The common rules: a test double replaces every dependency that reaches the network or runs a process (#301).",
+        "A gatekeeper that refuses its command (exit 2, no JSON) is asked once more, and gatekeeper.md explains the "
+        "user's request the harness relays (#306).",
+    ],
     "2.36.0": [
         "The run history keeps each stop's detail, and each run's whole result is kept under "
         ".claude/state/runs/results/ (#296).",

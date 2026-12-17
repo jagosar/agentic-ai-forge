@@ -24,8 +24,9 @@ AT_REPAIR_FAILED = "the test-author's repair of old tests did not pass the close
 UNREAD_PROMPT = ("You left these package diffs unread, as JSON: {unread}. Read each one whole with the Read tool, "
                  "in parts of about 400 lines, report your findings on them and list them in diffs_read.")
 UNREAD_KEYS = ("findings", "diffs_read", "needs_validation")
-DOC_CHECKS_PROMPT = ("Fix the documentation you wrote: the project's checks (lint, quality) report "
-                     "these lines on your files, as JSON:\n{lines}\nChange only what they name.")
+DOC_CHECKS_PROMPT = ("Fix the documentation you wrote: the project's checks (lint, quality, the acceptance tests "
+                     "that read your files) report these lines on your files, as JSON:\n{lines}\n"
+                     "Change only what they name.")
 
 
 def has_read(report, path):
@@ -309,7 +310,9 @@ class RepairMixin:
         if not self.plan.get("acceptance"):
             return self.seq(WAVE_TAIL, "verify")
         head = self.seq([VERIFY_HEAD], "verify")
-        return self.seq(VERIFY_TAIL, "verify") if self.ok(self.step(head, 0)) else head
+        step = self.step(head, 0)  # design 0093: a failed head that did not cut still runs acceptance
+        then = self.ok(step) or (lines_json(step["output"]) or {}).get("acceptance") == "next" if step else False
+        return self.seq(VERIFY_TAIL, "verify") if then else head
 
     def verify_tail(self):
         """The verify after a stage (design 0063): after a fix cycle that follows a failed verification, a scoped

@@ -340,21 +340,23 @@ def normal_failure(line):
 
 SECURITY_PHASE = "security"  # design 0055: its tools print findings without failure words
 PATH_ONLY_PHASES = ("quality", "lint", "security")  # design 0087: their findings name the file at fault
+NO_CUT_PHASES = ("lint", SECURITY_PHASE)  # design 0093: no precondition of the phases after them
 FINDING_PATH_RE = re.compile(r"[\w.-]+(?:/[\w.-]+)*\.[A-Za-z]\w*")
 POSITION_RE = re.compile(r"(\.[A-Za-z]\w*):\d+(?::\d+)?")
 ADVISORY_RE = re.compile(r"\b(?:CVE-\d{4}-\d+|GHSA(?:-\w{4}){3}|RUSTSEC-\d{4}-\d+|GO-\d{4}-\d+|PYSEC-\d{4}-\d+)\b")
 
-def failure_lines(lines, security=False):
-    """The lines of an output that name a failure, normalised, without repeats. With `security`, the lines that
-    name a file or an advisory id, with the position after a path removed: a finding that moved is the same finding,
-    and a timestamp or a total is no finding (design 0055)."""
-    if security:
+def failure_lines(lines, phase=None):
+    """The lines of an output that name a failure, normalised, without repeats. Security: the lines that name a file
+    or an advisory id, position removed (a moved finding is the same one; design 0055). Lint: a file at a position,
+    position removed, or a failure word: a linter's finding has no failure word (design 0093, issue 277)."""
+    if phase in NO_CUT_PHASES:
+        named, other = (FINDING_PATH_RE, ADVISORY_RE) if phase == SECURITY_PHASE else (POSITION_RE, FAILURE_LINE_RE)
         found = {normal_failure(POSITION_RE.sub(r"\1", line)) for line in lines
-                 if FINDING_PATH_RE.search(line) or ADVISORY_RE.search(line)}
+                 if named.search(line) or other.search(line)}
         return sorted(found - {""})
     return sorted({normal_failure(line) for line in lines if FAILURE_LINE_RE.search(line)} - {""})
 
-def new_failure_scan(scan, new, security):
+def new_failure_scan(scan, new, phase):
     """The scan lines of the new failures only, each with the "at" position lines that follow it (design 0070)."""
     kept, keeping = [], False
     for line in scan:
@@ -362,14 +364,14 @@ def new_failure_scan(scan, new, security):
             if keeping:
                 kept.append(line)
             continue
-        keeping = _is_new(line, new, security)
+        keeping = _is_new(line, new, phase)
         if keeping:
             kept.append(line)
     return kept
 
-def _is_new(line, new, security):
+def _is_new(line, new, phase):
     """Whether an output line is one of a phase's new failures, read as failure_lines reads it."""
-    found = failure_lines([line], True) if security else [normal_failure(line)]
+    found = failure_lines([line], phase) if phase in NO_CUT_PHASES else [normal_failure(line)]
     return bool(found) and found[0] in new
 
 def scan_lines(manifest, key, console):
@@ -431,8 +433,8 @@ def run_phase(manifest, name, cmd, by, started):
 
 def run_phases(manifest, by, started, classify=None, overrides=None):
     """The verify phases, in order, sharing one Bash call's time from `started` (design 0042). classify(phase) ->
-    (phase, blocks), given by verify only (design 0062): after the first blocking phase the rest are skipped with
-    `cut_after`; the quality phase always runs. The baseline passes none and is never cut."""
+    (phase, blocks), given by verify only (design 0062): after the first blocking phase, but lint and security (0093),
+    the rest are skipped with `cut_after`; the quality phase always runs. The baseline passes none and is never cut."""
     cfg = manifest.get("verify", {})
     phases, cut = [], None
     for name in VERIFY_PHASES:
@@ -446,7 +448,7 @@ def run_phases(manifest, by, started, classify=None, overrides=None):
             ran = run_phase(manifest, name, (overrides or {}).get(name) or cfg[name], by, started)
             phase, blocks = classify(dict(ran, scoped=True) if name in (overrides or {}) else ran)
             phases.append(phase)
-            cut = name if blocks else None
+            cut = name if blocks and name not in NO_CUT_PHASES else None
     extra = quality_phase()
     if extra:
         phases.append(classify(extra)[0] if classify else extra)
@@ -633,8 +635,9 @@ def baseline(manifest):
     saved = []
     for ph in phases:
         scan = ph.pop("_scan", None)
-        failures = failure_lines(scan, ph.get("name") == SECURITY_PHASE) if ph.get("passed") is False else None
-        saved.append(dict(ph, failures=failures) if failures is not None else ph)
+        failures = failure_lines(scan, ph.get("name")) if ph.get("passed") is False else None
+        mark = {"lint_form": 2} if ph.get("name") == "lint" else {}  # design 0093: lint lines read by position
+        saved.append(dict(ph, failures=failures, **mark) if failures is not None else ph)
     STATE.mkdir(parents=True, exist_ok=True)
     BASELINE.write_text(json.dumps({"phases": saved}, ensure_ascii=False, indent=2), encoding="utf-8")
     failing = [p["name"] for p in phases if p.get("passed") is False]
@@ -737,7 +740,9 @@ def _classify(ph, base):
     known = base.get(ph["name"], {}).get("failures")  # absent in a baseline from an earlier version
     if base.get(ph["name"], {}).get("report") != ph.get("report"):
         known = None  # a report read on one side only: the lines differ in form, compare the phase
-    found = failure_lines(ph["_scan"], ph["name"] == SECURITY_PHASE)
+    if ph["name"] == "lint" and base.get("lint", {}).get("lint_form") != 2:
+        known = None  # a baseline from before design 0093 kept lint's lines in another form
+    found = failure_lines(ph["_scan"], ph["name"])
     new = [f for f in found if f not in set(known)] if known is not None else []
     if ph["passed"]:
         ph["status"] = "ok"
@@ -747,8 +752,7 @@ def _classify(ph, base):
         ph["status"] = "regression"
         ph["new_failures"] = new[:10]
         # only the new failures say who broke something: the old ones belong to nobody in this run
-        sec = ph["name"] == SECURITY_PHASE
-        ph["_scan"] = new_failure_scan(ph["_scan"], new, sec)
+        ph["_scan"] = new_failure_scan(ph["_scan"], new, ph["name"])
     else:
         ph["status"] = "regression" if was else "fails"
 
@@ -759,7 +763,7 @@ def _suspects(manifest, phases):
     for ph in phases:
         scan = ph.pop("_scan", [])
         if ph.get("status") in ("regression", "fails"):
-            ph["failing_lines"] = failure_lines(scan, ph["name"] == SECURITY_PHASE)[:MAX_FAILING_LINES]
+            ph["failing_lines"] = failure_lines(scan, ph["name"])[:MAX_FAILING_LINES]
             quality = ph["name"] == "quality"  # its lines name the file at fault: the owner by path, or a zone
             if quality:
                 zone_suspects = {z: {"phases": ["quality"], "files": f} for z, f in zone_files(manifest, scan).items()}
@@ -780,7 +784,7 @@ def zone_lines(found, phase, scan, zone):
     """Adds to `found` the failing lines of a phase that name a file of `zone`, QA's (design 0062, issue 220) or the
     acceptance tests' (design 0064, issue 226): {"phases", "files", "lines"}, each "<phase>: <line>", at most
     SUSPECT_MAX_LINES lines."""
-    for line in failure_lines(scan, phase == SECURITY_PHASE):
+    for line in failure_lines(scan, phase):
         text = line.replace("\\", "/").replace(ROOT.as_posix() + "/", "")
         files = sorted({m.group(0) for m in FINDING_PATH_RE.finditer(text) if any(owns(z, m.group(0)) for z in zone)})
         if not files:
