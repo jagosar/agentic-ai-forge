@@ -54,7 +54,7 @@ SEQ_PRINT_MAX = 24_000  # seq's whole printed line (design 0058); the whole payl
 SEQ_TRIMMED_TEXT = 500  # what is left of a step's output with no JSON line when the line is trimmed
 
 SEQ_COMMANDS = {"pipeline-plan", "briefs", "baseline", "open-stage", "close-stage", "verify", "codemap", "docs-check",
-                "acceptance", "callers", "hooks-check", "pinned", "mechanical"}
+                "acceptance", "callers", "hooks-check", "pinned", "mechanical", "at-lint"}
 
 PIPELINE_STATE = STATE / "pipeline.json"
 

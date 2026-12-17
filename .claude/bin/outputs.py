@@ -25,6 +25,10 @@ OUTPUTS_DIR = ".claude/state/outputs"
 OWNER_RE = re.compile(r"^[A-Za-z0-9_-]+$")  # an owner goes into a file name
 STDERR_MARK = "--- stderr ---"
 CUT_EVENT, FAILURE_EVENT = "PostToolUse", "PostToolUseFailure"
+# Design 0090 (issue 249): the review's inputs are never cut. A reviewer's diff read stays whole.
+REVIEW_OWNER = "REVIEW"
+REVIEW_DIFF_RE = re.compile(r"^\s*(?:git\s+(?:--no-pager\s+|-C\s+\S+\s+)*(?:diff|show)\b|cat\s+\S+\.diff\s*$)")
+SHELL_JOIN_RE = re.compile(r"[;&|`<>\n\r]|\$\(")  # a compound or redirected command is cut: only the read stays whole
 
 
 def _claims(state_dir):
@@ -128,7 +132,8 @@ def trim(payload, env, root):
     if "agentic.py" in str(command):
         return None
     owner = owner_of(payload, env, root)
-    if not owner:
+    whole_diff = REVIEW_DIFF_RE.search(str(command)) and not SHELL_JOIN_RE.search(str(command))
+    if not owner or (owner == REVIEW_OWNER and whole_diff):
         return None
     event = payload.get("hook_event_name")
     if event == FAILURE_EVENT:

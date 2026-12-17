@@ -21,9 +21,68 @@ QA_NOT_OPENED = "the QA stage could not be opened to repair its tests"
 QA_REPAIR_WROTE = "files changed during the QA test repair outside its zone"
 AT_NOT_OPENED = "the acceptance stage could not be opened to repair its tests"
 AT_REPAIR_FAILED = "the test-author's repair of old tests did not pass the close of the acceptance stage"
+UNREAD_PROMPT = ("You left these package diffs unread, as JSON: {unread}. Read each one whole with the Read tool, "
+                 "in parts of about 400 lines, report your findings on them and list them in diffs_read.")
+UNREAD_KEYS = ("findings", "diffs_read", "needs_validation")
+DOC_CHECKS_PROMPT = ("Fix the documentation you wrote: the project's checks (lint, quality) report "
+                     "these lines on your files, as JSON:\n{lines}\nChange only what they name.")
+
+
+def has_read(report, path):
+    """Design 0090: a reviewer read `path` (relative), whether it listed it relative, as ./path or absolute."""
+    return any(("/" + str(x).replace("\\", "/")).endswith("/" + path) for x in report.get("diffs_read") or [])
 
 
 class RepairMixin:
+    def recheck_docs(self, doc, close):
+        """Design 0090 (issue 290): the doc-updater fixes, once, the lines the project's checks report on its files.
+        Returns the lines still failing."""
+        docs = self.run["docs"]
+        lines = (docs["check"] or {}).get("checks") or []
+        done = doc and doc.get("status") == "DONE"
+        opened = lines and done and self.ok(close) and self.ok(self.step(
+            self.seq_retry(["open-stage docs"], "open-stage docs"), 0))
+        if opened:
+            prompt = DOC_CHECKS_PROMPT.format(lines=compact(lines))
+            fix = self.call("doc-updater", "doc-updater (checks)", prompt, "DOCS")
+            state = "done" if fix and fix.get("status") == "DONE" else "blocker"
+            fin = self.seq([f"close-stage docs DOCS={state}", "docs-check"], "close-stage docs")
+            docs["ownership_ok"] = docs["ownership_ok"] and self.ok(self.step(fin, 0))
+            again = lines_json(self.step(fin, 1)["output"]) if self.step(fin, 1) else None
+            docs["check"] = again or docs["check"]  # an unreadable second check keeps the lines
+        return (docs["check"] or {}).get("checks") or []
+
+    def at_lint(self):
+        """Design 0090 (issue 277): verify.lint's findings in the acceptance files, when the plan has a lint phase."""
+        if "lint" not in (self.plan.get("verify") or []):
+            return []
+        found = lines_json((self.step(self.seq_retry(["at-lint"], "at-lint"), 0) or {}).get("output"))
+        return list((found or {}).get("findings") or [])
+
+    def read_unread(self, post, spec_r, std_r, prompts):
+        """Design 0090 (issue 249): each axis that left package diffs of `open-stage review` unread reads them once
+        more; what stays unread is a high pending item, so the run never ends OK. Returns the merged reports."""
+        opened = lines_json(post[1]["output"]) if len(post) > 1 and post[1] else None
+        diffs = [d.get("path") for d in (opened or {}).get("diffs") or [] if isinstance(d, dict)]
+        self.unread_pending = []
+        axes = ((spec_r, "reviewer", prompts[0]), (std_r, "standards-reviewer", prompts[1]))
+        merged = self.parallel([lambda r=r, a=a, p=p: self._read_unread(r, a, diffs, p) for r, a, p in axes])
+        self.run["pending"] = self.pending_now()
+        return merged
+
+    def _read_unread(self, report, agent_type, diffs, first):
+        unread = [p for p in diffs if not has_read(report, p)]
+        prompt = f"{first}\n\n{UNREAD_PROMPT.format(unread=compact(unread))}"  # the first review's context too
+        again = self.call(agent_type, f"{agent_type} (unread diffs)", prompt, "REVIEW") if unread else None
+        merged = dict(report, **{k: (report.get(k) or []) + (again.get(k) or []) for k in UNREAD_KEYS}) if again \
+            else report
+        left = [p for p in diffs if not has_read(merged, p)]
+        if left:
+            self.unread_pending.append({"type": "review unread", "severity": "high", "source": agent_type,
+                                        "problem": f"{agent_type} did not read these package diffs: {', '.join(left)}",
+                                        "diffs": left})
+        return merged
+
     def repair_acceptance(self, wave, wp_ids, output):
         """A wave blocked only by the acceptance tests, once per wave (design 0082): the test-author repairs them,
         then only the blocked packages run again. None when it does not apply; {"stopped"} or {"ok"} otherwise."""

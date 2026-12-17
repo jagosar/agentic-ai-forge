@@ -62,7 +62,7 @@ class Pipeline(RepairMixin):
         self.conflict_pending = []  # Standards findings an acceptance test pins: listed, never fixed in this run
         self.needs_review = []  # the last review's needs-validation items
         self.concern_pending = []  # DONE_WITH_CONCERNS doubts, kept across cycles and handed to every review
-        self.audit_pending = []  # weak-test findings left after the revision: a person checks them (design 0088)
+        self.audit_pending, self.unread_pending = [], []  # weak tests (design 0088); unread review diffs (0090)
         self.context_given = set()  # packages already re-dispatched once with the whole document
         self.repaired_waves = set()  # the acceptance repair runs once per wave (designs 0032, 0082)
         self.test_files_repaired = False  # the test-file repair runs once per run (design 0046)
@@ -168,8 +168,8 @@ class Pipeline(RepairMixin):
         return claims_unseen(report["files"], seen, self.plan.get("root"))
 
     def pending_now(self):
-        return (self.qa_pending + self.outside_zone_pending + list(self.limit_pending) + list(self.flaky_pending)
-                + self.conflict_pending + list(self.concern_pending) + list(self.new_pending) + self.audit_pending)
+        return [*self.qa_pending, *self.outside_zone_pending, *self.limit_pending, *self.flaky_pending,
+                *self.conflict_pending, *self.concern_pending, *self.new_pending, *self.audit_pending, *self.unread_pending]
 
     def split_by_limit(self, defects):
         eligible = []
@@ -299,7 +299,7 @@ class Pipeline(RepairMixin):
                               "REVIEW")
             if not audit:
                 return self.stop("wave 0", "the test-auditor returned no report")
-            weak = [f for f in audit["findings"] if blocks(f, self.blocking)]
+            weak = [f for f in audit["findings"] if blocks(f, self.blocking)] + self.at_lint()  # design 0090
             self.run["test_audit"] = {"rounds": round_ + 1, "weak": weak,
                                       "advisory": [f for f in audit["findings"] if not blocks(f, self.blocking)]}
             if not weak:
@@ -516,6 +516,7 @@ class Pipeline(RepairMixin):
             return {"stopped": self.stop("review", "the reviewer returned no report")}
         if not std_r:
             return {"stopped": self.stop("review", "the standards reviewer returned no report")}
+        spec_r, std_r = self.read_unread(post, spec_r, std_r, prompts)  # design 0090
         waivers = self.plan.get("waivers") or []
         marked = with_fingerprints([{**f, "axis": "spec"} for f in spec_r["findings"]]
                                    + [{**f, "axis": "standards"} for f in std_r["findings"]])
@@ -768,8 +769,7 @@ class Pipeline(RepairMixin):
         run["docs"] = {"codemap": None, "report": None, "ownership_ok": False, "check": None}
         i = 0
         if plan.get("codemap"):
-            cm = self.step({"steps": steps}, i)
-            i += 1
+            cm, i = self.step({"steps": steps}, i), i + 1
             run["docs"]["codemap"] = lines_json(cm["output"]) if self.ok(cm) else None
         if not self.ok(self.step({"steps": steps}, i)):
             note("the documentation stage could not be opened")
@@ -778,11 +778,12 @@ class Pipeline(RepairMixin):
         fin = self.seq([f"close-stage docs DOCS={'done' if doc and doc.get('status') == 'DONE' else 'blocker'}", "docs-check"],
                        "close-stage docs")
         close, check = self.step(fin, 0), self.step(fin, 1)
-        run["docs"]["report"] = doc
-        run["docs"]["ownership_ok"] = self.ok(close)
+        run["docs"].update(report=doc, ownership_ok=self.ok(close))
         run["docs"]["check"] = lines_json(check["output"]) if check else None
         if self.ok(close) and not run["docs"]["check"]:
             note("the documentation check did not run or its output could not be read")
+        if self.recheck_docs(doc, close):  # design 0090
+            note("the project's checks fail on the documentation", "high", checks=run["docs"]["check"]["checks"])
         run["stages"].append({"stage": "documentation", "ok": run["docs"]["ownership_ok"] and self.ok(check),
                               "check": close["output"]})
         ghost = self.unchanged_claims(doc, close and close["output"], "DOCS")

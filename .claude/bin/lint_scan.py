@@ -9,8 +9,12 @@ import re
 import subprocess
 
 import compat
-from core import ROOT, TEST_PATH_RE, at_entity, qa_entity, source_files
+from core import ROOT, TEST_PATH_RE, at_entity, docs_entity, owns, qa_entity, source_files
 
+# Design 0090: at wave 0 the code does not exist yet, so a linter's missing-symbol errors in the acceptance tests are
+# the expected red, not something the test-author can fix.
+MISSING_SYMBOL_RE = re.compile(r"\b(?:undefined|undeclared|unresolved|cannot find|could not import|not defined|"
+                               r"no module named|typecheck|F821|E0401|E0602|E1101|TS2304|TS2305|TS2307)\b", re.I)
 BASH_RULE_RE = re.compile(r"^Bash\((.*?)(?::\*)?\)$")
 MAX_TEST_FILES = 3
 WINDOWS_EXTS = ("", ".exe", ".cmd", ".bat")  # Windows runs tools/go/bin/go.exe when a command says tools/go/bin/go
@@ -130,3 +134,70 @@ def _tracked():
     except (subprocess.CalledProcessError, FileNotFoundError):
         return set()
     return {p for p in out.decode("utf-8", "replace").split("\0") if p}
+
+
+def at_lint_findings(manifest):
+    """Design 0090 (issue 277): verify.lint's lines that name a file of the acceptance zone, as floor findings on AT
+    the wave-0 revision sends back to the test-author; [] when there is no lint phase or it passes."""
+    command = (manifest.get("verify") or {}).get("lint") if isinstance(manifest.get("verify"), dict) else None
+    if not isinstance(command, str) or not command.strip():
+        return []
+    import time
+    import verification  # lazy: validate and the hook never load it
+    phase = verification.run_phase(manifest, "lint", command, "AT", time.monotonic())
+    if phase.get("passed"):
+        return []
+    zone, changed = at_entity(manifest)["files"], _changed()  # this run's acceptance files, not an earlier plan's
+    findings = []
+    for line in dict.fromkeys(phase.get("_scan") or []):
+        text = _relative(line)
+        if MISSING_SYMBOL_RE.search(text):
+            continue
+        paths = [m.group(0) for m in verification.FINDING_PATH_RE.finditer(text)]
+        files = [p for p in paths if p in changed and any(owns(z, p) for z in zone)]
+        if files:
+            findings.append({"tier": "floor", "severity": "high", "wp": "AT", "file": files[0],
+                             "problem": f"lint: {text}",
+                             "evidence": "verify.lint reports this line in your file: fix it"})
+    return findings
+
+
+def doc_checks(manifest):
+    """Design 0090 (issue 290): the lint and quality lines on the files of the docs zone that changed against HEAD (the
+    doc-updater's), as "lint: <line>" / "quality: <line>"; [] when none changed or no check names them."""
+    entity = docs_entity(manifest) or {}
+    docs, generated = entity.get("files") or [], entity.get("codemap")  # the code map is generated, not written
+    changed = sorted(f for f in _changed() if any(owns(z, f) for z in docs) and f != generated)
+    if not changed:
+        return []
+    import time
+    import verification  # lazy: validate and the hook never load it
+    command = (manifest.get("verify") or {}).get("lint") if isinstance(manifest.get("verify"), dict) else None
+    phases = [verification.run_phase(manifest, "lint", command, "DOCS", time.monotonic())] if command else []
+    phases += [p for p in [verification.quality_phase()] if p]
+    found = []
+    for phase in (p for p in phases if not p.get("passed")):
+        for line in phase.get("_scan") or []:
+            text = _relative(line)
+            if any(re.search(rf"(?<![\w./-]){re.escape(f)}(?![\w-])", text) for f in changed):
+                found.append(f"{phase['name']}: {text}")
+    return list(dict.fromkeys(found))
+
+
+def _relative(line):
+    """A scanned line with the repo's paths relative and forward-slashed, without a leading ./ on any path."""
+    text = line.replace("\\", "/").replace(ROOT.as_posix() + "/", "")
+    return re.sub(r"(?<![\w./-])\./(?=[\w.-])", "", text)
+
+
+def _changed():
+    """The files changed against HEAD, new ones included."""
+    found = set()
+    for args in (["diff", "--name-only", "--relative", "HEAD"], ["ls-files", "--others", "--exclude-standard"]):
+        try:
+            out = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+                                 errors="replace", check=True).stdout
+        except (subprocess.CalledProcessError, FileNotFoundError):
+            continue
+        found |= {p for p in out.splitlines() if p}
+    return found

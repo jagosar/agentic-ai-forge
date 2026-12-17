@@ -48,14 +48,12 @@ const AT_SCHEMA = obj(['status', 'coverage', 'blocker', 'not_checked'], {
 const REPORT_SCHEMA = obj(['status', 'wp', 'files', 'checks', 'internal_decisions', 'blocker', 'not_checked',
   'concerns', 'missing_context'], {
   status: { type: 'string', enum: ['DONE', 'DONE_WITH_CONCERNS', 'NEEDS_CONTEXT', 'BLOCKED'] },
-  wp: { type: 'string', pattern: '^WP-[0-9]+$' },
-  files: { type: 'array', items: { type: 'string' } },
+  wp: { type: 'string', pattern: '^WP-[0-9]+$' }, files: { type: 'array', items: { type: 'string' } },
   checks: { type: 'array', items: { type: 'object', required: ['command', 'passed'], properties: { command: { type: 'string' }, passed: { type: 'boolean' }, detail: { type: 'string' } } } },
   internal_decisions: { type: 'array', items: { type: 'string' } },
   blocker: { type: ['object', 'null'], required: ['missing', 'section'], properties: { missing: { type: 'string' }, section: { type: 'string' }, options: { type: 'array', items: { type: 'string' } },
     in: { type: 'string', enum: ['design', 'acceptance', 'flaky'] } } },
-  not_checked: NOT_CHECKED,
-  concerns: { type: 'array', items: { type: 'string' } },
+  not_checked: NOT_CHECKED, concerns: { type: 'array', items: { type: 'string' } },
   missing_context: { type: ['object', 'null'], required: ['what', 'section'], properties: { what: { type: 'string' }, section: { type: 'string' } } },
 })
 const AUDIT_SCHEMA = obj(['status', 'findings', 'not_checked'], {
@@ -102,8 +100,7 @@ const RE_REVIEW_SCHEMA = obj(['status', 'verdicts', 'new_findings', 'not_checked
   not_checked: NOT_CHECKED,
 })
 const DOCS_SCHEMA = obj(['status', 'files', 'changes', 'unverified', 'blocker'], {
-  status: { type: 'string', enum: ['DONE', 'BLOCKER'] },
-  files: { type: 'array', items: { type: 'string' } },
+  status: { type: 'string', enum: ['DONE', 'BLOCKER'] }, files: { type: 'array', items: { type: 'string' } },
   changes: { type: 'array', items: { type: 'string' } },
   unverified: { type: 'array', items: { type: 'string' } },
   blocker: { type: ['string', 'null'] },
@@ -482,6 +479,7 @@ const report = async (prompt, opts) => {
 const needsItem = (source, i) => ({ type: 'needs validation', source, wp: i.wp, file: i.file, ...(Number.isInteger(i.line) ? { line: i.line } : {}), kind: i.kind, claim: i.claim, fact: i.fact, how_to_check: i.how_to_check })
 let needsReview = []  // the last review's needs-validation items
 const concernPending = []  // DONE_WITH_CONCERNS doubts, kept across cycles and handed to every review
+const unreadPending = []  // package diffs a reviewer left unread twice: high, never a clean OK (design 0090, #249)
 const auditPending = []  // weak-test findings left after the revision: a person checks them (design 0088, #283)
 const contextGiven = new Set()  // packages already re-dispatched once with the whole document
 const repairedWaves = new Set()  // the acceptance repair runs once per wave (designs 0032, 0082)
@@ -555,7 +553,7 @@ const outsideZonePending = []  // files QA left outside its zone: kept across QA
 const newPending = []  // what a re-review found that was not open: listed, never fixed in this run
 const pendingNow = () => [
   ...qaPending, ...outsideZonePending, ...limitPending, ...flakyPending, ...conflictPending, ...concernPending,
-  ...newPending, ...auditPending]
+  ...newPending, ...auditPending, ...unreadPending]
 // Pipeline.qa_outside_zone: a close that failed only for files outside QA's zone leaves them pending (design 0041).
 const qaOutsideZone = async (closed, wave) => {
   const out = closed ? closed.output : null
@@ -617,6 +615,18 @@ const verificationDefects = v => Object.entries((v && v.suspects) || {}).filter(
 }))
 
 // Living documentation, only with accepted behaviour (reflex items may stay open): codemap, doc-updater, docs-check.
+// Design 0090 (#290): the doc-updater fixes, once, the lines the project's checks report on its files.
+const DOC_CHECKS_PROMPT = 'Fix the documentation you wrote: the project\'s checks (lint, quality) report ' +
+  'these lines on your files, as JSON:\n%s\nChange only what they name.'
+const recheckDocs = async lines => {
+  if (!ok(step(await seqRetry(['open-stage docs'], 'open-stage docs'), 0))) return
+  const fix = await report(DOC_CHECKS_PROMPT.replace('%s', JSON.stringify(lines)),
+    { agentType: 'doc-updater', label: 'doc-updater (checks)', schema: DOCS_SCHEMA })
+  const state = fix && fix.status === 'DONE' ? 'done' : 'blocker'
+  const fin = await seq([`close-stage docs DOCS=${state}`, 'docs-check'], 'close-stage docs')
+  run.docs.ownership_ok = run.docs.ownership_ok && ok(step(fin, 0))
+  run.docs.check = (step(fin, 1) && lastJson(step(fin, 1).output)) || run.docs.check  // unreadable: keep the lines
+}
 // A documentation problem becomes pending unless a write left its zone. `steps`: [codemap, open-stage docs] results.
 async function documentStage(steps) {
   phase('Documentation')
@@ -640,6 +650,10 @@ async function documentStage(steps) {
   if (ok(close) && !run.docs.check) {
     run.pending.push({ type: 'documentation', severity: 'medium', problem: 'the documentation check did not run or its output could not be read' })
   }
+  const checksOf = () => (run.docs.check && run.docs.check.checks) || []
+  if (ok(close) && doc && doc.status === 'DONE' && checksOf().length) await recheckDocs(checksOf())
+  if (checksOf().length) run.pending.push({ type: 'documentation', severity: 'high', checks: checksOf(),
+    problem: 'the project\'s checks fail on the documentation' })
   run.stages.push({ stage: 'documentation', ok: run.docs.ownership_ok && ok(check), check: close && close.output })
   const ghost = unchangedClaims(doc, close && close.output, 'DOCS')
   if (doc && doc.status === 'DONE' && ghost.length) {
@@ -1002,6 +1016,23 @@ const REVIEW_SOURCES = { spec: 'reviewer', standards: 'standards-reviewer' }
 // pipeline_parts.py's CALLERS_TRUNCATED: the printed list is cut, the whole one is on disk (design 0058).
 const CALLERS_TRUNCATED = ' The list is truncated; the whole list is in .claude/state/runs/callers.json.'
 const diffsRead = (s, t) => ({ spec: [].concat(s.diffs_read || []), standards: [].concat(t.diffs_read || []) })
+// Design 0090 (#249): an axis that left package diffs unread reads them once more; what stays unread blocks the OK.
+const UNREAD_PROMPT = 'You left these package diffs unread, as JSON: %s. Read each one whole with the Read tool, ' +
+  'in parts of about 400 lines, report your findings on them and list them in diffs_read.'
+const hasRead = (r, p) => (r.diffs_read || []).some(x => ('/' + String(x).replace(/\\/g, '/')).endsWith('/' + p))
+const unreadOf = (r, diffs) => diffs.map(d => d.path).filter(p => !hasRead(r, p))
+const readUnread = async (r, agentType, schema, diffs, first) => {
+  const unread = unreadOf(r, diffs)
+  const again = unread.length ? await report(`${first}\n\n${UNREAD_PROMPT.replace('%s', JSON.stringify(unread))}`,
+    { agentType, label: `${agentType} (unread diffs)`, schema }) : null
+  const both = k => [...(r[k] || []), ...((again && again[k]) || [])]
+  const merged = again ? { ...r, findings: both('findings'), diffs_read: both('diffs_read'),
+    needs_validation: both('needs_validation') } : r
+  const left = unreadOf(merged, diffs)
+  if (left.length) unreadPending.push({ type: 'review unread', severity: 'high', source: agentType,
+    problem: `${agentType} did not read these package diffs: ${left.join(', ')}`, diffs: left })
+  return merged
+}
 // Both reviewers in parallel, one verifier per finding that blocks, the record per axis (never reranked).
 const fullReview = async post => {
   phase('Review')
@@ -1015,12 +1046,19 @@ const fullReview = async post => {
   const callers = callerItems.length
     ? `\nCallers, outside the diff, of the public symbols this change defines or modifies (the reviewer must read them), as JSON:\n${JSON.stringify(callerItems)}\nA change that breaks one of them is a finding on the package that owns the changed symbol, even though the caller's file was not touched.${foundCallers.truncated ? CALLERS_TRUNCATED : ''}`
     : ''
-  const [specR, stdR] = await parallel([
-    () => report('Review the integrated code according to architecture.md.' + callers + concerns, { agentType: 'reviewer', label: 'reviewer', schema: REVIEW_SCHEMA }),
-    () => report('Review the integrated code against section 7 of architecture.md and the rules below. Report only breaches of a written rule: name it in "rule".' + RULES, { agentType: 'standards-reviewer', label: 'standards-reviewer', schema: STANDARDS_SCHEMA }),
+  const specPrompt = 'Review the integrated code according to architecture.md.' + callers + concerns
+  const stdPrompt = 'Review the integrated code against section 7 of architecture.md and the rules below. Report only breaches of a written rule: name it in "rule".' + RULES
+  const [specFirst, stdFirst] = await parallel([
+    () => report(specPrompt, { agentType: 'reviewer', label: 'reviewer', schema: REVIEW_SCHEMA }),
+    () => report(stdPrompt, { agentType: 'standards-reviewer', label: 'standards-reviewer', schema: STANDARDS_SCHEMA }),
   ])
-  if (!specR) return { stopped: stop('review', 'the reviewer returned no report') }
-  if (!stdR) return { stopped: stop('review', 'the standards reviewer returned no report') }
+  if (!specFirst) return { stopped: stop('review', 'the reviewer returned no report') }
+  if (!stdFirst) return { stopped: stop('review', 'the standards reviewer returned no report') }
+  const diffs = ((post[1] && lastJson(post[1].output)) || {}).diffs || []
+  unreadPending.length = 0
+  const [specR, stdR] = await parallel([() => readUnread(specFirst, 'reviewer', REVIEW_SCHEMA, diffs, specPrompt),
+    () => readUnread(stdFirst, 'standards-reviewer', STANDARDS_SCHEMA, diffs, stdPrompt)])
+  run.pending = pendingNow()
   const marked = withFingerprints([...specR.findings.map(f => ({ ...f, axis: 'spec' })),
     ...stdR.findings.map(f => ({ ...f, axis: 'standards' }))])
   const axes = { spec: marked.slice(0, specR.findings.length), standards: marked.slice(specR.findings.length) }
@@ -1340,7 +1378,9 @@ if (startWave === null && plan.acceptance) {
       const audit = await report(`Audit the acceptance tests against the brief they were written from, ${brief('AT')}. The test-author reports this coverage, as JSON:\n${JSON.stringify(at.coverage)}`,
         { agentType: 'test-auditor', label: round ? 'test-auditor (revision)' : 'test-auditor', schema: AUDIT_SCHEMA })
       if (!audit) return stop('wave 0', 'the test-auditor returned no report')
-      const weak = audit.findings.filter(f => blocks(f))
+      // Design 0090 (#277): verify.lint's findings in the acceptance files go back with the auditor's.
+      const lint = (plan.verify || []).includes('lint') ? step(await seqRetry(['at-lint'], 'at-lint'), 0) : null
+      const weak = [...audit.findings.filter(f => blocks(f)), ...((lint && lastJson(lint.output)) || {}).findings || []]
       run.test_audit = { rounds: round + 1, weak, advisory: audit.findings.filter(f => !blocks(f)) }
       if (!weak.length) break
       if (round >= 1) {  // design 0088: the auditor can be wrong; a person checks, the run goes on
