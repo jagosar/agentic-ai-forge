@@ -304,7 +304,7 @@ class SessionTests(unittest.TestCase):
 
     def test_ac_008_the_hook_records_main_thread_sessions_only(self):
         self.put_seen({"ts": time.time(), "sessions": {"s-old": time.time() - 700}})
-        bash = {"tool_name": "Bash", "tool_input": {"command": "ls"}}
+        bash = {"tool_name": "Bash", "tool_input": {"command": "echo x > notes.txt"}}  # 0092: a session that writes
         self.repo.hook(dict(bash, session_id="s-main"))
         self.repo.hook(dict(bash, session_id="s-agent", agent_type="implementer"))
         self.repo.hook(dict(bash, session_id="s-wp"), wp="WP-01")

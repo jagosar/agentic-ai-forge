@@ -3,12 +3,17 @@ class of its stop, and appends one line to .claude/state/runs/history.jsonl; `ag
 first-run OK rate per plan and the stops by class and by version. Deterministic; no model.
 """
 import json
+import re
 import time
 
 import command_log
 from core import STATE
 
 HISTORY = STATE / "runs" / "history.jsonl"
+RESULTS = STATE / "runs" / "results"  # design 0092 (issue 296): each run's full result, by run id
+DETAIL_MAX = 500  # a history line's detail, cut: the full one is in RESULTS
+RESULTS_KEPT = 30  # the newest full results kept
+RUN_ID_RE = re.compile(r"^[\w.-]{1,80}$")
 STOP_CLASSES = ("flow", "environment", "project", "unknown")
 # (opening words of a stop's detail, its class), checked in order. The texts are both engines' (test_cycle_ze checks).
 STOP_TABLE = (
@@ -72,14 +77,29 @@ def record(result):
     line = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "flow_version": result.get("flow_version"),
             "run_id": result.get("run_id"), "plan": stage.plan_hash(), "result": result.get("result"),
             "failed_stage": result.get("failed_stage"), "stop_class": result.get("stop_class"),
+            "detail": str(result.get("detail"))[:DETAIL_MAX] if result.get("detail") else None,
             "fix_cycles": result.get("fix_cycles"),
             "step_seconds": seconds if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) else None}
     try:
         HISTORY.parent.mkdir(parents=True, exist_ok=True)
         with open(HISTORY, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(line, ensure_ascii=False) + "\n")
+        keep_result(result)
     except OSError:
         pass
+
+
+def keep_result(result):
+    """Design 0092 (issue 296): the run's whole result as RESULTS/<run id>.json, the newest RESULTS_KEPT kept. A run id
+    that is not a plain name (no separators) is not used as a file name."""
+    run = str(result.get("run_id") or "")
+    if not RUN_ID_RE.match(run) or run.startswith("."):
+        return
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    (RESULTS / f"{run}.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
+    kept = sorted(RESULTS.glob("*.json"), key=lambda p: (p.stat().st_mtime_ns, p.name))
+    for old in kept[:-RESULTS_KEPT]:
+        old.unlink(missing_ok=True)
 
 
 def _parsed(lines):

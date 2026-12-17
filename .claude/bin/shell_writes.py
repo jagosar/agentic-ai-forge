@@ -3,8 +3,10 @@
 Pure text handling: it imports nothing of the flow. It covers the usual forms (redirections, heredocs, tee, touch,
 cp, mv and the PowerShell cmdlets that write a file); whatever it cannot resolve is left to close-stage.
 """
+import os
 import re
 import shlex
+from pathlib import Path
 
 HEREDOC_RE = re.compile(r"<<(?!<)-?\s*(['\"]?)([A-Za-z_][\w-]*)\1")
 SEPARATORS = ("&&", "||", ";", "|", "\n")
@@ -201,3 +203,31 @@ def _joined(prefix, target):
     if not prefix or target.startswith("/") or re.match(r"[A-Za-z]:", target):
         return target
     return prefix + target
+
+
+FILE_TOOLS = ("Edit", "Write", "NotebookEdit", "MultiEdit")
+
+
+def writes_here(data, root, git_write_re):
+    """Design 0092 (issue 294): a tool call that writes inside `root`: a file tool on a path there, a Bash command
+    with a write target there, or a git write. A session that only reads never counts in sessions-check."""
+    tinput = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
+    tool, cwd = data.get("tool_name"), data.get("cwd") or root
+    if tool in FILE_TOOLS:
+        paths = [tinput.get("file_path") or tinput.get("notebook_path") or ""]
+    elif tool == "Bash":
+        command = str(tinput.get("command") or "")
+        if git_write_re.search(command):
+            return True
+        paths = write_targets(command)
+    else:
+        return False
+    return any(p and _inside(p, root, cwd) for p in paths)
+
+
+def _inside(path, root, cwd):
+    try:
+        full = (Path(path) if os.path.isabs(path) else Path(cwd) / path).resolve()
+        return full == Path(root).resolve() or Path(root).resolve() in full.parents
+    except (OSError, ValueError, RuntimeError):
+        return False

@@ -24,7 +24,7 @@ import command_log  # noqa: E402
 import gate_guard  # noqa: E402
 from reports import report_paths  # noqa: E402
 from inline_code import inline_refusal  # noqa: E402
-from shell_writes import write_targets  # noqa: E402
+from shell_writes import write_targets, writes_here  # noqa: E402
 from stage import DEFAULT_IGNORE, build_waits, gate_check, gate_denials, zone_gate_check  # noqa: E402
 
 NOBODY_WRITES = ("is not written by any agent of the flow (plan, configuration, decision archive or generated map). "
@@ -531,7 +531,7 @@ def record_hook_seen(data):
         if session:
             new["session_id"] = session
         new["sessions"] = recent_sessions(seen, now)
-        if session and main_thread:  # agents' sessions would look like other sessions right after a run
+        if session and main_thread and writes_here(data, ROOT, GIT_WRITE_RE):  # agents' look like others; 0092: writes
             new["sessions"][session] = now
         new["agents"] = agent_calls(seen, now, agent_key if guarded else None, new["tool"], new["command"])
         return new

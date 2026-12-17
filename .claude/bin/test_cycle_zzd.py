@@ -1,0 +1,85 @@
+"""Acceptance tests of design 0092 (package C of #244): the run history keeps each stop's detail and every run's full
+result (issue 296), validate warns about a package validation command that covers other waves' files (issue 292),
+`plan-round` gives the plan reviewer the previous round's diff (issue 293), and only sessions that write count in
+sessions-check (issue 294). Docs: docs/architecture/0092-package-c-records.md.
+
+Run: python3 -m unittest discover -s .claude/bin -p test_cycle_zzd.py
+"""
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+BIN = Path(__file__).resolve().parent
+sys.path.insert(0, str(BIN))
+import run_history  # noqa: E402
+from test_agentic import Repo  # noqa: E402
+
+
+class HistoryTests(unittest.TestCase):
+    def setUp(self):
+        tmp = Path(tempfile.mkdtemp(prefix="history-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        self.history, self.results = tmp / "history.jsonl", tmp / "results"
+        for name, value in (("HISTORY", self.history), ("RESULTS", self.results)):
+            patcher = mock.patch.object(run_history, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def record(self, run_id, detail="lint: acceptance/x_test.go:3: SA1000", failed="verification"):
+        run_history.record({"run_id": run_id, "result": "REVIEW", "failed_stage": failed, "detail": detail,
+                            "stop_class": "project", "fix_cycles": 0})
+
+    def test_ac_001_each_history_line_keeps_the_stop_s_detail_cut_to_a_sane_length(self):
+        self.record("wf_a", "x" * 5000)
+        line = json.loads(self.history.read_text(encoding="utf-8").splitlines()[-1])
+        self.assertEqual(line["failed_stage"], "verification")
+        self.assertEqual(len(line["detail"]), run_history.DETAIL_MAX)
+
+    def test_ac_001_every_run_s_full_result_is_kept_by_run_id(self):
+        self.record("wf_ae09567c-2a3")
+        kept = json.loads((self.results / "wf_ae09567c-2a3.json").read_text(encoding="utf-8"))
+        self.assertEqual(kept["detail"], "lint: acceptance/x_test.go:3: SA1000")
+
+    def test_ac_001_only_the_newest_results_are_kept_and_odd_ids_are_safe(self):
+        for n in range(run_history.RESULTS_KEPT + 3):
+            self.record(f"wf_{n:03d}")
+        self.assertEqual(len(list(self.results.glob("*.json"))), run_history.RESULTS_KEPT)
+        self.record("../../escape")
+        self.assertFalse((self.results.parent.parent / "escape.json").exists())
+
+
+SEEN = ".claude/state/hook-seen.json"
+
+
+class WritingSessionTests(unittest.TestCase):
+    def sessions_after(self, payload):
+        repo = Repo()
+        self.addCleanup(repo.cleanup)
+        repo.hook(dict(payload, session_id="s-other"))
+        seen = repo.dir / SEEN
+        return json.loads(seen.read_text(encoding="utf-8")).get("sessions", {}) if seen.exists() else {}
+
+    def test_ac_004_a_session_that_writes_in_the_repo_counts(self):
+        for payload in ({"tool_name": "Bash", "tool_input": {"command": "echo x > notes.txt"}},
+                        {"tool_name": "Bash", "tool_input": {"command": "git commit -m wip"}},
+                        {"tool_name": "Write", "tool_input": {"file_path": "notes.md", "content": "x"}},
+                        {"tool_name": "Edit", "tool_input": {"file_path": "src/a.py", "old_string": "a",
+                                                             "new_string": "b"}}):
+            with self.subTest(tool=payload["tool_name"], cmd=payload["tool_input"].get("command")):
+                self.assertIn("s-other", self.sessions_after(payload))
+
+    def test_ac_004_a_session_that_only_reads_or_writes_outside_does_not(self):
+        for payload in ({"tool_name": "Bash", "tool_input": {"command": "git status && ls -la"}},
+                        {"tool_name": "Read", "tool_input": {"file_path": "README.md"}},
+                        {"tool_name": "Grep", "tool_input": {"pattern": "x"}},
+                        {"tool_name": "Bash", "tool_input": {"command": "echo x > /tmp/scratch.txt"}},
+                        {"tool_name": "Write", "tool_input": {"file_path": "/tmp/notes.md", "content": "x"}}):
+            with self.subTest(tool=payload["tool_name"], cmd=payload["tool_input"].get("command")):
+                self.assertNotIn("s-other", self.sessions_after(payload))
+
+
+if __name__ == "__main__":
+    unittest.main()
