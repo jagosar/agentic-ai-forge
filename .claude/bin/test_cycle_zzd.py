@@ -62,7 +62,8 @@ class ValidationScopeTests(unittest.TestCase):
         return [x for x in r.stdout.splitlines() if "covers the whole" in x]
 
     def test_ac_002_a_whole_module_validation_command_warns(self):
-        for command in ("go vet ./...", "golangci-lint run", "npx tsc --noEmit", "npx eslint .", "ruff check ."):
+        for command in ("go vet ./...", "golangci-lint run", "npx tsc --noEmit", "npx eslint .", "ruff check .",
+                        "cargo clippy", "flake8 .", "mypy .", "pylint .", "npx prettier --check ."):
             with self.subTest(command=command):
                 found = self.warnings(f"`{command}` and `python3 -m unittest tests.test_c`")
                 self.assertEqual(len(found), 1, found)

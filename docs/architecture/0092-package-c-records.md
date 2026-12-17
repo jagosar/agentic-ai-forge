@@ -27,7 +27,7 @@ Reproduction, on 34aa0b2:
 - `shell_writes.py`: `writes_here`. `guardrail.py`: `record_hook_seen` uses it.
 - `architect.md`: `plan-round` before each review, and its diff in the prompt.
 - `plan-reviewer.md`: check 0.
-- `test_field_fixes.py`: its session test now writes.
+- `test_field_fixes.py` and `test_guardrail.py`: their session tests now write.
 - `test_definitions.py`: 49 commands.
 - how-it-works, `NOTES["2.36.0"]`, `plugin.json`, the budget.
 
@@ -74,7 +74,8 @@ docs/how-it-works.md                 WP-01
 ```python
 # run_history.py
 RESULTS, DETAIL_MAX, RESULTS_KEPT = STATE / "runs" / "results", 500, 30
-def keep_result(result):  # writes RESULTS/<run_id>.json; skips a run id that is not ^[\w.-]{1,80}$ or starts with "."
+def keep_result(result):  # writes RESULTS/<run_id>.json, prunes to RESULTS_KEPT by (mtime_ns, name); skips a run id
+#   that is not ^[\w.-]{1,80}$ or starts with "."
 # plan_text.py
 def whole_scope_validations(manifest, text):  # -> ["WP-03's validation command `go vet ./...` covers the whole
 #   module, files of other waves included: scope it to the package's own paths"]; [] with one wave
@@ -109,7 +110,7 @@ The flow's own style wins over the generic Python rules:
   - WP: WP-01
 
 - AC-002 · A whole-module validation command warns
-  - Expected: with packages in waves 1 and 2, WP-03's `Validation:` line with `go vet ./...`, `golangci-lint run`, `npx tsc --noEmit`, `npx eslint .` or `ruff check .` gives one warning naming the command. Scoped commands (`go vet ./internal/c/...`, `ruff check src/c.py`, ...) give none.
+  - Expected: with packages in waves 1 and 2, WP-03's `Validation:` line with `go vet ./...`, `golangci-lint run`, `npx tsc --noEmit`, `npx eslint .`, `ruff check .`, `cargo clippy`, `flake8 .`, `mypy .`, `pylint .` or `npx prettier --check .` gives one warning naming the command. Scoped commands (`go vet ./internal/c/...`, `ruff check src/c.py`, ...) give none.
   - Must not: fail `validate`.
   - Check: `test_cycle_zzd.py`.
   - WP: WP-01
