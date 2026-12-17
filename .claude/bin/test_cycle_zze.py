@@ -15,6 +15,7 @@ from pathlib import Path
 
 BIN = Path(__file__).resolve().parent
 sys.path.insert(0, str(BIN))
+import core  # noqa: E402
 import pipeline_repair  # noqa: E402
 import test_pipeline  # noqa: E402
 import verification  # noqa: E402
@@ -22,6 +23,7 @@ from test_agentic import MANIFEST, PY, Repo  # noqa: E402
 from test_install import commit  # noqa: E402
 
 ROOT = BIN.parents[1]
+FLOW_REPO_ONLY = unittest.skipUnless(core.is_flow_repo(ROOT), "the flow's own repo")
 AGENTS = BIN.parent / "agents"
 JS = (BIN.parent / "workflows" / "agentic-implement.js").read_text(encoding="utf-8")
 SPEC = json.loads((BIN.parent / "workflows" / "pipeline-spec.json").read_text(encoding="utf-8"))
@@ -190,6 +192,7 @@ class RefusedGatekeeperTests(unittest.TestCase):
         self.assertIn("relayed", text(AGENTS / "gatekeeper.md"))
 
 
+@FLOW_REPO_ONLY  # it reads this repository's docs and release files
 class ReleaseTests(unittest.TestCase):
     def test_ac_007_release_2_37_0(self):
         plugin = json.loads(text(ROOT / ".claude-plugin" / "plugin.json"))
