@@ -680,9 +680,25 @@ def pipeline_args(args):
         die("Uso: run-pipeline [--start-wave N [--only ID,ID]] [--resume]")
     return None, [], resume
 
+AMENDED_FLAG = "--amended"
+
+
+def amended_args(args):
+    """Design 0091 (issue 291): (the other args, the amended criteria) of `run-pipeline ... --amended AC-1,AC-2`. The
+    criteria need a --start-wave: wave 0 then rewrites only their acceptance tests before that wave."""
+    if AMENDED_FLAG not in args:
+        return list(args), []
+    i = args.index(AMENDED_FLAG)
+    acs = args[i + 1].split(",") if i + 1 < len(args) else []
+    if "--start-wave" not in args or not acs or not all(re.fullmatch(r"AC-\d+", a) for a in acs):
+        die("Uso: run-pipeline --start-wave N [--only ID,ID] --amended AC-NNN,AC-NNN")
+    return list(args[:i]) + list(args[i + 2:]), acs
+
+
 def run_pipeline(manifest, args):
     """run-pipeline [--start-wave N] [--resume]: the agentic-implement pipeline with one `claude -p` per agent. The
     same stages, prompts, schemas and limits as the native workflow; it only changes who runs the agents."""
+    args, amended = amended_args(args)  # design 0091
     start_wave, only, resume = pipeline_args(args)
     resumed = resume_wave(resume)
     start_wave = resumed if start_wave is None else start_wave
@@ -718,7 +734,8 @@ def run_pipeline(manifest, args):
         PIPELINE_STATE.write_text(json.dumps({"completed_waves": sorted(set(completed))}), encoding="utf-8")
 
     engine = pipeline.Pipeline(spec, gate, agent, log=lambda m: print(m, flush=True), start_wave=start_wave,
-                               phase=lambda t: print(f"== {t}", flush=True), wave_done=wave_done, only_wps=only)
+                               phase=lambda t: print(f"== {t}", flush=True), wave_done=wave_done, only_wps=only,
+                               amended_acs=amended)
     result = engine.execute()
     result["usage"] = usage_summary(usage_records()[seen:])
     result["timings"] = command_log.timings()

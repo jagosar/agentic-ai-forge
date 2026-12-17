@@ -20,6 +20,9 @@ export const meta = {
 const opts = args || {}
 const startWave = /^\d+$/.test(String(opts.start_wave ?? '')) ? Number(opts.start_wave) : null  // 2 or "2"
 const onlyWps = startWave === null || !Array.isArray(opts.only_wps) ? [] : opts.only_wps.filter(w => /^[\w-]+$/.test(w))
+// Design 0091 (#291): with start_wave, amended_acs reruns wave 0 for those criteria only, red and audited.
+const amended = startWave === null || !Array.isArray(opts.amended_acs) ? []
+  : opts.amended_acs.filter(a => /^AC-\d+$/.test(a))
 const openCommand = (wave, fixing) => `open-stage ${wave}` +  // relaunch (design 0077): pipeline_parts twin
   (!fixing && wave === startWave && onlyWps.length ? ` --only ${onlyWps.join(',')}` : '')
 const firstWaveOnly = byWave => !onlyWps.length || startWave === null || !byWave[startWave] ? byWave
@@ -101,8 +104,7 @@ const RE_REVIEW_SCHEMA = obj(['status', 'verdicts', 'new_findings', 'not_checked
 })
 const DOCS_SCHEMA = obj(['status', 'files', 'changes', 'unverified', 'blocker'], {
   status: { type: 'string', enum: ['DONE', 'BLOCKER'] }, files: { type: 'array', items: { type: 'string' } },
-  changes: { type: 'array', items: { type: 'string' } },
-  unverified: { type: 'array', items: { type: 'string' } },
+  changes: { type: 'array', items: { type: 'string' } }, unverified: { type: 'array', items: { type: 'string' } },
   blocker: { type: ['string', 'null'] },
 })
 
@@ -905,9 +907,7 @@ async function repairTestFiles(confirmed) {
     : 'close-stage acceptance AT=blocker'
   const close = step(await closeSeq([cmd], 'close-stage acceptance'), 0)
   run.stages.push({ stage: 'acceptance findings', ok: ok(close), check: close && close.output })
-  if (status === 'DONE' && !ok(close)) {
-    return { stopped: stop('review', FIX_FAILED_CLOSE) }
-  }
+  if (status === 'DONE' && !ok(close)) return { stopped: stop('review', FIX_FAILED_CLOSE) }
   let addressed = []
   if (status === 'DONE') {
     const checked = await reReviewTestFiles(mine)
@@ -944,9 +944,7 @@ async function fixCycle(defects, opened) {
   run.fix_cycles += 1
   phase('Fixes')
   const by = groupByWp(defects)
-  for (const wp of Object.keys(by)) {
-    fixHistory[wp] = [...(fixHistory[wp] || []), by[wp]]
-  }
+  for (const wp of Object.keys(by)) fixHistory[wp] = [...(fixHistory[wp] || []), by[wp]]
   const waves = wavesOf(by)
   const byWave = {}
   for (const w of waves) byWave[w] = Object.keys(by).filter(wp => plan.wave_of[wp] === w).sort()
@@ -963,7 +961,7 @@ async function fixCycle(defects, opened) {
 const budgetAtStart = () => {
   const most = plan.max_agent_calls
   if (most === null || most === undefined) return null
-  const wave0 = startWave === null && plan.acceptance && plan.type !== 'refactor' ? 2 : 0
+  const wave0 = (startWave === null || amended.length) && plan.acceptance && plan.type !== 'refactor' ? 2 : 0
   const packages = Object.entries(firstWaveOnly(plan.work_packages))
     .filter(([w]) => startWave === null || Number(w) >= startWave).reduce((n, [, wps]) => n + wps.length, 0)
   const minimum = wave0 + packages + 2 + 1 + (plan.docs ? 1 : 0)
@@ -1352,7 +1350,7 @@ if (startWave === null) {
 }
 
 // ---------- Wave 0 ----------
-if (startWave === null && plan.acceptance) {
+if ((startWave === null || amended.length) && plan.acceptance) {
   phase('Wave 0')
   if (plan.type === 'refactor') {
     // In a refactor, acceptance is the existing suite: it must be green before anything changes.
@@ -1362,7 +1360,9 @@ if (startWave === null && plan.acceptance) {
   } else {
     const open = step(await seqRetry(['open-stage acceptance'], 'open-stage acceptance'), 0)
     if (!ok(open)) return stop('wave 0', 'the acceptance stage could not be opened', { gate: open })
-    let prompt = `Write the acceptance tests. Your brief is ${brief('AT')}: the parts of architecture.md they need.`
+    let prompt = amended.length ? `Rewrite only the acceptance tests of these amended criteria: ${amended.join(', ')}.` +
+      ` Your brief is ${brief('AT')}. Leave the other criteria's tests as they are.`
+      : `Write the acceptance tests. Your brief is ${brief('AT')}: the parts of architecture.md they need.`
     for (let round = 0; ; round += 1) {
       const at = await report(prompt, { agentType: 'test-author', label: round ? 'test-author (revision)' : 'test-author', schema: AT_SCHEMA })
       const state = at && at.status === 'DONE' ? 'done' : 'blocker'

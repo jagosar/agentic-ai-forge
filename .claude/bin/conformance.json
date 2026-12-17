@@ -4678,6 +4678,23 @@
           ]
         }
       ]
+    },
+    {
+      "name": "a relaunch with amended criteria rewrites only their acceptance tests before its start wave",
+      "args": {
+        "start_wave": 2,
+        "amended_acs": [
+          "AC-001"
+        ]
+      }
+    },
+    {
+      "name": "amended criteria without a start wave are ignored",
+      "args": {
+        "amended_acs": [
+          "AC-001"
+        ]
+      }
     }
   ]
 }

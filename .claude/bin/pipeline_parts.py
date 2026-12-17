@@ -67,6 +67,7 @@ RELAUNCH = ("relaunch the run, not a resume (which would replay this answer): wi
 
 
 WP_WORD_RE = re.compile(r"[\w-]+")  # an only_wps id: safe on the gate's command line
+AC_WORD_RE = re.compile(r"AC-\d+")  # an amended criterion (design 0091)
 
 
 def diffs_read(spec_r, std_r):
