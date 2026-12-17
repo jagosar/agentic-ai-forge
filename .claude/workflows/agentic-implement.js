@@ -1362,7 +1362,9 @@ if (startWave === null && plan.acceptance) {
       const audit = await report(`Audit the acceptance tests against the brief they were written from, ${brief('AT')}. The test-author reports this coverage, as JSON:\n${JSON.stringify(at.coverage)}`,
         { agentType: 'test-auditor', label: round ? 'test-auditor (revision)' : 'test-auditor', schema: AUDIT_SCHEMA })
       if (!audit) return stop('wave 0', 'the test-auditor returned no report')
-      const weak = audit.findings.filter(f => blocks(f))
+      // Design 0090 (#277): verify.lint's findings in the acceptance files go back with the auditor's.
+      const lint = (plan.verify || []).includes('lint') ? step(await seqRetry(['at-lint'], 'at-lint'), 0) : null
+      const weak = [...audit.findings.filter(f => blocks(f)), ...((lint && lastJson(lint.output)) || {}).findings || []]
       run.test_audit = { rounds: round + 1, weak, advisory: audit.findings.filter(f => !blocks(f)) }
       if (!weak.length) break
       if (round >= 1) {  // design 0088: the auditor can be wrong; a person checks, the run goes on

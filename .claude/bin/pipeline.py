@@ -299,7 +299,7 @@ class Pipeline(RepairMixin):
                               "REVIEW")
             if not audit:
                 return self.stop("wave 0", "the test-auditor returned no report")
-            weak = [f for f in audit["findings"] if blocks(f, self.blocking)]
+            weak = [f for f in audit["findings"] if blocks(f, self.blocking)] + self.at_lint()  # design 0090
             self.run["test_audit"] = {"rounds": round_ + 1, "weak": weak,
                                       "advisory": [f for f in audit["findings"] if not blocks(f, self.blocking)]}
             if not weak:

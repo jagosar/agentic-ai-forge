@@ -27,6 +27,13 @@ UNREAD_KEYS = ("findings", "diffs_read", "needs_validation")
 
 
 class RepairMixin:
+    def at_lint(self):
+        """Design 0090 (issue 277): verify.lint's findings in the acceptance files, when the plan has a lint phase."""
+        if "lint" not in (self.plan.get("verify") or []):
+            return []
+        found = lines_json((self.step(self.seq_retry(["at-lint"], "at-lint"), 0) or {}).get("output"))
+        return list((found or {}).get("findings") or [])
+
     def read_unread(self, post, spec_r, std_r):
         """Design 0090 (issue 249): each axis that left package diffs of `open-stage review` unread reads them once
         more; what stays unread is a high pending item, so the run never ends OK. Returns the merged reports."""

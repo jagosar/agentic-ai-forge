@@ -4567,6 +4567,34 @@
           ]
         }
       ]
+    },
+    {
+      "name": "lint findings in the acceptance files go back to the test-author at wave 0",
+      "plan": {
+        "verify": [
+          "lint",
+          "tests"
+        ]
+      },
+      "gate_fail": [
+        {
+          "prefix": "at-lint",
+          "exit_code": 0,
+          "output": {
+            "findings": [
+              {
+                "tier": "floor",
+                "severity": "high",
+                "wp": "AT",
+                "file": "acceptance/test_a.py",
+                "problem": "lint: acceptance/test_a.py:3:1: E501 line too long",
+                "evidence": "verify.lint reports this line in your file: fix it"
+              }
+            ]
+          },
+          "times": 1
+        }
+      ]
     }
   ]
 }

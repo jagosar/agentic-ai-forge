@@ -132,7 +132,7 @@ from units_scan import port_warnings, shared_unit_warnings  # noqa: E402
 from pins_scan import plan_rule_warnings  # noqa: E402
 from plan_rules import dated_findings, reach_entries, reach_findings  # noqa: E402
 from plan_text import missing_sections, unowned_files  # noqa: E402
-from lint_scan import lint_warnings, toolchain_warnings  # noqa: E402
+from lint_scan import at_lint_findings, lint_warnings, toolchain_warnings  # noqa: E402
 from stage import (  # noqa: E402
     STAGE_LABELS, agent_acceptance, agent_suite, check_stage, close_stage, open_stage, snapshot, stage_label
 )
@@ -575,6 +575,13 @@ def cmd_install(args):
             allow_dirty="--allow-dirty" in flags)
 
 
+def cmd_at_lint(args):
+    """Design 0090 (issue 277): JSON {"findings": [...]}: verify.lint's lines in the acceptance zone; always exit 0."""
+    if args:
+        die("Usage: at-lint")
+    print(json.dumps({"findings": at_lint_findings(require_valid())}))
+
+
 def cmd_update(args):
     flags = {a for a in args if a.startswith("--")}
     dirs = [a for a in args if not a.startswith("--")]
@@ -680,7 +687,7 @@ COMMANDS = {
     "rules-sync": cmd_rules_sync, "callers": cmd_callers, "pinned": cmd_pinned, "codemap": cmd_codemap,
     "mechanical": cmd_mechanical,
     "docs-check": cmd_docs_check,
-    "install": cmd_install, "update": cmd_update, "flow-history": cmd_flow_history, "release-notes": cmd_release_notes,
+    "install": cmd_install, "update": cmd_update, "at-lint": cmd_at_lint, "flow-history": cmd_flow_history, "release-notes": cmd_release_notes,
     "run-acceptance": cmd_run_acceptance, "run-review": cmd_run_review, "acceptance": cmd_acceptance,
     "suite": cmd_suite,
     "snapshot": cmd_snapshot, "check-wave": cmd_check_wave, "run-wave": cmd_run_wave, "doctor": cmd_doctor,

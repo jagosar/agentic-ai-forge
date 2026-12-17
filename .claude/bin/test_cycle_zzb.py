@@ -13,7 +13,7 @@ from pathlib import Path
 BIN = Path(__file__).resolve().parent
 sys.path.insert(0, str(BIN))
 import outputs  # noqa: E402
-from test_agentic import Repo  # noqa: E402
+from test_agentic import MANIFEST, PY, Repo  # noqa: E402
 from test_install import commit  # noqa: E402
 
 LONG = "\n".join(f"+line {n}" for n in range(outputs.OUTPUT_MAX_LINES * 3))
@@ -59,6 +59,32 @@ class ReviewIndexTests(unittest.TestCase):
         self.addCleanup(repo.cleanup)
         r = repo.run("open-stage", "acceptance")
         self.assertNotIn("diffs", json.loads(r.stdout.strip().splitlines()[-1]))
+
+
+LINT_OUT = ("acceptance/test_x.py:3:1: E501 line too long (130 > 120)\n"
+            "src/a.py:9:5: F841 local variable 'x' is assigned to but never used\n")
+
+
+class AcceptanceLintTests(unittest.TestCase):
+    def at_lint(self, code, out=LINT_OUT):
+        repo = Repo(dict(MANIFEST, verify={"lint": f"{PY} lint.py"}))
+        self.addCleanup(repo.cleanup)
+        repo.write("lint.py", f"import sys\nsys.stdout.write({out!r})\nsys.exit({code})\n")
+        r = repo.run("at-lint")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return json.loads(r.stdout.strip().splitlines()[-1])["findings"]
+
+    def test_ac_003_lint_lines_in_acceptance_files_come_back_as_floor_findings(self):
+        found = self.at_lint(1)
+        self.assertEqual([(f["wp"], f["file"], f["tier"]) for f in found], [("AT", "acceptance/test_x.py", "floor")])
+        self.assertTrue(found[0]["problem"].startswith("lint: acceptance/test_x.py:3:1: E501"), found)
+
+    def test_ac_003_a_passing_lint_or_no_lint_phase_finds_nothing(self):
+        self.assertEqual(self.at_lint(0), [])
+        repo = Repo(MANIFEST)
+        self.addCleanup(repo.cleanup)
+        r = repo.run("at-lint")
+        self.assertEqual(json.loads(r.stdout.strip().splitlines()[-1])["findings"], [])
 
 
 if __name__ == "__main__":

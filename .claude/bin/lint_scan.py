@@ -9,7 +9,7 @@ import re
 import subprocess
 
 import compat
-from core import ROOT, TEST_PATH_RE, at_entity, qa_entity, source_files
+from core import ROOT, TEST_PATH_RE, at_entity, owns, qa_entity, source_files
 
 BASH_RULE_RE = re.compile(r"^Bash\((.*?)(?::\*)?\)$")
 MAX_TEST_FILES = 3
@@ -130,3 +130,26 @@ def _tracked():
     except (subprocess.CalledProcessError, FileNotFoundError):
         return set()
     return {p for p in out.decode("utf-8", "replace").split("\0") if p}
+
+
+def at_lint_findings(manifest):
+    """Design 0090 (issue 277): verify.lint's lines that name a file of the acceptance zone, as floor findings on AT
+    the wave-0 revision sends back to the test-author; [] when there is no lint phase or it passes."""
+    command = (manifest.get("verify") or {}).get("lint") if isinstance(manifest.get("verify"), dict) else None
+    if not isinstance(command, str) or not command.strip():
+        return []
+    import time
+    import verification  # lazy: validate and the hook never load it
+    phase = verification.run_phase(manifest, "lint", command, "AT", time.monotonic())
+    if phase.get("passed"):
+        return []
+    zone = at_entity(manifest)["files"]
+    findings = []
+    for line in dict.fromkeys(phase.get("_scan") or []):
+        text = line.replace("\\", "/").replace(ROOT.as_posix() + "/", "")
+        paths = [m.group(0) for m in verification.FINDING_PATH_RE.finditer(text)]
+        files = [p for p in paths if any(owns(z, p) for z in zone)]
+        if files:
+            findings.append({"tier": "floor", "severity": "high", "wp": "AT", "file": files[0],
+                             "problem": f"lint: {text}", "evidence": "verify.lint reports this line in your file: fix it"})
+    return findings
