@@ -574,6 +574,15 @@ test('test-auditor: findings still open after the revision go to a person and th
   assert.equal(minor.result.test_audit.advisory.length, 1)
 })
 
+test('an amended wave 0 that stops relaunches with the same start_wave and amended_acs (design 0091)', async () => {
+  const blocked = { status: 'BLOCKER', blocker: 'x', coverage: [] }
+  const amended = await simulate({ testAuthor: blocked }, { start_wave: 2, amended_acs: ['AC-001'] })
+  assert.equal(amended.result.failed_stage, 'wave 0')
+  assert.ok(amended.result.relaunch.includes('with the same `start_wave` and `amended_acs`'), amended.result.relaunch)
+  const plain = await simulate({ testAuthor: blocked })
+  assert.ok(plain.result.relaunch.includes('with no `start_wave` if it stopped at prepare'), plain.result.relaunch)
+})
+
 test('test-auditor: without a report the run stops; in a refactor it is not used', async () => {
   const none = await simulate({ audit: () => null })
   assert.equal(none.result.failed_stage, 'wave 0')

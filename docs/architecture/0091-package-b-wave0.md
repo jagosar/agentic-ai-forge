@@ -31,6 +31,8 @@ Reproduction, on 5e63a49:
 - `pipeline_parts.py`: `AC_WORD_RE`.
 - `pipeline-spec.json`: the `test_author_amended` prompt.
 - `launch.py`: `amended_args`, called by `run_pipeline`.
+- `stage.py`: `close-stage ... --amended` drops the recorded acceptance files after its check.
+- `pipeline_parts.py`: `RELAUNCH_AMENDED`, `AMENDED_SCOPE`, `wave0_texts`.
 - `test_pipeline.py`: the simulator passes `amended_acs`.
 - `conformance.json`: two scenarios.
 - `implement.md`: how to relaunch with `amended_acs`.
@@ -54,6 +56,8 @@ Reproduction, on 5e63a49:
 .claude/bin/pipeline.py                 WP-01  amended wave 0
 .claude/bin/pipeline_parts.py           WP-01  AC_WORD_RE
 .claude/bin/launch.py                   WP-01  --amended
+.claude/bin/stage.py                    WP-01  close-stage --amended
+.claude/bin/test_workflow.mjs           WP-01  the amended relaunch text
 .claude/bin/test_pipeline.py            WP-01  the simulator passes amended_acs
 .claude/bin/conformance.json            WP-01  2 scenarios
 .claude/commands/implement.md           WP-01  the relaunch with amended_acs
@@ -73,6 +77,9 @@ docs/how-it-works.md                    WP-01
 | The Python wave 0 | `.claude/bin/pipeline.py:255-285` | `wave_zero` | read |
 | The launcher's args | `.claude/bin/launch.py:672-700` | `pipeline_args`, `run_pipeline` | read |
 | The auditor's checklist | `.claude/agents/test-auditor.md:20-31` | Its checks, one bullet each | read |
+| Wave-0 budget | `.claude/bin/pipeline.py:466-472` | `budget_at_start` counts wave 0's two calls | read |
+| Simulator | `.claude/bin/test_pipeline.py:238-245` | `run_scenario` builds `Pipeline` from a scenario's args | read |
+| close-stage | `.claude/bin/stage.py:461-520` | `--expect red` runs this run's files; RUN_FILES records them | read |
 
 ## 6. Contracts between modules
 
@@ -110,6 +117,8 @@ The flow's own style wins over the generic Python and TypeScript rules:
     - `--amended` without `--start-wave`, with an id that is not AC-NNN, or with no list exits;
     - in conformance with `{start_wave: 2, amended_acs: ["AC-001"]}`, the gates go `briefs`, `open-stage acceptance`, `close-stage acceptance AT=done --expect red`, then `open-stage 2` (no baseline, no wave 1), and the test-author's prompt names only AC-001;
     - without `start_wave`, the run is the usual one;
+    - with an audit that fails once, the audit and revision prompts end with " Only these amended criteria are in scope: AC-001.";
+    - a stop in that wave 0 has `relaunch` = `RELAUNCH_AMENDED`; `close-stage acceptance AT=done --amended` removes `.claude/state/acceptance-files.json`;
     - both engines agree.
   - Must not: run the baseline, or waves before `start_wave`; act on `amended_acs` without `start_wave`.
   - Check: `test_cycle_zzc.py`, `node .claude/bin/test_workflow.mjs`, `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`.
@@ -121,7 +130,7 @@ The flow's own style wins over the generic Python and TypeScript rules:
 - Wave: 1. Files: section 4. ACs: AC-001, AC-002.
 - Patterns to mirror: `.claude/workflows/agentic-implement.js:20-26` (`only_wps`), `.claude/bin/launch.py:672-700`.
 - Gotchas:
-  - the workflow is at 1470 lines;
+  - the workflow allowance is 1460 lines (1490 with growth);
   - `launch.py` and `pipeline.py` are at 800;
   - add text to `docs/how-it-works.md`, never reword it.
 - Validation: the commands of AC-002, and the full verify.
@@ -138,7 +147,7 @@ The flow's own style wins over the generic Python and TypeScript rules:
   "pins": {"literals": [], "untouched": [{"file": "acceptance/test_docs.py", "reason": "it checks only that README links docs/how-it-works.md, which stays"}, {"file": "bench/acceptance/test_acceptance_bench.py", "reason": "it reads the version from plugin.json, whatever it is"}, {"file": "bench/test_bench.py", "reason": "it writes its own plugin.json in a temp dir"}]},
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
-     "files": [".claude/agents/test-auditor.md", ".claude/agents/test-author.md", ".claude/workflows/agentic-implement.js", ".claude/workflows/pipeline-spec.json", ".claude/bin/pipeline.py", ".claude/bin/pipeline_parts.py", ".claude/bin/launch.py", ".claude/bin/test_pipeline.py", ".claude/bin/conformance.json", ".claude/commands/implement.md", "docs/how-it-works.md", ".claude/bin/upgrade_notes.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
+     "files": [".claude/agents/test-auditor.md", ".claude/agents/test-author.md", ".claude/workflows/agentic-implement.js", ".claude/workflows/pipeline-spec.json", ".claude/bin/pipeline.py", ".claude/bin/pipeline_parts.py", ".claude/bin/launch.py", ".claude/bin/stage.py", ".claude/bin/test_pipeline.py", ".claude/bin/test_workflow.mjs", ".claude/bin/conformance.json", ".claude/commands/implement.md", "docs/how-it-works.md", ".claude/bin/upgrade_notes.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
      "acs": ["AC-001", "AC-002"], "mirror": [".claude/workflows/agentic-implement.js:20-26", ".claude/bin/launch.py:672-700"]}
   ]
 }
@@ -158,4 +167,6 @@ The flow's own style wins over the generic Python and TypeScript rules:
 - An amended criterion the code of an earlier wave already meets ends green, so wave 0 stops. Relaunch from the wave of the package that must change.
 - `close-stage acceptance --expect red` judges the files written in this run, which are the rewritten ones. A criterion whose tests the test-author leaves untouched is not judged again.
 - The double check is the auditor's judgement, not a scan.
+- Final code review (fixed): the amended close (`--amended`) drops the run's recorded acceptance files, so the relaunched waves' stop gate runs the whole acceptance command again; the audit and revision prompts end with " Only these amended criteria are in scope: AC-NNN."; a stop in the amended wave 0 carries `RELAUNCH_AMENDED` (same `start_wave` and `amended_acs`). Workflow allowance raised from 1440 to 1460 at the maintainer's decision.
+- The rewritten file may also hold tests of criteria already green: `--expect red` needs the run to fail, which the amended tests do.
 - Rollback: install 2.34.0.

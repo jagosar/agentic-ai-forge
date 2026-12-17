@@ -4695,6 +4695,33 @@
           "AC-001"
         ]
       }
+    },
+    {
+      "name": "an amended wave 0 audits and revises only the amended criteria",
+      "args": {
+        "start_wave": 2,
+        "amended_acs": [
+          "AC-001"
+        ]
+      },
+      "audit": [
+        {
+          "status": "FAIL",
+          "findings": [
+            {
+              "severity": "critical",
+              "wp": "AT",
+              "file": "acceptance/test_a.py",
+              "problem": "p",
+              "evidence": "e"
+            }
+          ]
+        },
+        {
+          "status": "PASS",
+          "findings": []
+        }
+      ]
     }
   ]
 }

@@ -26,8 +26,8 @@ from pipeline_parts import (  # noqa: F401 - re-exported: launch.py and the test
     failing_lines, gate_line, concern_item, untested_items, not_run, missing_context, pending_key, REVIEW_SOURCES,
     AXES, AXIS_NAMES, NO_RE_REVIEW, RE_REVIEW_SCHEMA, POINTED_RULES, rules_of, acceptance_blocked,
     OUTSIDE_ZONE_PROBLEM, outside_zone_files, only_outside_zone, NO_OWNER, open_defects_note, verification_stop_detail,
-    gate_timeout_note, BASELINE_ERROR, FLAKY_PROBLEM, RETRIED_PROBLEM, is_flaky, guides_sentence, RELAUNCH
-)
+    gate_timeout_note, BASELINE_ERROR, FLAKY_PROBLEM, RETRIED_PROBLEM, is_flaky, guides_sentence, RELAUNCH,
+    RELAUNCH_AMENDED, wave0_texts)
 
 
 def without_cleared(v, cleared):
@@ -86,7 +86,7 @@ class Pipeline(RepairMixin):
     # ---------- utilities ----------
     def stop(self, stage, detail, **extra):
         detail += gate_timeout_note(self.run["gate_timeouts"])
-        return {**self.run, "result": "REVIEW", "failed_stage": stage, "detail": detail, "relaunch": RELAUNCH, **extra}
+        return {**self.run, "result": "REVIEW", "failed_stage": stage, "detail": detail, "relaunch": RELAUNCH_AMENDED if self.amended else RELAUNCH, **extra}
 
     def seq(self, cmds, label):
         """Several commands in one call; None if the gate failed. Stops at the first step that fails."""
@@ -278,14 +278,13 @@ class Pipeline(RepairMixin):
         open_ = self.step(self.seq_retry(["open-stage acceptance"], "open-stage acceptance"), 0)
         if not self.ok(open_):
             return self.stop("wave 0", "the acceptance stage could not be opened", gate=open_)
-        prompt = render(self.prompts["test_author_amended"], acs=", ".join(self.amended), brief=brief("AT")) \
-            if self.amended else render(self.prompts["test_author"], brief=brief("AT"))
+        prompt, amend, scope = wave0_texts(self.prompts, self.amended, brief("AT"))  # design 0091
         round_ = 0
         while True:
             label = "test-author (revision)" if round_ else "test-author"
             at = self.call("test-author", label, prompt, "AT")
             state = "done" if at and at.get("status") == "DONE" else "blocker"
-            close = self.step(self.close_seq([f"close-stage acceptance AT={state} --expect red"], "close-stage acceptance"), 0)
+            close = self.step(self.close_seq([f"close-stage acceptance AT={state} --expect red{amend}"], "close-stage acceptance"), 0)
             self.run["stages"].append({"stage": "wave 0 (revision)" if round_ else "wave 0", "ok": self.ok(close),
                                        "test_author": at, "check": close["output"]})
             if not self.ok(close):
@@ -297,7 +296,7 @@ class Pipeline(RepairMixin):
                 return self.stop("wave 0", "the test-author returned no usable report", test_author=at)
             # Red is not enough: a test can fail only because the code does not exist yet and still pass an empty stub.
             audit = self.call("test-auditor", "test-auditor (revision)" if round_ else "test-auditor",
-                              render(self.prompts["test_auditor"], brief=brief("AT"), coverage=compact(at.get("coverage"))),
+                              render(self.prompts["test_auditor"], brief=brief("AT"), coverage=compact(at.get("coverage"))) + scope,
                               "REVIEW")
             if not audit:
                 return self.stop("wave 0", "the test-auditor returned no report")
@@ -313,7 +312,7 @@ class Pipeline(RepairMixin):
             reopen = self.step(self.seq_retry(["open-stage acceptance"], "open-stage acceptance"), 0)
             if not self.ok(reopen):
                 return self.stop("wave 0", "the acceptance stage could not be reopened", gate=reopen)
-            prompt = render(self.prompts["test_author_revision"], brief=brief("AT"), weak=compact(weak))
+            prompt = render(self.prompts["test_author_revision"], brief=brief("AT"), weak=compact(weak)) + scope
             round_ += 1
 
     def launch_wave(self, wave, wp_ids, defects_by_wp):

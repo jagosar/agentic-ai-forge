@@ -23,6 +23,8 @@ const onlyWps = startWave === null || !Array.isArray(opts.only_wps) ? [] : opts.
 // Design 0091 (#291): with start_wave, amended_acs reruns wave 0 for those criteria only, red and audited.
 const amended = startWave === null || !Array.isArray(opts.amended_acs) ? []
   : opts.amended_acs.filter(a => /^AC-\d+$/.test(a))
+const [AMEND, SCOPE] = amended.length
+  ? [' --amended', ` Only these amended criteria are in scope: ${amended.join(', ')}.`] : ['', '']
 const openCommand = (wave, fixing) => `open-stage ${wave}` +  // relaunch (design 0077): pipeline_parts twin
   (!fixing && wave === startWave && onlyWps.length ? ` --only ${onlyWps.join(',')}` : '')
 const firstWaveOnly = byWave => !onlyWps.length || startWave === null || !byWave[startWave] ? byWave
@@ -447,6 +449,10 @@ const HOOKS_DEAD = 'the guardrail hook is not running in this session: run `agen
 const RELAUNCH = 'relaunch the run, not a resume (which would replay this answer): with no `start_wave` if it ' +
   'stopped at prepare, baseline or wave 0, else with `start_wave` set to the wave after the last one that closed, ' +
   'and with `only_wps` listing the blocked packages when the others of that wave are done'
+// Design 0091: a relaunch with amended_acs that stops at wave 0 keeps its start_wave and its criteria.
+const RELAUNCH_AMENDED = RELAUNCH.replace('with no `start_wave` if it stopped at prepare, baseline or wave 0',
+  'if it stopped at wave 0, with the same `start_wave` and `amended_acs` (an earlier `start_wave` when an amended ' +
+  'criterion\'s tests were already green)')
 // The gatekeeper runs in the session's directory: away from the root, `python3 .claude/bin/agentic.py` is not found.
 const NOT_AT_ROOT = 'the gatekeeper could not find .claude/bin/agentic.py: it runs in the directory the session is ' +
   'in, so launch /implement from the repository root (cd there, or start Claude Code there), then '
@@ -542,7 +548,7 @@ const gateTimeoutNote = labels => (labels.length
   : '')
 const stop = (stage, detail, extra) =>
   ({ ...run, result: 'REVIEW', failed_stage: stage, detail: detail + gateTimeoutNote(run.gate_timeouts),
-    relaunch: RELAUNCH, ...(extra || {}) })
+    relaunch: amended.length ? RELAUNCH_AMENDED : RELAUNCH, ...(extra || {}) })
 
 // Fix attempts are counted per work package: a package that used up its attempts is left pending, the others go on.
 const fixCount = {}
@@ -1366,7 +1372,7 @@ if ((startWave === null || amended.length) && plan.acceptance) {
     for (let round = 0; ; round += 1) {
       const at = await report(prompt, { agentType: 'test-author', label: round ? 'test-author (revision)' : 'test-author', schema: AT_SCHEMA })
       const state = at && at.status === 'DONE' ? 'done' : 'blocker'
-      const close = step(await closeSeq([`close-stage acceptance AT=${state} --expect red`], 'close-stage acceptance'), 0)
+      const close = step(await closeSeq([`close-stage acceptance AT=${state} --expect red${AMEND}`], 'close-stage acceptance'), 0)
       run.stages.push({ stage: round ? 'wave 0 (revision)' : 'wave 0', ok: ok(close), test_author: at, check: close && close.output })
       if (!ok(close)) {
         return stop('wave 0', at && at.status === 'BLOCKER'
@@ -1375,7 +1381,7 @@ if ((startWave === null || amended.length) && plan.acceptance) {
       }
       if (!at || at.status !== 'DONE') return stop('wave 0', 'the test-author returned no usable report', { test_author: at })
       // Red is not enough: a test can fail only because the code does not exist yet and still pass an empty stub.
-      const audit = await report(`Audit the acceptance tests against the brief they were written from, ${brief('AT')}. The test-author reports this coverage, as JSON:\n${JSON.stringify(at.coverage)}`,
+      const audit = await report(`Audit the acceptance tests against the brief they were written from, ${brief('AT')}. The test-author reports this coverage, as JSON:\n${JSON.stringify(at.coverage)}${SCOPE}`,
         { agentType: 'test-auditor', label: round ? 'test-auditor (revision)' : 'test-auditor', schema: AUDIT_SCHEMA })
       if (!audit) return stop('wave 0', 'the test-auditor returned no report')
       // Design 0090 (#277): verify.lint's findings in the acceptance files go back with the auditor's.
@@ -1393,7 +1399,7 @@ if ((startWave === null || amended.length) && plan.acceptance) {
       if (!ok(reopen)) return stop('wave 0', 'the acceptance stage could not be reopened', { gate: reopen })
       prompt = `Revise the acceptance tests (your brief is ${brief('AT')}). An independent auditor found these weak points, as JSON:\n` +
         `${JSON.stringify(weak)}\nStrengthen them: the tests of each criterion must fail against an empty or trivial implementation (a stub that returns nothing, ` +
-        'None or a constant) and must cover the criterion\'s "must not". Keep them red for the right reason.'
+        'None or a constant) and must cover the criterion\'s "must not". Keep them red for the right reason.' + SCOPE
     }
   }
 }

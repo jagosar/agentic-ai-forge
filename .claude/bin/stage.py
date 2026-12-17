@@ -459,7 +459,8 @@ def open_stage(manifest, label, only=None):
     sys.exit(0 if owners else 3)
 
 def close_stage(manifest, label, items):
-    """close-stage L ID=state[@N]... [--expect red|green] [--fix]: ownership, states, acceptance and fix cycles."""
+    """close-stage L ID=state[@N]... [--expect red|green] [--fix] [--amended]: ownership, states, acceptance and fix
+    cycles. --amended (design 0091): wave 0 of a relaunch for amended criteria; the run keeps no acceptance files."""
     expect = None
     if "--expect" in items:
         i = items.index("--expect")
@@ -467,8 +468,8 @@ def close_stage(manifest, label, items):
         if expect not in ("red", "green"):
             die("close-stage: --expect necesita red o green")
         items = items[:i] + items[i + 2:]
-    fix = "--fix" in items
-    items = [x for x in items if x != "--fix"]
+    fix, amended = "--fix" in items, "--amended" in items
+    items = [x for x in items if x not in ("--fix", "--amended")]
     known = entities(manifest)
     marks, numbers = [], {}
     for item in items:
@@ -506,6 +507,8 @@ def close_stage(manifest, label, items):
         scope = f" ({len(files)} acceptance file(s) of this run)" if argv else ""
         print(f"ACCEPTANCE ({expect}): {result['verdict']}{scope}")
         ok = ok and result["ok"]
+    if amended:  # design 0091: the rewritten files were judged; the gate goes back to the whole acceptance command
+        RUN_FILES.unlink(missing_ok=True)
     gate = gate_line(marks)
     if gate:  # the stop gate's denials, for the engines' run record
         print("GATE: " + gate)
