@@ -48,14 +48,12 @@ const AT_SCHEMA = obj(['status', 'coverage', 'blocker', 'not_checked'], {
 const REPORT_SCHEMA = obj(['status', 'wp', 'files', 'checks', 'internal_decisions', 'blocker', 'not_checked',
   'concerns', 'missing_context'], {
   status: { type: 'string', enum: ['DONE', 'DONE_WITH_CONCERNS', 'NEEDS_CONTEXT', 'BLOCKED'] },
-  wp: { type: 'string', pattern: '^WP-[0-9]+$' },
-  files: { type: 'array', items: { type: 'string' } },
+  wp: { type: 'string', pattern: '^WP-[0-9]+$' }, files: { type: 'array', items: { type: 'string' } },
   checks: { type: 'array', items: { type: 'object', required: ['command', 'passed'], properties: { command: { type: 'string' }, passed: { type: 'boolean' }, detail: { type: 'string' } } } },
   internal_decisions: { type: 'array', items: { type: 'string' } },
   blocker: { type: ['object', 'null'], required: ['missing', 'section'], properties: { missing: { type: 'string' }, section: { type: 'string' }, options: { type: 'array', items: { type: 'string' } },
     in: { type: 'string', enum: ['design', 'acceptance', 'flaky'] } } },
-  not_checked: NOT_CHECKED,
-  concerns: { type: 'array', items: { type: 'string' } },
+  not_checked: NOT_CHECKED, concerns: { type: 'array', items: { type: 'string' } },
   missing_context: { type: ['object', 'null'], required: ['what', 'section'], properties: { what: { type: 'string' }, section: { type: 'string' } } },
 })
 const AUDIT_SCHEMA = obj(['status', 'findings', 'not_checked'], {
@@ -102,8 +100,7 @@ const RE_REVIEW_SCHEMA = obj(['status', 'verdicts', 'new_findings', 'not_checked
   not_checked: NOT_CHECKED,
 })
 const DOCS_SCHEMA = obj(['status', 'files', 'changes', 'unverified', 'blocker'], {
-  status: { type: 'string', enum: ['DONE', 'BLOCKER'] },
-  files: { type: 'array', items: { type: 'string' } },
+  status: { type: 'string', enum: ['DONE', 'BLOCKER'] }, files: { type: 'array', items: { type: 'string' } },
   changes: { type: 'array', items: { type: 'string' } },
   unverified: { type: 'array', items: { type: 'string' } },
   blocker: { type: ['string', 'null'] },
@@ -628,7 +625,7 @@ const recheckDocs = async lines => {
   const state = fix && fix.status === 'DONE' ? 'done' : 'blocker'
   const fin = await seq([`close-stage docs DOCS=${state}`, 'docs-check'], 'close-stage docs')
   run.docs.ownership_ok = run.docs.ownership_ok && ok(step(fin, 0))
-  if (step(fin, 1)) run.docs.check = lastJson(step(fin, 1).output)
+  run.docs.check = (step(fin, 1) && lastJson(step(fin, 1).output)) || run.docs.check  // unreadable: keep the lines
 }
 // A documentation problem becomes pending unless a write left its zone. `steps`: [codemap, open-stage docs] results.
 async function documentStage(steps) {
@@ -1022,10 +1019,11 @@ const diffsRead = (s, t) => ({ spec: [].concat(s.diffs_read || []), standards: [
 // Design 0090 (#249): an axis that left package diffs unread reads them once more; what stays unread blocks the OK.
 const UNREAD_PROMPT = 'You left these package diffs unread, as JSON: %s. Read each one whole with the Read tool, ' +
   'in parts of about 400 lines, report your findings on them and list them in diffs_read.'
-const unreadOf = (r, diffs) => diffs.map(d => d.path).filter(p => !(r.diffs_read || []).includes(p))
-const readUnread = async (r, agentType, schema, diffs) => {
+const hasRead = (r, p) => (r.diffs_read || []).some(x => ('/' + String(x).replace(/\\/g, '/')).endsWith('/' + p))
+const unreadOf = (r, diffs) => diffs.map(d => d.path).filter(p => !hasRead(r, p))
+const readUnread = async (r, agentType, schema, diffs, first) => {
   const unread = unreadOf(r, diffs)
-  const again = unread.length ? await report(UNREAD_PROMPT.replace('%s', JSON.stringify(unread)),
+  const again = unread.length ? await report(`${first}\n\n${UNREAD_PROMPT.replace('%s', JSON.stringify(unread))}`,
     { agentType, label: `${agentType} (unread diffs)`, schema }) : null
   const both = k => [...(r[k] || []), ...((again && again[k]) || [])]
   const merged = again ? { ...r, findings: both('findings'), diffs_read: both('diffs_read'),
@@ -1048,16 +1046,18 @@ const fullReview = async post => {
   const callers = callerItems.length
     ? `\nCallers, outside the diff, of the public symbols this change defines or modifies (the reviewer must read them), as JSON:\n${JSON.stringify(callerItems)}\nA change that breaks one of them is a finding on the package that owns the changed symbol, even though the caller's file was not touched.${foundCallers.truncated ? CALLERS_TRUNCATED : ''}`
     : ''
+  const specPrompt = 'Review the integrated code according to architecture.md.' + callers + concerns
+  const stdPrompt = 'Review the integrated code against section 7 of architecture.md and the rules below. Report only breaches of a written rule: name it in "rule".' + RULES
   const [specFirst, stdFirst] = await parallel([
-    () => report('Review the integrated code according to architecture.md.' + callers + concerns, { agentType: 'reviewer', label: 'reviewer', schema: REVIEW_SCHEMA }),
-    () => report('Review the integrated code against section 7 of architecture.md and the rules below. Report only breaches of a written rule: name it in "rule".' + RULES, { agentType: 'standards-reviewer', label: 'standards-reviewer', schema: STANDARDS_SCHEMA }),
+    () => report(specPrompt, { agentType: 'reviewer', label: 'reviewer', schema: REVIEW_SCHEMA }),
+    () => report(stdPrompt, { agentType: 'standards-reviewer', label: 'standards-reviewer', schema: STANDARDS_SCHEMA }),
   ])
   if (!specFirst) return { stopped: stop('review', 'the reviewer returned no report') }
   if (!stdFirst) return { stopped: stop('review', 'the standards reviewer returned no report') }
   const diffs = ((post[1] && lastJson(post[1].output)) || {}).diffs || []
   unreadPending.length = 0
-  const [specR, stdR] = await parallel([() => readUnread(specFirst, 'reviewer', REVIEW_SCHEMA, diffs),
-    () => readUnread(stdFirst, 'standards-reviewer', STANDARDS_SCHEMA, diffs)])
+  const [specR, stdR] = await parallel([() => readUnread(specFirst, 'reviewer', REVIEW_SCHEMA, diffs, specPrompt),
+    () => readUnread(stdFirst, 'standards-reviewer', STANDARDS_SCHEMA, diffs, stdPrompt)])
   run.pending = pendingNow()
   const marked = withFingerprints([...specR.findings.map(f => ({ ...f, axis: 'spec' })),
     ...stdR.findings.map(f => ({ ...f, axis: 'standards' }))])

@@ -28,6 +28,11 @@ DOC_CHECKS_PROMPT = ("Fix the documentation you wrote: the project's checks (lin
                      "these lines on your files, as JSON:\n{lines}\nChange only what they name.")
 
 
+def has_read(report, path):
+    """Design 0090: a reviewer read `path` (relative), whether it listed it relative, as ./path or absolute."""
+    return any(("/" + str(x).replace("\\", "/")).endswith("/" + path) for x in report.get("diffs_read") or [])
+
+
 class RepairMixin:
     def recheck_docs(self, doc, close):
         """Design 0090 (issue 290): the doc-updater fixes, once, the lines the project's checks report on its files.
@@ -43,8 +48,8 @@ class RepairMixin:
             state = "done" if fix and fix.get("status") == "DONE" else "blocker"
             fin = self.seq([f"close-stage docs DOCS={state}", "docs-check"], "close-stage docs")
             docs["ownership_ok"] = docs["ownership_ok"] and self.ok(self.step(fin, 0))
-            if self.step(fin, 1):
-                docs["check"] = lines_json(self.step(fin, 1)["output"])
+            again = lines_json(self.step(fin, 1)["output"]) if self.step(fin, 1) else None
+            docs["check"] = again or docs["check"]  # an unreadable second check keeps the lines
         return (docs["check"] or {}).get("checks") or []
 
     def at_lint(self):
@@ -54,24 +59,24 @@ class RepairMixin:
         found = lines_json((self.step(self.seq_retry(["at-lint"], "at-lint"), 0) or {}).get("output"))
         return list((found or {}).get("findings") or [])
 
-    def read_unread(self, post, spec_r, std_r):
+    def read_unread(self, post, spec_r, std_r, prompts):
         """Design 0090 (issue 249): each axis that left package diffs of `open-stage review` unread reads them once
         more; what stays unread is a high pending item, so the run never ends OK. Returns the merged reports."""
         opened = lines_json(post[1]["output"]) if len(post) > 1 and post[1] else None
         diffs = [d.get("path") for d in (opened or {}).get("diffs") or [] if isinstance(d, dict)]
         self.unread_pending = []
-        merged = self.parallel([lambda r=r, a=a: self._read_unread(r, a, diffs)
-                                for r, a in ((spec_r, "reviewer"), (std_r, "standards-reviewer"))])
+        axes = ((spec_r, "reviewer", prompts[0]), (std_r, "standards-reviewer", prompts[1]))
+        merged = self.parallel([lambda r=r, a=a, p=p: self._read_unread(r, a, diffs, p) for r, a, p in axes])
         self.run["pending"] = self.pending_now()
         return merged
 
-    def _read_unread(self, report, agent_type, diffs):
-        unread = [p for p in diffs if p not in (report.get("diffs_read") or [])]
-        again = self.call(agent_type, f"{agent_type} (unread diffs)", UNREAD_PROMPT.format(unread=compact(unread)),
-                          "REVIEW") if unread else None
+    def _read_unread(self, report, agent_type, diffs, first):
+        unread = [p for p in diffs if not has_read(report, p)]
+        prompt = f"{first}\n\n{UNREAD_PROMPT.format(unread=compact(unread))}"  # the first review's context too
+        again = self.call(agent_type, f"{agent_type} (unread diffs)", prompt, "REVIEW") if unread else None
         merged = dict(report, **{k: (report.get(k) or []) + (again.get(k) or []) for k in UNREAD_KEYS}) if again \
             else report
-        left = [p for p in diffs if p not in (merged.get("diffs_read") or [])]
+        left = [p for p in diffs if not has_read(merged, p)]
         if left:
             self.unread_pending.append({"type": "review unread", "severity": "high", "source": agent_type,
                                         "problem": f"{agent_type} did not read these package diffs: {', '.join(left)}",

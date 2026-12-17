@@ -516,7 +516,7 @@ class Pipeline(RepairMixin):
             return {"stopped": self.stop("review", "the reviewer returned no report")}
         if not std_r:
             return {"stopped": self.stop("review", "the standards reviewer returned no report")}
-        spec_r, std_r = self.read_unread(post, spec_r, std_r)  # design 0090
+        spec_r, std_r = self.read_unread(post, spec_r, std_r, prompts)  # design 0090
         waivers = self.plan.get("waivers") or []
         marked = with_fingerprints([{**f, "axis": "spec"} for f in spec_r["findings"]]
                                    + [{**f, "axis": "standards"} for f in std_r["findings"]])

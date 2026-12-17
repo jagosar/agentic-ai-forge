@@ -11,6 +11,10 @@ import subprocess
 import compat
 from core import ROOT, TEST_PATH_RE, at_entity, docs_entity, owns, qa_entity, source_files
 
+# Design 0090: at wave 0 the code does not exist yet, so a linter's missing-symbol errors in the acceptance tests are
+# the expected red, not something the test-author can fix.
+MISSING_SYMBOL_RE = re.compile(r"\b(?:undefined|undeclared|unresolved|cannot find|could not import|not defined|"
+                               r"no module named|typecheck|F821|E0401|E0602|E1101|TS2304|TS2305|TS2307)\b", re.I)
 BASH_RULE_RE = re.compile(r"^Bash\((.*?)(?::\*)?\)$")
 MAX_TEST_FILES = 3
 WINDOWS_EXTS = ("", ".exe", ".cmd", ".bat")  # Windows runs tools/go/bin/go.exe when a command says tools/go/bin/go
@@ -143,12 +147,14 @@ def at_lint_findings(manifest):
     phase = verification.run_phase(manifest, "lint", command, "AT", time.monotonic())
     if phase.get("passed"):
         return []
-    zone = at_entity(manifest)["files"]
+    zone, changed = at_entity(manifest)["files"], _changed()  # this run's acceptance files, not an earlier plan's
     findings = []
     for line in dict.fromkeys(phase.get("_scan") or []):
-        text = line.replace("\\", "/").replace(ROOT.as_posix() + "/", "")
+        text = _relative(line)
+        if MISSING_SYMBOL_RE.search(text):
+            continue
         paths = [m.group(0) for m in verification.FINDING_PATH_RE.finditer(text)]
-        files = [p for p in paths if any(owns(z, p) for z in zone)]
+        files = [p for p in paths if p in changed and any(owns(z, p) for z in zone)]
         if files:
             findings.append({"tier": "floor", "severity": "high", "wp": "AT", "file": files[0],
                              "problem": f"lint: {text}",
@@ -159,8 +165,9 @@ def at_lint_findings(manifest):
 def doc_checks(manifest):
     """Design 0090 (issue 290): the lint and quality lines on the files of the docs zone that changed against HEAD (the
     doc-updater's), as "lint: <line>" / "quality: <line>"; [] when none changed or no check names them."""
-    docs = (docs_entity(manifest) or {}).get("files") or []
-    changed = sorted(f for f in _changed() if any(owns(z, f) for z in docs))
+    entity = docs_entity(manifest) or {}
+    docs, generated = entity.get("files") or [], entity.get("codemap")  # the code map is generated, not written
+    changed = sorted(f for f in _changed() if any(owns(z, f) for z in docs) and f != generated)
     if not changed:
         return []
     import time
@@ -171,10 +178,16 @@ def doc_checks(manifest):
     found = []
     for phase in (p for p in phases if not p.get("passed")):
         for line in phase.get("_scan") or []:
-            text = line.replace("\\", "/").replace(ROOT.as_posix() + "/", "")
+            text = _relative(line)
             if any(re.search(rf"(?<![\w./-]){re.escape(f)}(?![\w-])", text) for f in changed):
                 found.append(f"{phase['name']}: {text}")
     return list(dict.fromkeys(found))
+
+
+def _relative(line):
+    """A scanned line with the repo's paths relative and forward-slashed, without a leading ./ on any path."""
+    text = line.replace("\\", "/").replace(ROOT.as_posix() + "/", "")
+    return re.sub(r"(?<![\w./-])\./(?=[\w.-])", "", text)
 
 
 def _changed():

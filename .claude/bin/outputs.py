@@ -28,7 +28,7 @@ CUT_EVENT, FAILURE_EVENT = "PostToolUse", "PostToolUseFailure"
 # Design 0090 (issue 249): the review's inputs are never cut. A reviewer's diff read stays whole.
 REVIEW_OWNER = "REVIEW"
 REVIEW_DIFF_RE = re.compile(r"^\s*(?:git\s+(?:--no-pager\s+|-C\s+\S+\s+)*(?:diff|show)\b|cat\s+\S+\.diff\s*$)")
-SHELL_JOIN_RE = re.compile(r"[;&|`]|\$\(")  # a compound command is cut: only the diff read itself stays whole
+SHELL_JOIN_RE = re.compile(r"[;&|`<>\n\r]|\$\(")  # a compound or redirected command is cut: only the read stays whole
 
 
 def _claims(state_dir):

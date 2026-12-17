@@ -4638,6 +4638,46 @@
           }
         }
       ]
+    },
+    {
+      "name": "a reviewer that lists a diff by its absolute or ./ path read it",
+      "gate_fail": [
+        {
+          "prefix": "open-stage review",
+          "exit_code": 0,
+          "output": {
+            "stage": "review",
+            "owners": [
+              "REVIEW"
+            ],
+            "diffs": [
+              {
+                "wp": "WP-01",
+                "path": ".claude/state/runs/review/WP-01.diff",
+                "lines": 12
+              }
+            ]
+          }
+        }
+      ],
+      "review": [
+        {
+          "status": "PASS",
+          "findings": [],
+          "diffs_read": [
+            "/abs/repo/.claude/state/runs/review/WP-01.diff"
+          ]
+        }
+      ],
+      "standards": [
+        {
+          "status": "PASS",
+          "findings": [],
+          "diffs_read": [
+            "./.claude/state/runs/review/WP-01.diff"
+          ]
+        }
+      ]
     }
   ]
 }

@@ -222,4 +222,6 @@ The two engines send the same prompt texts (`UNREAD_PROMPT`, `DOC_CHECKS_PROMPT`
 - `at-lint` costs one lint run per wave-0 round, and `docs-check` one lint run when docs changed.
 - In this repo `verify.lint` is the workflow suite and `docs.files` is empty, so this plan does not exercise #290 on itself, and `at-lint` reruns the workflow suite on each wave-0 round.
 - `bench/test_bench.py` and `bench/acceptance/` are not in `verify.tests`, as in earlier plans: this change touches nothing they read.
+- Final code review (fixed): a diff listed by an absolute or `./` path counts as read; a compound or redirected command (newline, `<`, `>` included) is cut; `at-lint` keeps only this run's acceptance files and leaves out missing-symbol errors (`undefined`, `typecheck`, F821, TS2304...), which are the expected red at wave 0; a leading `./` on a linted path is read; `doc_checks` leaves out the generated code map; an unreadable second `docs-check` keeps the earlier lines; the re-read gets the axis' first prompt (rules, callers, concerns).
+- The missing-symbol filter is a list of words: a linter that words it otherwise still sends it to the test-author, who can leave it (it becomes a needs-validation item after the revision).
 - Rollback: install 2.33.0.
