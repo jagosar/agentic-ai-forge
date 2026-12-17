@@ -63,7 +63,9 @@ class ValidationScopeTests(unittest.TestCase):
 
     def test_ac_002_a_whole_module_validation_command_warns(self):
         for command in ("go vet ./...", "golangci-lint run", "npx tsc --noEmit", "npx eslint .", "ruff check .",
-                        "cargo clippy", "flake8 .", "mypy .", "pylint .", "npx prettier --check ."):
+                        "cargo clippy", "flake8 .", "mypy .", "pylint .", "npx prettier --check .",
+                        "npx tsc -p tsconfig.json", "golangci-lint run --timeout 5m", "ruff check . --fix",
+                        "npx eslint . --ext .ts", "mypy . && pytest tests/test_c.py"):
             with self.subTest(command=command):
                 found = self.warnings(f"`{command}` and `python3 -m unittest tests.test_c`")
                 self.assertEqual(len(found), 1, found)
@@ -71,7 +73,8 @@ class ValidationScopeTests(unittest.TestCase):
 
     def test_ac_002_scoped_commands_do_not(self):
         for command in ("go vet ./internal/c/...", "golangci-lint run ./internal/c/...", "npx eslint src/c.ts",
-                        "ruff check src/c.py", "python3 -m unittest tests.test_c"):
+                        "ruff check src/c.py", "python3 -m unittest tests.test_c", "npx tsc --noEmit -p packages/c",
+                        "cargo clippy --package c", "cargo check -p c", "npx tsc --noEmit src/c.ts"):
             with self.subTest(command=command):
                 self.assertEqual(self.warnings(f"`{command}`"), [])
 
@@ -136,6 +139,11 @@ class WritingSessionTests(unittest.TestCase):
     def test_ac_004_a_session_that_writes_in_the_repo_counts(self):
         for payload in ({"tool_name": "Bash", "tool_input": {"command": "echo x > notes.txt"}},
                         {"tool_name": "Bash", "tool_input": {"command": "git commit -m wip"}},
+                        {"tool_name": "Bash", "tool_input": {"command": "sed -i 's/a/b/' src/a.py"}},
+                        {"tool_name": "Bash", "tool_input": {"command": "rm -rf build"}},
+                        {"tool_name": "Bash", "tool_input": {"command": "gh pr checkout 12"}},
+                        {"tool_name": "Bash", "tool_input": {"command": "npm install"}},
+                        {"tool_name": "Bash", "tool_input": {"command": "git status && make"}},
                         {"tool_name": "Write", "tool_input": {"file_path": "notes.md", "content": "x"}},
                         {"tool_name": "Edit", "tool_input": {"file_path": "src/a.py", "old_string": "a",
                                                              "new_string": "b"}}):
@@ -144,6 +152,11 @@ class WritingSessionTests(unittest.TestCase):
 
     def test_ac_004_a_session_that_only_reads_or_writes_outside_does_not(self):
         for payload in ({"tool_name": "Bash", "tool_input": {"command": "git status && ls -la"}},
+                        {"tool_name": "Bash", "tool_input": {"command": "git branch -a; git remote -v"}},
+                        {"tool_name": "Bash", "tool_input": {"command": "git stash list | head"}},
+                        {"tool_name": "Bash", "tool_input": {"command": "git log --oneline -5 && cat README.md"}},
+                        {"tool_name": "Bash", "tool_input": {"command": "python3 .claude/bin/agentic.py status"}},
+                        {"tool_name": "Bash", "tool_input": {"command": "find . -name '*.py' | wc -l"}},
                         {"tool_name": "Read", "tool_input": {"file_path": "README.md"}},
                         {"tool_name": "Grep", "tool_input": {"pattern": "x"}},
                         {"tool_name": "Bash", "tool_input": {"command": "echo x > /tmp/scratch.txt"}},

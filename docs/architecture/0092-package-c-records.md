@@ -85,7 +85,8 @@ def plan_round(reset=False):  # -> {"round": N, "diff": ".claude/state/plan-revi
 # agentic.py: plan-round [--reset]; exits when architecture.md does not exist
 # shell_writes.py
 def writes_here(data, root, git_write_re):  # True for Edit/Write/NotebookEdit/MultiEdit on a path inside root, a Bash
-#   command with a write target inside root, or a git write; a path that is not a string is no write
+#   command with a write target inside root, or any Bash command that is not only reads (reads_only: READ_PROGRAMS,
+#   git reads and list forms, agentic.py read commands, find without -delete/-exec); a non-string path is no write
 ```
 
 ## 7. Conventions
@@ -167,6 +168,7 @@ The flow's own style wins over the generic Python rules:
 |---|---|---|
 | #293: a `plan-round` command (user's choice) | Instructions only | It is deterministic: the diff is real, not the architect's summary. |
 | #294: only sessions that write count (user's choice) | A session that declares itself | A read-only session stops blocking without having to remember anything. |
+| #294: a write is anything not on a read-only list | Detecting writes command by command | Missing a writer lets a run start under another session; missing a reader only asks for --ignore, as before. |
 | #296: 500-character detail; the newest 30 full results (decided without asking) | Unlimited | Bounded disk; 30 runs cover several cycles. |
 | #292: a warning, only with more than one wave (decided without asking) | An error; every plan | A single-wave plan has no other wave to break. Some whole-module checks are deliberate. |
 | #292: the forms also cover `cargo check/clippy/build` without `-p`, `flake8 .`, `mypy .`, `pylint .` and `prettier --check .` | Only the forms the issue names | The same mistake in other ecosystems. |
@@ -177,4 +179,6 @@ The flow's own style wins over the generic Python rules:
 - #292: the list of whole-module forms is a list: a command written another way is not caught.
 - #293: the round counter lives in `.claude/state/plan-review/`, so a copy from an older plan with the same title continues its count. Use `--reset`.
 - `docs/architecture/0092-package-c-records.md` is the maintainer's archive copy of this plan, written outside the run.
+- Code review (fixed): writes are now everything but a read-only list (sed -i, rm, npm install, gh pr checkout count; git branch -a, git remote -v, git stash list do not); the whole-module forms judge a `.` or `./...` anywhere in the command, `tsc` by its -p/source files and `cargo` by -p/--package.
+- A reading session that runs a command not on the list (a test runner, a script) still counts: run `sessions-check --ignore <id>` then.
 - Rollback: install 2.35.0.

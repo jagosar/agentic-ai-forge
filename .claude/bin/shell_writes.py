@@ -206,6 +206,18 @@ def _joined(prefix, target):
 
 
 FILE_TOOLS = ("Edit", "Write", "NotebookEdit", "MultiEdit")
+# Design 0092 (issue 294): the commands a session that only reads runs. Anything else counts as a write: a session
+# missed here would let a run start under another one, which is worse than asking to ignore a reader.
+READ_PROGRAMS = {"ls", "cat", "head", "tail", "grep", "rg", "wc", "pwd", "echo", "printf", "which", "stat", "file",
+                 "du", "df", "tree", "diff", "sort", "uniq", "cut", "jq", "date", "env", "printenv", "whoami",
+                 "uname", "true", "false", "test", "[", "cd", "less", "more", "basename", "dirname", "realpath"}
+GIT_READS = {"status", "diff", "log", "show", "blame", "rev-parse", "ls-files", "ls-tree", "grep", "describe",
+             "shortlog", "cat-file", "for-each-ref", "merge-base", "name-rev", "rev-list", "whatchanged"}
+GIT_LISTS = {"branch": ("-a", "-r", "-l", "--list", "-v", "-vv", "--show-current", "--contains"),
+             "tag": ("-l", "--list", "--contains"), "remote": ("-v", "show", "get-url"),
+             "stash": ("list", "show"), "worktree": ("list",), "config": ("--get", "--get-all", "--list", "-l")}
+AGENTIC_READS = {"status", "stats", "sessions-check", "validate", "release-notes", "hooks-check", "stack"}
+FIND_WRITES = ("-delete", "-exec", "-execdir", "-ok", "-fprint", "-fls")
 
 
 def writes_here(data, root, git_write_re):
@@ -217,12 +229,17 @@ def writes_here(data, root, git_write_re):
         paths = [tinput.get("file_path") or tinput.get("notebook_path") or ""]
     elif tool == "Bash":
         command = str(tinput.get("command") or "")
-        if git_write_re.search(command):
+        if git_write_re.search(command) and not reads_only(command) or not _quiet(command):
             return True
         paths = write_targets(command)
     else:
         return False
     return any(isinstance(p, str) and p and _inside(p, root, cwd) for p in paths)
+
+
+def _quiet(command):
+    """The command only reads, once the redirections (judged by their targets) are taken out."""
+    return reads_only(re.sub(r"\d?>>?\s*\S+|<\s*\S+", " ", command))
 
 
 def _inside(path, root, cwd):
@@ -231,3 +248,41 @@ def _inside(path, root, cwd):
         return full == Path(root).resolve() or Path(root).resolve() in full.parents
     except (OSError, ValueError, RuntimeError):
         return False
+
+
+def reads_only(command):
+    """Design 0092: every part of `command` (split at ; && || | and new lines) only reads."""
+    parts = [p for p in re.split(r"&&|\|\||[;|\n]", command) if p.strip()]
+    return bool(parts) and all(_reads(p) for p in parts)
+
+
+def _reads(part):
+    try:
+        words = shlex.split(part)
+    except ValueError:
+        return False
+    while words and "=" in words[0] and not words[0].startswith("-"):  # FOO=1 cmd
+        words = words[1:]
+    if not words:
+        return True
+    name, args = os.path.basename(words[0]), words[1:]
+    if name == "find":
+        return not any(a in FIND_WRITES for a in args)
+    if name == "git":
+        return _git_reads([a for a in args if a not in ("--no-pager",)])
+    if name.startswith("python") and args[:1] and args[0].endswith("agentic.py"):
+        return args[1:2] != [] and args[1] in AGENTIC_READS
+    return name in READ_PROGRAMS
+
+
+def _git_reads(args):
+    while args[:1] == ["-C"] and len(args) > 2:
+        args = args[2:]
+    if not args:
+        return True
+    sub, rest = args[0], args[1:]
+    if sub in GIT_READS:
+        return True
+    if sub in GIT_LISTS:
+        return not rest and sub in ("branch", "tag", "remote", "stash") or bool(rest) and rest[0] in GIT_LISTS[sub]
+    return False

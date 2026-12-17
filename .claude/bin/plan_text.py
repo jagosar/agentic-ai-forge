@@ -61,10 +61,14 @@ def unowned_files(manifest, text):
 VALIDATION_LINE_RE = re.compile(r"^\s*-\s*(?:\*\*)?(?:WP )?validation(?:\*\*)?\s*:(.*)$", re.I | re.M)
 CODE_RE = re.compile(r"`([^`]+)`")
 # Design 0092 (issue 292): a command over the whole module or project, not over the package's own paths.
-WHOLE_SCOPE_RES = (re.compile(r"(?:^|\s)\./\.\.\.(?:\s|$)"), re.compile(r"\btsc\b(?!.*\.\w+\b)"),
-                   re.compile(r"\bgolangci-lint\s+run\s*$"),
-                   re.compile(r"\bcargo\s+(?:check|clippy|build)\b(?!.*\s-p\s)"),
-                   re.compile(r"\b(?:eslint|ruff(?:\s+check)?|flake8|mypy|pylint|prettier\s+--check)\s+\.\s*$"))
+END = r"(?=\s|$|[;&|])"  # a word ends: a space, the end, or a shell operator
+WHOLE_SCOPE_RES = (
+    re.compile(r"(?:^|\s)\./\.\.\." + END),  # go vet ./..., golangci-lint run ./...
+    # tsc over the whole project: no -p naming a folder or config other than the root's, and no source file
+    re.compile(r"\btsc\b(?![^;&|]*(?:\s(?:-p|--project)\s+(?!\.?/?tsconfig\.json\b|\.(?:\s|$))\S+|\s\S+\.tsx?\b))"),
+    re.compile(r"\bgolangci-lint\s+run\b(?![^;&|]*\s\.?/?[\w.-]+/)"),  # no path argument
+    re.compile(r"\bcargo\s+(?:check|clippy|build)\b(?![^;&|]*\s(?:-p|--package)\b)"),
+    re.compile(r"\b(?:eslint|ruff(?:\s+check)?|flake8|mypy|pylint|prettier\s+--check)\b[^;&|]*?\s\." + END))
 
 
 def whole_scope_validations(manifest, text):
