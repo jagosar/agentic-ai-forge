@@ -60,6 +60,7 @@ Subcommands:
   install [DIR] [--force] [--dry-run] [--allow-dirty]
                       Installs or upgrades the flow in another repo (used by the plugin). Replaces only intact files,
                       keeps edited ones (new version in .claude/state/upgrade/), refuses over uncommitted changes or a run.
+  at-lint             JSON: verify.lint's lines in the acceptance files, as findings for the test-author (design 0090).
   update [DIR] [--allow-dirty]
                       install, then `validate --finished` and `quality` in DIR (design 0088). Commits nothing; exit 1
                       when a check fails. Run it from a clone of the flow at the version you want.
@@ -687,7 +688,8 @@ COMMANDS = {
     "rules-sync": cmd_rules_sync, "callers": cmd_callers, "pinned": cmd_pinned, "codemap": cmd_codemap,
     "mechanical": cmd_mechanical,
     "docs-check": cmd_docs_check,
-    "install": cmd_install, "update": cmd_update, "at-lint": cmd_at_lint, "flow-history": cmd_flow_history, "release-notes": cmd_release_notes,
+    "install": cmd_install, "update": cmd_update, "flow-history": cmd_flow_history, "release-notes": cmd_release_notes,
+    "at-lint": cmd_at_lint,
     "run-acceptance": cmd_run_acceptance, "run-review": cmd_run_review, "acceptance": cmd_acceptance,
     "suite": cmd_suite,
     "snapshot": cmd_snapshot, "check-wave": cmd_check_wave, "run-wave": cmd_run_wave, "doctor": cmd_doctor,

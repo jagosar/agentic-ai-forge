@@ -134,6 +134,14 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.34.0": [
+        "A review axis that leaves a package diff unread reads it once more; still unread, it is a high pending item, "
+        "so the run never ends OK with an unread diff. A reviewer's git diff/show output is never cut (#249).",
+        "With verify.lint, the wave-0 close lints the acceptance files and sends their findings to the test-author's "
+        "revision (`agentic.py at-lint`) (#277).",
+        "After the docs stage, docs-check runs lint and quality on the doc-updater's files; the doc-updater fixes "
+        "them once, else they are a high pending item (#290).",
+    ],
     "2.33.0": [
         "validate warns when a test runs an untracked repo toolchain (such as tools/go/bin/go) by its fixed path, "
         "and the test-author and the common rules resolve tools from PATH or an environment variable (#278).",
