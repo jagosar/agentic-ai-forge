@@ -32,7 +32,8 @@ You make sure the documentation tells the truth about the code that has just bee
    - **README:** installation, usage, commands and configuration that changed.
    - **CHANGELOG:** an entry under `## [Unreleased]` in Keep a Changelog format (Added, Changed, Fixed, Removed). Write it only if it is in your zone (create it if missing); if it is not, say nothing about it.
    - **Guides in `docs/`** affected by the change.
-5. Do not check links or paths: `agentic.py docs-check` does it right after you.
+5. The acceptance tests that name a file you change run again right after you report (`docs-check`): search the acceptance zone for the file's name and keep what they pin, such as ASCII-only text or an exact line.
+6. Do not check links or paths: `agentic.py docs-check` does it right after you.
 
 # Report (your final answer, under 200 words)
 

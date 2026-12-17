@@ -173,7 +173,8 @@ def doc_checks(manifest):
     import time
     import verification  # lazy: validate and the hook never load it
     command = (manifest.get("verify") or {}).get("lint") if isinstance(manifest.get("verify"), dict) else None
-    phases = [verification.run_phase(manifest, "lint", command, "DOCS", time.monotonic())] if command else []
+    started = time.monotonic()
+    phases = [verification.run_phase(manifest, "lint", command, "DOCS", started)] if command else []
     phases += [p for p in [verification.quality_phase()] if p]
     found = []
     for phase in (p for p in phases if not p.get("passed")):
@@ -181,7 +182,36 @@ def doc_checks(manifest):
             text = _relative(line)
             if any(re.search(rf"(?<![\w./-]){re.escape(f)}(?![\w-])", text) for f in changed):
                 found.append(f"{phase['name']}: {text}")
-    return list(dict.fromkeys(found))
+    return list(dict.fromkeys(found + _doc_acceptance(manifest, changed, started)))
+
+
+def _doc_acceptance(manifest, changed, started):
+    """Design 0093 (issue 303): the failing lines of the acceptance tests that name a changed docs file (by its path
+    or its file name), as "acceptance: <line>", run through files_command or the whole command; [] when no test names
+    one or they pass. The whole command's lines count only when they name one of those tests or a changed file."""
+    at = at_entity(manifest)
+    if not at["command"]:
+        return []
+    names = {f for f in changed} | {f.rsplit("/", 1)[-1] for f in changed}
+    pattern = re.compile("|".join(rf"(?<![\w.-]){re.escape(n)}(?![\w-])" for n in sorted(names)))
+    zone = [f for f in sorted(_tracked() | _changed()) if any(owns(z, f) for z in at["files"])]
+    tests = [f for f in zone if TEST_PATH_RE.search(f) and (ROOT / f).is_file() and pattern.search(_read(f))]
+    if not tests:
+        return []
+    import time
+    import command_log
+    import verification  # lazy: validate and the hook never load it
+    argv = verification.acceptance_argv(manifest, tests)
+    r = command_log.run_logged(manifest, "acceptance", argv or at["command"], "DOCS",
+                               command_log.timeout_for(time.monotonic() - started))
+    if r["code"] == 0:
+        return []
+    if r["code"] in (124, 126, 127):
+        return [f"acceptance: the acceptance command exited {r['code']}"]
+    lines = [_relative(x) for x in verification.failure_lines(r["scan"])]
+    if not argv:  # the whole suite: only the lines of the tests that read the docs, or of the docs themselves
+        lines = [x for x in lines if any(t.rsplit("/", 1)[-1] in x for t in tests) or pattern.search(x)]
+    return [f"acceptance: {x}" for x in lines] or ([] if not argv else [f"acceptance: exit {r['code']}"])
 
 
 def _relative(line):

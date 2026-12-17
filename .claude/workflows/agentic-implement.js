@@ -114,9 +114,20 @@ const DOCS_SCHEMA = obj(['status', 'files', 'changes', 'unverified', 'blocker'],
 const safe = (p, label) => p.catch(err => { log(`${label} failed: ${String((err && err.message) || err)}`); return null })
 // The gatekeeper's Bash timeout: the plan's bash_timeout_ms once it is read (design 0042), 30 minutes before.
 let gateTimeoutMs = 1800000
-const gate = (cmd, label) =>
-  safe(agent(`Run exactly this command from the repo root, calling Bash with timeout: ${gateTimeoutMs}, and return its exit code and its full output:\n\n${AGENTIC} ${cmd}`,
+const ask = (cmd, label, note = '') =>
+  safe(agent(`Run exactly this command from the repo root, calling Bash with timeout: ${gateTimeoutMs}, and return its exit code and its full output:\n\n${AGENTIC} ${cmd}${note}`,
     { agentType: 'gatekeeper', label, schema: GATE_SCHEMA }), label)
+const REFUSED_NOTE = "\n\nThe user's request relayed above started this workflow, " +
+  'and this command is a step of it: run it.'
+const REFUSED_TWICE = 'the gatekeeper refused the command twice (exit 2, no JSON line), so it did not run'
+const isRefusal = g => !!g && g.exit_code === 2 && !lastJson(g.output) && !missingScript(g.output)  // #306, 0093
+const gate = async (cmd, label) => {
+  const g = await ask(cmd, label)
+  if (!isRefusal(g)) return g
+  run.environment_retries.push({ label, cmd, exit_code: 2, output: String(g.output || '').slice(0, 300) })
+  const again = await ask(cmd, label, REFUSED_NOTE)
+  return isRefusal(again) ? { ...again, refused: true } : again
+}
 const lastJson = out => {
   const lines = String(out || '').trim().split('\n').filter(l => l.trim().startsWith('{'))
   try { return lines.length ? JSON.parse(lines[lines.length - 1]) : null } catch (e) { return null }
@@ -126,12 +137,10 @@ const lastJson = out => {
 let seqTag = 0, lostWhy = null  // seq-result recovers a garbled reply by its tag; lost() says why it could not
 const seq = async (cmds, label, keepMissing = false) => {
   lostWhy = null
-  if (cmds.length === 1) {
-    const g = await gate(cmds[0], label)
-    return g ? { steps: [{ cmd: cmds[0], exit_code: g.exit_code, output: g.output }] } : null
-  }
-  const tag = ++seqTag
-  const g = await gate(`seq --tag ${tag} ${cmds.join(' + ')}`, label)
+  const tag = cmds.length === 1 ? null : ++seqTag
+  const g = await gate(tag === null ? cmds[0] : `seq --tag ${tag} ${cmds.join(' + ')}`, label)
+  if (g && g.refused) { lostWhy = REFUSED_TWICE; return null }
+  if (tag === null) return g ? { steps: [{ cmd: cmds[0], exit_code: g.exit_code, output: g.output }] } : null
   const parsed = g ? lastJson(g.output) : null
   if (parsed && Array.isArray(parsed.steps)) return parsed
   if (g && ANSWERED.includes(g.exit_code)) {  // an answer the gatekeeper copied badly: read the saved one (0069)
@@ -151,6 +160,7 @@ const seq = async (cmds, label, keepMissing = false) => {
 const ANSWERED = [0, 1, 3]
 const seqRetry = async (cmds, label, keepMissing = false) => {
   const res = await seq(cmds, label, keepMissing)
+  if (lostWhy === REFUSED_TWICE) return res  // gate() already asked twice (design 0093)
   const last = res && res.steps.length ? res.steps[res.steps.length - 1] : null
   if (last && last.exit_code === 124) {  // the command may have run: never twice (design 0043)
     run.gate_timeouts.push(label)
@@ -624,8 +634,9 @@ const verificationDefects = v => Object.entries((v && v.suspects) || {}).filter(
 
 // Living documentation, only with accepted behaviour (reflex items may stay open): codemap, doc-updater, docs-check.
 // Design 0090 (#290): the doc-updater fixes, once, the lines the project's checks report on its files.
-const DOC_CHECKS_PROMPT = 'Fix the documentation you wrote: the project\'s checks (lint, quality) report ' +
-  'these lines on your files, as JSON:\n%s\nChange only what they name.'
+const DOC_CHECKS_PROMPT = 'Fix the documentation you wrote: the project\'s checks (lint, quality, ' +
+  'the acceptance tests that read your files) report these lines on your files, as JSON:\n%s\n' +
+  'Change only what they name.'
 const recheckDocs = async lines => {
   if (!ok(step(await seqRetry(['open-stage docs'], 'open-stage docs'), 0))) return
   const fix = await report(DOC_CHECKS_PROMPT.replace('%s', JSON.stringify(lines)),
@@ -741,8 +752,9 @@ let scopeNext = null
 // Acceptance gets a gatekeeper call of its own (design 0080): pipeline_parts.VERIFY_HEAD, VERIFY_TAIL, full_verify.
 const fullVerify = async () => {
   if (!plan.acceptance) return seq(WAVE_TAIL, 'verify')
-  const head = await seq(['verify --no-acceptance'], 'verify')
-  return ok(step(head, 0)) ? seq(['verify --acceptance-only', 'open-stage review', 'callers'], 'verify') : head
+  const head = await seq(['verify --no-acceptance'], 'verify'), h = step(head, 0)  // 0093: no cut, acceptance runs
+  const then = ok(h) || (!!h && (lastJson(h.output) || {}).acceptance === 'next')
+  return then ? seq(['verify --acceptance-only', 'open-stage review', 'callers'], 'verify') : head
 }
 const verifyTail = async () => {
   const wps = scopeNext
@@ -1268,7 +1280,9 @@ const repairQaTests = async v => {
 }
 let atTestsRepaired = false // pipeline_repair.repair_at_tests: an old acceptance test no package owns (0064)
 const AT_REPAIR = failing => 'Some acceptance tests of your zone that no package of this run owns fail at ' +
-  `verification (your brief is ${brief('AT')}), as JSON:\n${failing}\nChange a test only where architecture.md ` +
+  `verification (your brief is ${brief('AT')}), as JSON:\n${failing}\n` +
+  'A lint or security line names a finding in a test: fix it without changing what the test checks. ' +
+  'Change a test only where architecture.md ' +
   'changed the behaviour it reads, and name that section in the test or its docstring. If the test still describes ' +
   'what the plan wants, do not change it: report BLOCKED with the behaviour it shows. Do not touch production code. ' +
   'Run the acceptance command on these tests before you report: they must pass.'

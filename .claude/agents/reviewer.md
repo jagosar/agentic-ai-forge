@@ -58,7 +58,8 @@ Common false positives you must not report:
 - impossible states the code allows;
 - concurrency;
 - swallowed errors (`except: pass`, fallbacks that hide failures);
-- resources left open.
+- resources left open;
+- **failure paths of external reads:** for every read from outside the process (a subprocess, ssh, adb, the network, a file), what the code returns and the user sees when it fails, times out or prints nothing. When that is indistinguishable from a real empty result (an empty list, "none found", "not in roster"), it is a high finding: give the input (the command fails or prints nothing) and what the user then sees.
 
 **Contracts (high):** deviations from the signatures of section 6 that tests do not cover, such as looser types or undocumented errors.
 
