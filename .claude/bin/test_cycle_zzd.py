@@ -104,6 +104,14 @@ class PlanRoundTests(unittest.TestCase):
         self.round()
         self.assertEqual(self.round("--reset")["round"], 1)
 
+    def test_ac_003_a_missing_or_broken_counter_starts_again(self):
+        self.round()
+        counter = self.repo.dir / ".claude/state/plan-review/round.json"
+        for broken in ("{", "[]", None):
+            with self.subTest(counter=broken):
+                counter.unlink(missing_ok=True) if broken is None else counter.write_text(broken, encoding="utf-8")
+                self.assertEqual(self.round()["round"], 1)
+
     def test_ac_003_the_architect_and_the_reviewer_use_the_round_s_diff(self):
         agents = BIN.parent
         architect = (agents / "commands" / "architect.md").read_text(encoding="utf-8")
@@ -138,7 +146,8 @@ class WritingSessionTests(unittest.TestCase):
                         {"tool_name": "Read", "tool_input": {"file_path": "README.md"}},
                         {"tool_name": "Grep", "tool_input": {"pattern": "x"}},
                         {"tool_name": "Bash", "tool_input": {"command": "echo x > /tmp/scratch.txt"}},
-                        {"tool_name": "Write", "tool_input": {"file_path": "/tmp/notes.md", "content": "x"}}):
+                        {"tool_name": "Write", "tool_input": {"file_path": "/tmp/notes.md", "content": "x"}},
+                        {"tool_name": "Write", "tool_input": {"file_path": 7, "content": "x"}}):
             with self.subTest(tool=payload["tool_name"], cmd=payload["tool_input"].get("command")):
                 self.assertNotIn("s-other", self.sessions_after(payload))
 

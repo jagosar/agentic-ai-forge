@@ -100,7 +100,8 @@ def plan_round(reset=False):
     previous, counter = PLAN_ROUNDS / "previous.md", PLAN_ROUNDS / "round.json"
     old = previous.read_text(encoding="utf-8") if previous.exists() and not reset else None
     same_plan = old is not None and old.split("\n", 1)[0] == plan.split("\n", 1)[0]
-    number = (json.loads(counter.read_text(encoding="utf-8")).get("round", 1) + 1) if same_plan else 1
+    number = _last_round(counter) + 1 if same_plan else 1
+    same_plan = same_plan and number > 1  # a missing or broken counter starts again
     PLAN_ROUNDS.mkdir(parents=True, exist_ok=True)
     out = {"round": number, "diff": None, "changed_lines": 0}
     if same_plan:
@@ -113,3 +114,12 @@ def plan_round(reset=False):
     previous.write_text(plan, encoding="utf-8")
     counter.write_text(json.dumps({"round": number}), encoding="utf-8")
     return out
+
+
+def _last_round(counter):
+    """The round number the counter holds, or 0 when it is missing or broken."""
+    try:
+        found = json.loads(counter.read_text(encoding="utf-8")).get("round")
+    except (OSError, ValueError, AttributeError):
+        return 0
+    return found if isinstance(found, int) and not isinstance(found, bool) and found > 0 else 0

@@ -49,6 +49,7 @@ Reproduction, on 34aa0b2:
 .claude/commands/architect.md        WP-01  plan-round in section 5
 .claude/agents/plan-reviewer.md      WP-01  check 0
 .claude/bin/test_field_fixes.py      WP-01  the session test writes
+.claude/bin/test_guardrail.py        WP-01  its heartbeat test writes (echo x > notes.txt)
 .claude/bin/test_definitions.py      WP-01  49 commands
 docs/how-it-works.md                 WP-01
 .claude/bin/upgrade_notes.py         WP-01  NOTES["2.36.0"]
@@ -66,6 +67,7 @@ docs/how-it-works.md                 WP-01
 | Shell writes | `.claude/bin/shell_writes.py:21-30` | `write_targets(command)` never raises | read |
 | Plan prose checks | `.claude/bin/plan_text.py:22-45` | `split`, `subsections`, `blocks(chunk, WP_RE)`, `unfenced` | read |
 | The architect's review | `.claude/commands/architect.md:253-262` | Section 5 | read |
+| A test that sends a read-only `ls` as a session | `.claude/bin/test_guardrail.py:144-150` | Its payload becomes a write in the repo, so it still checks that a malformed heartbeat starts again | read |
 
 ## 6. Contracts between modules
 
@@ -77,11 +79,12 @@ def keep_result(result):  # writes RESULTS/<run_id>.json; skips a run id that is
 def whole_scope_validations(manifest, text):  # -> ["WP-03's validation command `go vet ./...` covers the whole
 #   module, files of other waves included: scope it to the package's own paths"]; [] with one wave
 def plan_round(reset=False):  # -> {"round": N, "diff": ".claude/state/plan-review/round-N.diff" | None,
-#   "changed_lines": k}; round 1 when there is no previous copy, the title (first line) changed, or reset
+#   "changed_lines": k}; round 1 when there is no previous copy, the title (first line) changed, reset, or the
+#   counter round.json is missing or broken
 # agentic.py: plan-round [--reset]; exits when architecture.md does not exist
 # shell_writes.py
 def writes_here(data, root, git_write_re):  # True for Edit/Write/NotebookEdit/MultiEdit on a path inside root, a Bash
-#   command with a write target inside root, or a git write
+#   command with a write target inside root, or a git write; a path that is not a string is no write
 ```
 
 ## 7. Conventions
@@ -117,7 +120,7 @@ The flow's own style wins over the generic Python rules:
     - a new title, or `--reset`, gives round 1;
     - `architect.md` names `agentic.py plan-round` and "the edits since the last round are in";
     - `plan-reviewer.md` says "check the edited sentences first".
-  - Must not: compare against another plan's copy.
+  - Must not: compare against another plan's copy; crash on a missing or broken counter (round 1 instead).
   - Check: `test_cycle_zzd.py`.
   - WP: WP-01
 
@@ -125,7 +128,7 @@ The flow's own style wins over the generic Python rules:
   - Expected:
     - another session's `echo x > notes.txt`, `git commit`, `Write notes.md` or `Edit src/a.py` is recorded in `sessions`;
     - `git status && ls`, `Read`, `Grep`, a write to `/tmp`, or a `Write` of `/tmp/notes.md` is not.
-  - Must not: stop recording a writing session.
+  - Must not: stop recording a writing session; raise on a `file_path` that is not a string.
   - Check: `test_cycle_zzd.py`.
   - WP: WP-01
 
@@ -151,7 +154,7 @@ The flow's own style wins over the generic Python rules:
   "pins": {"literals": [], "untouched": [{"file": "acceptance/test_docs.py", "reason": "it checks only that README links docs/how-it-works.md, which stays"}, {"file": "bench/acceptance/test_acceptance_bench.py", "reason": "it reads the version from plugin.json, whatever it is"}, {"file": "bench/test_bench.py", "reason": "it writes its own plugin.json in a temp dir"}]},
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
-     "files": [".claude/bin/run_history.py", ".claude/bin/plan_text.py", ".claude/bin/agentic.py", ".claude/bin/shell_writes.py", ".claude/bin/guardrail.py", ".claude/commands/architect.md", ".claude/agents/plan-reviewer.md", ".claude/bin/test_field_fixes.py", ".claude/bin/test_definitions.py", "docs/how-it-works.md", ".claude/bin/upgrade_notes.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
+     "files": [".claude/bin/run_history.py", ".claude/bin/plan_text.py", ".claude/bin/agentic.py", ".claude/bin/shell_writes.py", ".claude/bin/guardrail.py", ".claude/commands/architect.md", ".claude/agents/plan-reviewer.md", ".claude/bin/test_field_fixes.py", ".claude/bin/test_guardrail.py", ".claude/bin/test_definitions.py", "docs/how-it-works.md", ".claude/bin/upgrade_notes.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
      "acs": ["AC-001", "AC-002", "AC-003", "AC-004"], "mirror": [".claude/bin/plan_text.py:22-45", ".claude/bin/run_history.py:72-90"]}
   ]
 }
@@ -165,9 +168,12 @@ The flow's own style wins over the generic Python rules:
 | #294: only sessions that write count (user's choice) | A session that declares itself | A read-only session stops blocking without having to remember anything. |
 | #296: 500-character detail; the newest 30 full results (decided without asking) | Unlimited | Bounded disk; 30 runs cover several cycles. |
 | #292: a warning, only with more than one wave (decided without asking) | An error; every plan | A single-wave plan has no other wave to break. Some whole-module checks are deliberate. |
+| #292: the forms also cover `cargo check/clippy/build` without `-p`, `flake8 .`, `mypy .`, `pylint .` and `prettier --check .` | Only the forms the issue names | The same mistake in other ecosystems. |
+| #296: the oldest results are pruned by modification time, then name | By run id | Run ids carry no order. |
 
 ## 11. Risks and open questions
 - #294: a Bash write `write_targets` cannot parse (an interpreter's inline code) is not seen, so that session does not block. Git writes and file tools are seen.
 - #292: the list of whole-module forms is a list: a command written another way is not caught.
 - #293: the round counter lives in `.claude/state/plan-review/`, so a copy from an older plan with the same title continues its count. Use `--reset`.
+- `docs/architecture/0092-package-c-records.md` is the maintainer's archive copy of this plan, written outside the run.
 - Rollback: install 2.35.0.

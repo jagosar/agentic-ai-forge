@@ -222,7 +222,7 @@ def writes_here(data, root, git_write_re):
         paths = write_targets(command)
     else:
         return False
-    return any(p and _inside(p, root, cwd) for p in paths)
+    return any(isinstance(p, str) and p and _inside(p, root, cwd) for p in paths)
 
 
 def _inside(path, root, cwd):

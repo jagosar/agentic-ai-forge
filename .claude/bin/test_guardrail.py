@@ -141,7 +141,7 @@ class SessionRecordTests(RepoCase):
 
     def test_a_malformed_sessions_value_or_session_id_starts_again(self):
         self.put_seen({"ts": time.time(), "sessions": ["not", "a", "dict"]})
-        bash = {"tool_name": "Bash", "tool_input": {"command": "ls"}}
+        bash = {"tool_name": "Bash", "tool_input": {"command": "echo x > notes.txt"}}  # 0092: only writes count
         self.assertEqual(self.hook(dict(bash, session_id=["x"])).returncode, 0)
         self.assertEqual(self.seen()["sessions"], {})
         self.assertNotIn("session_id", self.seen())

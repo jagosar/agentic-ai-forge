@@ -547,7 +547,7 @@ def agent_calls(seen, now, key, tool, command):
     return kept
 
 def recent_sessions(seen, now):
-    """The heartbeat's {session id: time} of main-thread hook calls within SESSION_WINDOW_S; {} when malformed."""
+    """The heartbeat's {session id: time} of main-thread calls that wrote (0092), within SESSION_WINDOW_S; {} if bad."""
     sessions = seen.get("sessions") if isinstance(seen.get("sessions"), dict) else {}
     return {k: v for k, v in sessions.items() if isinstance(v, (int, float)) and now - v <= SESSION_WINDOW_S}
 
