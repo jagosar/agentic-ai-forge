@@ -597,6 +597,7 @@
   ".claude/bin/outputs.py": [
    "2963518b97db22089259f2fe8a16a8890b571e0d04ac184eb68ffc32d93b0351",
    "3042139bb942fd41ff878f123fed0559743c2dfe39db80cb055b803ff5f55eb2",
+   "6e5ada1cb8cf8bd478017f9e4c77d77fd3ae7a837304cb72f63ada74883c84e2",
    "86cae47d78f0c94f7ddbe2b1812cdddf1202914396d90b70b1c6af2bde2f593f"
   ],
   ".claude/bin/pins_scan.py": [
@@ -1257,6 +1258,7 @@
    "650e25713834ff79b972f9acf99a96c2098c82518c34ce938d8bf126b86cf13c",
    "7a37936def82b93d65d0a3dfd4e4ab511a50de2d389c4673b9715accf7afecc6",
    "8a33f7fcd1027ee2252ff20b6ca879dd03bf3b6da2cdf152deeff4fc927d68fc",
+   "caf93e5c0a4a9bfe49c0076e8c9362373c68197ffef385c1aa861f1130399e19",
    "d54a3ec27eba9f3784f7b73016f3a63a5fbfeae7fdc717398c8731587b0534ec"
   ],
   ".claude/bin/test_definitions.py": [
@@ -2122,5 +2124,5 @@
    "3f89e6998f224d177ff301cf1c430250a1cf8cb73db672cecf8c882c9b57e5f7"
   ]
  },
- "generated_from": "f21586b964915adfc46dfa5ddbac5a67b3c80803"
+ "generated_from": "7aef2213f9973e8b05e72d4abbe0c72485217e61"
 }
