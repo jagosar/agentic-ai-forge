@@ -4484,6 +4484,89 @@
     },
     {
       "name": "verification runs acceptance in a call of its own"
+    },
+    {
+      "name": "a reviewer that left a package diff unread reads it once more",
+      "gate_fail": [
+        {
+          "prefix": "open-stage review",
+          "exit_code": 0,
+          "output": {
+            "stage": "review",
+            "owners": [
+              "REVIEW"
+            ],
+            "diffs": [
+              {
+                "wp": "WP-01",
+                "path": ".claude/state/runs/review/WP-01.diff",
+                "lines": 12
+              }
+            ]
+          }
+        }
+      ],
+      "review": [
+        {
+          "status": "PASS",
+          "findings": [],
+          "diffs_read": []
+        },
+        {
+          "status": "PASS",
+          "findings": [],
+          "diffs_read": [
+            ".claude/state/runs/review/WP-01.diff"
+          ]
+        }
+      ],
+      "standards": [
+        {
+          "status": "PASS",
+          "findings": [],
+          "diffs_read": [
+            ".claude/state/runs/review/WP-01.diff"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a package diff left unread twice keeps the run from OK",
+      "gate_fail": [
+        {
+          "prefix": "open-stage review",
+          "exit_code": 0,
+          "output": {
+            "stage": "review",
+            "owners": [
+              "REVIEW"
+            ],
+            "diffs": [
+              {
+                "wp": "WP-01",
+                "path": ".claude/state/runs/review/WP-01.diff",
+                "lines": 12
+              }
+            ]
+          }
+        }
+      ],
+      "review": [
+        {
+          "status": "PASS",
+          "findings": [],
+          "diffs_read": []
+        }
+      ],
+      "standards": [
+        {
+          "status": "PASS",
+          "findings": [],
+          "diffs_read": [
+            ".claude/state/runs/review/WP-01.diff"
+          ]
+        }
+      ]
     }
   ]
 }

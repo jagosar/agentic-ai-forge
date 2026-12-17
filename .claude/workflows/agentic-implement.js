@@ -482,6 +482,7 @@ const report = async (prompt, opts) => {
 const needsItem = (source, i) => ({ type: 'needs validation', source, wp: i.wp, file: i.file, ...(Number.isInteger(i.line) ? { line: i.line } : {}), kind: i.kind, claim: i.claim, fact: i.fact, how_to_check: i.how_to_check })
 let needsReview = []  // the last review's needs-validation items
 const concernPending = []  // DONE_WITH_CONCERNS doubts, kept across cycles and handed to every review
+const unreadPending = []  // package diffs a reviewer left unread twice: high, never a clean OK (design 0090, #249)
 const auditPending = []  // weak-test findings left after the revision: a person checks them (design 0088, #283)
 const contextGiven = new Set()  // packages already re-dispatched once with the whole document
 const repairedWaves = new Set()  // the acceptance repair runs once per wave (designs 0032, 0082)
@@ -555,7 +556,7 @@ const outsideZonePending = []  // files QA left outside its zone: kept across QA
 const newPending = []  // what a re-review found that was not open: listed, never fixed in this run
 const pendingNow = () => [
   ...qaPending, ...outsideZonePending, ...limitPending, ...flakyPending, ...conflictPending, ...concernPending,
-  ...newPending, ...auditPending]
+  ...newPending, ...auditPending, ...unreadPending]
 // Pipeline.qa_outside_zone: a close that failed only for files outside QA's zone leaves them pending (design 0041).
 const qaOutsideZone = async (closed, wave) => {
   const out = closed ? closed.output : null
@@ -1002,6 +1003,22 @@ const REVIEW_SOURCES = { spec: 'reviewer', standards: 'standards-reviewer' }
 // pipeline_parts.py's CALLERS_TRUNCATED: the printed list is cut, the whole one is on disk (design 0058).
 const CALLERS_TRUNCATED = ' The list is truncated; the whole list is in .claude/state/runs/callers.json.'
 const diffsRead = (s, t) => ({ spec: [].concat(s.diffs_read || []), standards: [].concat(t.diffs_read || []) })
+// Design 0090 (#249): an axis that left package diffs unread reads them once more; what stays unread blocks the OK.
+const UNREAD_PROMPT = 'You left these package diffs unread, as JSON: %s. Read each one whole with the Read tool, ' +
+  'in parts of about 400 lines, report your findings on them and list them in diffs_read.'
+const unreadOf = (r, diffs) => diffs.map(d => d.path).filter(p => !(r.diffs_read || []).includes(p))
+const readUnread = async (r, agentType, schema, diffs) => {
+  const unread = unreadOf(r, diffs)
+  const again = unread.length ? await report(UNREAD_PROMPT.replace('%s', JSON.stringify(unread)),
+    { agentType, label: `${agentType} (unread diffs)`, schema }) : null
+  const both = k => [...(r[k] || []), ...((again && again[k]) || [])]
+  const merged = again ? { ...r, findings: both('findings'), diffs_read: both('diffs_read'),
+    needs_validation: both('needs_validation') } : r
+  const left = unreadOf(merged, diffs)
+  if (left.length) unreadPending.push({ type: 'review unread', severity: 'high', source: agentType,
+    problem: `${agentType} did not read these package diffs: ${left.join(', ')}`, diffs: left })
+  return merged
+}
 // Both reviewers in parallel, one verifier per finding that blocks, the record per axis (never reranked).
 const fullReview = async post => {
   phase('Review')
@@ -1015,12 +1032,17 @@ const fullReview = async post => {
   const callers = callerItems.length
     ? `\nCallers, outside the diff, of the public symbols this change defines or modifies (the reviewer must read them), as JSON:\n${JSON.stringify(callerItems)}\nA change that breaks one of them is a finding on the package that owns the changed symbol, even though the caller's file was not touched.${foundCallers.truncated ? CALLERS_TRUNCATED : ''}`
     : ''
-  const [specR, stdR] = await parallel([
+  const [specFirst, stdFirst] = await parallel([
     () => report('Review the integrated code according to architecture.md.' + callers + concerns, { agentType: 'reviewer', label: 'reviewer', schema: REVIEW_SCHEMA }),
     () => report('Review the integrated code against section 7 of architecture.md and the rules below. Report only breaches of a written rule: name it in "rule".' + RULES, { agentType: 'standards-reviewer', label: 'standards-reviewer', schema: STANDARDS_SCHEMA }),
   ])
-  if (!specR) return { stopped: stop('review', 'the reviewer returned no report') }
-  if (!stdR) return { stopped: stop('review', 'the standards reviewer returned no report') }
+  if (!specFirst) return { stopped: stop('review', 'the reviewer returned no report') }
+  if (!stdFirst) return { stopped: stop('review', 'the standards reviewer returned no report') }
+  const diffs = ((post[1] && lastJson(post[1].output)) || {}).diffs || []
+  unreadPending.length = 0
+  const [specR, stdR] = await parallel([() => readUnread(specFirst, 'reviewer', REVIEW_SCHEMA, diffs),
+    () => readUnread(stdFirst, 'standards-reviewer', STANDARDS_SCHEMA, diffs)])
+  run.pending = pendingNow()
   const marked = withFingerprints([...specR.findings.map(f => ({ ...f, axis: 'spec' })),
     ...stdR.findings.map(f => ({ ...f, axis: 'standards' }))])
   const axes = { spec: marked.slice(0, specR.findings.length), standards: marked.slice(specR.findings.length) }

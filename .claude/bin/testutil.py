@@ -42,6 +42,7 @@ def claude_command(fake_py) -> str:
 #   FAKE_WRITE   implementers go through the hook once, then write their package's file;  FAKE_ROGUE  WP-02 also writes a file nobody owns
 #   FAKE_MODE    "structured" (default, with token usage), "nousage", or "text" (the old STATUS: format)
 #   FAKE_REVIEW_FINDING / FAKE_QA_DEFECT  a WP: the reviewer / QA reports one high defect on it, on its first call only
+#   FAKE_UNREAD  the reviewers report no diffs_read (by default they list every diff of runs/review/index.json)
 #   FAKE_NEEDS_VALIDATION  a WP: the reviewer adds one needs_validation item on it;  FAKE_NOT_CHECKED  every report
 #   FAKE_CONCERNS  implementers answer DONE_WITH_CONCERNS with one concern;  FAKE_NEEDS_CONTEXT  a WP: it answers
 #   NEEDS_CONTEXT on its first call only
@@ -141,6 +142,13 @@ if "verdicts" in required:
         for fp in re.findall(r'"fingerprint":"(F[0-9a-f]{8}(?:-\\d+)?)"', prompt)])
 out = {"type": "result", "session_id": f"s-{os.getpid()}",
        "structured_output": {k: values.get(k, []) for k in required}}
+if agent in ("reviewer", "standards-reviewer") and "verdicts" not in required and not os.environ.get("FAKE_UNREAD"):
+    # a reviewer reads every package diff open-stage review wrote (design 0090); FAKE_UNREAD leaves them unread
+    index = os.path.join(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd(), ".claude/state/runs/review/index.json")
+    try:
+        out["structured_output"]["diffs_read"] = [e["path"] for e in json.load(open(index, encoding="utf-8"))]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
 if mode == "structured":
     out.update(usage={"input_tokens": 100, "cache_creation_input_tokens": 20, "cache_read_input_tokens": 300,
                       "output_tokens": 50}, total_cost_usd=0.01, num_turns=3)

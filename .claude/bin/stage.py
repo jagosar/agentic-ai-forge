@@ -454,9 +454,8 @@ def open_stage(manifest, label, only=None):
         # the snapshot must not pollute the JSON output
         with open(os.devnull, "w", encoding="utf-8") as quiet, contextlib.redirect_stdout(quiet):
             snapshot(label)
-            if label == "review":
-                write_review_diffs(manifest)
-    print(json.dumps({"stage": label, "owners": owners}))
+            diffs = write_review_diffs(manifest) if label == "review" else None
+    print(json.dumps({"stage": label, "owners": owners, **({"diffs": diffs} if owners and diffs else {})}))  # 0090
     sys.exit(0 if owners else 3)
 
 def close_stage(manifest, label, items):

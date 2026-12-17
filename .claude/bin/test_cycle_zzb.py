@@ -13,6 +13,8 @@ from pathlib import Path
 BIN = Path(__file__).resolve().parent
 sys.path.insert(0, str(BIN))
 import outputs  # noqa: E402
+from test_agentic import Repo  # noqa: E402
+from test_install import commit  # noqa: E402
 
 LONG = "\n".join(f"+line {n}" for n in range(outputs.OUTPUT_MAX_LINES * 3))
 
@@ -38,6 +40,25 @@ class ReviewReadsTests(unittest.TestCase):
                 answer = bash_answer(command, owner)
                 self.assertIsNotNone(answer)
                 self.assertIn("output cut", json.dumps(answer))
+
+
+class ReviewIndexTests(unittest.TestCase):
+    def test_ac_002_open_stage_review_returns_the_package_diffs_to_read(self):
+        repo = Repo()
+        self.addCleanup(repo.cleanup)
+        repo.write("src/a.py", "a = 1\n")
+        commit(repo.dir, "base")
+        repo.write("src/a.py", "a = 2\n")
+        r = repo.run("open-stage", "review")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        diffs = json.loads(r.stdout.strip().splitlines()[-1])["diffs"]
+        self.assertEqual([(d["wp"], d["path"]) for d in diffs], [("WP-01", ".claude/state/runs/review/WP-01.diff")])
+
+    def test_ac_002_other_stages_print_no_diffs(self):
+        repo = Repo()
+        self.addCleanup(repo.cleanup)
+        r = repo.run("open-stage", "acceptance")
+        self.assertNotIn("diffs", json.loads(r.stdout.strip().splitlines()[-1]))
 
 
 if __name__ == "__main__":
