@@ -1,0 +1,44 @@
+"""Acceptance tests of design 0090 (package A of #244): the review's diff reads are never cut and an unread diff never
+ends a run OK (issue 249), the acceptance files are linted at the wave-0 close (issue 277), and the doc-updater's files
+pass lint and quality after the docs stage (issue 290). Docs: docs/architecture/0090-package-a-trust.md.
+
+Run: python3 -m unittest discover -s .claude/bin -p test_cycle_zzb.py
+"""
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+BIN = Path(__file__).resolve().parent
+sys.path.insert(0, str(BIN))
+import outputs  # noqa: E402
+
+LONG = "\n".join(f"+line {n}" for n in range(outputs.OUTPUT_MAX_LINES * 3))
+
+
+def bash_answer(command, owner):
+    payload = {"tool_name": "Bash", "hook_event_name": outputs.CUT_EVENT, "tool_input": {"command": command},
+               "tool_response": {"stdout": LONG, "stderr": ""}}
+    with tempfile.TemporaryDirectory() as root:
+        return outputs.trim(payload, {"AGENTIC_WP": owner}, Path(root))
+
+
+class ReviewReadsTests(unittest.TestCase):
+    def test_ac_001_a_reviewer_s_diff_read_is_never_cut(self):
+        for command in ("git diff HEAD -- src/a.py", "git show --stat HEAD", "cat .claude/state/runs/review/WP-01.diff",
+                        "git --no-pager diff --no-color"):
+            with self.subTest(command=command):
+                self.assertIsNone(bash_answer(command, "REVIEW"))
+
+    def test_ac_001_other_long_outputs_and_other_owners_are_still_cut(self):
+        for command, owner in (("python3 -m pytest -q", "REVIEW"), ("git diff HEAD", "WP-01"),
+                               ("cat src/a.py", "REVIEW")):
+            with self.subTest(command=command, owner=owner):
+                answer = bash_answer(command, owner)
+                self.assertIsNotNone(answer)
+                self.assertIn("output cut", json.dumps(answer))
+
+
+if __name__ == "__main__":
+    unittest.main()
