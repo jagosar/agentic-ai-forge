@@ -740,8 +740,10 @@ class RunPipelineEndToEndTests(unittest.TestCase):
     def test_concerns_reach_the_record_and_nothing_is_denied(self):
         """From test_acceptance_v21 ac_005."""
         saved = self.run_with(FAKE_CONCERNS="1")
-        concerns = [p for p in saved["pending"] if p.get("type") == "concern"]
+        # the fake review gives no verdict, so each concern goes to a person (design 0094)
+        concerns = [p for p in saved["pending"] if p.get("kind") == "concern"]
         self.assertEqual(sorted(c["wp"] for c in concerns), ["WP-01", "WP-02", "WP-03"])
+        self.assertEqual({c["type"] for c in concerns}, {"needs validation"})
         self.assertEqual(saved["gate_denials"], {})
 
     def test_launched_from_a_session_whose_hook_is_dead_it_still_runs(self):

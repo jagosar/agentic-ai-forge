@@ -64,14 +64,15 @@ const REPORT_SCHEMA = obj(['status', 'wp', 'files', 'checks', 'internal_decision
 const AUDIT_SCHEMA = obj(['status', 'findings', 'not_checked'], {
   status: { type: 'string', enum: ['PASS', 'FAIL'] },
   findings: { type: 'array', items: obj(['tier', 'severity', 'wp', 'file', 'problem', 'evidence'], { tier: JUDGE_TIER, severity: SEVERITY, wp: { type: 'string' }, file: { type: 'string' }, line: { type: 'integer' }, problem: { type: 'string' }, evidence: { type: 'string' } }) },
-  not_checked: NOT_CHECKED,
-})
+  not_checked: NOT_CHECKED, })
 // A finding has four parts: problem, evidence (the concrete case), fix and if_skipped.
 const DIFFS_READ = { type: 'array', items: { type: 'string' } }  // the review diff files read whole (design 0078)
 const REVIEW_SCHEMA = obj(['status', 'findings', 'needs_validation', 'not_checked'], {
   status: { type: 'string', enum: ['PASS', 'FAIL'] },
   findings: { type: 'array', items: obj(['tier', 'severity', 'provenance', 'wp', 'file', 'problem', 'evidence', 'fix', 'if_skipped'], { tier: JUDGE_TIER, severity: SEVERITY, wp: { type: 'string' }, file: { type: 'string' }, line: { type: 'integer' }, problem: { type: 'string' }, evidence: { type: 'string' }, fix: { type: 'string' }, if_skipped: { type: 'string' }, provenance: PROVENANCE }) },
   needs_validation: NEEDS_VALIDATION, not_checked: NOT_CHECKED, diffs_read: DIFFS_READ,
+  concern_verdicts: { type: 'array', items: obj(['id', 'verdict', 'evidence'], { id: { type: 'string' },
+    verdict: { type: 'string', enum: ['confirmed', 'dismissed'] }, evidence: { type: 'string' } }) },
 })
 // The Standards axis: breaches of a written rule (reflex) and notes (finish); "axis" tells its report from the others.
 const STANDARDS_SCHEMA = obj(['status', 'axis', 'findings', 'not_checked'], {
@@ -102,13 +103,11 @@ const NEW_FINDING = obj(['tier', 'wp', 'file', 'problem', 'evidence'], { tier: {
 const RE_REVIEW_SCHEMA = obj(['status', 'verdicts', 'new_findings', 'not_checked'], {
   status: { type: 'string', enum: ['PASS', 'FAIL'] },
   verdicts: { type: 'array', items: VERDICT_ITEM }, new_findings: { type: 'array', items: NEW_FINDING },
-  not_checked: NOT_CHECKED,
-})
+  not_checked: NOT_CHECKED, })
 const DOCS_SCHEMA = obj(['status', 'files', 'changes', 'unverified', 'blocker'], {
   status: { type: 'string', enum: ['DONE', 'BLOCKER'] }, files: { type: 'array', items: { type: 'string' } },
   changes: { type: 'array', items: { type: 'string' } }, unverified: { type: 'array', items: { type: 'string' } },
-  blocker: { type: ['string', 'null'] },
-})
+  blocker: { type: ['string', 'null'] }, })
 
 // ---------- utilities ----------
 const safe = (p, label) => p.catch(err => { log(`${label} failed: ${String((err && err.message) || err)}`); return null })
@@ -504,6 +503,29 @@ const repairedWaves = new Set()  // the acceptance repair runs once per wave (de
 let testFilesRepaired = false  // the test-file repair runs once per run (design 0046)
 // A pending item for a DONE_WITH_CONCERNS doubt: no severity, so it never blocks; the reviewer weighs it.
 const concernItem = (wp, text) => ({ type: 'concern', source: wp, wp, problem: text })
+// pipeline_parts.concern_ids, concerns_prompt, concern_verdicts (0094, #311): settled with evidence, or a person.
+const CONCERNS_PROMPT = '\nThe implementers finished with these concerns about the correctness of their own work, ' +
+  'as JSON:\n%s\nReturn a verdict for each one in concern_verdicts, by its id: confirmed (and report it as a finding ' +
+  'with its severity) or dismissed, with evidence (a file:line you read, or a command you ran and its output). ' +
+  'A concern you cannot settle either way gets no verdict: it goes to a person.'
+const concernIds = pending => pending.filter(p => p.type === 'concern' && !('verdict' in p))
+  .map((p, n) => ({ id: `C${n + 1}`, wp: p.wp, problem: p.problem }))
+const concernsPrompt = (pending, ids = JSON.stringify(concernIds(pending))) =>
+  (ids === '[]' ? '' : CONCERNS_PROMPT.replace('%s', () => ids))
+const concernVerdicts = (pending, verdicts, findings = []) => {
+  const found = new Set(findings.map(f => f && f.wp))
+  const given = Object.fromEntries((Array.isArray(verdicts) ? verdicts : []).map(v => [v && v.id, v]))
+  let n = 0
+  return pending.map(p => {
+    if (p.type !== 'concern' || 'verdict' in p) return p
+    const v = given[`C${++n}`] || {}, evidence = typeof v.evidence === 'string' ? v.evidence : ''
+    if (v.verdict === 'confirmed' && found.has(p.wp)) return { ...p, verdict: 'confirmed' }
+    if (v.verdict === 'dismissed' && evidence.trim()) return { ...p, verdict: 'dismissed', evidence }
+    return { type: 'needs validation', source: 'reviewer', wp: p.wp, file: null, kind: 'concern', claim: p.problem,
+      problem: p.problem, fact: 'the review gave this concern no verdict with evidence',
+      how_to_check: "check the package's work against the concern by hand" }
+  })
+}
 // Each check the implementer could not run (passed false, detail "not run: ..."): a needs-validation item, no blocker.
 const notRun = c => c && c.passed === false && typeof c.command === 'string' && typeof c.detail === 'string' &&
   /^\s*not run:/i.test(c.detail)
@@ -570,8 +592,8 @@ let qaPending = []  // the last QA's design and no-WP items: they stay listed wh
 const outsideZonePending = []  // files QA left outside its zone: kept across QA rounds (design 0041)
 const newPending = []  // what a re-review found that was not open: listed, never fixed in this run
 const pendingNow = () => [
-  ...qaPending, ...outsideZonePending, ...limitPending, ...flakyPending, ...conflictPending, ...concernPending,
-  ...newPending, ...auditPending, ...unreadPending]
+  ...qaPending, ...outsideZonePending, ...limitPending, ...flakyPending, ...conflictPending,
+  ...concernVerdicts(concernPending, []), ...newPending, ...auditPending, ...unreadPending]
 // Pipeline.qa_outside_zone: a close that failed only for files outside QA's zone leaves them pending (design 0041).
 const qaOutsideZone = async (closed, wave) => {
   const out = closed ? closed.output : null
@@ -1043,7 +1065,7 @@ const readUnread = async (r, agentType, schema, diffs, first) => {
     { agentType, label: `${agentType} (unread diffs)`, schema }) : null
   const both = k => [...(r[k] || []), ...((again && again[k]) || [])]
   const merged = again ? { ...r, findings: both('findings'), diffs_read: both('diffs_read'),
-    needs_validation: both('needs_validation') } : r
+    needs_validation: both('needs_validation'), concern_verdicts: both('concern_verdicts') } : r
   const left = unreadOf(merged, diffs)
   if (left.length) unreadPending.push({ type: 'review unread', severity: 'high', source: agentType,
     problem: `${agentType} did not read these package diffs: ${left.join(', ')}`, diffs: left })
@@ -1052,9 +1074,7 @@ const readUnread = async (r, agentType, schema, diffs, first) => {
 // Both reviewers in parallel, one verifier per finding that blocks, the record per axis (never reranked).
 const fullReview = async post => {
   phase('Review')
-  const concerns = concernPending.length
-    ? `\nThe implementers finished with these concerns about their own code, as JSON:\n${JSON.stringify(concernPending.map(c => ({ wp: c.wp, problem: c.problem })))}\nCheck each one: confirm it as a finding with its severity, or leave it out if the code is right.`
-    : ''
+  const concerns = concernsPrompt(concernPending)  // design 0094: only concerns still without a verdict
   // What the `callers` step reported: the lines outside the diff that use a changed public symbol; [] when the step is
   // missing, failed or is not its JSON.
   const foundCallers = post[2] ? lastJson(post[2].output) : null
@@ -1075,6 +1095,7 @@ const fullReview = async post => {
   const [specR, stdR] = await parallel([() => readUnread(specFirst, 'reviewer', REVIEW_SCHEMA, diffs, specPrompt),
     () => readUnread(stdFirst, 'standards-reviewer', STANDARDS_SCHEMA, diffs, stdPrompt)])
   run.pending = pendingNow()
+  concernPending.splice(0, concernPending.length, ...concernVerdicts(concernPending, specR.concern_verdicts, specR.findings))
   const marked = withFingerprints([...specR.findings.map(f => ({ ...f, axis: 'spec' })),
     ...stdR.findings.map(f => ({ ...f, axis: 'standards' }))])
   const axes = { spec: marked.slice(0, specR.findings.length), standards: marked.slice(specR.findings.length) }
@@ -1115,8 +1136,7 @@ const NO_RE_REVIEW = {
 // The spec's re_review prompt: one axis, its open findings and the diffs of the fix that should close them.
 const reReviewPrompt = (axis, findings, diffs) => `Re-review the fix, on the ${AXIS_NAMES[axis]} axis only. ` +
   'These findings were confirmed before the fix, each with its fingerprint, as JSON:\n' +
-  `${JSON.stringify(findings)}\n` +
-  `The fix's diffs are ${diffs}: read them and the code they changed. ` +
+  `${JSON.stringify(findings)}\nThe fix's diffs are ${diffs}: read them and the code they changed. ` +
   'For each fingerprint say ADDRESSED or NOT_ADDRESSED, with the line that shows it. ' +
   'A finding with a "scope" is judged only in those files: ' +
   'what its evidence says about other files is another package\'s finding. ' +

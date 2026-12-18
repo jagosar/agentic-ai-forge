@@ -134,6 +134,13 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.38.0": [
+        "A failing test in a runner report that no package owns is attributed by the paths named anywhere in its "
+        "failure text, not only its message's first line (#310).",
+        "Each implementer concern needs a verdict from the Spec reviewer: confirmed, or dismissed with evidence "
+        "(concern_verdicts); a concern left unsettled becomes a needs-validation item for a person (#311).",
+        "/implement presents review.diffs_read per axis and the review unread item (#307).",
+    ],
     "2.37.0": [
         "The Spec reviewer checks the failure paths of external reads: a failed, timed-out or silent read must not "
         "look like a real empty result (#302).",

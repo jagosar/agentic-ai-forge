@@ -23,7 +23,7 @@ AT_NOT_OPENED = "the acceptance stage could not be opened to repair its tests"
 AT_REPAIR_FAILED = "the test-author's repair of old tests did not pass the close of the acceptance stage"
 UNREAD_PROMPT = ("You left these package diffs unread, as JSON: {unread}. Read each one whole with the Read tool, "
                  "in parts of about 400 lines, report your findings on them and list them in diffs_read.")
-UNREAD_KEYS = ("findings", "diffs_read", "needs_validation")
+UNREAD_KEYS = ("findings", "diffs_read", "needs_validation", "concern_verdicts")
 DOC_CHECKS_PROMPT = ("Fix the documentation you wrote: the project's checks (lint, quality, the acceptance tests "
                      "that read your files) report these lines on your files, as JSON:\n{lines}\n"
                      "Change only what they name.")

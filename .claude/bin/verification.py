@@ -14,7 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import command_log  # noqa: E402
 import compat  # noqa: E402  - the operating-system layer, next to this file
-from reports import failed_tests, failure_positions, failure_text, positions_in, report_path  # noqa: E402
+from reports import AT_ONLY_RE, failed_tests, failure_positions, failure_text, positions_in, report_path  # noqa: E402
 from core import (  # noqa: E402
     BASELINE, ENTRY, FILES_TOKEN, QUALITY_BASELINE, ROOT, STATE, VERIFY_PHASES, at_entity, child_env, die, is_flow_repo,
     TEST_PATH_RE, ledger_stage, load_config, owns, qa_entity, sibling, source_files, symbol_re, wps
@@ -354,7 +354,8 @@ def failure_lines(lines, phase=None):
         found = {normal_failure(POSITION_RE.sub(r"\1", line)) for line in lines
                  if named.search(line) or other.search(line)}
         return sorted(found - {""})
-    return sorted({normal_failure(line) for line in lines if FAILURE_LINE_RE.search(line)} - {""})
+    words = (line for line in lines if FAILURE_LINE_RE.search(line) and not AT_ONLY_RE.match(line))  # 0094: a path
+    return sorted({normal_failure(line) for line in words} - {""})
 
 def new_failure_scan(scan, new, phase):
     """The scan lines of the new failures only, each with the "at" position lines that follow it (design 0070)."""
@@ -375,13 +376,13 @@ def _is_new(line, new, phase):
     return bool(found) and found[0] in new
 
 def scan_lines(manifest, key, console):
-    """The lines failure comparison and attribution read for one command, and its report's state ("read", "unread",
-    or None when none is declared). A report read gives one line per failing test; otherwise the console, without
-    the lines of passing tests."""
+    """The lines comparison and attribution read for one command, and the report's state ("read", "unread" or None):
+    one line per failing test of a report read (0094: paths too where no package owns it), else the console's."""
     rel = report_path(manifest, key)
     tests = failed_tests(ROOT / rel) if rel else None
     if tests is not None:
-        return with_positions(tests, failure_positions(ROOT / rel), console), "read"
+        bare = {t["name"] for t in tests if not attribute(manifest, [t["name"]])}
+        return with_positions(tests, failure_positions(ROOT / rel, bare), console), "read"
     return console_lines(console), ("unread" if rel else None)
 
 def with_positions(tests, positions, console):
@@ -432,9 +433,8 @@ def run_phase(manifest, name, cmd, by, started):
     return dict(phase, report=r["report"]) if r["report"] else phase
 
 def run_phases(manifest, by, started, classify=None, overrides=None):
-    """The verify phases, in order, sharing one Bash call's time from `started` (design 0042). classify(phase) ->
-    (phase, blocks), given by verify only (design 0062): after the first blocking phase, but lint and security (0093),
-    the rest are skipped with `cut_after`; the quality phase always runs. The baseline passes none and is never cut."""
+    """The verify phases in order, sharing one Bash call's time from `started` (0042). With classify (verify only, 0062)
+    a blocking phase but lint and security (0093) skips the rest with `cut_after`; quality always runs."""
     cfg = manifest.get("verify", {})
     phases, cut = [], None
     for name in VERIFY_PHASES:

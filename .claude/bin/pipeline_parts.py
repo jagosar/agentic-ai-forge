@@ -126,8 +126,11 @@ def callers_of(step):
     return (items, bool(found.get("truncated"))) if isinstance(items, list) and items else ([], False)
 
 
-CONCERNS_PROMPT = ("\nThe implementers finished with these concerns about their own code, as JSON:\n{items}\n"
-                   "Check each one: confirm it as a finding with its severity, or leave it out if the code is right.")
+CONCERNS_PROMPT = ("\nThe implementers finished with these concerns about the correctness of their own work, "
+                   "as JSON:\n{items}\nReturn a verdict for each one in concern_verdicts, by its id: confirmed (and "
+                   "report it as a finding with its severity) or dismissed, with evidence (a file:line you read, or a "
+                   "command you ran and its output). A concern you cannot settle either way gets no verdict: it goes "
+                   "to a person.")
 
 
 FLAKY_PROBLEM = "the package says these tests fail intermittently, not because of its code: a person decides"
@@ -230,6 +233,48 @@ def gate_line(output):
 def concern_item(wp, text):
     """A pending item for a DONE_WITH_CONCERNS doubt: no severity, so it never blocks; the reviewer weighs it."""
     return {"type": "concern", "source": wp, "wp": wp, "problem": text}
+
+
+# Design 0094 (issue 311): a concern the Spec review did not settle with evidence goes to a person.
+CONCERN_FACT = "the review gave this concern no verdict with evidence"
+CONCERN_CHECK = "check the package's work against the concern by hand"
+
+
+def concern_ids(pending):
+    """The concerns still without a verdict, as [{"id": "C1", "wp", "problem"}, ...] in order."""
+    open_ = [p for p in pending if p.get("type") == "concern" and "verdict" not in p]
+    return [{"id": f"C{n}", "wp": p["wp"], "problem": p["problem"]} for n, p in enumerate(open_, 1)]
+
+
+def concerns_prompt(pending):
+    """The review prompt's concerns part: "" when no concern waits for a verdict."""
+    ids = concern_ids(pending)
+    return render(CONCERNS_PROMPT, items=compact(ids)) if ids else ""
+
+
+def concern_verdicts(pending, verdicts, findings=()):
+    """A new list: each concern concern_ids lists takes its verdict by id (the last one for an id wins): confirmed with
+    a Spec finding on its package, or dismissed with evidence; any other becomes a needs-validation item for a person.
+    Other items are unchanged."""
+    found = {f.get("wp") for f in findings or [] if isinstance(f, dict)}
+    given = {v.get("id"): v for v in (verdicts if isinstance(verdicts, list) else []) if isinstance(v, dict)}
+    ids = iter(concern_ids(pending))
+    out = []
+    for p in pending:
+        if p.get("type") != "concern" or "verdict" in p:
+            out.append(p)
+            continue
+        v = given.get(next(ids)["id"]) or {}
+        evidence = v.get("evidence") if isinstance(v.get("evidence"), str) else ""
+        if v.get("verdict") == "confirmed" and p["wp"] in found:
+            out.append({**p, "verdict": "confirmed"})
+        elif v.get("verdict") == "dismissed" and evidence.strip():
+            out.append({**p, "verdict": "dismissed", "evidence": evidence})
+        else:
+            out.append({"type": "needs validation", "source": "reviewer", "wp": p["wp"], "file": None,
+                        "kind": "concern", "claim": p["problem"], "problem": p["problem"], "fact": CONCERN_FACT,
+                        "how_to_check": CONCERN_CHECK})
+    return out
 
 
 def weak_test(finding):
