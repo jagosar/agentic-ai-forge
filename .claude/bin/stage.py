@@ -6,6 +6,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -551,6 +552,12 @@ def write_fix_diffs(manifest, label, attempts):
         (runs / f"{jid}.fix-{n}.diff").write_text(text or "(this attempt changed no file)\n", encoding="utf-8")
 
 REVIEW_DIFFS = STATE / "runs" / "review"
+# Design 0095 (issue 318): an added line that calls out of the process, whose failure the Spec review must weigh.
+READ_CALL_RE = re.compile(
+    r"^\+(?!\+\+ ).*(?:\bsubprocess\.\w|\bPopen\(|\bexec\.Command(?:Context)?\(|\bexecFile(?:Sync)?\(|\bexecSync\(|"
+    r"\bspawn(?:Sync)?\(|[\"'](?:ssh|adb)[\"']|\brequests\.(?:get|post|put|delete|request)\(|\burlopen\(|"
+    r"\bhttp\.(?:Get|Post|NewRequest)\w*\(|\bfetch\(|\baxios\b[.(]|\bInvoke-(?:WebRequest|RestMethod)\b|"
+    r"\bStart-Process\b|\bnet\.Dial\w*\()", re.M)
 
 def write_review_diffs(manifest):
     """Design 0078 (issue 249): each package's diff against HEAD, new files included, as runs/review/<WP>.diff, and
@@ -567,7 +574,8 @@ def write_review_diffs(manifest):
             continue
         path = REVIEW_DIFFS / f"{jid}.diff"
         path.write_text(r.stdout, encoding="utf-8")
-        index.append({"wp": jid, "path": path.relative_to(ROOT).as_posix(), "lines": len(r.stdout.splitlines())})
+        index.append({"wp": jid, "path": path.relative_to(ROOT).as_posix(), "lines": len(r.stdout.splitlines()),
+                      "reads": len(READ_CALL_RE.findall(r.stdout))})
     (REVIEW_DIFFS / "index.json").write_text(json.dumps(index, indent=2), encoding="utf-8")
     return index
 

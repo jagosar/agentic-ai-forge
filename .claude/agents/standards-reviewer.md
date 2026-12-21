@@ -21,6 +21,10 @@ You review the integrated code on the **Standards axis**: does it follow the wri
 2. Review the integrated diff: the per-package diffs listed in `.claude/state/runs/review/index.json` (written when the review stage opened, each with its line count): read each one with the Read tool, in parts of about 400 lines (`offset`, `limit`), not with `git diff`, whose long output is cut; `git status` shows anything else that changed. List in `diffs_read` each diff file you read whole. Then each WP's files. Compare new code with the code around it: the existing style is a rule too.
 3. For each rule, look for code the change adds that breaks it.
 
+# A review split by package
+
+When your prompt names the packages to review, review only those: read their diffs, list only those in `diffs_read`, and report findings on them, and on the unowned files when the prompt gives you those too. Other calls cover the rest.
+
 # Confidence filter
 
 - Report only what you are **more than 80% confident** breaks a written rule. A preference no rule states is not a finding.

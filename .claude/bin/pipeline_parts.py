@@ -5,6 +5,7 @@ import json
 import re
 
 from findings import blocks, text_sum
+from lint_scan import MISSING_SYMBOL_RE
 
 
 def lines_json(output):
@@ -246,9 +247,10 @@ def concern_ids(pending):
     return [{"id": f"C{n}", "wp": p["wp"], "problem": p["problem"]} for n, p in enumerate(open_, 1)]
 
 
-def concerns_prompt(pending):
-    """The review prompt's concerns part: "" when no concern waits for a verdict."""
-    ids = concern_ids(pending)
+def concerns_prompt(pending, wps=None):
+    """The review prompt's concerns part: "" when no concern waits for a verdict. With wps, only those packages'
+    concerns, with the ids they have among all of them (design 0095)."""
+    ids = [c for c in concern_ids(pending) if wps is None or c["wp"] in wps]
     return render(CONCERNS_PROMPT, items=compact(ids)) if ids else ""
 
 
@@ -275,6 +277,77 @@ def concern_verdicts(pending, verdicts, findings=()):
                         "kind": "concern", "claim": p["problem"], "problem": p["problem"], "fact": CONCERN_FACT,
                         "how_to_check": CONCERN_CHECK})
     return out
+
+
+# Design 0095 (issue 317): a reviewer does not read a large plan whole, so each axis reviews it in groups of packages.
+REVIEW_GROUP_WPS, REVIEW_GROUP_LINES = 4, 1500  # not measured: c45 left diffs unread with 8 packages
+GROUP_PROMPT = ("\nThis review is split by package: review only {wps} in this call, and read their diffs: {paths}. "
+                "Other calls cover the other packages.")
+UNOWNED_PROMPT = (" Review also the changed files that belong to no package, such as the acceptance tests: git status "
+                  "shows them.")
+MERGED_KEYS = ("findings", "diffs_read", "needs_validation", "concern_verdicts", "failure_paths")
+
+
+def review_calls(packages):
+    """The reviewer calls a first review of that many packages takes, at least: long diffs may split it further."""
+    return 2 * max(1, -(-packages // REVIEW_GROUP_WPS))
+
+
+def review_groups(diffs, most=None):
+    """The review index's entries in groups, in order: at most REVIEW_GROUP_WPS entries and REVIEW_GROUP_LINES lines,
+    an entry over that alone. [[]] without diffs. most: the groups the budget pays for; more are joined into it."""
+    groups = [[]]
+    for d in diffs:
+        lines = sum(x.get("lines") or 0 for x in groups[-1]) + (d.get("lines") or 0)
+        if groups[-1] and (len(groups[-1]) >= REVIEW_GROUP_WPS or lines > REVIEW_GROUP_LINES):
+            groups.append([])
+        groups[-1].append(d)
+    if most is None or len(groups) <= most:
+        return groups
+    size = -(-len(diffs) // most)
+    return [diffs[i:i + size] for i in range(0, len(diffs), size)]
+
+
+def group_suffix(groups, group):
+    """What a group's prompt adds to the axis's: "" when the review is not split. The first group also takes the
+    changed files no package owns, so no change goes unreviewed."""
+    if len(groups) == 1:
+        return ""
+    suffix = render(GROUP_PROMPT, wps=compact([d["wp"] for d in group]), paths=compact([d["path"] for d in group]))
+    return suffix + (UNOWNED_PROMPT if group is groups[0] else "")
+
+
+def merge_reviews(reports):
+    """The groups' reports of one axis as one: their lists joined in group order, FAIL when any failed."""
+    if len(reports) == 1:
+        return reports[0]
+    merged = {**reports[0], **{k: [x for r in reports for x in r.get(k) or []] for k in MERGED_KEYS}}
+    return {**merged, "status": "FAIL" if any(r.get("status") == "FAIL" for r in reports) else "PASS"}
+
+
+def failure_path_item(groups, reports):
+    """Design 0095 (issue 318): a pending item, never blocking, when a group's diffs add calls out of the process and
+    its Spec report has no failure-path verdict; None when every group with such calls has one."""
+    reads = sum(d.get("reads") or 0 for g, r in zip(groups, reports) if not r.get("failure_paths") for d in g)
+    if not reads:
+        return None
+    return {"type": "failure paths not recorded", "source": "reviewer", "reads": reads,
+            "problem": f"the package diffs add {reads} lines that read from outside the process, and the Spec review "
+                       "recorded no failure-path verdict on them"}
+
+
+def side_findings(found):
+    """Design 0095 (issue 315): the lint and security lines of a zone's suspects and the files they name, or None. A
+    missing symbol is left out: the package's code owes it, not the test."""
+    lines = [str(x) for x in (found.get("lines") or [] if isinstance(found, dict) else [])]
+    lines = [x for x in lines if x.startswith(("lint: ", "security: ")) and not MISSING_SYMBOL_RE.search(x)]
+    files = [f for f in found.get("files") or [] if any(f in x.replace("\\", "/") for x in lines)] if lines else []
+    return {"files": files, "lines": lines} if files else None
+
+
+def close_refused(output):
+    """Whether a close-stage found something the stage must not do, whatever state its agent reported."""
+    return any(x in str(output or "") for x in (OUTSIDE_ZONE, *OTHER_CLOSE_FAILURES))
 
 
 def weak_test(finding):

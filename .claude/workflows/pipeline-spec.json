@@ -450,6 +450,31 @@
               }
             }
           }
+        },
+        "failure_paths": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "read",
+              "verdict",
+              "file"
+            ],
+            "properties": {
+              "read": {
+                "type": "string"
+              },
+              "verdict": {
+                "type": "string"
+              },
+              "file": {
+                "type": "string"
+              },
+              "line": {
+                "type": "integer"
+              }
+            }
+          }
         }
       }
     },

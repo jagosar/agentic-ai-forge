@@ -134,6 +134,15 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.39.0": [
+        "Lint and security findings in the acceptance files and in QA's tests are repaired beside a package's fix cycle, "
+        "not only when no package is a suspect (#315).",
+        "A review of more than 4 packages or 1500 diff lines is split into groups of packages on both axes; "
+        "max_agent_calls counts the extra calls, so a tight budget on a large plan may need raising (#317).",
+        "docs.skipped says why the docs stage did not run (#316).",
+        "The Spec reviewer records a verdict per external read in review.failure_paths; none on a diff that adds such "
+        "reads is a non-blocking pending item (#318).",
+    ],
     "2.38.0": [
         "A failing test in a runner report that no package owns is attributed by the paths named anywhere in its "
         "failure text, not only its message's first line (#310).",

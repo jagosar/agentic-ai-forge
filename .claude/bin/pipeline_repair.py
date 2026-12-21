@@ -6,8 +6,13 @@ fix it, once per run; the acceptance suite must stay green and a clean-context r
 the test-author's diff. Both mirror agentic-implement.js. The mixin uses Pipeline's step, ok, seq, seq_retry,
 close_seq, call, stop, launch_wave and add_gate_denials; it never imports pipeline (no cycle).
 """
-from findings import blocks, mechanical_args, mechanical_key, owned
+from findings import (
+    blocks, docs_safe, docs_skip_reason, mechanical_args, mechanical_key, owned, split_by_owner, waiver_for,
+    with_fingerprints
+)
 from pipeline_parts import (
+    CALLERS_PROMPT, CALLERS_TRUNCATED, callers_of, close_refused, concern_ids, concern_verdicts, concerns_prompt,
+    diffs_read,     failure_path_item, group_suffix, merge_reviews, review_calls, review_groups, side_findings,
     AXES, AXIS_NAMES, LOST, RE_REVIEW_SCHEMA, REVIEW_SOURCES, WAVE_TAIL, VERIFY_HEAD, VERIFY_TAIL, acceptance_blocked,
     brief, compact,
     lines_json, pending_key, render
@@ -21,9 +26,16 @@ QA_NOT_OPENED = "the QA stage could not be opened to repair its tests"
 QA_REPAIR_WROTE = "files changed during the QA test repair outside its zone"
 AT_NOT_OPENED = "the acceptance stage could not be opened to repair its tests"
 AT_REPAIR_FAILED = "the test-author's repair of old tests did not pass the close of the acceptance stage"
+SIDE_REFUSED = "the close of the stage refused what the repair of its lint findings changed (see stages)"
+SIDE_REPAIR = ("Lint or security findings name tests of your zone, as JSON:\n{failing}\nFix each finding in the test "
+               "without changing what the test checks. Do not touch production code. Other tests may fail until the "
+               "packages' fix that follows: leave them, and do not repeat the rest of your work.")
+SIDES = (  # zone, its suspects, the stage, the agent, the run's record, the states of a finished and a failed repair
+    ("QA", "qa_suspects", "qa", "qa", "qa_test_repairs", "PASS", "pass", "fail"),
+    ("AT", "at_suspects", "acceptance", "test-author", "at_test_repairs", "DONE", "done@1 --fix", "blocker"))
 UNREAD_PROMPT = ("You left these package diffs unread, as JSON: {unread}. Read each one whole with the Read tool, "
                  "in parts of about 400 lines, report your findings on them and list them in diffs_read.")
-UNREAD_KEYS = ("findings", "diffs_read", "needs_validation", "concern_verdicts")
+UNREAD_KEYS = ("findings", "diffs_read", "needs_validation", "concern_verdicts", "failure_paths")
 DOC_CHECKS_PROMPT = ("Fix the documentation you wrote: the project's checks (lint, quality, the acceptance tests "
                      "that read your files) report these lines on your files, as JSON:\n{lines}\n"
                      "Change only what they name.")
@@ -60,21 +72,87 @@ class RepairMixin:
         found = lines_json((self.step(self.seq_retry(["at-lint"], "at-lint"), 0) or {}).get("output"))
         return list((found or {}).get("findings") or [])
 
-    def read_unread(self, post, spec_r, std_r, prompts):
-        """Design 0090 (issue 249): each axis that left package diffs of `open-stage review` unread reads them once
-        more; what stays unread is a high pending item, so the run never ends OK. Returns the merged reports."""
-        opened = lines_json(post[1]["output"]) if len(post) > 1 and post[1] else None
-        diffs = [d.get("path") for d in (opened or {}).get("diffs") or [] if isinstance(d, dict)]
-        self.unread_pending = []
-        axes = ((spec_r, "reviewer", prompts[0]), (std_r, "standards-reviewer", prompts[1]))
-        merged = self.parallel([lambda r=r, a=a, p=p: self._read_unread(r, a, diffs, p) for r, a, p in axes])
-        self.run["pending"] = self.pending_now()
-        return merged
+    def review(self, post):
+        """Both axes in parallel, one verifier per finding that blocks, the record per axis (never reranked).
+        Returns {"confirmed": [...]} or {"stopped": <result>}."""
+        self.phase("Review")
+        found, truncated = callers_of(post[2] if len(post) > 2 else None)
+        callers = ("" if not found else render(CALLERS_PROMPT, items=compact(found),
+                                               truncated=CALLERS_TRUNCATED if truncated else ""))
+        first = self._first_reviews(post, callers)
+        if isinstance(first, dict):
+            return {"stopped": first}
+        spec_r, std_r = first
+        self.concern_pending = concern_verdicts(self.concern_pending, spec_r.get("concern_verdicts"),
+                                                spec_r["findings"])
+        waivers = self.plan.get("waivers") or []
+        marked = with_fingerprints([{**f, "axis": "spec"} for f in spec_r["findings"]]
+                                   + [{**f, "axis": "standards"} for f in std_r["findings"]])
+        axes = {"spec": marked[:len(spec_r["findings"])], "standards": marked[len(spec_r["findings"]):]}
+        own = lambda items: owned(items, self.plan.get("owners"), self.plan.get("root"))  # noqa: E731 - issue 159
+        waived = own([{**f, "waiver": w["reason"]} for f in axes["standards"] for w in [waiver_for(f, waivers)] if w])
+        graves = [f for f in axes["spec"] + axes["standards"] if blocks(f, self.blocking, waivers)]
+        ask = lambda f: self.call("verifier", f"verify {f['file']}", render(self.prompts["verifier"],  # noqa: E731
+                                  finding=compact(f)), "REVIEW", model=self.plan.get("verifier_model"))
+        verdicts = self.parallel([lambda f=f: ask(f) for f in graves])
+        # Only a confident refutation dismisses a finding: uncertainty never downgrades a blocker.
+        refuted = [f for f, vd in zip(graves, verdicts)
+                   if vd and vd.get("is_real") is False and vd.get("confidence", 0) >= self.refute_confidence]
+        record = {}
+        for axis, items in axes.items():
+            mine = [f for f in graves if f["axis"] == axis]
+            confirmed = split_by_owner([f for f in mine if f not in refuted], self.plan.get("owners"),
+                                       self.plan.get("root"))
+            record[axis] = {"confirmed": confirmed, "refuted": own([f for f in mine if f in refuted]),
+                            "advisory": own([f for f in items if f not in graves and not waiver_for(f, waivers)])}
+        record["standards"]["waived"] = waived
+        self.run["review"] = {"scoped": False, **record, **{k: record["spec"][k] + record["standards"][k]
+                                                            for k in ("confirmed", "refuted", "advisory")},
+                              "waived": waived, "opened": self.ok(post[1] if len(post) > 1 else None),
+                              "callers": len(found), "diffs_read": diffs_read(spec_r, std_r),
+                              "failure_paths": spec_r.get("failure_paths") or []}
+        self.needs_review = [self.needs_item("reviewer", i) for i in spec_r.get("needs_validation") or []]
+        return self.close_review({axis: record[axis]["confirmed"] for axis in AXES})
 
-    def _read_unread(self, report, agent_type, diffs, first):
+    def most_groups(self):
+        """The groups of a review the budget pays for, with QA and the docs after it; None without a budget."""
+        most = self.plan.get("max_agent_calls")
+        return None if most is None else max(1, (most - self.run["agent_calls"] - 1 - bool(self.plan.get("docs"))) // 2)
+
+    def _first_reviews(self, post, callers):
+        """Design 0095 (issue 317): each axis's reports, one call per group of packages, each group's unread diffs read
+        once more, merged; or a stop when a reviewer returns nothing. Returns (spec, standards) or the stop."""
+        opened = lines_json(post[1]["output"]) if len(post) > 1 and post[1] else None
+        diffs = [d for d in (opened or {}).get("diffs") or [] if isinstance(d, dict)]
+        groups, seen = review_groups(diffs, self.most_groups()), {d.get("wp") for d in diffs}
+        loose = {c["wp"] for c in concern_ids(self.concern_pending)} - seen  # no diff: the first group shows them
+        calls = []
+        for axis in ("reviewer", "standards-reviewer"):
+            for n, group in enumerate(groups, 1):
+                wps = None if len(groups) == 1 else {d["wp"] for d in group} | (loose if n == 1 else set())
+                base = (render(self.prompts["reviewer"], concerns=concerns_prompt(self.concern_pending, wps),
+                               callers=callers) if axis == "reviewer"
+                        else render(self.prompts["standards_reviewer"], rules=self.rules))
+                calls.append((axis, axis + (f" (group {n})" if len(groups) > 1 else ""),
+                              [d.get("path") for d in group], base + group_suffix(groups, group)))
+        reports = self.parallel([lambda c=c: self.call(c[0], c[1], c[3], "REVIEW") for c in calls])
+        for axis, name in (("reviewer", "the reviewer"), ("standards-reviewer", "the standards reviewer")):
+            if any(not r for r, c in zip(reports, calls) if c[0] == axis):
+                return self.stop("review", f"{name} returned no report")
+        self.unread_pending = []
+        read = self.parallel([lambda r=r, c=c: self._read_unread(r, *c) for r, c in zip(reports, calls)])
+        spec, standards = merge_reviews(read[:len(groups)]), merge_reviews(read[len(groups):])
+        item = failure_path_item(groups, read)
+        self.unread_pending += [item] if item else []
+        self.run["pending"] = self.pending_now()
+        return spec, standards
+
+    def _read_unread(self, report, agent_type, label, diffs, first):
+        """Design 0090 (issue 249): the diffs of its group a reviewer left unread, read once more; what stays unread is
+        a high pending item, so the run never ends OK. Returns the merged report."""
         unread = [p for p in diffs if not has_read(report, p)]
         prompt = f"{first}\n\n{UNREAD_PROMPT.format(unread=compact(unread))}"  # the first review's context too
-        again = self.call(agent_type, f"{agent_type} (unread diffs)", prompt, "REVIEW") if unread else None
+        again = self.call(agent_type, f"{label} (unread diffs)", prompt, "REVIEW") if unread else None
         merged = dict(report, **{k: (report.get(k) or []) + (again.get(k) or []) for k in UNREAD_KEYS}) if again \
             else report
         left = [p for p in diffs if not has_read(merged, p)]
@@ -128,7 +206,8 @@ class RepairMixin:
         if most is None:
             return True
         later = sum(len(ids) for w, ids in self.plan["work_packages"].items() if int(w) > int(wave))
-        needed = 1 + len(blocked) + later + len(AXES) + 1 + (1 if self.plan.get("docs") else 0)
+        docs = 1 if self.plan.get("docs") else 0
+        needed = 1 + len(blocked) + later + review_calls(len(self.plan["wave_of"])) + 1 + docs
         return needed <= most - self.run["agent_calls"]
 
     def test_file_findings(self, confirmed):
@@ -227,6 +306,38 @@ class RepairMixin:
     def fits_qa_repair(self):
         most = self.plan.get("max_agent_calls")
         return most is None or 2 + (1 if self.plan.get("docs") else 0) <= most - self.run["agent_calls"]
+
+    def docs_now(self, impl, qa_status):
+        """Whether the docs stage runs at the run's end; when it does not, the result says why (design 0095, #316)."""
+        run = self.run
+        docs = self.plan.get("docs") and (run["result"] == "OK" or docs_safe(impl, qa_status, run["pending"],
+                                                                             self.blocking))
+        if self.plan.get("docs") and not docs:
+            run["docs"] = {"skipped": docs_skip_reason(impl, qa_status, run["pending"], self.blocking)}
+        return docs
+
+    def side_repairs(self, verification, eligible):
+        """Design 0095 (issue 315): beside a package fix cycle, the lint and security findings in the tests of QA and of
+        the acceptance zone go back to their agents, each zone once per run and only while the cycle still fits the
+        budget. The closes run no test: the packages' defect may fail them, and the cycle's verification judges. A
+        test that fails for its own reasons waits for that verification. Returns a stop, or None."""
+        most = self.plan.get("max_agent_calls")
+        for zone, key, stage, agent, record, good, passed, failed in SIDES:
+            found = side_findings((verification or {}).get(key))
+            fits = most is None or self.cycle_cost(eligible) + 1 <= most - self.run["agent_calls"]
+            if not found or zone in self.side_repaired or not fits:
+                continue
+            self.side_repaired.add(zone)
+            if not self.ok(self.step(self.seq_retry([f"open-stage {stage}"], f"open-stage {stage}"), 0)):
+                return self.stop("verification", QA_NOT_OPENED if zone == "QA" else AT_NOT_OPENED)
+            report = self.call(agent, f"{agent} (lint repair)", render(SIDE_REPAIR, failing=compact(found)), zone)
+            status = report.get("status") if isinstance(report, dict) else None
+            cmd = f"close-stage {stage} {zone}={passed if status == good else failed}"
+            close = self.step(self.close_seq([cmd], f"close-stage {stage}"), 0)
+            self.run[record].append({"files": found["files"], "status": status})
+            if not close or close_refused(close["output"]):
+                return self.stop("verification", SIDE_REFUSED)
+        return None
 
     def repair_qa_tests(self, verification):
         """A failing test of QA's zone goes back to QA once per run (design 0062, issue 220): ("again", post) after
