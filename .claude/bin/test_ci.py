@@ -54,10 +54,12 @@ class CiTests(unittest.TestCase):
 
     def test_the_history_job_checks_on_a_full_clone_and_the_others_stay_shallow(self):
         job = block(self.ci, r"^  history:")
-        for needle in (GUARD, "fetch-depth: 0", "persist-credentials: false", "agentic.py flow-history --check"):
+        for needle in (GUARD, "fetch-depth: 0", "persist-credentials: false", "agentic.py flow-history --check",
+                       "agentic.py version-check"):
             self.assertIn(needle, job)
         for name in ("test", "installed", "plugin"):
             self.assertNotIn("fetch-depth", block(self.ci, rf"^  {name}:"))
+            self.assertNotIn("version-check", block(self.ci, rf"^  {name}:"))
         paths = re.findall(r"^\s*paths:\s*\[(.*)\]", self.ci, re.M)
         self.assertEqual(len(paths), 2)
         for line in paths:
@@ -91,9 +93,12 @@ class ReleaseWorkflowTests(unittest.TestCase):
 
     def test_nothing_is_tagged_before_the_checks(self):
         order = [self.text.find(s) for s in ("already exists", "agentic.py flow-history --check",
+                                             "agentic.py version-check",
                                              "agentic.py release-notes", "gh release create")]
         self.assertTrue(all(i >= 0 for i in order), order)
         self.assertEqual(order, sorted(order))
+        step = self.text[:self.text.find("agentic.py version-check")].rsplit("- name:", 1)[1]
+        self.assertIn("steps.tag.outputs.exists != 'true'", step)
 
 
 if __name__ == "__main__":

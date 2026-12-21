@@ -358,3 +358,24 @@ def flow_history_check():
     except ValueError as e:
         die(f"flow-history: {e}")
     return {"ok": not missing, "tags": len(tags), "pending": pending, "missing": missing}
+
+
+def version_check():
+    """Maintainers: whether plugin.json's version is the one its release notes call for after the newest published one
+    (design 0096, issue 322). Writes nothing. The summary."""
+    upgrade = sibling("upgrade")
+    version, key = flow_version(), upgrade.version_key
+    try:
+        upgrade.require_full_history(SOURCE_ROOT)
+    except ValueError as e:
+        die(f"version-check: {e}")
+    tags = [t[len(upgrade.TAG_PREFIX):] for t in upgrade.release_tags(SOURCE_ROOT)]
+    if key(version) is None or not tags:
+        die(f"version-check: needs a version in plugin.json (it has {version}) and the {upgrade.TAG_PREFIX}* tags")
+    floor = max(key(version), key(upgrade.BUMP_SINCE))
+    problems = [f"NOTES has an entry for {v}, but plugin.json says {version}: bump it" for v in upgrade.NOTES
+                if key(v) > floor]
+    pending = version not in tags
+    if pending:
+        problems += upgrade.bump_problems(version, tags[-1], upgrade.NOTES.get(version))
+    return {"ok": not problems, "version": version, "last": tags[-1], "pending": pending, "problems": problems}

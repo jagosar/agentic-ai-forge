@@ -134,6 +134,12 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.40.0": [
+        "feat: the flow's versions follow a written SemVer criterion, measured by what upgrading asks of a project, "
+        "and each release note starts with fix:, feat: or breaking: (#322).",
+        "feat: maintainers: `agentic.py version-check`, run by CI, fails when the version is not exactly the next one "
+        "for its notes' strongest prefix. Projects see no change (#322).",
+    ],
     "2.39.0": [
         "Lint and security findings in the acceptance files and in QA's tests are repaired beside a package's fix cycle, "
         "not only when no package is a suspect (#315).",

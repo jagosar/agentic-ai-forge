@@ -105,11 +105,24 @@ claude --plugin-dir /path/to/agentic-flow
 
 A version is published by merging the pull request that bumps it: no second pull request, no release made by hand.
 
-1. In the pull request, bump `version` in `.claude-plugin/plugin.json` (the version lives only there; the marketplace entry does not repeat it) and add its entry to `NOTES` in `.claude/bin/upgrade.py`: what changed for projects, one sentence per change. Those notes become the release's description. If the release adds its own `.claude/bin/test_acceptance_*.py`, move the previous release's unique checks into the unit suites and delete that file: only the current release's acceptance file may stay. Preview the notes with:
+The number follows SemVer, measured by what happens to a repo that upgrades. The largest change of the release decides:
+
+| Bump | Prefix of the note | When |
+|---|---|---|
+| **MAJOR** | `breaking:` | Upgrading needs a manual step: a command is removed, the format of `agentic.json` or `architecture.md` changes, or a plan that was valid now fails |
+| **MINOR** | `feat:` | A new capability, command, field, warning or phase, with no manual step. A dated rule (`RULES_SINCE`) is one: it binds only new plans |
+| **PATCH** | `fix:` | Bug fixes only, nothing new |
+
+Publish one release per lot, and at most one release a day. The exception: a fix for something that blocks a consumer repository ships as a PATCH right away.
+
+1. In the pull request, bump `version` in `.claude-plugin/plugin.json` (the version lives only there; the marketplace entry does not repeat it) and add its entry to `NOTES` in `.claude/bin/upgrade_notes.py`: what changed for projects, one sentence per change, each with its prefix. Those notes become the release's description. If the release adds its own `.claude/bin/test_acceptance_*.py`, move the previous release's unique checks into the unit suites and delete that file: only the current release's acceptance file may stay. Preview the notes with:
 
    ```bash
    python3 .claude/bin/agentic.py release-notes
+   python3 .claude/bin/agentic.py version-check   # exit 0 when the version is exactly the next one for those prefixes
    ```
+
+   CI runs `version-check` too. It needs a full clone with the tags, and it does not judge the versions up to `BUMP_SINCE` in `.claude/bin/upgrade.py`, whose notes have no prefix.
 
 2. If the release changes the flow's code or prompts, check `.claude/flow-budget.json`: `python3 -m unittest discover -s .claude/bin -p test_lean.py` names a measure past its budget, or more than 5 % below it. Write the new numbers and a `why` in that file, in the same pull request.
 
@@ -122,9 +135,9 @@ A version is published by merging the pull request that bumps it: no second pull
 
    The `history` check of the pull request fails until you do, and again if `main` changes a shipped file afterwards: regenerate and commit once more.
 
-4. Merge. The `agentic-flow-release` workflow checks the history again, creates the `agentic-flow--v<version>` tag on the merge commit and the GitHub release, titled `agentic-flow <version>`, with the notes of step 1. A merge that does not change the version publishes nothing.
+4. Merge. The `agentic-flow-release` workflow checks the history and the version again, creates the `agentic-flow--v<version>` tag on the merge commit and the GitHub release, titled `agentic-flow <version>`, with the notes of step 1. A merge that does not change the version publishes nothing.
 
-5. If the workflow fails, fix the cause in a new pull request and publish with **Run workflow** in the repository's Actions tab, on `agentic-flow-release`. Nothing is tagged until every check passes.
+5. If the workflow fails, fix the cause in a new pull request and publish with **Run workflow** in the repository's Actions tab, on `agentic-flow-release`. Nothing is tagged until every check passes. Publish it before you bump again: `version-check` counts from the last published version.
 
 CI already validates the plugin on every pull request; to check it locally, run `claude plugin validate --strict .`.
 

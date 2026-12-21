@@ -1,6 +1,6 @@
 # Publishes a version of agentic-flow from the merge that bumps it: when .claude-plugin/plugin.json on main carries a
 # version with no agentic-flow--v<version> tag, it checks that the flow history recognises every published version and
-# this one, takes the release notes from upgrade.NOTES and creates the tag and the GitHub release on the checked commit.
+# this one and that the version is the one its notes call for, takes the release notes from upgrade.NOTES and creates the tag and the GitHub release on the checked commit.
 # A push that does not change the version finds its tag and does nothing. "Run workflow" retries a failed release.
 #
 # Hardened: actions pinned by SHA, write permission only on the job, no credentials persisted in the checkout, no
@@ -49,6 +49,9 @@ jobs:
       - name: The flow history covers every published version and this one
         if: steps.tag.outputs.exists != 'true'
         run: python .claude/bin/agentic.py flow-history --check
+      - name: The version matches its release notes
+        if: steps.tag.outputs.exists != 'true'
+        run: python .claude/bin/agentic.py version-check
       - name: Release notes from upgrade.NOTES
         if: steps.tag.outputs.exists != 'true'
         env:

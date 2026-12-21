@@ -70,6 +70,8 @@ Subcommands:
   flow-history [--check]
                       Maintainers: writes .claude/flow-history.json, every content the flow ever shipped, from git.
                       --check writes nothing: exit 3 if a published version (or plugin.json's untagged one) is missing.
+  version-check
+                      Maintainers: fails when plugin.json is not the next version for its notes' strongest prefix.
   release-notes [VERSION]
                       Maintainers: the upgrade notes of VERSION (plugin.json's by default) as a Markdown list.
   doctor [--fix]      JSON: what the flow left stale in this project; each finding is auto (--fix repairs it), route
@@ -142,6 +144,7 @@ from stage import (  # noqa: E402
 )
 from installer import (  # noqa: E402
     RESULT_FILE, flow_history, flow_history_check, flow_version, install, merge_settings, sync_permissions, update,
+    version_check,
 )
 from launch import (  # noqa: E402
     load_spec, pipeline_plan, render_prompt, run_acceptance, run_docs, run_pipeline, run_qa,
@@ -614,6 +617,14 @@ def cmd_flow_history(args):
     return 0 if summary["ok"] else 3
 
 
+def cmd_version_check(args):
+    if args:
+        die("Uso: version-check")
+    summary = version_check()
+    print(json.dumps(summary, ensure_ascii=False))
+    return 0 if summary["ok"] else 3
+
+
 def cmd_release_notes(args):
     if len(args) > 1:
         die("Uso: release-notes [VERSION]")
@@ -701,6 +712,7 @@ COMMANDS = {
     "mechanical": cmd_mechanical,
     "docs-check": cmd_docs_check,
     "install": cmd_install, "update": cmd_update, "flow-history": cmd_flow_history, "release-notes": cmd_release_notes,
+    "version-check": cmd_version_check,
     "at-lint": cmd_at_lint, "plan-round": cmd_plan_round,
     "run-acceptance": cmd_run_acceptance, "run-review": cmd_run_review, "acceptance": cmd_acceptance,
     "suite": cmd_suite,
@@ -714,7 +726,7 @@ COMMANDS = {
 TIMED_COMMANDS = SEQ_COMMANDS | {"suite"}
 
 # They act on their target and the source, never on ROOT.
-ROOT_FREE_COMMANDS = {"install", "update", "flow-history", "release-notes"}
+ROOT_FREE_COMMANDS = {"install", "update", "flow-history", "release-notes", "version-check"}
 
 
 def main():

@@ -135,6 +135,9 @@ jobs:
           python-version: "3.12"
       - name: Flow history covers every published version
         run: python .claude/bin/agentic.py flow-history --check
+      # The version follows the notes' prefixes (docs/how-to/plugin.md, "Publish a version"). It needs the tags too.
+      - name: The version matches its release notes
+        run: python .claude/bin/agentic.py version-check
 
   plugin:
     if: github.repository == 'jagosar/agentic-ai-forge'
