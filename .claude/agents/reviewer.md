@@ -96,6 +96,14 @@ Some claims the code alone cannot settle. They go in `needs_validation`, not in 
 
 Each item names the `claim` (what would be wrong if the fact holds), the exact missing `fact`, and `how_to_check` it in one safe step. It carries no severity, and it never blocks: the person checks the fact.
 
+# Failure paths
+
+Return one item in `failure_paths` for each read from outside the process that the diffs add or change (a subprocess, ssh, adb, the network, a file another tool writes): `read` (what is read), `verdict` (in one line: what the code returns and the user sees when it fails, times out or prints nothing, and whether that differs from a real empty result), `file` and `line`. Return the item when the path is right too: it is the trace that you checked it. A wrong one is also a finding.
+
+# A review split by package
+
+When your prompt names the packages to review, review only those: read their diffs, list only those in `diffs_read`, and report findings on them, and on the unowned files when the prompt gives you those too. Other calls cover the rest. Read any other file you need to judge them.
+
 # Implementers' concerns
 
 When your prompt lists the implementers' concerns about their own work, each with an `id` (`C1`, `C2`...), return one item per concern in `concern_verdicts`: `id`, `verdict` and `evidence`.
@@ -112,4 +120,4 @@ When your prompt is a re-review, it gives the findings confirmed before a fix, e
 
 # Report (final answer, under 400 words)
 
-JSON that follows the schema your launcher gives you: `status` (`FAIL` only if there is a critical or high finding with proof, else `PASS`); `findings`, each with `tier`, `severity`, `provenance`, `wp`, `file`, `line`, `problem`, `evidence`, `fix` and `if_skipped` (one finding per package: a problem that spans files owned by different packages is reported once per owning package, each with its own `wp` and `file`, and its evidence names whole paths); `needs_validation` (the list above, or `[]`); `concern_verdicts` (when your prompt lists concerns); and `not_checked` (what you did not check, skipped, or see as a risk; `[]` when nothing).
+JSON that follows the schema your launcher gives you: `status` (`FAIL` only if there is a critical or high finding with proof, else `PASS`); `findings`, each with `tier`, `severity`, `provenance`, `wp`, `file`, `line`, `problem`, `evidence`, `fix` and `if_skipped` (one finding per package: a problem that spans files owned by different packages is reported once per owning package, each with its own `wp` and `file`, and its evidence names whole paths); `needs_validation` (the list above, or `[]`); `concern_verdicts` (when your prompt lists concerns); `failure_paths` (one per external read, or `[]`); and `not_checked` (what you did not check, skipped, or see as a risk; `[]` when nothing).

@@ -71,6 +71,8 @@ const REVIEW_SCHEMA = obj(['status', 'findings', 'needs_validation', 'not_checke
   status: { type: 'string', enum: ['PASS', 'FAIL'] },
   findings: { type: 'array', items: obj(['tier', 'severity', 'provenance', 'wp', 'file', 'problem', 'evidence', 'fix', 'if_skipped'], { tier: JUDGE_TIER, severity: SEVERITY, wp: { type: 'string' }, file: { type: 'string' }, line: { type: 'integer' }, problem: { type: 'string' }, evidence: { type: 'string' }, fix: { type: 'string' }, if_skipped: { type: 'string' }, provenance: PROVENANCE }) },
   needs_validation: NEEDS_VALIDATION, not_checked: NOT_CHECKED, diffs_read: DIFFS_READ,
+  failure_paths: { type: 'array', items: obj(['read', 'verdict', 'file'], { read: { type: 'string' },
+    verdict: { type: 'string' }, file: { type: 'string' }, line: { type: 'integer' } }) },
   concern_verdicts: { type: 'array', items: obj(['id', 'verdict', 'evidence'], { id: { type: 'string' },
     verdict: { type: 'string', enum: ['confirmed', 'dismissed'] }, evidence: { type: 'string' } }) },
 })
@@ -195,6 +197,21 @@ const blocks = (f, waivers) => {
 // findings.py's docs_safe: only reflex items keep the run from OK, so the docs run and it stays REVIEW (design 0060).
 const docsSafe = (implDefects, qaStatus, pending) => qaStatus !== 'BLOCKER' &&
   implDefects.every(d => tierOf(d) === 'reflex') && pending.every(p => !blocks(p) || tierOf(p) === 'reflex')
+// findings.docs_skip_reason: why docsSafe is false, null when it is true (design 0095, #316).
+const docsSkipReason = (implDefects, qaStatus, pending) => {
+  if (qaStatus === 'BLOCKER') return 'QA blocker'
+  const names = list => [...new Set(list.map(String))].sort().join(', ')
+  const wps = names(implDefects.filter(d => tierOf(d) !== 'reflex').map(d => d.wp))
+  if (wps) return `open implementation defects: ${wps}`
+  const types = names(pending.filter(p => blocks(p) && tierOf(p) !== 'reflex').map(p => p.type))
+  return types ? `blocking pending: ${types}` : null
+}
+// RepairMixin.docs_now: whether the docs stage runs at the run's end; when it does not, the result says why.
+const docsNow = (open, qaStatus) => {
+  const docs = plan.docs && (run.result === 'OK' || docsSafe(open, qaStatus, run.pending))
+  if (plan.docs && !docs) run.docs = { skipped: docsSkipReason(open, qaStatus, run.pending) }
+  return docs
+}
 const textSum = text => {
   let sum = 0
   for (const ch of text) sum = (sum + ch.codePointAt(0)) % 1000000007
@@ -510,8 +527,10 @@ const CONCERNS_PROMPT = '\nThe implementers finished with these concerns about t
   'A concern you cannot settle either way gets no verdict: it goes to a person.'
 const concernIds = pending => pending.filter(p => p.type === 'concern' && !('verdict' in p))
   .map((p, n) => ({ id: `C${n + 1}`, wp: p.wp, problem: p.problem }))
-const concernsPrompt = (pending, ids = JSON.stringify(concernIds(pending))) =>
-  (ids === '[]' ? '' : CONCERNS_PROMPT.replace('%s', () => ids))
+const concernsPrompt = (pending, wps = null) => {  // wps: only those packages' concerns, with their ids (0095)
+  const ids = JSON.stringify(concernIds(pending).filter(c => !wps || wps.has(c.wp)))
+  return ids === '[]' ? '' : CONCERNS_PROMPT.replace('%s', () => ids)
+}
 const concernVerdicts = (pending, verdicts, findings = []) => {
   const found = new Set(findings.map(f => f && f.wp))
   const given = Object.fromEntries((Array.isArray(verdicts) ? verdicts : []).map(v => [v && v.id, v]))
@@ -839,7 +858,8 @@ const fitsRepair = (wave, blocked) => {
   if (most === null || most === undefined) return true
   const later = Object.entries(plan.work_packages).filter(([w]) => Number(w) > Number(wave))
     .reduce((n, [, ids]) => n + ids.length, 0)
-  return 1 + blocked.length + later + AXES.length + 1 + (plan.docs ? 1 : 0) <= most - run.agent_calls
+  const after = reviewCalls(Object.keys(plan.wave_of).length) + 1 + (plan.docs ? 1 : 0)
+  return 1 + blocked.length + later + after <= most - run.agent_calls
 }
 const NOT_REPAIRED = 'the test-author could not repair the acceptance tests'
 const WAVE_STOPPED = 'the wave ended with blockers, missing reports or writes outside ownership'
@@ -1004,18 +1024,22 @@ const budgetAtStart = () => {
   const wave0 = (startWave === null || amended.length) && plan.acceptance && plan.type !== 'refactor' ? 2 : 0
   const packages = Object.entries(firstWaveOnly(plan.work_packages))
     .filter(([w]) => startWave === null || Number(w) >= startWave).reduce((n, [, wps]) => n + wps.length, 0)
-  const minimum = wave0 + packages + 2 + 1 + (plan.docs ? 1 : 0)
+  const minimum = wave0 + packages + reviewCalls(Object.keys(plan.wave_of).length) + 1 + (plan.docs ? 1 : 0)
   if (minimum <= most) return null
   return stop('budget', `the budget of ${most} agent calls cannot fund the run: it needs at least ${minimum}`)
+}
+// The agent calls a fix cycle of these defects takes, with the review, QA and docs after it.
+const cycleCost = defects => {
+  const packages = Object.keys(groupByWp(defects)), scope = new Set([...packages, ...fixedSinceReview])
+  const reviewers = !reviewed ? reviewCalls(Object.keys(plan.wave_of).length)
+    : AXES.filter(axis => lastConfirmed[axis].some(f => scope.has(f.wp))).length
+  return packages.length + reviewers + 1 + (plan.docs ? 1 : 0)
 }
 // A stop, with the cycle's defects in pending, when the cycle and the review and QA after it do not fit.
 const budgetForCycle = defects => {
   const most = plan.max_agent_calls
   if (most === null || most === undefined) return null
-  const packages = Object.keys(groupByWp(defects))
-  const scope = new Set([...packages, ...fixedSinceReview])
-  const reviewers = !reviewed ? AXES.length : AXES.filter(axis => lastConfirmed[axis].some(f => scope.has(f.wp))).length
-  const needed = packages.length + reviewers + 1 + (plan.docs ? 1 : 0)
+  const needed = cycleCost(defects)
   const left = most - run.agent_calls
   if (needed <= left) return null
   run.pending = [...run.pending, ...defects.map(d => ({ type: 'over budget', ...d }))]
@@ -1059,22 +1083,85 @@ const UNREAD_PROMPT = 'You left these package diffs unread, as JSON: %s. Read ea
   'in parts of about 400 lines, report your findings on them and list them in diffs_read.'
 const hasRead = (r, p) => (r.diffs_read || []).some(x => ('/' + String(x).replace(/\\/g, '/')).endsWith('/' + p))
 const unreadOf = (r, diffs) => diffs.map(d => d.path).filter(p => !hasRead(r, p))
-const readUnread = async (r, agentType, schema, diffs, first) => {
+const readUnread = async (r, agentType, schema, diffs, first, label) => {
   const unread = unreadOf(r, diffs)
   const again = unread.length ? await report(`${first}\n\n${UNREAD_PROMPT.replace('%s', JSON.stringify(unread))}`,
-    { agentType, label: `${agentType} (unread diffs)`, schema }) : null
+    { agentType, label: `${label} (unread diffs)`, schema }) : null
   const both = k => [...(r[k] || []), ...((again && again[k]) || [])]
   const merged = again ? { ...r, findings: both('findings'), diffs_read: both('diffs_read'),
-    needs_validation: both('needs_validation'), concern_verdicts: both('concern_verdicts') } : r
+    needs_validation: both('needs_validation'), concern_verdicts: both('concern_verdicts'),
+    failure_paths: both('failure_paths') } : r
   const left = unreadOf(merged, diffs)
   if (left.length) unreadPending.push({ type: 'review unread', severity: 'high', source: agentType,
     problem: `${agentType} did not read these package diffs: ${left.join(', ')}`, diffs: left })
   return merged
 }
+// pipeline_parts.review_calls, review_groups, group_suffix, merge_reviews, failure_path_item (design 0095, #317, #318):
+// a reviewer does not read a large plan whole, so each axis reviews it in groups of packages.
+const REVIEW_GROUP_WPS = 4, REVIEW_GROUP_LINES = 1500
+const GROUP_PROMPT = '\nThis review is split by package: review only {wps} in this call, and read their diffs: ' +
+  '{paths}. Other calls cover the other packages.'
+const MERGED_KEYS = ['findings', 'diffs_read', 'needs_validation', 'concern_verdicts', 'failure_paths']
+function reviewCalls(packages) { return 2 * Math.max(1, Math.ceil(packages / REVIEW_GROUP_WPS)) }
+const reviewGroups = (diffs, most = null) => {  // most: the groups the budget pays for; more are joined into it
+  const groups = [[]]
+  for (const d of diffs) {
+    const last = groups[groups.length - 1], lines = last.reduce((n, x) => n + (x.lines || 0), d.lines || 0)
+    if (last.length && (last.length >= REVIEW_GROUP_WPS || lines > REVIEW_GROUP_LINES)) groups.push([d])
+    else last.push(d)
+  }
+  if (most === null || groups.length <= most) return groups
+  const size = Math.ceil(diffs.length / most)
+  return Array.from({ length: Math.ceil(diffs.length / size) }, (_, i) => diffs.slice(i * size, (i + 1) * size))
+}
+const mostGroups = () => (plan.max_agent_calls == null ? null
+  : Math.max(1, Math.floor((plan.max_agent_calls - run.agent_calls - 1 - (plan.docs ? 1 : 0)) / 2)))
+const UNOWNED_PROMPT = ' Review also the changed files that belong to no package, such as the acceptance tests: git ' +
+  'status shows them.'  // the first group's, so no change goes unreviewed
+const groupSuffix = (groups, group) => (groups.length === 1 ? ''
+  : GROUP_PROMPT.replace('{wps}', () => JSON.stringify(group.map(d => d.wp)))
+    .replace('{paths}', () => JSON.stringify(group.map(d => d.path))) + (group === groups[0] ? UNOWNED_PROMPT : ''))
+const mergeReviews = reports => (reports.length === 1 ? reports[0] : {
+  ...reports[0], ...Object.fromEntries(MERGED_KEYS.map(k => [k, reports.flatMap(r => r[k] || [])])),
+  status: reports.some(r => r.status === 'FAIL') ? 'FAIL' : 'PASS' })
+const failurePathItem = (groups, reports) => {  // per group: one group's verdicts never hide another's missing ones
+  const silent = groups.filter((g, i) => !(reports[i].failure_paths || []).length)
+  const reads = silent.flat().reduce((n, d) => n + (d.reads || 0), 0)
+  return !reads ? null : { type: 'failure paths not recorded', source: 'reviewer', reads,
+    problem: `the package diffs add ${reads} lines that read from outside the process, and the Spec review ` +
+      'recorded no failure-path verdict on them' }
+}
+// RepairMixin._first_reviews: one call per axis and group, each group's unread diffs read once more, merged.
+const firstReviews = async (post, callers) => {
+  const diffs = ((post[1] && lastJson(post[1].output)) || {}).diffs || []
+  const groups = reviewGroups(diffs, mostGroups()), seen = new Set(diffs.map(d => d.wp))
+  const loose = concernIds(concernPending).map(c => c.wp).filter(wp => !seen.has(wp))  // no diff: the first group
+  const std = 'Review the integrated code against section 7 of architecture.md and the rules below. Report only ' +
+    'breaches of a written rule: name it in "rule".' + RULES
+  const calls = ['reviewer', 'standards-reviewer'].flatMap(axis => groups.map((group, n) => {
+    const wps = groups.length === 1 ? null : new Set([...group.map(d => d.wp), ...(n ? [] : loose)])
+    const base = axis === 'reviewer' ? 'Review the integrated code according to architecture.md.' + callers +
+      concernsPrompt(concernPending, wps) : std
+    return { axis, schema: axis === 'reviewer' ? REVIEW_SCHEMA : STANDARDS_SCHEMA, group,
+      label: axis + (groups.length > 1 ? ` (group ${n + 1})` : ''), prompt: base + groupSuffix(groups, group) }
+  }))
+  const reports = await parallel(calls.map(c => () =>
+    report(c.prompt, { agentType: c.axis, label: c.label, schema: c.schema })))
+  for (const [axis, name] of [['reviewer', 'the reviewer'], ['standards-reviewer', 'the standards reviewer']]) {
+    const lost = calls.some((c, i) => c.axis === axis && !reports[i])
+    if (lost) return { stopped: stop('review', `${name} returned no report`) }
+  }
+  unreadPending.length = 0
+  const read = await parallel(calls.map((c, i) => () =>
+    readUnread(reports[i], c.axis, c.schema, c.group, c.prompt, c.label)))
+  const spec = mergeReviews(read.slice(0, groups.length)), item = failurePathItem(groups, read)
+  if (item) unreadPending.push(item)
+  run.pending = pendingNow()
+  return { spec, standards: mergeReviews(read.slice(groups.length)) }
+}
 // Both reviewers in parallel, one verifier per finding that blocks, the record per axis (never reranked).
 const fullReview = async post => {
   phase('Review')
-  const concerns = concernsPrompt(concernPending)  // design 0094: only concerns still without a verdict
   // What the `callers` step reported: the lines outside the diff that use a changed public symbol; [] when the step is
   // missing, failed or is not its JSON.
   const foundCallers = post[2] ? lastJson(post[2].output) : null
@@ -1082,19 +1169,9 @@ const fullReview = async post => {
   const callers = callerItems.length
     ? `\nCallers, outside the diff, of the public symbols this change defines or modifies (the reviewer must read them), as JSON:\n${JSON.stringify(callerItems)}\nA change that breaks one of them is a finding on the package that owns the changed symbol, even though the caller's file was not touched.${foundCallers.truncated ? CALLERS_TRUNCATED : ''}`
     : ''
-  const specPrompt = 'Review the integrated code according to architecture.md.' + callers + concerns
-  const stdPrompt = 'Review the integrated code against section 7 of architecture.md and the rules below. Report only breaches of a written rule: name it in "rule".' + RULES
-  const [specFirst, stdFirst] = await parallel([
-    () => report(specPrompt, { agentType: 'reviewer', label: 'reviewer', schema: REVIEW_SCHEMA }),
-    () => report(stdPrompt, { agentType: 'standards-reviewer', label: 'standards-reviewer', schema: STANDARDS_SCHEMA }),
-  ])
-  if (!specFirst) return { stopped: stop('review', 'the reviewer returned no report') }
-  if (!stdFirst) return { stopped: stop('review', 'the standards reviewer returned no report') }
-  const diffs = ((post[1] && lastJson(post[1].output)) || {}).diffs || []
-  unreadPending.length = 0
-  const [specR, stdR] = await parallel([() => readUnread(specFirst, 'reviewer', REVIEW_SCHEMA, diffs, specPrompt),
-    () => readUnread(stdFirst, 'standards-reviewer', STANDARDS_SCHEMA, diffs, stdPrompt)])
-  run.pending = pendingNow()
+  const first = await firstReviews(post, callers)
+  if (first.stopped) return first
+  const specR = first.spec, stdR = first.standards
   concernPending.splice(0, concernPending.length, ...concernVerdicts(concernPending, specR.concern_verdicts, specR.findings))
   const marked = withFingerprints([...specR.findings.map(f => ({ ...f, axis: 'spec' })),
     ...stdR.findings.map(f => ({ ...f, axis: 'standards' }))])
@@ -1122,6 +1199,7 @@ const fullReview = async post => {
     scoped: false, ...record, confirmed: union('confirmed'), refuted: union('refuted'), advisory: union('advisory'),
     waived,
     opened: ok(post[1]), callers: callerItems.length, diffs_read: diffsRead(specR, stdR),
+    failure_paths: specR.failure_paths || [],
   }
   needsReview = (specR.needs_validation || []).map(i => needsItem('reviewer', i))
   return closeReview({ spec: record.spec.confirmed, standards: record.standards.confirmed })
@@ -1173,7 +1251,7 @@ const reReviewStage = async post => {
   const union = k => [...record.spec[k], ...record.standards[k]]
   run.review = {
     scoped: true, ...record, confirmed: union('confirmed'), refuted: [], advisory: [], waived: [], new: found,
-    opened: ok(post[1]), callers: 0,
+    opened: ok(post[1]), callers: 0, failure_paths: (run.review || {}).failure_paths || [],
   }
   return closeReview({ spec: record.spec.confirmed, standards: record.standards.confirmed })
 }
@@ -1324,6 +1402,45 @@ const repairAtTests = async v => {
   const tail = await fullVerify()
   return { again: true, post: tail ? tail.steps : [] }
 }
+// pipeline_parts.side_findings and RepairMixin.side_repairs (design 0095, #315): the lint and security findings in the
+// tests of QA and of the acceptance zone, beside a package fix cycle. lint_scan.MISSING_SYMBOL_RE: the code owes those.
+const MISSING_SYMBOL = new RegExp('\\b(?:undefined|undeclared|unresolved|cannot find|could not import|not defined|' +
+  'no module named|typecheck|F821|E0401|E0602|E1101|TS2304|TS2305|TS2307)\\b', 'i')
+const sideFindings = found => {
+  const lines = ((found && found.lines) || []).map(String)
+    .filter(x => /^(lint|security): /.test(x) && !MISSING_SYMBOL.test(x))
+  const files = ((found && found.files) || []).filter(f => lines.some(x => x.replace(/\\/g, '/').includes(f)))
+  return files.length ? { files, lines } : null
+}
+const SIDE_REPAIR = failing => `Lint or security findings name tests of your zone, as JSON:\n${failing}\n` +
+  'Fix each finding in the test without changing what the test checks. Do not touch production code. Other tests may ' +
+  "fail until the packages' fix that follows: leave them, and do not repeat the rest of your work."
+const SIDES = [
+  { zone: 'QA', key: 'qa_suspects', stage: 'qa', agent: 'qa', record: 'qa_test_repairs', good: 'PASS', passed: 'pass',
+    failed: 'fail', schema: QA_SCHEMA, lost: 'the QA stage could not be opened to repair its tests' },
+  { zone: 'AT', key: 'at_suspects', stage: 'acceptance', agent: 'test-author', record: 'at_test_repairs', good: 'DONE',
+    passed: 'done@1 --fix', failed: 'blocker', schema: AT_SCHEMA,
+    lost: 'the acceptance stage could not be opened to repair its tests' }]
+const SIDE_REFUSED = 'the close of the stage refused what the repair of its lint findings changed (see stages)'
+const sideRepaired = new Set()  // each zone once per run
+const sideRepairs = async (v, eligible) => {
+  for (const { zone, key, stage, agent: agentType, record, good, passed, failed, schema, lost: unopened } of SIDES) {
+    const found = sideFindings((v || {})[key]), most = plan.max_agent_calls
+    const fits = most == null || cycleCost(eligible) + 1 <= most - run.agent_calls
+    if (!found || sideRepaired.has(zone) || !fits) continue
+    sideRepaired.add(zone)
+    const opened = step(await seqRetry([`open-stage ${stage}`], `open-stage ${stage}`), 0)
+    if (!ok(opened)) return stop('verification', unopened)
+    const label = `${agentType} (lint repair)`
+    const r = await report(SIDE_REPAIR(JSON.stringify(found)), { agentType, label, schema })
+    const status = r ? r.status : null, cmd = `close-stage ${stage} ${zone}=${status === good ? passed : failed}`
+    const close = step(await closeSeq([cmd], `close-stage ${stage}`), 0)
+    run[record].push({ files: found.files, status })
+    const refusals = ['OUTSIDE OWNERSHIP', ...OTHER_CLOSE_FAILURES], out = String((close && close.output) || '')
+    if (!close || refusals.some(x => out.includes(x))) return stop('verification', SIDE_REFUSED)
+  }
+  return null
+}
 // pipeline_repair.close_mechanical: pending reflex findings on a quality limit that hold now are closed (0062).
 const closeMechanical = async impl => {
   const args = mechanicalArgs(run.pending)
@@ -1373,6 +1490,8 @@ async function failedVerification(v) {
   const eligible = splitByLimit(defects)
   run.pending = pendingNow()
   if (!eligible.length) return { end: run }
+  const stopped = await sideRepairs(run.verification, eligible)  // design 0095
+  if (stopped) return { end: stopped }
   scopeNext = [...new Set(eligible.map(d => d.wp))].sort()
   const fixed = await fixCycle(eligible, false)
   if (fixed.stopped) return { end: fixed.stopped }
@@ -1487,7 +1606,7 @@ while (true) {
     const open = await closeMechanical(implDefects)  // design 0062
     if (qaEnvironmentBlocked(qa)) run.detail = QA_NOT_RUN_DETAIL
     run.result = open.length || qa.status === 'BLOCKER' || run.pending.some(p => blocks(p)) ? 'REVIEW' : 'OK'
-    const docs = plan.docs && (run.result === 'OK' || docsSafe(open, qa.status, run.pending))
+    const docs = docsNow(open, qa.status)
     const fin = await closeSeq([closeQa, ...(docs ? [...(plan.codemap ? ['codemap'] : []), 'open-stage docs'] : [])], 'close-stage qa')
     if (!ok(step(fin, 0))) return stop('qa', 'files changed during the QA stage outside its zone')
     if (docs) {

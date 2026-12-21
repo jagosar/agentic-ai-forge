@@ -16,8 +16,8 @@ import re
 
 from pipeline_repair import RepairMixin
 from findings import (
-    QA_NOT_RUN_DETAIL, blocks, claims_unseen, docs_safe, conflict_item, owned, pinned_args, qa_environment_blocked,
-    qa_not_run_items, qa_triage, red_test_items, guide_step_items, split_by_owner, split_pinned, verification_evidence, waiver_for, with_fingerprints
+    QA_NOT_RUN_DETAIL, blocks, claims_unseen, conflict_item, owned, pinned_args, qa_environment_blocked,
+    qa_not_run_items, qa_triage, red_test_items, guide_step_items, split_pinned, verification_evidence,
 )
 from pipeline_parts import (  # noqa: F401 - re-exported: launch.py and the tests read them as pipeline.<name>
     lines_json, compact, PLACEHOLDER_RE, render, brief, threaded, WAVE_TAIL, ANSWERED, RETRY_OUTPUT, NOT_RUN_RE,
@@ -27,7 +27,7 @@ from pipeline_parts import (  # noqa: F401 - re-exported: launch.py and the test
     AXES, AXIS_NAMES, NO_RE_REVIEW, RE_REVIEW_SCHEMA, POINTED_RULES, rules_of, acceptance_blocked,
     OUTSIDE_ZONE_PROBLEM, outside_zone_files, only_outside_zone, NO_OWNER, open_defects_note, verification_stop_detail,
     gate_timeout_note, BASELINE_ERROR, FLAKY_PROBLEM, RETRIED_PROBLEM, is_flaky, guides_sentence, RELAUNCH,
-    RELAUNCH_AMENDED, wave0_texts, concerns_prompt, concern_verdicts)
+    RELAUNCH_AMENDED, wave0_texts, concerns_prompt, concern_verdicts, review_calls)
 
 
 def without_cleared(v, cleared):
@@ -69,6 +69,7 @@ class Pipeline(RepairMixin):
         self.test_files_repaired = False  # the test-file repair runs once per run (design 0046)
         self.qa_tests_repaired = False  # the QA test repair runs once per run (design 0062)
         self.at_tests_repaired = False  # the repair of old acceptance tests, once per run (design 0064)
+        self.side_repaired = set()  # the zones whose lint findings were repaired beside a fix cycle (design 0095)
         self.scope_next = None  # the packages the next post-fix verify is scoped to (design 0063)
         # The review after the first full one is scoped: the confirmed findings of the packages fixed since then.
         self.reviewed, self.fixed_since_review, self.fix_count_at_review = False, set(), {}
@@ -470,21 +471,25 @@ class Pipeline(RepairMixin):
         wave0 = 2 if (self.start_wave is None or self.amended) and plan["acceptance"] and plan["type"] != "refactor" else 0
         by_wave = first_wave_only({int(k): v for k, v in plan["work_packages"].items()}, self.start_wave, self.only_wps)
         packages = sum(len(wps) for w, wps in by_wave.items() if self.start_wave is None or w >= self.start_wave)
-        minimum = wave0 + packages + 2 + 1 + (1 if plan.get("docs") else 0)
+        minimum = wave0 + packages + review_calls(len(plan["wave_of"])) + 1 + (1 if plan.get("docs") else 0)
         if minimum <= most:
             return None
         return self.stop("budget", f"the budget of {most} agent calls cannot fund the run: it needs at least {minimum}")
+
+    def cycle_cost(self, defects):
+        """The agent calls a fix cycle of these defects takes, with the review, QA and docs after it."""
+        packages = set(self.group_by_wp(defects))
+        scope = packages | self.fixed_since_review
+        reviewers = (review_calls(len(self.plan["wave_of"])) if not self.reviewed else
+                     sum(1 for axis in AXES if any(f.get("wp") in scope for f in self.last_confirmed[axis])))
+        return len(packages) + reviewers + 1 + (1 if self.plan.get("docs") else 0)
 
     def budget_for_cycle(self, defects):
         """A stop, with the cycle's defects in pending, when the cycle and the review and QA after it do not fit."""
         most = self.plan.get("max_agent_calls")
         if most is None:
             return None
-        packages = set(self.group_by_wp(defects))
-        scope = packages | self.fixed_since_review
-        reviewers = (len(AXES) if not self.reviewed else
-                     sum(1 for axis in AXES if any(f.get("wp") in scope for f in self.last_confirmed[axis])))
-        needed = len(packages) + reviewers + 1 + (1 if self.plan.get("docs") else 0)
+        needed = self.cycle_cost(defects)
         left = most - self.run["agent_calls"]
         if needed <= left:
             return None
@@ -500,51 +505,6 @@ class Pipeline(RepairMixin):
         """What the next review starts from: these confirmed findings, and no package fixed since."""
         self.reviewed, self.last_confirmed = True, by_axis
         self.fixed_since_review, self.fix_count_at_review = set(), dict(self.fix_count)
-
-    def review(self, post):
-        """Both reviewers in parallel, one verifier per finding that blocks, the record per axis (never reranked).
-        Returns {"confirmed": [...]} or {"stopped": <result>}."""
-        self.phase("Review")
-        concerns = concerns_prompt(self.concern_pending)  # design 0094: only concerns still without a verdict
-        found, truncated = callers_of(post[2] if len(post) > 2 else None)
-        callers = ("" if not found else render(CALLERS_PROMPT, items=compact(found),
-                                               truncated=CALLERS_TRUNCATED if truncated else ""))
-        prompts = (render(self.prompts["reviewer"], concerns=concerns, callers=callers),
-                   render(self.prompts["standards_reviewer"], rules=self.rules))
-        spec_r, std_r = self.parallel([lambda: self.call("reviewer", "reviewer", prompts[0], "REVIEW"),
-            lambda: self.call("standards-reviewer", "standards-reviewer", prompts[1], "REVIEW")])
-        if not spec_r:
-            return {"stopped": self.stop("review", "the reviewer returned no report")}
-        if not std_r:
-            return {"stopped": self.stop("review", "the standards reviewer returned no report")}
-        spec_r, std_r = self.read_unread(post, spec_r, std_r, prompts)  # design 0090
-        self.concern_pending = concern_verdicts(self.concern_pending, spec_r.get("concern_verdicts"), spec_r["findings"])
-        waivers = self.plan.get("waivers") or []
-        marked = with_fingerprints([{**f, "axis": "spec"} for f in spec_r["findings"]]
-                                   + [{**f, "axis": "standards"} for f in std_r["findings"]])
-        axes = {"spec": marked[:len(spec_r["findings"])], "standards": marked[len(spec_r["findings"]):]}
-        own = lambda items: owned(items, self.plan.get("owners"), self.plan.get("root"))  # noqa: E731 - issue 159
-        waived = own([{**f, "waiver": w["reason"]} for f in axes["standards"] for w in [waiver_for(f, waivers)] if w])
-        graves = [f for f in axes["spec"] + axes["standards"] if blocks(f, self.blocking, waivers)]
-        ask = lambda f: self.call("verifier", f"verify {f['file']}", render(self.prompts["verifier"],  # noqa: E731
-                                  finding=compact(f)), "REVIEW", model=self.plan.get("verifier_model"))
-        verdicts = self.parallel([lambda f=f: ask(f) for f in graves])
-        # A finding is only dismissed if the verifier refutes it with confidence. Uncertainty never downgrades a blocker.
-        refuted = [f for f, vd in zip(graves, verdicts)
-                   if vd and vd.get("is_real") is False and vd.get("confidence", 0) >= self.refute_confidence]
-        record = {}
-        for axis, items in axes.items():
-            mine = [f for f in graves if f["axis"] == axis]
-            confirmed = split_by_owner([f for f in mine if f not in refuted], self.plan.get("owners"), self.plan.get("root"))
-            record[axis] = {"confirmed": confirmed, "refuted": own([f for f in mine if f in refuted]),
-                            "advisory": own([f for f in items if f not in graves and not waiver_for(f, waivers)])}
-        record["standards"]["waived"] = waived
-        self.run["review"] = {"scoped": False, **record, **{k: record["spec"][k] + record["standards"][k]
-                                                            for k in ("confirmed", "refuted", "advisory")},
-                              "waived": waived, "opened": self.ok(post[1] if len(post) > 1 else None),
-                              "callers": len(found), "diffs_read": diffs_read(spec_r, std_r)}
-        self.needs_review = [self.needs_item("reviewer", i) for i in spec_r.get("needs_validation") or []]
-        return self.close_review({axis: record[axis]["confirmed"] for axis in AXES})
 
     def re_review(self, post):
         """Each axis re-reviews its open findings (the previous review's confirmed ones of the packages fixed since)
@@ -580,7 +540,7 @@ class Pipeline(RepairMixin):
         self.run["review"] = {"scoped": True, **record, **{k: record["spec"][k] + record["standards"][k]
                                                            for k in ("confirmed", "refuted", "advisory")},
                               "waived": [], "new": new, "opened": self.ok(post[1] if len(post) > 1 else None),
-                              "callers": 0}
+                              "callers": 0, "failure_paths": (self.run["review"] or {}).get("failure_paths") or []}
         return self.close_review({axis: record[axis]["confirmed"] for axis in AXES})
 
     def check_pins(self, by_axis):
@@ -664,6 +624,9 @@ class Pipeline(RepairMixin):
         run["pending"] = self.pending_now()
         if not eligible:
             return "end", run
+        stopped = self.side_repairs(run["verification"], eligible)  # design 0095
+        if stopped:
+            return "end", stopped
         self.scope_next = sorted({d["wp"] for d in eligible})
         fixed = self.fix_cycle(eligible, False)
         if fixed.get("stopped"):
@@ -718,8 +681,7 @@ class Pipeline(RepairMixin):
                 run["detail"] = QA_NOT_RUN_DETAIL if qa_environment_blocked(qa) else run.get("detail")
                 run["result"] = ("REVIEW" if impl or qa["status"] == "BLOCKER"
                                  or any(blocks(p, self.blocking) for p in run["pending"]) else "OK")
-                docs = plan.get("docs") and (run["result"] == "OK" or docs_safe(
-                    impl, qa["status"], run["pending"], self.blocking))
+                docs = self.docs_now(impl, qa["status"])
                 fin = self.close_seq([close_qa] + ((["codemap"] if plan.get("codemap") else []) + ["open-stage docs"] if docs else []),
                                "close-stage qa")
                 if not self.ok(self.step(fin, 0)):

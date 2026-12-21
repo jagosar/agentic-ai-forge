@@ -4838,6 +4838,831 @@
           }
         }
       }
+    },
+    {
+      "name": "an acceptance-file finding beside a package defect goes to the test-author in the same fix",
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "lint",
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "tests"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [
+                  "AC-001"
+                ]
+              }
+            },
+            "zone_suspects": {},
+            "qa_suspects": {},
+            "at_suspects": {
+              "phases": [
+                "lint"
+              ],
+              "files": [
+                "acceptance/test_a.py"
+              ],
+              "lines": [
+                "lint: acceptance/test_a.py:3:1: F401 'os' imported but unused"
+              ]
+            },
+            "phases": [
+              {
+                "name": "lint",
+                "passed": false,
+                "status": "fails",
+                "failing_lines": [
+                  "acceptance/test_a.py: F401 'os' imported but unused"
+                ]
+              },
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "fails",
+                "tail": [
+                  "FAILED src/a.py test_ac_001"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "exit_code": 0,
+          "output": {
+            "ok": true,
+            "blocking": [],
+            "preexisting_failures": [],
+            "suspects": {},
+            "phases": [
+              {
+                "name": "tests",
+                "passed": true
+              }
+            ]
+          }
+        }
+      ],
+      "test_author": [
+        {
+          "status": "DONE",
+          "coverage": [
+            {
+              "ac": "AC-001",
+              "tests": [
+                "test_ac_001"
+              ]
+            }
+          ],
+          "blocker": null
+        },
+        {
+          "status": "DONE",
+          "coverage": [
+            {
+              "ac": "AC-001",
+              "tests": [
+                "test_ac_001"
+              ]
+            }
+          ],
+          "blocker": null
+        }
+      ]
+    },
+    {
+      "name": "a QA-test finding beside a package defect goes to QA in the same fix",
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "lint",
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "tests"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [
+                  "AC-001"
+                ]
+              }
+            },
+            "zone_suspects": {},
+            "at_suspects": {},
+            "qa_suspects": {
+              "phases": [
+                "lint"
+              ],
+              "files": [
+                "qa/test_x.py"
+              ],
+              "lines": [
+                "lint: qa\\test_x.py:4:1: E501 line too long"
+              ]
+            },
+            "phases": [
+              {
+                "name": "lint",
+                "passed": false,
+                "status": "fails",
+                "failing_lines": [
+                  "qa/test_x.py: E501 line too long"
+                ]
+              },
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "fails",
+                "tail": [
+                  "FAILED src/a.py test_ac_001"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "exit_code": 0,
+          "output": {
+            "ok": true,
+            "blocking": [],
+            "preexisting_failures": [],
+            "suspects": {},
+            "phases": [
+              {
+                "name": "tests",
+                "passed": true
+              }
+            ]
+          }
+        }
+      ],
+      "qa": [
+        {
+          "status": "PASS",
+          "plan": [],
+          "defects": [],
+          "gaps": []
+        }
+      ]
+    },
+    {
+      "name": "a review of six packages is split in two groups",
+      "gate_fail": [
+        {
+          "prefix": "open-stage review",
+          "exit_code": 0,
+          "output": {
+            "stage": "review",
+            "owners": [
+              "REVIEW"
+            ],
+            "diffs": [
+              {
+                "wp": "WP-01",
+                "path": ".claude/state/runs/review/WP-01.diff",
+                "lines": 100
+              },
+              {
+                "wp": "WP-02",
+                "path": ".claude/state/runs/review/WP-02.diff",
+                "lines": 100
+              },
+              {
+                "wp": "WP-03",
+                "path": ".claude/state/runs/review/WP-03.diff",
+                "lines": 100
+              },
+              {
+                "wp": "WP-04",
+                "path": ".claude/state/runs/review/WP-04.diff",
+                "lines": 100
+              },
+              {
+                "wp": "WP-05",
+                "path": ".claude/state/runs/review/WP-05.diff",
+                "lines": 100
+              },
+              {
+                "wp": "WP-06",
+                "path": ".claude/state/runs/review/WP-06.diff",
+                "lines": 100
+              }
+            ]
+          }
+        }
+      ],
+      "review": [
+        {
+          "status": "PASS",
+          "findings": [],
+          "diffs_read": [
+            ".claude/state/runs/review/WP-01.diff",
+            ".claude/state/runs/review/WP-02.diff",
+            ".claude/state/runs/review/WP-03.diff",
+            ".claude/state/runs/review/WP-04.diff",
+            ".claude/state/runs/review/WP-05.diff",
+            ".claude/state/runs/review/WP-06.diff"
+          ]
+        }
+      ],
+      "standards": [
+        {
+          "status": "PASS",
+          "findings": [],
+          "diffs_read": [
+            ".claude/state/runs/review/WP-01.diff",
+            ".claude/state/runs/review/WP-02.diff",
+            ".claude/state/runs/review/WP-03.diff",
+            ".claude/state/runs/review/WP-04.diff",
+            ".claude/state/runs/review/WP-05.diff",
+            ".claude/state/runs/review/WP-06.diff"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "docs skipped on review coverage record why",
+      "plan": {
+        "docs": true
+      },
+      "gate_fail": [
+        {
+          "prefix": "open-stage review",
+          "exit_code": 0,
+          "output": {
+            "stage": "review",
+            "owners": [
+              "REVIEW"
+            ],
+            "diffs": [
+              {
+                "wp": "WP-01",
+                "path": ".claude/state/runs/review/WP-01.diff",
+                "lines": 12
+              }
+            ]
+          }
+        }
+      ],
+      "review": [
+        {
+          "status": "PASS",
+          "findings": [],
+          "diffs_read": []
+        }
+      ],
+      "standards": [
+        {
+          "status": "PASS",
+          "findings": [],
+          "diffs_read": [
+            ".claude/state/runs/review/WP-01.diff"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "failure paths not recorded",
+      "gate_fail": [
+        {
+          "prefix": "open-stage review",
+          "exit_code": 0,
+          "output": {
+            "stage": "review",
+            "owners": [
+              "REVIEW"
+            ],
+            "diffs": [
+              {
+                "wp": "WP-01",
+                "path": ".claude/state/runs/review/WP-01.diff",
+                "lines": 12,
+                "reads": 2
+              }
+            ]
+          }
+        }
+      ],
+      "review": [
+        {
+          "status": "PASS",
+          "findings": [],
+          "diffs_read": [
+            ".claude/state/runs/review/WP-01.diff"
+          ]
+        }
+      ],
+      "standards": [
+        {
+          "status": "PASS",
+          "findings": [],
+          "diffs_read": [
+            ".claude/state/runs/review/WP-01.diff"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a failing acceptance test beside a package defect waits for the fix",
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "tests"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [
+                  "AC-001"
+                ]
+              }
+            },
+            "zone_suspects": {},
+            "qa_suspects": {},
+            "at_suspects": {
+              "phases": [
+                "tests"
+              ],
+              "files": [
+                "acceptance/test_a.py"
+              ],
+              "lines": [
+                "tests: FAILED acceptance/test_a.py::test_x"
+              ]
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "fails",
+                "tail": [
+                  "FAILED src/a.py test_ac_001",
+                  "FAILED acceptance/test_a.py::test_x"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {},
+            "zone_suspects": {},
+            "qa_suspects": {},
+            "at_suspects": {
+              "phases": [
+                "tests"
+              ],
+              "files": [
+                "acceptance/test_a.py"
+              ],
+              "lines": [
+                "tests: FAILED acceptance/test_a.py::test_x"
+              ]
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "fails",
+                "tail": [
+                  "FAILED src/a.py test_ac_001",
+                  "FAILED acceptance/test_a.py::test_x"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "exit_code": 0,
+          "output": {
+            "ok": true,
+            "blocking": [],
+            "preexisting_failures": [],
+            "suspects": {},
+            "phases": [
+              {
+                "name": "tests",
+                "passed": true
+              }
+            ]
+          }
+        }
+      ],
+      "test_author": [
+        {
+          "status": "DONE",
+          "coverage": [
+            {
+              "ac": "AC-001",
+              "tests": [
+                "test_ac_001"
+              ]
+            }
+          ],
+          "blocker": null
+        },
+        {
+          "status": "DONE",
+          "coverage": [
+            {
+              "ac": "AC-001",
+              "tests": [
+                "test_ac_001"
+              ]
+            }
+          ],
+          "blocker": null
+        }
+      ]
+    },
+    {
+      "name": "the side repair of acceptance tests runs once per run",
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "lint",
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "tests"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [
+                  "AC-001"
+                ]
+              }
+            },
+            "zone_suspects": {},
+            "qa_suspects": {},
+            "at_suspects": {
+              "phases": [
+                "lint"
+              ],
+              "files": [
+                "acceptance/test_a.py"
+              ],
+              "lines": [
+                "lint: acceptance/test_a.py:3:1: F401 'os' imported but unused"
+              ]
+            },
+            "phases": [
+              {
+                "name": "lint",
+                "passed": false,
+                "status": "fails",
+                "failing_lines": [
+                  "acceptance/test_a.py: F401 'os' imported but unused"
+                ]
+              },
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "fails",
+                "tail": [
+                  "FAILED src/a.py test_ac_001"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "lint",
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "tests"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [
+                  "AC-001"
+                ]
+              }
+            },
+            "zone_suspects": {},
+            "qa_suspects": {},
+            "at_suspects": {
+              "phases": [
+                "lint"
+              ],
+              "files": [
+                "acceptance/test_a.py"
+              ],
+              "lines": [
+                "lint: acceptance/test_a.py:3:1: F401 'os' imported but unused"
+              ]
+            },
+            "phases": [
+              {
+                "name": "lint",
+                "passed": false,
+                "status": "fails",
+                "failing_lines": [
+                  "acceptance/test_a.py: F401 'os' imported but unused"
+                ]
+              },
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "fails",
+                "tail": [
+                  "FAILED src/a.py test_ac_001"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "exit_code": 0,
+          "output": {
+            "ok": true,
+            "blocking": [],
+            "preexisting_failures": [],
+            "suspects": {},
+            "phases": [
+              {
+                "name": "tests",
+                "passed": true
+              }
+            ]
+          }
+        }
+      ],
+      "test_author": [
+        {
+          "status": "DONE",
+          "coverage": [
+            {
+              "ac": "AC-001",
+              "tests": [
+                "test_ac_001"
+              ]
+            }
+          ],
+          "blocker": null
+        },
+        {
+          "status": "DONE",
+          "coverage": [
+            {
+              "ac": "AC-001",
+              "tests": [
+                "test_ac_001"
+              ]
+            }
+          ],
+          "blocker": null
+        }
+      ]
+    },
+    {
+      "name": "a side repair that would starve the fix cycle is skipped",
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "lint",
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "tests"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [
+                  "AC-001"
+                ]
+              }
+            },
+            "zone_suspects": {},
+            "qa_suspects": {},
+            "at_suspects": {
+              "phases": [
+                "lint"
+              ],
+              "files": [
+                "acceptance/test_a.py"
+              ],
+              "lines": [
+                "lint: acceptance/test_a.py:3:1: F401 'os' imported but unused"
+              ]
+            },
+            "phases": [
+              {
+                "name": "lint",
+                "passed": false,
+                "status": "fails",
+                "failing_lines": [
+                  "acceptance/test_a.py: F401 'os' imported but unused"
+                ]
+              },
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "fails",
+                "tail": [
+                  "FAILED src/a.py test_ac_001"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "exit_code": 0,
+          "output": {
+            "ok": true,
+            "blocking": [],
+            "preexisting_failures": [],
+            "suspects": {},
+            "phases": [
+              {
+                "name": "tests",
+                "passed": true
+              }
+            ]
+          }
+        }
+      ],
+      "test_author": [
+        {
+          "status": "DONE",
+          "coverage": [
+            {
+              "ac": "AC-001",
+              "tests": [
+                "test_ac_001"
+              ]
+            }
+          ],
+          "blocker": null
+        },
+        {
+          "status": "DONE",
+          "coverage": [
+            {
+              "ac": "AC-001",
+              "tests": [
+                "test_ac_001"
+              ]
+            }
+          ],
+          "blocker": null
+        }
+      ],
+      "plan": {
+        "max_agent_calls": 9
+      }
+    },
+    {
+      "name": "a grouped review re-reads only its group's diffs",
+      "gate_fail": [
+        {
+          "prefix": "open-stage review",
+          "exit_code": 0,
+          "output": {
+            "stage": "review",
+            "owners": [
+              "REVIEW"
+            ],
+            "diffs": [
+              {
+                "wp": "WP-02",
+                "path": ".claude/state/runs/review/WP-02.diff",
+                "lines": 100
+              },
+              {
+                "wp": "WP-03",
+                "path": ".claude/state/runs/review/WP-03.diff",
+                "lines": 100
+              },
+              {
+                "wp": "WP-04",
+                "path": ".claude/state/runs/review/WP-04.diff",
+                "lines": 100
+              },
+              {
+                "wp": "WP-05",
+                "path": ".claude/state/runs/review/WP-05.diff",
+                "lines": 100
+              },
+              {
+                "wp": "WP-06",
+                "path": ".claude/state/runs/review/WP-06.diff",
+                "lines": 100
+              },
+              {
+                "wp": "WP-07",
+                "path": ".claude/state/runs/review/WP-07.diff",
+                "lines": 100
+              }
+            ]
+          }
+        }
+      ],
+      "reports": {
+        "implementer": {
+          "WP-01": {
+            "status": "DONE_WITH_CONCERNS",
+            "concerns": [
+              "the retry loop may spin"
+            ]
+          }
+        }
+      },
+      "review": [
+        {
+          "status": "PASS",
+          "findings": [],
+          "diffs_read": [
+            ".claude/state/runs/review/WP-02.diff",
+            ".claude/state/runs/review/WP-03.diff",
+            ".claude/state/runs/review/WP-04.diff",
+            ".claude/state/runs/review/WP-05.diff"
+          ]
+        },
+        {
+          "status": "PASS",
+          "findings": [],
+          "diffs_read": []
+        },
+        {
+          "status": "PASS",
+          "findings": [],
+          "diffs_read": [
+            ".claude/state/runs/review/WP-06.diff",
+            ".claude/state/runs/review/WP-07.diff"
+          ]
+        }
+      ],
+      "standards": [
+        {
+          "status": "PASS",
+          "findings": [],
+          "diffs_read": [
+            ".claude/state/runs/review/WP-02.diff",
+            ".claude/state/runs/review/WP-03.diff",
+            ".claude/state/runs/review/WP-04.diff",
+            ".claude/state/runs/review/WP-05.diff",
+            ".claude/state/runs/review/WP-06.diff",
+            ".claude/state/runs/review/WP-07.diff"
+          ]
+        }
+      ]
     }
   ]
 }

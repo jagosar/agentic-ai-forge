@@ -84,6 +84,18 @@ def docs_safe(impl_defects, qa_status, pending, blocking):
             and all(not blocks(p, blocking) or tier_of(p, blocking) == "reflex" for p in pending))
 
 
+def docs_skip_reason(impl_defects, qa_status, pending, blocking):
+    """Why docs_safe is False (design 0095, issue 316): QA, the packages with open defects, or the types of the items
+    that block; None when it is True."""
+    if qa_status == "BLOCKER":
+        return "QA blocker"
+    wps = {str(d.get("wp")) for d in impl_defects if tier_of(d, blocking) != "reflex"}
+    if wps:
+        return "open implementation defects: " + ", ".join(sorted(wps))
+    types = {str(p.get("type")) for p in pending if blocks(p, blocking) and tier_of(p, blocking) != "reflex"}
+    return "blocking pending: " + ", ".join(sorted(types)) if types else None
+
+
 # A reflex finding on a quality limit, by its rule's words (design 0062, issue 221): re-checked with no model.
 MECHANICAL_RULES = (("width", re.compile(r"character|line length|width", re.I), None),
                     ("function", re.compile(r"function", re.I), re.compile(r"lines?", re.I)),
