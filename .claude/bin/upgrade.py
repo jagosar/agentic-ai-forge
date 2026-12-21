@@ -150,6 +150,33 @@ def build_history(repo_root, globs):
     return {"generated_from": head, "files": {p: sorted(h) for p, h in sorted(files.items())}}
 
 
+BUMP_SINCE = "2.40.0"  # design 0096 (issue 322): the criterion binds the versions after this one
+BUMPS = ("fix", "feat", "breaking")  # a note's prefix, weakest first: PATCH, MINOR, MAJOR
+PREFIX_RE = re.compile(rf"({'|'.join(BUMPS)}): \S")
+
+
+def next_version(last, bump):
+    """The only version that may follow `last` when `bump` is the strongest prefix of the release's notes."""
+    major, minor, patch = version_key(last)
+    return {"fix": f"{major}.{minor}.{patch + 1}", "feat": f"{major}.{minor + 1}.0", "breaking": f"{major + 1}.0.0"}[bump]
+
+
+def bump_problems(version, last, notes):
+    """Why `version` does not follow the criterion after `last`, one sentence each; [] when it does or is not bound."""
+    if version_key(version) <= version_key(last):
+        return [f"{version} is not newer than {last}, the last published version"]
+    if version_key(version) <= version_key(BUMP_SINCE):
+        return []
+    if not notes:
+        return [f"NOTES has no entry for {version} (.claude/bin/upgrade_notes.py)"]
+    loose = [note for note in notes if not PREFIX_RE.match(note)]
+    if loose:
+        return [f"a note of {version} does not start with fix:, feat: or breaking: \"{note[:60]}\"" for note in loose]
+    bump = max((note.split(":", 1)[0] for note in notes), key=BUMPS.index)
+    expected = next_version(last, bump)
+    return [] if version == expected else [f"{version} after {last}, with {bump}: as its strongest note, must be {expected}"]
+
+
 def release_tags(repo_root):
     """The TAG_PREFIX tags of repo_root whose suffix is a version, oldest version first; [] without git or tags."""
     names = git(Path(repo_root), "tag", "-l", TAG_PREFIX + "*").stdout.split()

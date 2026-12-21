@@ -30,14 +30,16 @@ def newest(keys):
 
 def notes_out_of_order(keys):
     """The problems of the notes' tail, from the newest key to the end: not strictly descending, or, from
-    ADJACENT_FROM upward, a key not directly above its predecessor (a dropped note)."""
+    ADJACENT_FROM upward, a key not directly above its predecessor (a dropped note). A new major follows any version of
+    the major before it (design 0096)."""
     tail = keys[keys.index(newest(keys)):]
     problems = []
     for above, below in zip(tail, tail[1:]):
         a, b = version(above), version(below)
         if b >= a:
             problems.append(f"{below} is listed below {above}")
-        elif a >= ADJACENT_FROM and (b != (a[0], a[1], a[2] - 1) if a[2] else (b[0], b[1]) != (a[0], a[1] - 1)):
+        elif a >= ADJACENT_FROM and (b != (*a[:2], a[2] - 1) if a[2] else b[:2] != (a[0], a[1] - 1) if a[1]
+                                     else b[0] != a[0] - 1):
             problems.append(f"{below} is not the release directly before {above}")
     return problems
 
@@ -62,6 +64,12 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(notes_out_of_order(self.KEYS), [])
         swapped = self.KEYS[:2] + [self.KEYS[3], self.KEYS[2]] + self.KEYS[4:]
         self.assertTrue(notes_out_of_order(swapped))
+
+    def test_a_new_major_follows_any_version_of_the_major_before_it(self):
+        base = "2.41." + "0"
+        self.assertEqual(notes_out_of_order(["3.0." + "0", "2.41." + "3"]), [])
+        for skipped in ("4.0." + "0", "2.43." + "0"):
+            self.assertEqual(len(notes_out_of_order([skipped, base])), 1, skipped)
 
     def test_a_dropped_note(self):
         keys = ["2.24." + "6", "2.24." + "4", "2.24." + "3"]

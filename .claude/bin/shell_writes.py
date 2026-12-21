@@ -216,7 +216,8 @@ GIT_READS = {"status", "diff", "log", "show", "blame", "rev-parse", "ls-files", 
 GIT_LISTS = {"branch": ("-a", "-r", "-l", "--list", "-v", "-vv", "--show-current", "--contains"),
              "tag": ("-l", "--list", "--contains"), "remote": ("-v", "show", "get-url"),
              "stash": ("list", "show"), "worktree": ("list",), "config": ("--get", "--get-all", "--list", "-l")}
-AGENTIC_READS = {"status", "stats", "sessions-check", "validate", "release-notes", "hooks-check", "stack"}
+AGENTIC_READS = {"status", "stats", "sessions-check", "validate", "release-notes", "version-check",
+                 "hooks-check", "stack"}
 FIND_WRITES = ("-delete", "-exec", "-execdir", "-ok", "-fprint", "-fls")
 
 
