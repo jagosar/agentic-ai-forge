@@ -54,10 +54,10 @@ def _is_version(text):
 def _is_kind(text):
     """[stage/]code[/phase+phase], as feedback._kind writes it."""
     parts = text.split("/")
-    code = next((i for i, part in enumerate(parts[:2]) if part in CODES), None)
     if text == NONE:
         return True
-    if code is None or (code == 1 and parts[0] not in (*STAGES, "other")) or len(parts) > code + 2:
+    code = 1 if len(parts) > 1 and parts[0] in (*STAGES, "other") and parts[1] in CODES else 0  # budget is both
+    if parts[code] not in CODES or len(parts) > code + 2:
         return False
     phases = parts[code + 1].split("+") if len(parts) == code + 2 else []
     return all(p in (*PHASES, "other") for p in phases) and phases == sorted(set(phases))

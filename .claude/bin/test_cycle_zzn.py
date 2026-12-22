@@ -84,6 +84,14 @@ class PublicTests(unittest.TestCase):
             self.assertEqual(self.fi.read_fields(self.fi.render(f)), f)
             self.assertNotIn(MARK, self.fi.render(f))
 
+    def test_ac_001_every_stage_and_code_reads_back(self):
+        for stage in (*feedback.STAGES, "other"):
+            for code in feedback.CODES:
+                for end in ("", "/lint+tests"):
+                    kind = f"{stage}/{code}{end}"
+                    self.assertEqual(self.public(kind=kind)["kind"], kind)
+        self.assertEqual(self.public(kind="tests/no-owner")["kind"], "none")
+
     def test_ac_002_the_link_carries_what_was_shown(self):
         f = self.public()
         url = urlsplit(self.fi.link(f))
@@ -255,6 +263,19 @@ class IssueTests(unittest.TestCase):
             self.assertEqual(self.fi.read_issue(body), ("other", None))
 
 
+FAKE_GH = """#!/usr/bin/env bash
+all="$*"
+case "$all" in
+  *DELETE*) [ "$BROKEN" = DELETE ] && exit 1
+    grep -vx "${all##*/}" "$LIVE" > "$LIVE.new"; mv "$LIVE.new" "$LIVE" ;;
+  *"labels[]="*) echo "${all##*labels[]=}" >> "$LIVE" ;;
+  *"-f name="*) exit 1 ;;
+  *"issues/7/labels"*) [ "$BROKEN" = LIST ] && exit 1; cat "$LIVE" ;;
+  *) exit 1 ;;
+esac
+"""
+
+
 @FLOW_REPO_ONLY  # a project carries none of these files
 class RepositoryTests(unittest.TestCase):
     def read(self, path):
@@ -280,6 +301,7 @@ class RepositoryTests(unittest.TestCase):
         self.assertIn("issues: write", label)
         self.assertNotIn("actions/checkout", label)
         self.assertRegex(label, r"if: .*!cancelled\(\).*needs\.check\.result == 'failure'")
+        self.assertIn("needs.check.result == 'success'", label, "also for `other`: it may have to take a label off")
         self.assertRegex(text, r"concurrency:\n  group: .*issue\.number.*\n  cancel-in-progress: true")
         for used in re.findall(r"uses: (\S+)", text):
             self.assertRegex(used, r"^actions/checkout@[0-9a-f]{40}$")
@@ -299,21 +321,46 @@ class RepositoryTests(unittest.TestCase):
         script = re.search(r"id: verdict\n(?:.*\n)*?\s+run: \|\n((?: {10}.*\n|\n)+)", self.read(INTAKE)).group(1)
         script = "\n".join(line[10:] for line in script.splitlines())
         good = issue(fi.render(fi.public(built())))
-        cases = [(good, [], "ok"), (issue("no"), [], "bad"), ("a bug", [], "other"), (None, [], "other"),
-                 ("a bug", ["field-report"], "bad"), ("é" * 200_000, [], "bad"), (good, ["bug"], "ok")]
-        for body, labels, wanted in cases:
-            with self.subTest(wanted=wanted, labels=labels), tempfile.TemporaryDirectory() as tmp:
+        cases = [(good, "ok"), (issue("no"), "bad"), ("a bug", "other"), (None, "other"), ("é" * 200_000, "bad")]
+        for body, wanted in cases:
+            with self.subTest(wanted=wanted), tempfile.TemporaryDirectory() as tmp:
                 event, out = Path(tmp) / "event.json", Path(tmp) / "out"
-                data = {"issue": {"body": body, "labels": [{"name": x} for x in labels]}}
-                event.write_text(json.dumps(data), "utf-8")
+                event.write_text(json.dumps({"issue": {"body": body}}), "utf-8")
                 env = dict(os.environ, GITHUB_EVENT_PATH=str(event), GITHUB_OUTPUT=str(out), RUNNER_TEMP=tmp)
                 done = subprocess.run(["bash", "-e", "-c", script], cwd=ROOT, env=env, capture_output=True, text=True)
                 self.assertEqual(done.returncode, 0, done.stderr)
                 self.assertEqual(out.read_text(encoding="utf-8").strip(), f"verdict={wanted}")
 
+    def test_ac_005_the_label_follows_the_live_ones(self):
+        """The script of the job `label` with a fake gh that keeps the labels in a file."""
+        import os
+        import shutil
+        import subprocess
+        import tempfile
+        if not shutil.which("bash") or os.name == "nt":
+            self.skipTest("bash")
+        step = r"- name: Label\n(?:.*\n)*?\s+run: \|\n((?: {10}.*\n|\n)+)"
+        script = re.search(step, self.read(INTAKE) + "\n").group(1)
+        script = "\n".join(line[10:] for line in script.splitlines())
+        good, look = "field-report", "field-report-check"
+        cases = [("ok", [], "", 0, {good}), ("bad", [good], "", 0, {look}), ("ok", [look, "bug"], "", 0, {good, "bug"}),
+                 ("other", [], "", 0, set()), ("other", [good], "", 0, {look}), ("", [good], "", 0, {look}),
+                 ("bad", [good], "DELETE", 1, {good}), ("bad", [], "LIST", 1, set())]
+        for verdict, labels, broken, code, wanted in cases:
+            with self.subTest(verdict=verdict, labels=labels, broken=broken), tempfile.TemporaryDirectory() as tmp:
+                live, gh = Path(tmp) / "live", Path(tmp) / "gh"
+                live.write_text("".join(f"{x}\n" for x in labels), encoding="utf-8")
+                gh.write_text(FAKE_GH, encoding="utf-8")
+                gh.chmod(0o755)
+                env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}", LIVE=str(live), BROKEN=broken, REPO="o/r",
+                           NUMBER="7", VERDICT=verdict)
+                done = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True)
+                self.assertEqual(done.returncode != 0, bool(code), done.stderr)
+                self.assertEqual(set(live.read_text(encoding="utf-8").split()), wanted)
+
     def test_ac_006_the_texts(self):
         offer = next(x for x in self.read(".claude/commands/implement.md").splitlines() if "feedback --offer" in x)
-        for phrase in ("ASK:", "AskUserQuestion", "exited 0", "Never open the link"):
+        for phrase in ("ASK:", "AskUserQuestion", "exited 0", "Never open the link", "nobody is there"):
             self.assertIn(phrase, offer)
         guide = self.read("docs/how-to/feedback.md")
         for phrase in ("public", "Submit", "AGENTIC_FEEDBACK", "DO_NOT_TRACK", '"feedback": false', "delete",

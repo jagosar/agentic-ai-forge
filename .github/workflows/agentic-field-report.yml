@@ -40,10 +40,6 @@ jobs:
           if [ "$code" = 0 ]; then
             verdict=$(jq -r '.verdict' "$RUNNER_TEMP/answer")
           fi
-          labelled=$(jq '[.issue.labels[]?.name] | any(. == "field-report" or . == "field-report-check")' "$GITHUB_EVENT_PATH")
-          if [ "$verdict" = other ] && [ "$labelled" = true ]; then
-            verdict=bad
-          fi
           case "$verdict" in
             ok|other) ;;
             *) verdict=bad ;;
@@ -52,7 +48,7 @@ jobs:
 
   label:
     needs: check
-    if: ${{ !cancelled() && (needs.check.result == 'failure' || needs.check.outputs.verdict == 'ok' || needs.check.outputs.verdict == 'bad') }}
+    if: ${{ !cancelled() && (needs.check.result == 'success' || needs.check.result == 'failure') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -65,14 +61,23 @@ jobs:
           NUMBER: ${{ github.event.issue.number }}
           VERDICT: ${{ needs.check.outputs.verdict }}
         run: |
+          # The labels as they are now, not as the event saw them: the run before this one may have just added one.
+          live=$(gh api "repos/$REPO/issues/$NUMBER/labels" --jq '.[].name')
+          has() { printf '%s\n' "$live" | grep -qx "$1"; }
+          if [ "$VERDICT" = other ] && ! has field-report && ! has field-report-check; then
+            exit 0  # an ordinary issue
+          fi
           put=field-report-check
           off=field-report
           if [ "$VERDICT" = ok ]; then
             put=field-report
             off=field-report-check
           fi
-          # Creating a label that exists fails, and so does taking off one that is not there: neither matters.
+          # First the one that is no longer true: if it cannot be taken off, the job fails and somebody sees it.
+          if has "$off"; then
+            gh api -X DELETE "repos/$REPO/issues/$NUMBER/labels/$off"
+          fi
+          # Creating a label that exists fails, and that is fine: if it is missing for another reason, the next line fails.
           gh api "repos/$REPO/labels" -f name=field-report -f color=0e8a16 -f description="A report a script could read" || true
           gh api "repos/$REPO/labels" -f name=field-report-check -f color=fbca04 -f description="A person has to look" || true
-          gh api -X DELETE "repos/$REPO/issues/$NUMBER/labels/$off" || true
           gh api "repos/$REPO/issues/$NUMBER/labels" -f "labels[]=$put"
