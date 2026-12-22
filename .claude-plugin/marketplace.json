@@ -5,7 +5,7 @@
     "url": "https://github.com/jagosar"
   },
   "metadata": {
-    "description": "Agentic development flow for Claude Code"
+    "description": "From an idea to verified code in Claude Code, with a plan you approve and tests the implementers cannot edit."
   },
   "plugins": [
     {

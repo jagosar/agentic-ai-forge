@@ -27,6 +27,7 @@ In a repo with code, imitating what exists is worth more than applying a prefere
 
 - Validate at the system's boundaries (user input, files, network, environment variables) and fail early, with a clear message.
 - Never swallow an error silently. Catch the specific exception, not the generic one, except at the entry point.
+- **No answer is not an empty answer.** A read, a command or a check that failed, timed out or printed nothing is returned and shown as that, never as "none found" or a pass.
 - User-facing messages do not leak internal paths, traces, SQL or secrets. The detail goes to the log.
 - The errors that cross a contract are those of section 6, with their exact name.
 
@@ -45,7 +46,7 @@ In a repo with code, imitating what exists is worth more than applying a prefere
 - A test double replaces every dependency that reaches the network or runs a process, not only the one under test: a real runner kept beside a fake lets a later change to shared code reach a real host.
 - A failing test is fixed or reported. It is never disabled to turn it green (the hook blocks that).
 - A process a test starts (a server, a watcher, a child of the test) is stopped in that test or its cleanup block, and the test waits for it to end: a background process left alive keeps the run's output open.
-- A test that runs a tool (a compiler, a generator, the repository's own toolchain such as `tools/go/bin/go`) resolves it as the production code does, from `PATH` or an environment variable, never by a fixed repo-relative path: that binary exists on this system and may not on CI's.
+- A test that runs a tool (a compiler, a generator, a toolchain the repository carries) resolves it as the production code does, from `PATH` or an environment variable, never by a fixed repo-relative path: that binary exists on this system and may not on CI's.
 
 ## Security
 
@@ -66,3 +67,4 @@ In a repo with code, imitating what exists is worth more than applying a prefere
 - The WP's validation commands and the acceptance tests of its ACs pass.
 - No debugging leftovers (`print`, `console.log`, `dbg!`, commented-out code).
 - The project's formatter and linter give no new warnings in your files.
+- A problem you report (a concern, a blocker) names the file that must change, apart from those that only show it.

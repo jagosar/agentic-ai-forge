@@ -1,13 +1,13 @@
 export const meta = {
   name: 'agentic-implement',
-  description: 'Takes architecture.md to verified code: wave 0 (acceptance first), parallel waves, verification, adversarial review, QA, capped fix cycles and living documentation.',
+  description: 'Takes an approved architecture.md to verified code with the native agentic-implement workflow (baseline, acceptance tests by an agent that does not implement, parallel packages that write only their own files, verification, review on two axes, QA, capped fixes and documentation).',
   phases: [
     { title: 'Prepare', detail: 'pipeline-plan: waves, packages, acceptance and the fix limit' },
     { title: 'Baseline', detail: 'build, types, lint, tests and security before any change' },
     { title: 'Wave 0', detail: 'the test-author writes the acceptance tests; they must be red; the test-auditor checks they are not weak' },
     { title: 'Waves', detail: 'implementers in parallel per wave, with ownership checked' },
     { title: 'Verification', detail: 'build, types, lint, tests, security and green acceptance' },
-    { title: 'Review', detail: 'reviewer and adversarial verification of serious findings' },
+    { title: 'Review', detail: 'reviewer and adversarial verification of what blocks' },
     { title: 'QA', detail: 'exploratory tests beyond the acceptance criteria' },
     { title: 'Fixes', detail: 'each defect goes back to its package, with a cycle limit' },
     { title: 'Documentation', detail: 'code map, doc-updater and a check of links and paths' },
@@ -1152,7 +1152,7 @@ const fullReview = async post => {
     .map(f => ({ ...f, waiver: waiverFor(f, WAIVERS).reason })))
   const graves = [...axes.spec, ...axes.standards].filter(f => blocks(f, WAIVERS))
   const verdicts = await parallel(graves.map(f => () =>
-    report(`Try to refute this finding from the reviewer, as JSON:\n${JSON.stringify(f)}`, { agentType: 'verifier', label: `verify ${f.file}`, schema: VERDICT_SCHEMA, model: plan.verifier_model })))
+    report(`Try to refute this finding, as JSON:\n${JSON.stringify(f)}`, { agentType: 'verifier', label: `verify ${f.file}`, schema: VERDICT_SCHEMA, model: plan.verifier_model })))
   // A finding is only dismissed if the verifier refutes it with confidence. Uncertainty never downgrades a blocker.
   const refuted = graves.filter((f, i) =>
     verdicts[i] && verdicts[i].is_real === false && verdicts[i].confidence >= REFUTE_CONFIDENCE)
@@ -1356,7 +1356,7 @@ const AT_REPAIR = failing => 'Some acceptance tests of your zone that no package
   'A lint or security line names a finding in a test: fix it without changing what the test checks. ' +
   'Change a test only where architecture.md ' +
   'changed the behaviour it reads, and name that section in the test or its docstring. If the test still describes ' +
-  'what the plan wants, do not change it: report BLOCKED with the behaviour it shows. Do not touch production code. ' +
+  'what the plan wants, do not change it: report BLOCKER with the behaviour it shows. Do not touch production code. ' +
   'Run the acceptance command on these tests before you report: they must pass.'
 const repairAtTests = async v => {
   const found = (v && v.at_suspects) || {}, files = Array.isArray(found.files) ? found.files : []

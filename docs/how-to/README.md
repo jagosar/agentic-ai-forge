@@ -41,7 +41,7 @@ You should see a Claude Code version, `claude doctor` without errors, `"authMeth
 
 ### Windows
 
-Native Windows runs the flow's own code, and its test suite runs on Windows and Linux in CI. Nobody has run a full `/implement` on Windows yet: if you are the first, tell us what happened.
+Native Windows runs the flow's own code, and its test suite runs on Windows and Linux in CI. Full runs on Windows are reported too: [this field report](../roadmap/field-report-2026-11-powershell.md) lists what they found.
 
 1. **Git for Windows.** Claude Code runs hooks and its Bash tool in Git Bash when Git for Windows is installed. Without it, the flow's guardrail hook never runs, so do not use the flow there.
 2. **A `python3` command.** The hook and the agents still call `python3`. The python.org installer only creates `python` and `py`; the Microsoft Store Python creates `python3`. Check it in Git Bash: `python3 --version` must print 3.9 or later. If it prints `Python was not found` instead, that is Windows' Store shortcut: install Python from the Store, or turn the shortcut off in **Settings → Apps → Advanced app settings → App execution aliases** and use WSL.
@@ -134,7 +134,7 @@ If a stage stops (a blocked package, a broken acceptance test), fix the cause an
 `.claude/rules-library/` holds the common rules (`common.md`) and rules for eleven languages: Python, TypeScript/JavaScript, Go, Rust, Java, Kotlin, C#, Ruby, PHP and Swift, adapted from ECC, and PowerShell, written for the flow (Pester 3.4 traps, and how to write a report the flow reads). Each has the same sections: style, errors, tests, security and the usual commands for `verify`.
 
 - **Installed by** `rules-sync`, when `/architect` finishes and when `/implement` starts. It copies to `.claude/rules/agentic/` the common rules, the rules of the manifest's `stack` and those of the languages it detects.
-- **Delivered to the agents twice:** Claude Code loads `.claude/rules/` by itself (language rules only around files of that language, thanks to `paths:`), and the workflow also passes the list in every agent's prompt.
+- **Delivered to the agents twice:** Claude Code loads `.claude/rules/` by itself (language rules only around files of that language, thanks to `paths:`), and the flow hands them to its agents: at the end of the brief of those that write, in the prompt of those that judge.
 - **When they disagree:** `architecture.md` wins, then the existing code, then your own rules, then these.
 - **To adapt them:** put your rules in `.claude/rules/`, outside `agentic/` (which `rules-sync` rewrites). If you edit a library file, plugin updates leave it alone.
 - **A language without rules:** remove it from `stack` and write its conventions in section 7.
@@ -147,7 +147,7 @@ If a stage stops (a blocked package, a broken acceptance test), fix the cause an
   <p align="center"><img src="../assets/screens/ledger.png" width="760" alt="The ledger after a real run: every stage OK and six agents done or passed."></p>
 
 - **"Is it stuck?"** When an agent of the run is waiting for your permission or an answer, `agentic.py status` lists it first, under **Waiting for you**: which package it is, what it asks for and since when. Approve or answer the prompt in Claude Code and the line goes away. Under **Quiet agents** it lists the agents with no tool call for 15 minutes: a long test, or a hung agent. A computer that sleeps stops the agents, so keep it awake for a long run: `caffeinate -i` on macOS, `systemd-inhibit` on Linux, `powercfg /change standby-timeout-ac 0` on Windows.
-- **"Stop."** With the native workflow, from `/workflows`: select the run and press `x`; `p` pauses and resumes, and a stopped run can be relaunched, reusing what already finished (after a lost gatekeeper answer, relaunch it instead, with `start_wave` past wave 0, as the stop's detail says). In the fallback mode, `agentic.py stop` kills the processes and the stage ends in `REVISAR` with `STOPPED`.
+- **"Stop."** With the native workflow, from `/workflows`: select the run and press `x`; `p` pauses and resumes, and a stopped run can be relaunched, reusing what already finished (after a lost gatekeeper answer, relaunch it instead, with `start_wave` past wave 0, as the stop's detail says). In the fallback mode, `agentic.py stop` kills the processes and the stage ends in `REVIEW` with `STOPPED`.
 
 ## Configuration
 
@@ -164,7 +164,7 @@ If a stage stops (a blocked package, a broken acceptance test), fix the cause an
 - **`timeout_s`:** the longest a stage may run; agents still alive are ended and marked `TIMEOUT`. For a one-off change: `AGENTIC_TIMEOUT_S`. The stop gate runs the acceptance suite inside the implementer's time (up to 14 minutes per check): with a slow suite, raise `timeout_s` or expect a `TIMEOUT`.
 - **`auth: "subscription"`:** agents run on your subscription. In `-p` mode Claude Code uses `ANTHROPIC_API_KEY` whenever it exists, so the launcher removes `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` from the agents' environment. Use `"inherit"` only to bill the API.
 - **`max_fix_cycles`:** fix cycles allowed per package before it escalates to a person.
-- **`escalation`, `max_agent_calls`, `verifier_escalation`:** the last fix attempt of a package runs on Opus (false turns it off); `verifier_escalation: true` runs the verifier, which tries to refute each serious finding, on Opus too (off by default; the result and the receipt record `verifier_model`); a budget in agent calls that reserves review and QA before a fix cycle (null: none). Models are otherwise set by alias.
+- **`escalation`, `max_agent_calls`, `verifier_escalation`:** the last fix attempt of a package runs on Opus (false turns it off); `verifier_escalation: true` runs the verifier, which tries to refute each finding that blocks, on Opus too (off by default; the result and the receipt record `verifier_model`); a budget in agent calls that reserves review and QA before a fix cycle (null: none). Models are otherwise set by alias.
 
 ## Script reference
 

@@ -134,6 +134,16 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.43.0": [
+        "feat: the common rules gain two lessons for the agents that write: a read or a check that failed is never "
+        "shown as an empty result, and a reported problem names the file that must change. Both reviewers' fix names "
+        "each file by its whole path, which is what splits a finding between packages.",
+        "fix: the test-author sent to repair old acceptance tests is asked for BLOCKER, the status its schema admits; "
+        "it was asked for BLOCKED, which the schema refuses.",
+        "fix: the agents, the common rules and /implement carry no name of a project, a tool or an internal design, "
+        "and each description says what the agent does and what it cannot. Eight texts that contradicted the code "
+        "agree with it.",
+    ],
     "2.42.0": [
         "fix: a test that already failed is no longer taken for a regression when its message holds an id or a date"
         " that changes: only a later line that names a test stands for the first one. A baseline from 2.41.0 is "

@@ -100,7 +100,7 @@ class AtRepairTests(unittest.TestCase):
         self.assertTrue(s["detail"].startswith(NO_OWNER), s["detail"])
         self.assertIn("close-stage acceptance AT=blocker", s["gates"])
         self.assertEqual(s["agents"].count(LABEL), 1)
-        self.assertEqual(s["at_test_repairs"], [{"files": ["acceptance/test_old.py"], "status": "BLOCKED"}])
+        self.assertEqual(s["at_test_repairs"], [{"files": ["acceptance/test_old.py"], "status": "BLOCKER"}])
 
 
 @FLOW_REPO_ONLY  # it reads this repository's docs and release files

@@ -1,5 +1,5 @@
 ---
-description: Senior architect. Classifies the request, interviews the user, confirms the model with them and writes architecture.md, the only contract the other agents will use. Submits it to an independent review before asking for approval.
+description: Turns a request into architecture.md, the only contract the other agents use. Classifies it, interviews you, confirms the model and writes the plan. An independent agent reviews it before you approve it.
 argument-hint: <what you want to build, change, fix or refactor>
 model: opus
 ---

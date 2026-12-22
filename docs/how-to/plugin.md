@@ -46,7 +46,7 @@ Then, in the session:
 ```
 
 `/agentic-flow:init`:
-- **Copies the flow** to `.claude/`: agents, commands, workflow, `agentic.py` and the rules library. The flow's own tests are not copied.
+- **Copies the flow** to `.claude/`: agents, commands, skills, workflow, `agentic.py` and the rules library. The flow's own tests are not copied.
 - **Merges your `.claude/settings.json`:** adds the permissions, the `deny` rules, the hook and `enableWorkflows`, removing nothing of yours.
 - **Adds configuration:** creates `.claude/agentic.json` if missing and adds `.claude/state/`, `.agentic-result.json` and `.claude/settings.local.json` (one machine's permissions and Git Bash path) to `.gitignore`.
 - **Installs rules:** detects your languages and installs their rules in `.claude/rules/agentic/`.
@@ -138,6 +138,10 @@ Publish one release per lot, and at most one release a day. The exception: a fix
 4. Merge. The `agentic-flow-release` workflow checks the history and the version again, creates the `agentic-flow--v<version>` tag on the merge commit and the GitHub release, titled `agentic-flow <version>`, with the notes of step 1. A merge that does not change the version publishes nothing.
 
 5. If the workflow fails, fix the cause in a new pull request and publish with **Run workflow** in the repository's Actions tab, on `agentic-flow-release`. Nothing is tagged until every check passes. Publish it before you bump again: `version-check` counts from the last published version.
+
+### Where a lesson goes
+
+Put "the tool" in place of each name in the sentence. If it still helps, it is general: without the name, it goes to `rules-library/common.md` or to the agent whose role it is. If not, it goes to its language's rules, to the code or `doctor` when it is a runner's or a system's, or to the project's own plan. The names stay in the issue.
 
 CI already validates the plugin on every pull request; to check it locally, run `claude plugin validate --strict .`.
 

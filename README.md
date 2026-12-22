@@ -1,8 +1,10 @@
 <!-- agentic-flow-template -->
 # agentic-flow
 
-A small team of Claude Code agents that turns an idea into tested code.
+A Claude Code flow that turns an idea into verified code, judged by tests that the agents who write the code cannot edit.
 Opus designs. Sonnet builds, in parallel. You make the two decisions that matter: you approve the design and you approve the commit.
+
+It costs more than asking directly: use it when a mistake costs more than the run. For a one-file change, just ask.
 
 <p align="center">
   <img src="docs/assets/flow.gif" width="800" alt="The flow in eight scenes. Opus writes architecture.md (contracts, acceptance criteria, work packages) and a second Opus reviews it before you approve it. A separate agent writes the acceptance tests, which fail because no code exists yet. Implementers build the work packages in parallel, and the hook blocks a write outside a package's files. Build, types, lint, tests and acceptance are verified against a baseline. A reviewer, an adversarial verifier and QA find a defect; its owner fixes it in one cycle. The documentation is brought up to date. Ready: you approve the commit.">
@@ -14,7 +16,7 @@ Opus designs. Sonnet builds, in parallel. You make the two decisions that matter
 - **Parallel packages.** One implementer per work package, each writing only its own files ([work package](docs/how-it-works.md#8-glossary)).
 - **The stop gate.** A package cannot report done while its acceptance command fails ([stop gate](docs/how-it-works.md#8-glossary)).
 - **Four implementer statuses.** `DONE`, `DONE_WITH_CONCERNS`, `NEEDS_CONTEXT` and `BLOCKED` say what happened instead of hiding it ([statuses](docs/how-it-works.md#8-glossary)).
-- **Review with callers.** The reviewer sees the callers outside the diff, and an adversarial verifier tries to refute each serious finding ([callers](docs/how-it-works.md#8-glossary)).
+- **Review with callers.** The reviewer sees the callers outside the diff, and an adversarial verifier tries to refute each finding that blocks ([callers](docs/how-it-works.md#8-glossary)).
 - **Needs validation and `not_checked`.** Claims the code cannot settle, and what each agent skipped, reach you as a list ([needs validation](docs/how-it-works.md#8-glossary)).
 - **Living documentation.** With the code accepted, the code map is regenerated and the docs are updated and checked ([living documentation](docs/how-it-works.md#8-glossary)).
 - **A bench with a mutation score.** It measures whether the tests catch a deliberate defect ([bench](docs/how-to/bench.md)).

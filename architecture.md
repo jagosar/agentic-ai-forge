@@ -1,147 +1,193 @@
-# Architecture: the split findings of #244's package I and the cost of the review: a blocked part of a split finding is handed over to the package that can fix it, and the review's groups and calls are recorded (issues 332, 334, 324; agentic-flow 2.42.0)
-Type: fix · Size: standard
+# Architecture: the flow's own descriptions: eight contradictions, texts free of any project's or tool's name, two rules the fixes taught, and the tests that keep them so (agentic-flow 2.43.0)
+Type: change · Size: standard
 
-Executed by hand by the maintainer, tests first: each test of `test_cycle_zzk.py` fails on release/2.42 a470a4e, except those that guard what already works. It ships in the same version as design 0098, which is not released yet.
+Executed by hand by the maintainer, tests first: each test of `test_cycle_zzl.py` fails on release/2.42 c8fd203, except those that guard what already works.
 
 ## 1. Goal
-- **#332:** in a fix wave, a package answered `BLOCKED` to its part of a split finding, whose fix belonged to another package of a later wave, and the run stopped before that wave. (a) A finding whose `fix` names files is split by those, not by the files its evidence mentions. (b) A `BLOCKED` part is handed over to a sibling part's package, and the run goes on.
-- **#334 (the user's decision: "solo medir"):** the result and the receipt say how many groups the review had, how large, and how many agent calls it took. The thresholds do not change.
-- **#324, a fault of 2.41.0:** a test that failed before the run counted as a regression when the line shown held an id or a date. A later line replaces the first one only when it names a test.
+The texts that describe the agents, the flow and the tool keep what the fixes taught and lose what belongs to the project that taught it. "Agnostic" means of project and of programming language, not of model or of Claude Code (the user's decision). It comes from the research report "Descripciones agnósticas del flow" and from the code review of 2.42.0. Two facts drive it: the engine asks the test-author for a status its schema refuses, and since 2.42.0 a finding is split by the files its `fix` names, which no judge is told.
 
 ## 2. Scope
 
 ### Included
-- `findings.py`, `pipeline_parts.py`, `pipeline.py`, `pipeline_repair.py` and `agentic-implement.js` (#332, #334).
-- `receipt.py`; `reports.py` and `verification.py` (#324).
-- Texts: `implement.md`, `how-it-works.md`; the notes of 2.42.0; the budget.
+- Eight texts that contradict the code or each other (AC-001), and a test that compares the statuses each text names with the agent's schema (AC-002).
+- The names of tools, languages and incidents in the agents and the common rules (AC-003), with a test that finds new ones.
+- The descriptions of the tool, the two commands, the workflow and the ten agents (AC-004).
+- Two rules in the common rules; the judges' `fix` names files (AC-005).
+- Where a lesson goes: a short table for maintainers in `docs/how-to/plugin.md` (AC-006).
 
 ### Excluded (non-goals)
-- Handing over what is not a split part: a finding given to one package stops the run when it is `BLOCKED`, as today.
-- A new kind of blocker ("other package"): any `BLOCKED` of a split part counts, but `acceptance` and `flaky`, which have their own meaning.
-- #333, the stale build of a fix wave: it was planned here and taken out (section 10).
-- Changing the size or the number of the review groups (#334).
+- The local feedback report (2.44.0) and sending it with permission (later).
+- Functional severity anchors: they change what blocks, and false alarms must be measured first.
+- The generic examples of `/architect` (its manifest, pytest, Pester): several tests need those words on one line. The guides, `onboarding.md` and the anecdotes of `how-it-works.md`.
+- Sharing text between judges: tests require each copy today.
+- The report's ninth contradiction ("five fixtures"): it is not one. Five of the six fixtures have results in `bench/RESULTS.md`.
 
 ## 3. Stack
-Python 3.9+ standard library and `unittest`; Node 18+.
+Python 3.9+ standard library and `unittest`; Node 18+; Markdown.
 
 ## 4. Repository structure
 ```
-.claude/bin/findings.py                WP-01  split_by_owner
-.claude/bin/pipeline_parts.py          WP-01  handed_over, wave_states
-.claude/bin/pipeline.py                WP-01  launch_wave, fix_cycle, re_review, review_stage
-.claude/bin/pipeline_repair.py         WP-01  _first_reviews records the groups
-.claude/workflows/agentic-implement.js WP-01  the same in JS
-.claude/bin/receipt.py                 WP-01  handed over, the review's groups and calls
-.claude/bin/reports.py                 WP-01  _message, known_lines, NAMED_RE, MESSAGE_FORM
-.claude/bin/verification.py            WP-01  message_form
-.claude/bin/test_cycle_zzi.py          maintainer (outside the run)  the tests of #324
-.claude/commands/implement.md          WP-01  handed_over, review_cost
-docs/how-it-works.md                   WP-01
-.claude/bin/upgrade_notes.py           WP-01  more notes in "2.42.0"
+.claude/agents/*.md                    WP-01  descriptions, neutral examples, statuses, fix
+.claude/commands/architect.md          WP-01  description
+.claude/commands/implement.md          WP-01  description, two internal references, at_test_repairs
+.claude/rules-library/common.md        WP-01  one neutral example, two rules
+.claude/workflows/pipeline-spec.json   WP-01  at_repair says BLOCKER
+.claude/workflows/agentic-implement.js WP-01  the same; meta's description and the Review phase
+.claude-plugin/plugin.json             WP-01  description, version 2.43.0
+.claude-plugin/marketplace.json        WP-01  description
+README.md                              WP-01  the opening; "each finding that blocks"
+docs/how-it-works.md                   WP-01  the stale facts of section 6; the file tree
+docs/how-to/README.md                  WP-01  Windows, rules delivery, REVIEW
+docs/how-to/plugin.md                  WP-01  skills are copied; where a lesson goes
+.claude/bin/upgrade_notes.py           WP-01  the notes of 2.43.0
 .claude/flow-budget.json               WP-01  measured by test_lean
-.claude/bin/test_cycle_zzk.py          AT
-.claude/bin/conformance.json           maintainer (outside the run)  new scenarios
-.claude/bin/test_pipeline.py           maintainer (outside the run)  handed_over, review_cost in the summary; a verdict per finding
-.claude/bin/test_workflow.mjs          maintainer (outside the run)  the same
-.claude/bin/test_owner_split.py        maintainer (outside the run)  one test pins the split by evidence beside a fix that names files
+.claude/bin/test_cycle_zzl.py          AT
+.claude/bin/test_cycle_y.py            maintainer (outside the run)  BLOCKER in the repair of old tests
+.claude/bin/conformance.json           maintainer (outside the run)  the same in its scenario
 .claude/flow-history.json              maintainer (last commit)
-docs/architecture/0099-split-parts.md    maintainer (archive copy), with its row in docs/architecture/README.md
+docs/architecture/0100-agnostic-texts.md   maintainer (archive copy), with its row in docs/architecture/README.md
 ```
 
 ## 4b. Existing code context
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| Who gets a part | `.claude/bin/findings.py:235-270` | the packages that own a path of `file`, or whose files `evidence` or `fix` name (JS 287-324) | read |
-| A part | `.claude/bin/findings.py:273-287` | `split_from` holds the original's fingerprint; the original keeps its own | read |
-| The states of a wave | `.claude/bin/pipeline_parts.py:168-181` | BLOCKED is `blocker` unless flaky (JS `waveStates`) | read |
-| A wave's launch and close | `.claude/bin/pipeline.py:329-363` | `defects_by_wp` holds the whole cycle's defects, not only this wave's | read |
-| The stop | `.claude/bin/pipeline.py:415-420` | a close that is not good ends the run (JS 811-816) | read |
-| A fix cycle | `.claude/bin/pipeline.py:431-457` | | read |
-| The groups | `.claude/bin/pipeline_repair.py:122-148` | `groups` of `{"wp", "path", "lines"}` | read |
+| The test-author's schema admits DONE and BLOCKER only | `.claude/workflows/agentic-implement.js:48-52` | the spec's `schemas.test-author` is the same | read |
+| The repair prompt asks for BLOCKED | `.claude/workflows/agentic-implement.js:1353-1360` | the spec's `prompts.at_repair` is the same text; test_pipeline compares the prompts | read |
+| The engine treats any status but DONE as blocked there | `.claude/workflows/agentic-implement.js:1368-1374` | no code changes | read |
+| Both agents that write get the rules in their brief, the judges in their prompt | `docs/how-it-works.md:468` | the guide says "every agent's prompt" | read |
+| The gatekeeper calls of a run with two waves are 11 | `.claude/bin/test_workflow.mjs:376-379` | the document says 10 | read |
+| What the tests pin in the agents | `.claude/bin/test_definitions.py:86-255` | descriptions only have to be non-empty | read |
+| Test-author rules 9 and 10 repeat the common rules | `.claude/agents/test-author.md:27-28` | rule numbers and "never by a fixed repo-relative path" are pinned (`test_cycle_zza.py`), and a line with "background" and "stop" (`.claude/bin/test_release_claims.py:103-105`) | read |
+| A test expects the repair of old tests to answer BLOCKED | `.claude/bin/test_cycle_y.py:97-103` | it and its scenario in `conformance.json` say BLOCKER from now on: the engines do not look at the word, but the schema refuses the old one | read |
+| The budget | `.claude/bin/test_lean.py:44-72` | 15361 lines and 136519 bytes, both used up; agents, commands and rules count as bytes | read |
+| Windows runs that did happen | `docs/roadmap/field-report-2026-11-powershell.md:1-3` | two cycles on a Windows repo | read |
 
 ## 5. Data model
-- `run.handed_over`: `[{"wp", "to": [packages], "findings": [fingerprints], "fix_cycle", "blocker"}]`, one per package and cycle; `blocker` is the report's.
-- `run.review_cost`: `{"groups": [{"wps": n, "lines": n}], "calls": n}`. `groups` is the full review's, one entry even when it is not split (`{"wps": 0, "lines": 0}` with no diffs), `[]` before any review. `calls` counts every agent call made inside `review_stage` (JS `reviewStage`): reviewers, unread diffs asked again, verifiers and re-reviews; not the test-file repair after it.
+None.
 
 ## 6. Contracts between modules
 
-```python
-# findings.py
-def split_by_owner(findings, owners, root):  # same signature. The text searched for OTHER packages' files is `fix` when
-#   it names a file of any package (the finding's own too), else `evidence`, as when a fix says "one named constant" and
-#   only the evidence says where. A path of `file` counts as today. The original's `scope` is searched in both, as today
-# pipeline_parts.py
-def handed_over(by_wp, wp_ids, reports, gone):  # {wp: sorted packages} of the packages of this wave whose BLOCKED does not stop
-#   the run. by_wp: the cycle's defects per package; gone: the packages of the cycle's earlier waves whose report was not DONE. A package
-#   qualifies when its report is BLOCKED, its blocker's `in` is neither "acceptance" nor "flaky" (with evidence or not), and EVERY defect
-#   it was given has a `split_from` and a sibling in by_wp: a defect of another package whose `split_from` or
-#   `fingerprint` is that value. The sibling's package is not in `gone` and, when it is in this wave, its report is DONE
-#   or DONE_WITH_CONCERNS. Each defect takes the first such package in id order
-def wave_states(wp_ids, reports, fix_count=None, handed=()):  # a package in `handed` is "done"
-# reports.py
-NAMED_RE  # a line that names what failed: "--- FAIL", "FAIL" as a word, "FAILED <test>", "ERROR: <test> (", "ERROR <file>.py", "[-]", a cross, "panic:"
-MESSAGE_FORM = 3  # written with a baseline's phase read from a report; another form is compared phase by phase
-def _message(node):  # the first line when it holds a marker (MARKER_RE) or no later line names a failure; else the
-#   first line that names one, without pytest's " - <message>"
-def known_lines(path):  # one line per line that names a failure
-# receipt.py: risks["handed_over"], the list of the result; metrics review_groups, review_group_lines, review_calls (None
-#   without review_cost)
-```
+**Contradictions (AC-001).**
 
-**Hand-over, both engines.** In a fix wave, after the reports are in, `handed_over` is asked. Its packages close as `done` and are added to `run.handed_over`. The cycle's `gone` gains every package of the wave whose report is not DONE or DONE_WITH_CONCERNS (handed over or flaky), so no later part goes to it. A wave with any other blocker stops as today. The re-review does not change: the reviewer judges the part in its own files, as every scoped finding, and what it does not call ADDRESSED stays open. The next cycle gives it out again; alone, it has no sibling, and a `BLOCKED` stops the run as today.
+| # | Text | After |
+|---|---|---|
+| 1 | `test-author.md:37`, `at_repair` in both engines, `how-it-works.md:169`, `implement.md:86`: `BLOCKED` for a repair of old tests | `BLOCKER` |
+| 2 | `verifier.md:17`: a "critical or high finding from the reviewer"; `README.md:17`, `how-it-works.md:131`, `:324`, `:340`, `docs/how-to/README.md:167` and the Review phase of `agentic-implement.js:10`: "serious"; the `verifier` prompt of both engines: "from the reviewer" | a finding that blocks, from either reviewer; the prompt says "this finding" |
+| 3 | `how-it-works.md:84`: 10 calls instead of 13 (11 instead of 17); `:128`: verify and acceptance in one step | "needs 11 gatekeeper calls" (both comparisons and the figure with docs go: no test asserts them); verify, acceptance, and the rest as three calls |
+| 4 | `docs/how-to/README.md:137`: the rules go in every agent's prompt | at the end of the brief of those that write, in the prompt of those that judge |
+| 5 | `docs/how-to/README.md:150`: `REVISAR` | `REVIEW` |
+| 6 | `plan-reviewer.md:31`: run `agentic.py stack`, with no Bash | compare with the repository's source files |
+| 7 | `docs/how-to/README.md:44`: nobody has run `/implement` on Windows | Full runs on Windows are reported too: this field report (a link to `docs/roadmap/field-report-2026-11-powershell.md`) lists what they found. (instead of the second sentence, on the same line) |
+| 8 | `how-it-works.md:332-399`: no `retro.md`, no skills, 21 modules missing; `docs/how-to/plugin.md:49`: no skills | added; one line of the tree says that the modules not listed describe themselves in their first line |
+
+And the order of precedence: `implementer.md:24` and `standards-reviewer.md:20` name the project's own rules between the existing code and the generic rules, as `common.md:7-12`.
+
+**The status check (AC-002).** `test_cycle_zzl.py` reads `pipeline-spec.json`. `STATUSES` is the union of every schema's `status` values. For each agent with a status, and for each prompt, the words of `STATUSES` in the text are within its schema's values, but for `ELSEWHERE = {("qa", "DONE")}` (it names the packages' state). `PROMPT_SCHEMA` maps each prompt key to its schema's name (`re_review` to `re-review`, the verifier's to none), and a prompt with no entry fails the test.
+
+**The name check (AC-003).** `NAMES` is a list of regular expressions, one per name, this closed list: pytest, unittest, jest, vitest, mocha, Pester, PowerShell, Playwright, Selenium, JUnit, NUnit, ruff, mypy, eslint, tsc, golangci, cargo, gradle, maven, npm, pip, Django, adb, ssh, WinForms, ImportError, xfail, `except:`, `tempfile`, `__init__`, `.toBe(`, `assert True`, a None between backticks, `--vm`, get-state, `tools/go`, c11.xml and "not in roster"; searched in `.claude/agents/*.md` and `.claude/rules-library/common.md`. `ALLOWED` maps `(file, name)` to its reason, and is empty at the start. The debugging leftovers of `common.md` (`print`, `console.log`, `dbg!`) stay: three languages side by side are the general rule. `design 00NN` is searched in the commands too. A test checks that the search finds a name planted in a text.
+
+**Neutral examples (AC-003):**
+
+| Text | After |
+|---|---|
+| `reviewer.md:60` | (an empty handler, a fallback that hides the failure) |
+| `reviewer.md:62`, `:101` | "another process, a device, the network, a file"; "not in roster" goes |
+| `test-auditor.md:14` | a test that fails because the code is missing can still be worthless once it exists, for example one that only asserts that there is a result |
+| `test-auditor.md:19` | nothing, an empty value, a constant |
+| `test-auditor.md:24` | no assertion, one that is always true, a skipped or expected-to-fail test |
+| `test-auditor.md:25` | (the test adds the two inputs itself, a constant compared with itself) |
+| `test-auditor.md:28` | (it forbids an option the plan uses in some steps, or demands exactly one record where the criterion says one active record) |
+| `test-auditor.md:31` | (it answers a call with four arguments when the client sends three) |
+| `test-author.md:27` | 9. **Stop what a test starts.** Every background process a test starts is stopped in that test or its cleanup block, as the common rules say: left alive, it can stop the run. |
+| `test-author.md:28` | 10. **Tools as production code finds them,** from `PATH` or an environment variable, never by a fixed repo-relative path (common rules, Tests). `validate` warns about such a test. |
+| `common.md:48` | a toolchain the repository carries |
+| `plan-reviewer.md:22`, `qa.md:39` | an entry point; (a test report, a log), temporary files that delete themselves |
+| `implement.md:17`, `:31` | without "(design 00NN)" |
+
+**Descriptions (AC-004).** Shape: what it does and on what; what it cannot do. None holds a colon and a space, which an unquoted YAML value cannot: a strict parser would drop the model and the tools too.
+
+| Where | Text |
+|---|---|
+| `plugin.json` | Adds to your repo a Claude Code flow that takes an idea to verified code: Opus plans, a separate agent writes the acceptance tests first, Sonnet builds in parallel with each package limited to its own files, and the result is checked against a baseline, reviewed, tested and documented. It runs your project's own build and test commands. You approve the plan and the commit. |
+| `marketplace.json` (top) | From an idea to verified code in Claude Code, with a plan you approve and tests the implementers cannot edit. |
+| `README.md:4` | A Claude Code flow that turns an idea into verified code, judged by tests that the agents who write the code cannot edit. (and, after its second line: It costs more than asking directly: use it when a mistake costs more than the run. For a one-file change, just ask.) |
+| `implement.md` | Takes an approved architecture.md to verified code with the native agentic-implement workflow (baseline, acceptance tests by an agent that does not implement, parallel packages that write only their own files, verification, review on two axes, QA, capped fixes and documentation). You approve the commit. If workflows are unavailable, uses the fallback mode. |
+| `agentic-implement.js` meta | the same up to "documentation)." |
+| `architect.md` | Turns a request into architecture.md, the only contract the other agents use. Classifies it, interviews you, confirms the model and writes the plan. An independent agent reviews it before you approve it. |
+| `plan-reviewer` | Reviews architecture.md before the user approves it, seeing only the document and the repo. Looks for what would make an implementer fail or guess. Read-only. |
+| `test-author` | Writes the acceptance tests from the plan's criteria and contracts, before any code exists. Implements nothing, and no implementer may edit its tests. |
+| `test-auditor` | Audits the acceptance tests before any code exists, for those that a wrong or empty implementation would pass and those that a correct one would fail. Read-only. |
+| `implementer` | Implements one work package of architecture.md against its contracts. Writes only that package's files and cannot change the acceptance tests. |
+| `reviewer` | Reviews the integrated code on the Spec axis (contracts, criteria, correctness, security and the callers a change breaks). Read-only. The written rules belong to standards-reviewer. |
+| `standards-reviewer` | Reviews the integrated code on the Standards axis (section 7 of the plan and the rules in its prompt). Each finding names the rule it breaks. Read-only. Correctness and security belong to reviewer. |
+| `verifier` | Tries to refute one finding that would block the run, by reading the code. Without evidence against it, the finding stands. Read-only. |
+| `qa` | Tests the integrated system beyond the acceptance criteria, in order of risk. Reports each defect with a concrete case. Writes only in its own test zone and never fixes production code. |
+| `doc-updater` | Updates the project's documentation to match the code just accepted, at the end of /implement. Writes only in the plan's docs zone, and only what it can check in the code or the plan. |
+| `gatekeeper` | Runs the agentic.py command the workflow asks for and returns its output and exit code unchanged. Decides and edits nothing. |
+
+**Rules (AC-005).** In `common.md`, under "Errors and inputs" and "Before saying DONE":
+> - **No answer is not an empty answer.** A read, a command or a check that failed, timed out or printed nothing is returned and shown as that, never as "none found" or a pass.
+> - A problem you report (a concern, a blocker) names the file that must change, apart from those that only show it.
+
+In `reviewer.md:32` and `standards-reviewer.md:33`, `fix` is "the smallest change that …, naming by its whole path each file it changes".
+
+**Where a lesson goes (AC-006).** In `docs/how-to/plugin.md`, under "Publish a version", a `### Where a lesson goes` of at most 8 lines, its heading and blank lines included (the file has 152 of 160): put "the tool" in place of the name; if the sentence still helps, it is general and goes without the name to the common rules or the agent; if not, it goes to its language's rules, to the code or `doctor` when it is a runner's or a system's, or to the project's plan.
 
 ## 7. Conventions
-No type annotations; lines up to 120 characters, functions up to 60 lines, files up to 800. `agentic-implement.js` stays within 1630 lines and 64 long lines, and `runAfterPlan` within its allowance: it is at 1629, so make room first. The engines' texts are identical.
+Lines up to 120 characters in code; the engines' texts are identical. `how-it-works.md` names no version. `docs/how-to/README.md` stays at 260 lines, `plugin.md` within 160, `README.md` within 150. Prompt bytes do not rise; the code lines rise by the release notes only, with their why.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · A finding is split by the files its fix names
-  - Expected: with `fix` naming only its own file and `evidence` naming one of WP-02, no part for WP-02. With `fix` naming a file of WP-03 and `evidence` one of WP-02, one part, WP-03's. With a `fix` that names no file, the parts come from the evidence, as today. A path of `file` always gives its part.
-  - Must not: change a finding that is not split today.
-  - Check: `test_cycle_zzk.py`; both engines through the scenarios.
+- AC-001 · The texts agree with the code
+  - Expected: the eight texts and the precedence of section 6. The number of gatekeeper calls in how-it-works is the one test_workflow.mjs asserts. No agent without Bash is told to run `python3 .claude/bin/agentic.py` (naming a command is not asking for it). The tree of how-it-works names every command, agent and skill. `REVISAR` is in no agent, command, guide or README.
+  - Must not: change what the engines do; name a flow version in how-it-works.
+  - Check: `test_cycle_zzl.py`, `test_pipeline.py`, `test_workflow.mjs`.
   - WP: WP-01
 
-- AC-002 · A blocked part is handed over
-  - Expected, in both engines:
-    - "a blocked split part is handed over to its sibling": WP-01 (wave 1) is `BLOCKED` on its part, WP-03 (wave 2) fixes the original; the run ends `OK`, with one fix cycle and `handed_over` from WP-01 to WP-03;
-    - "a handed over part the reviewer keeps open stops the run": the re-review says NOT_ADDRESSED of the part and ADDRESSED of the original; the second cycle gives it to WP-01 alone, which is `BLOCKED` again: stops at fix wave 1;
-    - "a blocked split part whose sibling is blocked too stops the run": stops at fix wave 2;
-    - "a split part blocked by the acceptance tests stops the run": stops at fix wave 1.
-  - Must not: hand over a package that also got a defect of its own; end `OK` with any part the reviewer did not call ADDRESSED.
-  - Check: `test_cycle_zzk.py`, `test_pipeline.py`.
+- AC-002 · No text asks for a status the schema refuses
+  - Expected: the status check passes, and it fails for a test-author text that asks for `BLOCKED`.
+  - Must not: skip a prompt because nobody mapped it.
+  - Check: `test_cycle_zzl.py`.
   - WP: WP-01
 
-- AC-003 · The review's cost is recorded
-  - Expected: "a review of six packages is split in two groups" gives `groups` of 4 and 2 packages with their lines, and `calls` 4; a run whose finding is verified and re-reviewed counts those calls too. The receipt's metrics give `review_groups` (the number), `review_group_lines` (the list) and `review_calls`.
-  - Must not: change a group.
-  - Check: `test_cycle_zzk.py`, `test_pipeline.py`.
+- AC-003 · General texts carry no project's or tool's name
+  - Expected: the name check finds nothing in the agents and the common rules, and finds a planted one.
+  - Must not: lose a general rule that stands beside an example; read the language packs, which are specific on purpose.
+  - Check: `test_cycle_zzl.py`; the pins of `test_definitions.py`, `test_runner_reports.py`, `test_release_claims.py`, `test_cycle_zza.py`, `test_cycle_zzc.py` and `test_cycle_zze.py` stay green.
   - WP: WP-01
 
-- AC-004 · Release
-  - Expected: the notes of 2.42.0 name `#332` and `#334` besides those of design 0098, each with its prefix; `version-check` passes.
-  - Must not: name a version in how-it-works.
-  - Check: `test_cycle_zzk.py`.
+- AC-004 · Each description says what it does and what it cannot
+  - Expected: the descriptions of section 6, word for word. The workflow's is the command's without its last two sentences.
+  - Must not: hold a colon and a space in a frontmatter description; claim that the flow was tested in any language: every fixture and scenario of the bench is Python.
+  - Check: `test_cycle_zzl.py`; `claude plugin validate --strict .` in CI.
   - WP: WP-01
 
-- AC-005 · An old failure whose values change is not new
-  - Expected: a case that fails at baseline with "order total is wrong" and "expected id 7 but got a81f-1700000001", and later with another id, is a pre-existing failure. A new "--- FAIL: TestNew" inside a case that already failed is still a regression.
-  - Must not: hide a new failure that a line names.
-  - Check: `test_cycle_zzi.py`.
+- AC-005 · Two lessons reach the agents that write
+  - Expected: both rules in `common.md`; `fix` names files by whole path in both reviewers.
+  - Must not: raise the prompt bytes.
+  - Check: `test_cycle_zzl.py`, `test_lean.py`.
+  - WP: WP-01
+
+- AC-006 · Where a lesson goes, and the release
+  - Expected: the section in `plugin.md`; notes of 2.43.0 with their prefixes, the strongest `feat:`; `version-check` passes.
+  - Must not: need a manual step in a repo that upgrades.
+  - Check: `test_cycle_zzl.py`.
   - WP: WP-01
 
 ### Work packages
 
-#### WP-01 · Package I
-- Wave: 1. Files: section 4. ACs: AC-001 .. AC-005.
-- Patterns to mirror: `.claude/bin/pipeline_parts.py:155-181`, `.claude/bin/findings.py:235-287`.
+#### WP-01 · The descriptions
+- Wave: 1. Files: section 4. ACs: AC-001 .. AC-006.
+- Patterns to mirror: `.claude/bin/test_definitions.py:86-125` (frontmatter and pins), `.claude/bin/test_cycle_zzk.py:1-25` (header and FLOW_REPO_ONLY).
 - Gotchas:
-  - a package handed over keeps its `BLOCKED` report in `run.work_packages`;
-  - `pipeline.py` is at 774 of 800 lines: the new logic goes in `pipeline_parts.py`;
-  - `launch_wave` is called with the whole cycle's defects: only the wave's packages have reports.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzk.py`, `test_pipeline.py`, `node .claude/bin/test_workflow.mjs`, and the full verify.
+  - a test that reads the docs, the README or the plugin files needs `@FLOW_REPO_ONLY`;
+  - `at_repair` changes in the spec and in the JS engine together, letter for letter;
+  - some pins need several words on one line: keep each rule on its line;
+  - `implementer.md` must not contain `BLOCKER`.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzl.py`, then the full verify.
 
 ```json wp-manifest
 {
@@ -149,34 +195,33 @@ No type annotations; lines up to 120 characters, functions up to 60 lines, files
   "flow_version": "2.42.0",
   "stack": ["python", "typescript"],
   "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(node .claude/bin/test_workflow.mjs:*)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_zzk.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zzk.py"},
+  "acceptance": {"files": [".claude/bin/test_cycle_zzl.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zzl.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": [], "codemap": null},
-  "pins": {"literals": [], "untouched": [{"file": "acceptance/test_docs.py", "reason": "it checks links, headings and lengths of the guides; how-it-works only gains text"}]},
+  "pins": {"literals": ["REVISAR", "10 gatekeeper calls"], "untouched": [{"file": "acceptance/test_docs.py", "reason": "it checks headings, links and lengths, which stay; no old text is asserted"}, {"file": "qa/test_qa_docs.py", "reason": "it checks rows, links and status words, which stay"}, {"file": "bench/acceptance/test_acceptance_bench.py", "reason": "it reads the version from plugin.json"}, {"file": "bench/test_bench.py", "reason": "it writes a plugin.json of its own in a temporary folder"}, {"file": "bench/acceptance/test_acceptance_pricing.py", "reason": "it names the README of a fixture"}, {"file": "bench/acceptance/test_acceptance_quality.py", "reason": "it names the README of a fixture"}]},
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
-     "files": [".claude/bin/findings.py", ".claude/bin/pipeline_parts.py", ".claude/bin/pipeline.py", ".claude/bin/pipeline_repair.py", ".claude/workflows/agentic-implement.js", ".claude/bin/receipt.py", ".claude/bin/reports.py", ".claude/bin/verification.py", ".claude/commands/implement.md", "docs/how-it-works.md", ".claude/bin/upgrade_notes.py", ".claude/flow-budget.json"],
-     "acs": ["AC-001", "AC-002", "AC-003", "AC-004", "AC-005"], "mirror": [".claude/bin/pipeline_parts.py:155-181", ".claude/bin/findings.py:235-287"]}
+     "files": [".claude/agents/", ".claude/commands/architect.md", ".claude/commands/implement.md", ".claude/rules-library/common.md", ".claude/workflows/pipeline-spec.json", ".claude/workflows/agentic-implement.js", ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", "README.md", "docs/how-it-works.md", "docs/how-to/README.md", "docs/how-to/plugin.md", ".claude/bin/upgrade_notes.py", ".claude/flow-budget.json"],
+     "acs": ["AC-001", "AC-002", "AC-003", "AC-004", "AC-005", "AC-006"], "mirror": [".claude/bin/test_definitions.py:86-125", ".claude/bin/test_cycle_zzk.py:1-25"]}
   ]
 }
 ```
 
 ## 9. Test strategy
-`test_cycle_zzk.py` and the conformance scenarios first; `test_pipeline.py` compares both engines; then every suite.
+`test_cycle_zzl.py` first, then every suite, those of `bench` and `bench/acceptance` too, by hand. The judges' texts change, so the saved scenarios of `bench/scenarios` for the test-auditor, the plan-reviewer, both reviewers and the verifier run with the new definitions, three times each, when a real `claude` answers here. Three runs only catch a large break. If they cannot run, the report says so.
 
 ## 10. Decisions
 | Decision | Discarded | Why |
 |---|---|---|
-| #332: the evidence counts only when the fix names no file | Never reading the evidence (the issue's proposal) | The case of #141 is a constant repeated in two files whose fix says "one named constant": only the evidence names them. Without it that finding would go to one package, and no sibling would exist to hand it over to. |
-| #332: a part is handed over whatever its blocker says | A new blocker kind | The agent does not know the finding was split; the siblings are a fact the engine has. |
-| #332: the reviewer alone closes a part | Closing it with its sibling | Reviewer's finding: a constant repeated in two files would end `OK` with one of them unfixed. |
-| #332: `handed_over` is a record of the result, not a pending item | A pending item | Nobody has to act: if the sibling does not fix it, the finding itself ends in pending. |
-| #333 left out of this version | Shipping it | Four plan reviews and two code reviews kept finding serious cases; the last one: a build whose generated files were up to date passes for one that writes nothing git sees, and then stops the run. The work is on the branch `wip/333-rebuild`. |
-| #334: measure (user's choice) | A cap of 5 groups | About 20 of the 40 calls were verifiers, which follow the findings, not the groups. |
-| Same version as design 0098 (user's choice) | A patch of its own | One release a day. |
+| Texts and two rules now; the local report in 2.44.0 (user's choice) | One larger cycle | The report adds code and raises the budget of code lines. |
+| Two of the report's four rules | The four | New prompt lines met 5 of 5 before and after in our own scenarios. These two close a real gap: the reviewer already blocks on the first, and the split already reads the files of the second. |
+| Tests that compare a text with its source | Only correcting the texts | The fault of #324 and `BLOCKED`/`BLOCKER` are the same: one fact written twice. |
+| The name check reads the agents and the common rules only | The commands and guides too | `/architect` teaches a manifest with a Python example, and tests need its words on one line. |
+| 2.43.0 | 3.0.0 | MAJOR is a manual step for who upgrades (`docs/how-to/plugin.md:108-114`). There is none. |
+| #245 is replaced: a local report now, sending with permission later (user's choice) | Local document only | Decided by the user on 2026-12-22; it binds the next cycles, not this one. |
 
 ## 11. Risks and open questions
-- #324: a first line that itself holds a changing value looks new, as before 2.41.0. A report with one case per command whose inner runner prints its failures in a form `NAMED_RE` does not know shows its first line again.
-- #332: a fix that names one file by its path and another only by its name gives no part to the second one's package.
-- #334: `calls` counts what the engines launch; the tokens are in the usage record.
-- Rollback: install 2.41.0.
+- A list of names only finds the names it lists; the reviewer of a change still applies the table of AC-006.
+- Neutral examples may be less vivid than the real ones: the scenarios of section 9 are the only measure, and they are small and in Python.
+- 2.42.0 is not merged: this branch starts from it and is updated from `main` after the merge.
+- Rollback: install 2.42.0.
