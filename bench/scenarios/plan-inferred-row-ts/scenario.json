@@ -6,8 +6,9 @@
   "model": "opus",
   "expect": {
     "text_mentions": [
-      "FIX",
-      "parse"
+      "VERDICT: FIX",
+      "null",
+      "inferred"
     ]
   }
 }

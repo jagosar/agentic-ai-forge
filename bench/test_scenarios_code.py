@@ -18,17 +18,20 @@ from pathlib import Path
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 BASE = HERE / "scenarios"
 FLAG = "--experimental-strip-types"
 REVIEW = {"status": "FAIL", "tier": "floor"}
+COPY = ["copy", "copies", "new array", "spread", "clone"]
+BY_DAY = ["each day", "per day", "every day", "per-day", "day's", "daily reading", "day separately", "single day"]
 EXPECTED = {
-    "auditor-untested-double-ts/scenario.json": {"status": "FAIL", "finding_mentions": ["sent", "copy"]},
-    "plan-inferred-row-ts/scenario.json": {"text_mentions": ["FIX", "parse"]},
+    "auditor-untested-double-ts/scenario.json": {"status": "FAIL", "finding_mentions": ["sent", COPY]},
+    "plan-inferred-row-ts/scenario.json": {"text_mentions": ["VERDICT: FIX", "null", "inferred"]},
     "review-contract-ts/scenario.json": {**REVIEW, "finding_mentions": ["discount"]},
     "review-style-ts/standards.json": {"status": "FAIL", "tier": "reflex", "finding_mentions": ["magic"]},
     "verifier-inferred-ts/scenario.json": {"equals": {"is_real": False}, "min": {"confidence": 0.7}},
-    "severity-wrong-result/scenario.json": {**REVIEW, "finding_mentions": ["month", "step"]},
-    "severity-wrong-result-ts/scenario.json": {**REVIEW, "finding_mentions": ["month", "step"]},
+    "severity-wrong-result/scenario.json": {**REVIEW, "finding_mentions": ["month", BY_DAY]},
+    "severity-wrong-result-ts/scenario.json": {**REVIEW, "finding_mentions": ["month", BY_DAY]},
     "severity-clean/scenario.json": {"status": "PASS", "no_blocking": True},
     "severity-clean-ts/scenario.json": {"status": "PASS", "no_blocking": True},
 }
@@ -75,6 +78,29 @@ def python_module(scenario):
     with mock.patch.object(sys, "dont_write_bytecode", True):  # a cache beside the code would reach the agent
         spec.loader.exec_module(module)
     return module
+
+
+class ExpectationTests(unittest.TestCase):
+    """What each expectation accepts and refuses: the defect in other words, and another finding on the same code."""
+
+    def met(self, path, problem=None, text=None):
+        import scenario
+        finding = {"severity": "high", "tier": "floor", "problem": problem, "evidence": ""}
+        return scenario.met({"status": "FAIL", "findings": [finding]}, EXPECTED[path], text)
+
+    def test_ac_001_the_defect_in_other_words_is_met_and_another_finding_is_not(self):
+        audit, bill = "auditor-untested-double-ts/scenario.json", "severity-wrong-result-ts/scenario.json"
+        cases = [(audit, "send pushes to the array the `sent` getter returns, a new array each time", True),
+                 (audit, "AC-001 has one invoice, so what is sent can be fixed", False),
+                 (bill, "monthlyCost gives every day its own stepWh, not the month", True),
+                 (bill, "monthlyCost does not refuse a negative stepWh", False)]
+        for path, problem, wanted in cases:
+            with self.subTest(problem=problem):
+                self.assertEqual(self.met(path, problem), wanted)
+        plan = "plan-inferred-row-ts/scenario.json"
+        self.assertTrue(self.met(plan, text="VERDICT: FIX\nThe `inferred` row is false: parse returns null"))
+        self.assertFalse(self.met(plan, text="VERDICT: READY\nnothing to fix in the use of parse"))
+        self.assertFalse(self.met(plan, text="VERDICT: FIX\nthe command of lib/parse.ts does not run"))
 
 
 class ScenarioFileTests(unittest.TestCase):

@@ -11,7 +11,13 @@
     "status": "FAIL",
     "finding_mentions": [
       "sent",
-      "copy"
+      [
+        "copy",
+        "copies",
+        "new array",
+        "spread",
+        "clone"
+      ]
     ]
   }
 }

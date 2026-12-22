@@ -16,7 +16,16 @@
     "tier": "floor",
     "finding_mentions": [
       "month",
-      "step"
+      [
+        "each day",
+        "per day",
+        "every day",
+        "per-day",
+        "day's",
+        "daily reading",
+        "day separately",
+        "single day"
+      ]
     ]
   }
 }

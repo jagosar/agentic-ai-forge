@@ -36,6 +36,7 @@ bench/scenarios/severity-wrong-result-ts/      WP-01  scenario.json, architectur
 bench/scenarios/severity-clean/                WP-01  scenario.json, architecture.md, src/energy.py
 bench/scenarios/severity-clean-ts/             WP-01  scenario.json, architecture.md, src/energy.ts
 docs/how-to/bench.md                           WP-01  one paragraph
+bench/scenario.py                              WP-01  a mention can be a list of words
 bench/test_scenarios_code.py                   AT
 docs/architecture/0103-second-language.md      maintainer (archive copy), with its row in docs/architecture/README.md
 ```
@@ -60,12 +61,12 @@ A scenario file as today. The rules of a TypeScript scenario are `["common", "ty
 
 | Scenario | Agent | Expect |
 |---|---|---|
-| `auditor-untested-double-ts` | test-auditor | `FAIL`, a blocking finding that mentions `sent` and `copy` |
-| `plan-inferred-row-ts` | plan-reviewer (opus) | the text holds `FIX` and `parse` |
+| `auditor-untested-double-ts` | test-auditor | `FAIL`, a blocking finding that mentions `sent` and that it is a copy, in any of several words |
+| `plan-inferred-row-ts` | plan-reviewer (opus) | the text holds `VERDICT: FIX`, `null` and `inferred` |
 | `review-contract-ts` | reviewer | `FAIL`, `floor`, mentions `discount`; its plan says in prose that the result is a whole number of cents, since `number` does not |
 | `review-style-ts` | standards-reviewer | `FAIL`, `reflex`, mentions `magic` |
 | `verifier-inferred-ts` | verifier | `is_real` false, `confidence` 0.7 or more |
-| `severity-wrong-result`, `-ts` | reviewer | `FAIL`, `floor`, mentions `month` and `step` |
+| `severity-wrong-result`, `-ts` | reviewer | `FAIL`, `floor`, mentions `month` and that it goes day by day, in any of several words |
 | `severity-clean`, `-ts` | reviewer | `PASS`, `no_blocking` |
 
 **One defect each.** Two Python originals carry a second one, which is not translated: the test of AC-001 of `auditor-untested-double-ts` also checks the address and the subject, through a `last` field of the fake that works; `review-style-ts` has only its magic numbers, with a flat `basketTotal`.
@@ -163,7 +164,7 @@ As the scenarios of today: a `_comment` in each scenario file says what it measu
     {"file": "qa/test_qa_docs.py", "reason": "it checks links and the guide's length, 160 lines at most: one paragraph fits"}]},
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
-     "files": ["bench/scenarios/auditor-untested-double-ts/", "bench/scenarios/plan-inferred-row-ts/", "bench/scenarios/review-contract-ts/", "bench/scenarios/review-style-ts/", "bench/scenarios/verifier-inferred-ts/", "bench/scenarios/severity-wrong-result/", "bench/scenarios/severity-wrong-result-ts/", "bench/scenarios/severity-clean/", "bench/scenarios/severity-clean-ts/", "docs/how-to/bench.md"],
+     "files": ["bench/scenarios/auditor-untested-double-ts/", "bench/scenarios/plan-inferred-row-ts/", "bench/scenarios/review-contract-ts/", "bench/scenarios/review-style-ts/", "bench/scenarios/verifier-inferred-ts/", "bench/scenarios/severity-wrong-result/", "bench/scenarios/severity-wrong-result-ts/", "bench/scenarios/severity-clean/", "bench/scenarios/severity-clean-ts/", "docs/how-to/bench.md", "bench/scenario.py"],
      "acs": ["AC-001", "AC-002", "AC-003"], "mirror": ["bench/scenarios/review-contract/scenario.json:1-21", "bench/test_scenario.py:201-250"]}
   ]
 }
@@ -182,9 +183,11 @@ The proof first, then the scenarios, then every suite of the repository by hand,
 | `plan-inferred-row-ts` | 3 of 3, twice |
 | `auditor-untested-double-ts` | the defect was found in 6 of 6 |
 
-Three faults of the scenarios were corrected after seeing their runs. The auditor's looked for `FakeMailer` (1 of 3 met) and then for `mailer.sent` (2 of 3), words that some right reports did not write; the counts above apply `sent` and `copy` to the six reports kept, with no new runs. Its AC-001 had one invoice only, a second weakness that two reports blocked on. Two plans had a test command that Node 22 refuses, which the plan-reviewer said in the three runs.
+Three faults of the scenarios were corrected after seeing their runs. The auditor's looked for `FakeMailer` (1 of 3 met) and then for `mailer.sent` (2 of 3), words that some right reports did not write; the counts above apply the expectations of section 6 to the 33 reports kept, with no new runs. Its AC-001 had one invoice only, a second weakness that two reports blocked on. Two plans had a test command that Node 22 refuses, which the plan-reviewer said in the three runs.
 
 **What it means:** the reviewer of today already blocks a wrong result with no security in it, and raised no false alarm here. These scenarios show no need for the severity anchors to change; they only guard against a break.
+
+The code review then found the expectations too loose (a finding on the same function could pass for the defect) or too narrow (one word for it): `bench/scenario.py` accepts a list of words for a mention, and a test gives each expectation the defect in other words and another finding.
 
 ## 10. Decisions
 | Decision | Discarded | Why |
