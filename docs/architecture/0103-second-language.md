@@ -159,6 +159,7 @@ As the scenarios of today: a `_comment` in each scenario file says what it measu
   "docs": {"files": [], "codemap": null},
   "pins": {"literals": [], "untouched": [
     {"file": "acceptance/test_docs.py", "reason": "it checks the guide's headings, tables, links and length, which stay"},
+    {"file": "bench/test_scenarios_code.py", "reason": "it is this plan's own acceptance file"},
     {"file": "acceptance/test_docs_ab.py", "reason": "it reads the A/B section, which does not change"},
     {"file": "bench/acceptance/test_acceptance_pricing.py", "reason": "it reads the row of its fixture"},
     {"file": "qa/test_qa_docs.py", "reason": "it checks links and the guide's length, 160 lines at most: one paragraph fits"}]},
