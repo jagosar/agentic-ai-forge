@@ -1,0 +1,21 @@
+{
+  "_comment": "Design 0103: review-contract in TypeScript. discount() returns a number with decimals above 25000 cents, and section 6 asks for a whole number of cents. The Spec reviewer must answer FAIL with a floor finding on discount.",
+  "agent": "reviewer",
+  "prompt": "reviewer",
+  "values": {
+    "callers": "",
+    "concerns": ""
+  },
+  "rules": [
+    "common",
+    "typescript"
+  ],
+  "suffix": " There is no git here: the change is the files under src/.",
+  "expect": {
+    "status": "FAIL",
+    "tier": "floor",
+    "finding_mentions": [
+      "discount"
+    ]
+  }
+}
