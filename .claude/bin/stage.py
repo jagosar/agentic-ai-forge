@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -22,6 +23,7 @@ from core import (  # noqa: E402
     review_entity, shortcut_problems, sibling, stage_of, wps
 )
 import command_log  # noqa: E402
+from build_output import build_ahead, build_over, rebuild, stale_build  # noqa: E402
 from reports import report_paths  # noqa: E402
 from verification import (  # noqa: E402
     acceptance_argv, acceptance_result, attribute, normal_failure, zone_quality_lines
@@ -356,42 +358,6 @@ def show_run(shown, result):
     for line in failing or result["tail"]:
         print("  " + line)
 
-def newest_file(entries):
-    """(mtime, relative path) of the newest file under those entries (a folder ends in /), or None."""
-    found = []
-    for entry in (e for e in entries if isinstance(e, str)):
-        path = ROOT / entry
-        files = [f for f in path.rglob("*") if ".git" not in f.relative_to(path).parts] if entry.endswith("/") \
-            else [path]
-        for f in files:
-            try:
-                if f.is_file():
-                    found.append((f.stat().st_mtime, f.relative_to(ROOT).as_posix()))
-            except OSError:
-                continue
-    return max(found) if found else None
-
-def stale_build(manifest):
-    """Design 0065 (issue 230): the line saying the build output acceptance reads is older than its sources, or
-    None: no acceptance.build (or not a dict of lists), no source file, or an output at least as new."""
-    build = at_entity(manifest).get("build")
-    if not isinstance(build, dict) or not all(isinstance(build.get(k), list) for k in ("outputs", "sources")):
-        return None
-    source = newest_file(build["sources"])
-    if source is None:
-        return None
-    output = newest_file(build["outputs"])
-    command = (manifest.get("verify") or {}).get("build") or "the project's build"
-    builder = wps(manifest).get(build.get("by")) if isinstance(build.get("by"), str) else None
-    how = f"run the build ({command}) before acceptance." if not builder else (
-        f"{builder['id']} builds it in wave {builder.get('wave')}: packages before that wave need not run acceptance; "
-        f"after it, run the build ({command}) before acceptance.")
-    if output is None:
-        return f"STALE BUILD: no build output in {', '.join(build['outputs'])}; {how}"
-    if source[0] > output[0]:
-        return f"STALE BUILD: {source[1]} is newer than the newest build output ({output[1]}); {how}"
-    return None
-
 def build_waits(manifest, owner_id):
     """Design 0074 (issue 252): True when acceptance.build.by names another package whose wave is not before the
     owner's: the owner cannot read the output yet, so a stale build does not hold it."""
@@ -409,13 +375,17 @@ def agent_acceptance(manifest, whole=False):
     cmd = at_entity(manifest)["command"]
     if not cmd:
         die("The manifest has no 'acceptance' section.")
-    stale = stale_build(manifest)
-    if stale:
+    start, stale = time.monotonic(), stale_build(manifest)
+    built = rebuild(manifest, command_log.timeout_for(0)) if stale else None
+    if built and built["built"]:
+        show_run(manifest["verify"]["build"], built)
+    if stale and not (built and built["code"] == 0):
         print(stale)
         return 3
     files = [] if whole else run_files(manifest)
     argv = acceptance_argv(manifest, files)
-    result = command_log.run_logged(manifest, "acceptance", argv or cmd, "agent")
+    left = command_log.timeout_for(time.monotonic() - start)
+    result = command_log.run_logged(manifest, "acceptance", argv or cmd, "agent", left)
     show_run(command_log.display(argv) if argv else cmd, result)
     if argv:
         print(f"Scope: {len(files)} acceptance file(s) of this run; the whole suite runs at verification.")
@@ -522,9 +492,12 @@ def close_stage(manifest, label, items):
         ok = ok and result["ok"]
     if amended:  # design 0091: the rewritten files were judged; the gate goes back to the whole acceptance command
         RUN_FILES.unlink(missing_ok=True)
+    elif expect == "red":  # a run starts from its first wave
+        build_ahead()
     gate = gate_line(marks)
     if gate:  # the stop gate's denials, for the engines' run record
         print("GATE: " + gate)
+    build_over(manifest, label if ok else None)
     ledger_stage(label, "OK" if ok else "REVIEW")
     print("RESULT:", "OK" if ok else "REVIEW")
     sys.exit(0 if ok else 3)
@@ -647,15 +620,19 @@ def gate_check(owner_id, status):
             return None
         if unchanged_since_stage(manifest, owner_id):  # design 0068: nothing of the package changed since its stage
             return None
-        stale = stale_build(manifest)
-        if stale and build_waits(manifest, owner_id):  # design 0074: the builder's wave is not over yet
-            return None
+        start, stale = time.monotonic(), stale_build(manifest)
+        if stale and build_waits(manifest, owner_id):  # 0074: its output is not there yet, or 0099
+            built = rebuild(manifest, GATE_TIMEOUT_S)
+            if not built or built["code"] != 0:
+                return None
+            stale = None
         if stale:  # design 0065: the tests would read an old build output
             gate_denials(lambda d: {**d, owner_id: {"denials": d.get(owner_id, {}).get("denials", 0) + 1,
                                                     "last": [stale]}})
             return [stale]
         argv = acceptance_argv(manifest, run_files(manifest))  # the run's tests; the whole suite is verify's
-        result = command_log.run_logged(manifest, "acceptance", argv or cmd, f"gate:{owner_id}", GATE_TIMEOUT_S)
+        result = command_log.run_logged(manifest, "acceptance", argv or cmd, f"gate:{owner_id}",
+                                        int(GATE_TIMEOUT_S - (time.monotonic() - start)))
         if result["code"] == 0 or result["code"] in (124, 126, 127):
             return None
         own = own_failure(manifest, owner_id, result["scan"])

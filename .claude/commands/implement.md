@@ -88,6 +88,8 @@ Then run `python3 .claude/bin/agentic.py receipt` and show its output first: the
 - **Acceptance repairs (`acceptance_repairs`):** each wave whose packages were blocked only by the acceptance tests: the wave, the packages relaunched and the test-author's status. At most one per wave; a repair whose test-author answered `BLOCKER` stopped the run, and the person reviews the tests.
 - **Gate denials (`gate_denials`):** per WP, how many times the stop gate refused a finished report because its acceptance tests failed; an `AT` or `QA` entry means the test-author or QA was held to the quality limits of its own files. A package with denials and no later fix cycle is a good sign; one at the cap of two deserves a look at its tests.
 - **Verifications (`verifications`):** how many full and scoped ones ran. With `mode` `scoped-until-final` and a `REVIEW`, say whether the last fix got its full one (`detail` says when it did not).
+- **Handed over (`handed_over`):** each package that could not fix its part of a split finding, and the packages the run went on with. Nothing to do: what the reviewer did not see fixed is in `pending`.
+- **Review cost (`review_cost`):** the groups of each review axis, with their packages and diff lines, and the agent calls of every review stage.
 - **Failed verifications (`verification_failures`):** each one's blocking phases and suspects, when a verification sent packages to a fix cycle.
 
 If `result` is `OK`, propose the commit messages (one per logical block, in the format of section 7) and **wait for the user's approval**. Do not commit or push without it.

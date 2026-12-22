@@ -141,11 +141,12 @@ function reReviewReport(declared, agentType, round, prompt) {
   const entries = (declared && declared[agentType]) || [{ verdict: 'ADDRESSED' }]
   const entry = entries[Math.min(round, entries.length) - 1]
   if (entry === null) return null
-  const verdict = entry.verdict ?? null
+  const each = entry.verdicts || [entry.verdict ?? null]  // `verdicts`: one per fingerprint, the last one repeats
   const fps = [...prompt.matchAll(/"fingerprint":"(F[0-9a-f]{8}(?:-\d+)?)"/g)].map(m => m[1])
   return {
-    status: verdict === 'NOT_ADDRESSED' ? 'FAIL' : 'PASS',
-    verdicts: verdict === null ? [] : fps.map(fingerprint => ({ fingerprint, verdict, evidence: 'line 3' })),
+    status: each.includes('NOT_ADDRESSED') ? 'FAIL' : 'PASS',
+    verdicts: each[0] === null ? [] : fps.map((fingerprint, i) =>
+      ({ fingerprint, verdict: each[Math.min(i, each.length - 1)], evidence: 'line 3' })),
     new_findings: entry.new_findings || [], not_checked: [],
   }
 }
@@ -739,6 +740,7 @@ const summarize = ({ result, calls, gates, gateCalls }) => {
     at_test_repairs: result.at_test_repairs || [],
     docs_skipped: (result.docs || {}).skipped || null,  // design 0095
     verifications: result.verifications || null,  // design 0097
+    handed_over: result.handed_over || null, review_cost: result.review_cost || null,  // design 0099
     mechanical_closed: (result.mechanical_closed || []).map(p => p.type),
     qa_known_failures: result.qa_known_failures || [],
     gate_timeouts: result.gate_timeouts || [],

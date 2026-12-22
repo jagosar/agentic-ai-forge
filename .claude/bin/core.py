@@ -54,6 +54,7 @@ SESSION_SHOWN_CHARS = 8  # how much of a session id sessions-check shows
 GATE_MAX_DENIALS = 2  # per WP and stage; afterwards the report is let through
 GATE_MAX_LINES = 40  # lines shown to the agent in a denial
 RUN_ID = STATE / "run-id"  # the current run's id, written when pipeline-plan starts it (design 0068)
+BUILD_STATE = STATE / "build.json"  # whether acceptance's build output is a good one (design 0099)
 OWN_TESTS = STATE / "own-tests.json"  # the files this plan's runs wrote, for validate (design 0098)
 RUN_FILES = STATE / "acceptance-files.json"  # the acceptance files this run wrote, with its plan's hash
 FILES_TOKEN = "{files}"  # where they go in the manifest's acceptance.files_command

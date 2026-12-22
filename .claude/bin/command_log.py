@@ -15,6 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compat  # noqa: E402
+from build_output import built_alone, outputs_signature  # noqa: E402
 from core import GATE_TIMEOUT_S, ROOT, RUN_ID, STATE, at_entity, die, load_config  # noqa: E402
 from reports import clear_report  # noqa: E402
 from unrun_scan import ran_names  # noqa: E402
@@ -191,11 +192,18 @@ def _append(line):
         pass
 
 
-def _replayable(entry, replay_failure):
+def _same_outputs(hit, outputs):
+    """Design 0099 (issue 333): whether a stored result was made over the build output there is now. Git ignores that
+    output, so the tree does not tell. `outputs` None: the manifest declares no acceptance.build."""
+    return outputs is None or hit.get("outputs") == outputs
+
+
+def _replayable(entry, replay_failure, outputs):
     """The stored result this caller may be given, or None. A failure may come from load, the environment or a change
     the key misses: it is run again, unless the caller asks for it (design 0069)."""
     hit = _stored(entry)
-    return hit if hit is not None and (hit["code"] == 0 or replay_failure) else None
+    mine = hit is not None and (hit["code"] == 0 or replay_failure) and _same_outputs(hit, outputs)
+    return hit if mine else None
 
 
 @contextlib.contextmanager
@@ -221,28 +229,29 @@ def _turn(entry, seconds):
             fh.close()
 
 
-def run_logged(manifest, key, cmd, by, timeout=None, replay_failure=False):
+def run_logged(manifest, key, cmd, by, timeout=None, replay_failure=False, fresh=False):
     """Runs a manifest command, or replays its result when it already ran on this tree. `key` is its report key.
     A stored failure is replayed only with replay_failure (design 0069: the red close of an acceptance stage).
     An agent that asks while the same command is already running on this tree waits for that run and takes its result
-    (design 0098). timeout None: timeout_for(0); 0 or less: 124 without running. Returns {"code", "tail", "lines",
-    "scan", "report", "names", "seconds", "cached"}, and "waited" when it was shared; names: every test its report holds
-    (design 0097), or None."""
+    (design 0098). fresh: it neither takes nor leaves a stored result (design 0099). timeout None: timeout_for(0); 0 or
+    less: 124 without running. Returns {"code", "tail", "lines", "scan", "report", "names", "seconds", "cached"}, and
+    "waited" when it was shared; names: every test its report holds (design 0097), or None."""
     timeout = timeout_for(0) if timeout is None else timeout
     if timeout <= 0:
         return _cut(NO_TIME_LEFT)
     argv = _argv(cmd)
     tree = tree_key()
-    cached = argv is not None and tree is not None and os.environ.get("AGENTIC_NO_CACHE") != "1"
+    cached = argv is not None and tree is not None and os.environ.get("AGENTIC_NO_CACHE") != "1" and not fresh
     entry = _entry(key, argv, tree) if cached else None
     line = {"command": display(argv) if argv is not None else str(cmd), "tree": tree, "by": by}
-    hit = _replayable(entry, replay_failure) if entry else None
+    outputs = outputs_signature(manifest) if entry else None
+    hit = _replayable(entry, replay_failure, outputs) if entry else None
     if hit is not None:
         _append({**line, "seconds": 0.0, "exit": hit["code"], "cached": True})
         return dict(hit, seconds=0.0, cached=True)
 
     def run(seconds, last=None):
-        return _run_once(manifest, key, cmd, seconds, entry, last, line)
+        return _run_once(manifest, key, cmd, seconds, entry, last, dict(line, outputs=outputs))
 
     if entry is None:
         return run(timeout)
@@ -252,7 +261,7 @@ def run_logged(manifest, key, cmd, by, timeout=None, replay_failure=False):
             return run(timeout, entry.with_suffix(".last") if mine else None)
     with _turn(entry, _patience(line["command"], timeout)) as mine:
         waited = time.monotonic() - start
-        shared = _shared(entry, asked, replay_failure) if mine else None
+        shared = _shared(entry, asked, replay_failure, outputs_signature(manifest)) if mine else None
         left = round(timeout - waited)
         if shared is None and left >= 1:
             return run(left, entry.with_suffix(".last") if mine else None)
@@ -276,13 +285,13 @@ def _cut(why):
             "cached": False}
 
 
-def _shared(entry, asked, replay_failure):
+def _shared(entry, asked, replay_failure, outputs):
     """What an agent that waited takes: the run that ended after it asked, a failure too, or a pass stored meanwhile."""
     last = _stored(entry.with_suffix(".last"))
     ended = last.pop("ended", None) if last else None
-    if isinstance(ended, (int, float)) and ended >= asked:
+    if isinstance(ended, (int, float)) and ended >= asked and _same_outputs(last, outputs):
         return last
-    return _replayable(entry, replay_failure)
+    return _replayable(entry, replay_failure, outputs)
 
 
 def _run_once(manifest, key, cmd, timeout, entry, last, line):
@@ -296,12 +305,20 @@ def _run_once(manifest, key, cmd, timeout, entry, last, line):
     scan, report = verification.scan_lines(manifest, key, lines)
     result = {"code": code, "tail": tail, "lines": lines, "scan": scan, "report": report,
               "names": ran_names(manifest, key)}
+    before, moved = line.pop("outputs"), False
+    if before is not None:
+        after = outputs_signature(manifest)
+        moved = after != before and key != "build"  # what this command read is not one output
+        result["outputs"] = "changed" if moved else after
     if last and code != 124:  # cut at its own limit, which may be shorter than a waiting caller's
         _store(last, dict(result, ended=ended))
-    if entry and code not in NOT_STORED and tree_key() == line["tree"]:  # the tree it started on
+    still = (entry is not None or key == "build") and tree_key() == line["tree"]
+    if key == "build" and line["by"] in VERIFIED_BY and line["tree"]:
+        built_alone(manifest, code == 0, still)
+    if entry and not moved and code not in NOT_STORED and still:  # the tree it started on
         _store(entry, result)
-    before = {"passed_before": True} if line["by"] in VERIFIED_BY and _passed_key(line) in _passed_before() else {}
-    _append({**line, "seconds": seconds, "exit": code, "cached": False, **before})
+    known = {"passed_before": True} if line["by"] in VERIFIED_BY and _passed_key(line) in _passed_before() else {}
+    _append({**line, "seconds": seconds, "exit": code, "cached": False, **known})
     return dict(result, seconds=seconds, cached=False)
 
 

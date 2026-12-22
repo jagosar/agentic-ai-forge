@@ -109,7 +109,8 @@ def _metrics(result):
     reports = _dict(result.get("work_packages")).values()
     accepted = sum(1 for r in reports if isinstance(r, dict) and r.get("status") in DONE_STATUSES)
     total = _dict(_dict(result.get("usage")).get("total"))
-    tokens = None
+    cost, tokens = _dict(result.get("review_cost")), None
+    groups = _list(cost.get("groups"))
     if isinstance(total.get("input"), int) and isinstance(total.get("output"), int):
         tokens = total["input"] + total["output"]
     return {"agent_calls": result.get("agent_calls"), "fix_cycles": result.get("fix_cycles"),
@@ -117,6 +118,9 @@ def _metrics(result):
             "cache_read": total.get("cache_read"), "cache_write": total.get("cache_write"),
             "verifications": len(_list(result.get("verification_failures"))) + 1, "accepted_packages": accepted,
             "verification_mode": result.get("verifications"),
+            "review_groups": len(groups) if cost else None,
+            "review_group_lines": [g.get("lines") for g in groups if isinstance(g, dict)] if cost else None,
+            "review_calls": cost.get("calls"),
             "tokens": tokens, "tokens_per_accepted_package": tokens // accepted if tokens is not None and accepted
             else None}
 
@@ -138,7 +142,7 @@ def build_receipt(result, plan_title=None):
                   "gate_timeouts": _list(result.get("gate_timeouts")),
                   "environment_retries": _list(result.get("environment_retries")),
                   "gaps": _list(_dict(result.get("timings")).get("gaps")),
-                  "review_unread": _review_unread(result),
+                  "review_unread": _review_unread(result), "handed_over": _list(result.get("handed_over")),
                   "qa_gaps_unverified": _unverified_gaps(result)},
         "approval_needed": _approval(pending),
         "metrics": _metrics(result),

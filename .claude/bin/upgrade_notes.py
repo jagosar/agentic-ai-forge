@@ -135,6 +135,13 @@ NOTES = {
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
     "2.42.0": [
+        "fix: a finding that touches files of several packages is split by the files its fix names, and a package "
+        "that cannot fix its part no longer stops the run when another package has a sibling part (#332).",
+        "fix: once the builder's wave is over, `agentic.py acceptance` and the stop gate build a stale output "
+        "themselves instead of not running, when git ignores it; a stored result is reused only over the same "
+        "output (#333).",
+        "feat: the result and the receipt say how many groups the review had, how large, and how many agent calls "
+        "it took (#334).",
         "fix: the run receipt lists every file each close of a stage saw changed, not only those of each package's "
         "last report, and says which files the record cannot list (#329).",
         "fix: validate no longer tells a plan to renumber its criteria because its own run's acceptance tests carry"

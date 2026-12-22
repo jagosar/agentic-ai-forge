@@ -6081,6 +6081,451 @@
         },
         null
       ]
+    },
+    {
+      "name": "a blocked split part is handed over to its sibling",
+      "plan": {
+        "owners": {
+          "WP-01": [
+            "src/a.py"
+          ],
+          "WP-02": [
+            "src/b/"
+          ],
+          "WP-03": [
+            "src/c.py"
+          ]
+        },
+        "root": "/repo"
+      },
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "not_checked": [],
+          "findings": [
+            {
+              "severity": "high",
+              "wp": "WP-03",
+              "file": "src/c.py",
+              "line": 7,
+              "problem": "SPLIT-PROBLEM",
+              "evidence": "src/c.py:7 `y = 255`; src/a.py:3 `x = 255`",
+              "fix": "one named constant",
+              "if_skipped": "drift",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers"
+            }
+          ]
+        },
+        {
+          "status": "PASS",
+          "axis": "standards",
+          "findings": [],
+          "not_checked": []
+        }
+      ],
+      "reports": {
+        "implementer": {
+          "WP-01": [
+            {},
+            {
+              "status": "BLOCKED",
+              "blocker": {
+                "missing": "the fix is in src/c.py",
+                "section": "6",
+                "in": "code",
+                "options": []
+              }
+            }
+          ]
+        }
+      },
+      "gate_fail": [
+        {
+          "prefix": "close-stage 1 WP-01=blocker",
+          "exit_code": 3,
+          "output": "WP-01: 0 file(s) changed\nRESULT: REVIEW"
+        },
+        {
+          "prefix": "close-stage 2 WP-03=blocker",
+          "exit_code": 3,
+          "output": "WP-03: 0 file(s) changed\nRESULT: REVIEW"
+        }
+      ]
+    },
+    {
+      "name": "a handed over part the reviewer keeps open stops the run",
+      "plan": {
+        "owners": {
+          "WP-01": [
+            "src/a.py"
+          ],
+          "WP-02": [
+            "src/b/"
+          ],
+          "WP-03": [
+            "src/c.py"
+          ]
+        },
+        "root": "/repo"
+      },
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "not_checked": [],
+          "findings": [
+            {
+              "severity": "high",
+              "wp": "WP-03",
+              "file": "src/c.py",
+              "line": 7,
+              "problem": "SPLIT-PROBLEM",
+              "evidence": "src/c.py:7 `y = 255`; src/a.py:3 `x = 255`",
+              "fix": "one named constant",
+              "if_skipped": "drift",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers"
+            }
+          ]
+        },
+        {
+          "status": "PASS",
+          "axis": "standards",
+          "findings": [],
+          "not_checked": []
+        }
+      ],
+      "reports": {
+        "implementer": {
+          "WP-01": [
+            {},
+            {
+              "status": "BLOCKED",
+              "blocker": {
+                "missing": "the fix is in src/c.py",
+                "section": "6",
+                "in": "code",
+                "options": []
+              }
+            }
+          ]
+        }
+      },
+      "re_review": {
+        "standards-reviewer": [
+          {
+            "verdicts": [
+              "ADDRESSED",
+              "NOT_ADDRESSED"
+            ]
+          }
+        ]
+      },
+      "gate_fail": [
+        {
+          "prefix": "close-stage 1 WP-01=blocker",
+          "exit_code": 3,
+          "output": "WP-01: 0 file(s) changed\nRESULT: REVIEW"
+        },
+        {
+          "prefix": "close-stage 2 WP-03=blocker",
+          "exit_code": 3,
+          "output": "WP-03: 0 file(s) changed\nRESULT: REVIEW"
+        }
+      ]
+    },
+    {
+      "name": "a blocked split part whose sibling is blocked too stops the run",
+      "plan": {
+        "owners": {
+          "WP-01": [
+            "src/a.py"
+          ],
+          "WP-02": [
+            "src/b/"
+          ],
+          "WP-03": [
+            "src/c.py"
+          ]
+        },
+        "root": "/repo"
+      },
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "not_checked": [],
+          "findings": [
+            {
+              "severity": "high",
+              "wp": "WP-03",
+              "file": "src/c.py",
+              "line": 7,
+              "problem": "SPLIT-PROBLEM",
+              "evidence": "src/c.py:7 `y = 255`; src/a.py:3 `x = 255`",
+              "fix": "one named constant",
+              "if_skipped": "drift",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers"
+            }
+          ]
+        },
+        {
+          "status": "PASS",
+          "axis": "standards",
+          "findings": [],
+          "not_checked": []
+        }
+      ],
+      "reports": {
+        "implementer": {
+          "WP-01": [
+            {},
+            {
+              "status": "BLOCKED",
+              "blocker": {
+                "missing": "the fix is in src/c.py",
+                "section": "6",
+                "in": "code",
+                "options": []
+              }
+            }
+          ],
+          "WP-03": [
+            {},
+            {
+              "status": "BLOCKED",
+              "blocker": {
+                "missing": "the fix is in src/c.py",
+                "section": "6",
+                "in": "code",
+                "options": []
+              }
+            }
+          ]
+        }
+      },
+      "gate_fail": [
+        {
+          "prefix": "close-stage 1 WP-01=blocker",
+          "exit_code": 3,
+          "output": "WP-01: 0 file(s) changed\nRESULT: REVIEW"
+        },
+        {
+          "prefix": "close-stage 2 WP-03=blocker",
+          "exit_code": 3,
+          "output": "WP-03: 0 file(s) changed\nRESULT: REVIEW"
+        }
+      ]
+    },
+    {
+      "name": "a split part blocked by the acceptance tests stops the run",
+      "plan": {
+        "owners": {
+          "WP-01": [
+            "src/a.py"
+          ],
+          "WP-02": [
+            "src/b/"
+          ],
+          "WP-03": [
+            "src/c.py"
+          ]
+        },
+        "root": "/repo"
+      },
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "not_checked": [],
+          "findings": [
+            {
+              "severity": "high",
+              "wp": "WP-03",
+              "file": "src/c.py",
+              "line": 7,
+              "problem": "SPLIT-PROBLEM",
+              "evidence": "src/c.py:7 `y = 255`; src/a.py:3 `x = 255`",
+              "fix": "one named constant",
+              "if_skipped": "drift",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers"
+            }
+          ]
+        },
+        {
+          "status": "PASS",
+          "axis": "standards",
+          "findings": [],
+          "not_checked": []
+        }
+      ],
+      "reports": {
+        "implementer": {
+          "WP-01": [
+            {},
+            {
+              "status": "BLOCKED",
+              "blocker": {
+                "missing": "the fix is in src/c.py",
+                "section": "6",
+                "in": "acceptance",
+                "options": []
+              }
+            }
+          ]
+        }
+      },
+      "gate_fail": [
+        {
+          "prefix": "close-stage 1 WP-01=blocker",
+          "exit_code": 3,
+          "output": "WP-01: 0 file(s) changed\nRESULT: REVIEW"
+        },
+        {
+          "prefix": "close-stage 2 WP-03=blocker",
+          "exit_code": 3,
+          "output": "WP-03: 0 file(s) changed\nRESULT: REVIEW"
+        }
+      ]
+    },
+    {
+      "name": "a blocked package with a defect of its own is not handed over",
+      "plan": {
+        "owners": {
+          "WP-01": [
+            "src/a.py"
+          ],
+          "WP-02": [
+            "src/b/"
+          ],
+          "WP-03": [
+            "src/c.py"
+          ]
+        },
+        "root": "/repo"
+      },
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "not_checked": [],
+          "findings": [
+            {
+              "severity": "high",
+              "wp": "WP-03",
+              "file": "src/c.py",
+              "line": 7,
+              "problem": "SPLIT-PROBLEM",
+              "evidence": "src/c.py:7 `y = 255`; src/a.py:3 `x = 255`",
+              "fix": "one named constant",
+              "if_skipped": "drift",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers"
+            },
+            {
+              "severity": "high",
+              "wp": "WP-01",
+              "file": "src/a.py",
+              "line": 7,
+              "problem": "SPLIT-PROBLEM",
+              "evidence": "src/a.py:9",
+              "fix": "rename it",
+              "if_skipped": "drift",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers"
+            }
+          ]
+        },
+        {
+          "status": "PASS",
+          "axis": "standards",
+          "findings": [],
+          "not_checked": []
+        }
+      ],
+      "reports": {
+        "implementer": {
+          "WP-01": [
+            {},
+            {
+              "status": "BLOCKED",
+              "blocker": {
+                "missing": "the fix is in src/c.py",
+                "section": "6",
+                "in": "code",
+                "options": []
+              }
+            }
+          ]
+        }
+      },
+      "gate_fail": [
+        {
+          "prefix": "close-stage 1 WP-01=blocker",
+          "exit_code": 3,
+          "output": "WP-01: 0 file(s) changed\nRESULT: REVIEW"
+        },
+        {
+          "prefix": "close-stage 2 WP-03=blocker",
+          "exit_code": 3,
+          "output": "WP-03: 0 file(s) changed\nRESULT: REVIEW"
+        }
+      ]
+    },
+    {
+      "name": "a fix that names its file gives no part to what the evidence mentions",
+      "plan": {
+        "owners": {
+          "WP-01": [
+            "src/a.py"
+          ],
+          "WP-02": [
+            "src/b/"
+          ],
+          "WP-03": [
+            "src/c.py"
+          ]
+        },
+        "root": "/repo"
+      },
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "not_checked": [],
+          "findings": [
+            {
+              "severity": "high",
+              "wp": "WP-03",
+              "file": "src/c.py",
+              "line": 7,
+              "problem": "SPLIT-PROBLEM",
+              "evidence": "src/c.py:7 `y = 255`; src/a.py:3 `x = 255`",
+              "fix": "change src/c.py only",
+              "if_skipped": "drift",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers"
+            }
+          ]
+        },
+        {
+          "status": "PASS",
+          "axis": "standards",
+          "findings": [],
+          "not_checked": []
+        }
+      ]
     }
   ]
 }

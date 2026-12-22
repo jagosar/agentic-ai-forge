@@ -28,8 +28,8 @@ class SplitTests(unittest.TestCase):
                 self.assertEqual(len(split_by_owner(one(text), OWNERS, "")), 1)
 
     def test_the_fix_counts_and_parts_go_in_id_order(self):
-        out = split_by_owner(one("lib/z.py:4", fix="also src/c.py"), OWNERS, "")
-        self.assertEqual([f["wp"] for f in out], ["WP-01", "WP-03", "WP-10"])
+        out = split_by_owner(one("src/b/x.py:4", fix="also lib/z.py and src/c.py"), OWNERS, "")
+        self.assertEqual([f["wp"] for f in out], ["WP-01", "WP-03", "WP-10"], "not WP-02: only the evidence names it")
         self.assertEqual({f["split_from"] for f in out[1:]}, {out[0]["fingerprint"]})
         self.assertNotIn("split_from", out[0])
         self.assertEqual(out[0]["line"], 3, "the original keeps its line")
