@@ -127,7 +127,7 @@ And the order of precedence: `implementer.md:24` and `standards-reviewer.md:20` 
 | `gatekeeper` | Runs the agentic.py command the workflow asks for and returns its output and exit code unchanged. Decides and edits nothing. |
 
 **Rules (AC-005).** In `common.md`, under "Errors and inputs" and "Before saying DONE":
-> - **No answer is not an empty answer.** A read, a command or a check that failed, timed out or printed nothing is returned and shown as that, never as "none found" or a pass.
+> - **No answer is not an empty answer.** A read, a command or a check that failed, timed out or lacks the output it owes is returned and shown as that, never as "none found" or a pass. A quiet tool that exits 0 passed.
 > - A problem you report (a concern, a blocker) names the file that must change, apart from those that only show it.
 
 In `reviewer.md:32` and `standards-reviewer.md:33`, `fix` is "the smallest change that …, naming by its whole path each file it changes".

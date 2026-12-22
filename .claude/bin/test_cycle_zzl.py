@@ -163,6 +163,7 @@ class RuleTests(unittest.TestCase):
         text = COMMON.read_text(encoding="utf-8")
         errors = text.split("## Errors and inputs")[1].split("\n## ")[0]
         self.assertIn("**No answer is not an empty answer.**", errors)
+        self.assertIn("A quiet tool that exits 0 passed.", errors, "a linter with nothing to say is not a failure")
         self.assertIn("names the file that must change", text.split("## Before saying DONE")[1])
 
     def test_ac_005_the_fix_of_both_reviewers_names_files(self):
