@@ -134,6 +134,18 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.42.0": [
+        "fix: the run receipt lists every file each close of a stage saw changed, not only those of each package's "
+        "last report, and says which files the record cannot list (#329).",
+        "fix: validate no longer tells a plan to renumber its criteria because its own run's acceptance tests carry"
+        " them; once committed, they count again (#330).",
+        "feat: validate warns when agents and the stop gate spent ten minutes or more of the last run on the whole "
+        "acceptance command and the manifest has no acceptance.files_command (#328).",
+        "feat: an agent that asks for a command already running on the same tree waits for that run and takes its "
+        "result; a verification and the stop gate never wait (#328).",
+        "feat: timings.passed_before counts the verify and baseline commands an earlier run had already passed on "
+        "the same tree, and whether they passed again. Nothing is reused across runs (#250).",
+    ],
     "2.41.0": [
         "feat: opt-in `scoped_until_final` (needs scoped_tests): each fix is verified in scope only, QA leaves the "
         "whole suite alone and one full verification runs over the final tree before the run can end OK. Set "

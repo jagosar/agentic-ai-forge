@@ -50,6 +50,49 @@ def locked(fh):
             fcntl.flock(fh, fcntl.LOCK_UN)
 
 
+def _try_lock(fh) -> bool:
+    """One try at an exclusive lock, without waiting; False when somebody else holds it."""
+    try:
+        if IS_WINDOWS:
+            import msvcrt
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError as e:
+        if e.errno not in LOCK_BUSY_ERRNOS | {errno.EAGAIN, errno.EWOULDBLOCK}:
+            raise
+        return False
+
+
+def _unlock(fh) -> None:
+    if IS_WINDOWS:
+        import msvcrt
+        fh.seek(0)
+        msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+@contextlib.contextmanager
+def locked_within(fh, seconds: float):
+    """An exclusive lock of an open file for the block, waiting at most `seconds` (0: one try). Yields whether it was
+    taken; the system releases it when the process dies (design 0098)."""
+    deadline = time.monotonic() + seconds
+    taken = _try_lock(fh)
+    while not taken and time.monotonic() < deadline:
+        time.sleep(LOCK_RETRY_S)
+        taken = _try_lock(fh)
+    try:
+        yield taken
+    finally:
+        if taken:
+            _unlock(fh)
+
+
 def group_kwargs() -> dict:
     """Popen arguments that start the child in its own process group, so kill_tree can end it with its children."""
     if IS_WINDOWS:

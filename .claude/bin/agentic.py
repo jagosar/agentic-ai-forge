@@ -295,6 +295,7 @@ def cmd_validate(args):
                     + reused_criteria(manifest, text) + shared_unit_warnings(manifest) + port_warnings(manifest)
                     + plan_rule_warnings(manifest)
                     + command_log.timeout_warnings() + command_log.suite_time_warnings()
+                    + command_log.rerun_warnings(manifest)
                     + command_log.verify_share_warnings(manifest) + lint_warnings(manifest)
                     + toolchain_warnings(manifest) + secret_warnings(manifest) + until_final_warnings(manifest)):
         print(f"warning: {warning}")

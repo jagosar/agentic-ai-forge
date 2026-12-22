@@ -2,12 +2,20 @@
 issues 187 and 65). No model is involved: every line comes from the run's record, never from an agent's claim.
 """
 import json
+import re
 from collections import Counter
 
-from core import STATE
+from core import ROOT, STATE
+from findings import _without_root
+from pipeline_parts import outside_zone_files
 
 BLOCKING_SEVERITIES = ("critical", "high")
 DONE_STATUSES = ("DONE", "DONE_WITH_CONCERNS")
+CHANGED_RE = re.compile(r"^(WP-\d+|AT|QA|DOCS): \d+ file\(s\) changed(?:: (.+))?$", re.M)
+OUTSIDE = "outside any zone"
+CUT_MARKS = ("[truncated]", "[trimmed]")  # launch.py cut the start of a long output, where the files are
+NO_WRITING_STAGES = ("prepare", "baseline", "budget", "stopped")
+SEE = "; until the commit, `git status` shows them"
 SECTIONS = ("Goal", "Result", "Changed", "Verified", "Not verified", "Risks", "Approval needed", "Metrics")
 
 
@@ -43,10 +51,38 @@ def _dict(value):
     return value if isinstance(value, dict) else {}
 
 
+def _checks(result):
+    return [s["check"] for s in _list(result.get("stages")) if isinstance(s, dict) and isinstance(s.get("check"), str)]
+
+
+def _relative(path):
+    return _without_root(path, str(ROOT)).removeprefix("./")
+
+
 def _changed(result):
-    reports = _dict(result.get("work_packages"))
-    return {wp: [f for f in _list(rep.get("files")) if isinstance(f, str)]
-            for wp, rep in sorted(reports.items()) if isinstance(rep, dict) and _list(rep.get("files"))}
+    """{id: files} (design 0098, issue 329): what every close of a stage saw changed, not the last report's claim, which
+    a fix replaces; a package no close names gives its report's files."""
+    found = {}
+    for check in _checks(result):
+        for ident, files in CHANGED_RE.findall(check):
+            found.setdefault(ident, set()).update(f for f in files.strip().split(", ") if f)
+        found.setdefault(OUTSIDE, set()).update(outside_zone_files(check))
+    for wp, rep in _dict(result.get("work_packages")).items():
+        if wp not in found:
+            found[wp] = {f for f in _list(_dict(rep).get("files")) if isinstance(f, str)}
+    return {ident: sorted(map(_relative, files)) for ident, files in sorted(found.items()) if files}
+
+
+def _unlisted(result):
+    """The sentences that say which files `_changed` cannot know."""
+    stage = result.get("failed_stage")
+    known = ((result.get("qa") or result.get("qa_test_repairs"), "QA: its files are not in the record"),
+             (result.get("at_test_repairs"), "AT: its repair of old tests is not in the record"),
+             (any(c.startswith(CUT_MARKS) for c in _checks(result)),
+              "the output of a stage was cut: files may be missing"),
+             (stage and stage not in NO_WRITING_STAGES,
+              f"the run stopped at {stage}: files of that stage may be missing"))
+    return [text + SEE for applies, text in known if applies]
 
 
 def _phases(result):
@@ -92,7 +128,7 @@ def build_receipt(result, plan_title=None):
     return {
         "goal": plan_title, "result": result.get("result"), "failed_stage": result.get("failed_stage"),
         "detail": result.get("detail"), "flow_version": result.get("flow_version"),
-        "stop_class": result.get("stop_class"), "changed": _changed(result),
+        "stop_class": result.get("stop_class"), "changed": _changed(result), "unlisted": _unlisted(result),
         "verified": [p.get("name") for p in _phases(result) if p.get("status") == "ok"],
         "flaky": _list(_dict(result.get("verification")).get("flaky")),
         "not_verified": _not_verified(result),
@@ -130,6 +166,10 @@ def render_receipt(receipt):
     bodies = (receipt.get("goal"), result, receipt.get("changed"), verified, receipt.get("not_verified"),
               receipt.get("risks"), receipt.get("approval_needed"), receipt.get("metrics"))
     out = ["# Run receipt", ""]
+    unlisted = [f"- {text}" for text in receipt.get("unlisted") or []]
     for title, body in zip(SECTIONS, bodies):
-        out += [f"## {title}", ""] + _lines(body) + [""]
+        lines = _lines(body)
+        if title == "Changed" and unlisted:
+            lines = (lines if body else []) + unlisted
+        out += [f"## {title}", ""] + lines + [""]
     return "\n".join(out)

@@ -1,6 +1,7 @@
 """The commands of a run: a manifest command is not run twice on the same tree (its result is replayed), and every
 run, replay and step is logged with its seconds, so the result can say where the time went (design 0037).
 """
+import contextlib
 import hashlib
 import json
 import os
@@ -14,12 +15,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compat  # noqa: E402
-from core import GATE_TIMEOUT_S, ROOT, RUN_ID, STATE, die, load_config  # noqa: E402
+from core import GATE_TIMEOUT_S, ROOT, RUN_ID, STATE, at_entity, die, load_config  # noqa: E402
 from reports import clear_report  # noqa: E402
 from unrun_scan import ran_names  # noqa: E402
 
 COMMAND_LOG = STATE / "commands.jsonl"
 CACHE_DIR = STATE / "cache"
+PASSED_BEFORE = STATE / "passed-before.json"  # what earlier runs verified and passed (design 0098, issue 250)
+PASSED_KEPT = 300
 CACHE_MAX_ENTRIES = 40  # results kept; a run's commands times its trees rarely pass it, and the oldest go first
 NOT_STORED = (124, 126, 127)  # a timeout or a command that could not start says nothing about the tree
 STORED_KEYS = ("code", "tail", "lines", "scan", "report")
@@ -31,6 +34,10 @@ DEFAULT_BASH_LIMIT_MS = 600000  # Claude Code's documented default for BASH_MAX_
 BASH_MARGIN_S = 60  # what one Bash call keeps for the steps after verify (quality, open-stage review, callers)
 SETTINGS_FILES = (".claude/settings.local.json", ".claude/settings.json")
 NO_TIME_LEFT = "timed out after 0 s: no time left in this Bash call"
+SHARED_BY = "agent"  # who waits for a run already going (design 0098): a stop gate must keep its whole time
+VERIFIED_BY = ("verify", "baseline")
+WAITED_OUT = "timed out waiting for the same command, already running on this tree"
+RERUN_COST_S = 600  # the seconds of whole acceptance runs, by agents and gates, that validate warns at; not measured
 NEAR_TIMEOUT_SHARE = 0.8  # the share of its limit a command may take before validate warns; not measured
 
 
@@ -106,6 +113,23 @@ def suite_time_warnings():
             for (command, limit), (seconds, by) in longest.items() if seconds >= NEAR_TIMEOUT_SHARE * limit]
 
 
+def rerun_warnings(manifest):
+    """Design 0098 (issue 328): one warning when agents and the stop gate ran the whole acceptance command, twice or
+    more and for RERUN_COST_S or more, in the last run, and the manifest does not scope it."""
+    acceptance = at_entity(manifest)
+    argv = _argv(acceptance["command"]) if acceptance["command"] and not acceptance.get("files_command") else None
+    if not argv:
+        return []
+    runs = [x["seconds"] for x in _lines() if x.get("command") == display(argv) and not x.get("cached")
+            and isinstance(x.get("seconds"), (int, float)) and not isinstance(x["seconds"], bool)
+            and str(x.get("by")).startswith((SHARED_BY, "gate:"))]
+    if len(runs) < 2 or sum(runs) < RERUN_COST_S:
+        return []
+    return [f"agents and the stop gate ran the whole acceptance command {len(runs)} times in the last run, "
+            f"{round(sum(runs))} s in all (parallel runs overlap): declare acceptance.files_command, so each runs only "
+            "this run's acceptance files"]
+
+
 def tree_key():
     """The identity of the repository's content: the files a stage snapshot hashes (no state folder, no declared
     report). None when they cannot be listed (not a git repo): then nothing is cached."""
@@ -151,7 +175,7 @@ def _store(entry, result):
     try:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
         entry.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
-        kept = sorted(CACHE_DIR.glob("*.json"), key=lambda p: p.stat().st_mtime)
+        kept = sorted(CACHE_DIR.glob(f"*{entry.suffix}"), key=lambda p: p.stat().st_mtime)
         for old in kept[:-CACHE_MAX_ENTRIES]:
             old.unlink(missing_ok=True)
     except OSError:
@@ -167,38 +191,145 @@ def _append(line):
         pass
 
 
+def _replayable(entry, replay_failure):
+    """The stored result this caller may be given, or None. A failure may come from load, the environment or a change
+    the key misses: it is run again, unless the caller asks for it (design 0069)."""
+    hit = _stored(entry)
+    return hit if hit is not None and (hit["code"] == 0 or replay_failure) else None
+
+
+@contextlib.contextmanager
+def _turn(entry, seconds):
+    """The lock of the runs of `entry` for the block: True with it, False when another run kept it for `seconds`, None
+    when there are no locks here. An error while releasing it costs nothing: closing the file releases it too."""
+    fh = lock = taken = None
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        fh = open(entry.with_suffix(".lock"), "a+", encoding="utf-8")
+        waiting = compat.locked_within(fh, seconds)
+        taken = waiting.__enter__()
+        lock = waiting
+    except OSError:
+        pass  # no locks here: the caller runs by itself
+    try:
+        yield taken
+    finally:
+        with contextlib.suppress(OSError):
+            if lock:
+                lock.__exit__(None, None, None)
+        if fh:
+            fh.close()
+
+
 def run_logged(manifest, key, cmd, by, timeout=None, replay_failure=False):
     """Runs a manifest command, or replays its result when it already ran on this tree. `key` is its report key.
     A stored failure is replayed only with replay_failure (design 0069: the red close of an acceptance stage).
-    timeout None: timeout_for(0); 0 or less: 124 without running. Returns {"code", "tail", "lines", "scan",
-    "report", "names", "seconds", "cached"}; names: every test its report holds (design 0097), or None."""
-    import verification
+    An agent that asks while the same command is already running on this tree waits for that run and takes its result
+    (design 0098). timeout None: timeout_for(0); 0 or less: 124 without running. Returns {"code", "tail", "lines",
+    "scan", "report", "names", "seconds", "cached"}, and "waited" when it was shared; names: every test its report holds
+    (design 0097), or None."""
     timeout = timeout_for(0) if timeout is None else timeout
     if timeout <= 0:
-        return {"code": 124, "tail": [NO_TIME_LEFT], "lines": [], "scan": [], "report": None, "names": None,
-                "seconds": 0.0, "cached": False}
+        return _cut(NO_TIME_LEFT)
     argv = _argv(cmd)
-    shown = display(argv) if argv is not None else str(cmd)
     tree = tree_key()
     cached = argv is not None and tree is not None and os.environ.get("AGENTIC_NO_CACHE") != "1"
     entry = _entry(key, argv, tree) if cached else None
-    hit = _stored(entry) if entry else None
-    if hit is not None and hit["code"] != 0 and not replay_failure:
-        hit = None  # a failure may come from load, the environment or a change the key misses: run it again
+    line = {"command": display(argv) if argv is not None else str(cmd), "tree": tree, "by": by}
+    hit = _replayable(entry, replay_failure) if entry else None
     if hit is not None:
-        _append({"command": shown, "tree": tree, "seconds": 0.0, "exit": hit["code"], "cached": True, "by": by})
+        _append({**line, "seconds": 0.0, "exit": hit["code"], "cached": True})
         return dict(hit, seconds=0.0, cached=True)
+
+    def run(seconds, last=None):
+        return _run_once(manifest, key, cmd, seconds, entry, last, line)
+
+    if entry is None:
+        return run(timeout)
+    asked, start = time.time(), time.monotonic()
+    with _turn(entry, 0) as mine:
+        if mine or mine is None or by != SHARED_BY:
+            return run(timeout, entry.with_suffix(".last") if mine else None)
+    with _turn(entry, _patience(line["command"], timeout)) as mine:
+        waited = time.monotonic() - start
+        shared = _shared(entry, asked, replay_failure) if mine else None
+        left = round(timeout - waited)
+        if shared is None and left >= 1:
+            return run(left, entry.with_suffix(".last") if mine else None)
+        shared = dict(shared or _cut(WAITED_OUT), seconds=0.0, cached=True, waited=round(waited, 1))
+        _append({**line, "seconds": 0.0, "exit": shared["code"], "cached": True, "shared": True,
+                 "waited": shared["waited"]})
+        return shared
+
+
+def _patience(command, timeout):
+    """How long an agent waits for a run already going. When the command's longest run in this log fits twice in the
+    timeout, it keeps that time, so its own run still fits if the other one hangs; else it waits the whole timeout."""
+    took = [x["seconds"] for x in _lines() if x.get("command") == command and not x.get("cached")
+            and x.get("exit") not in NOT_STORED and isinstance(x.get("seconds"), (int, float))]
+    return timeout - max(took) if took and 2 * max(took) <= timeout else timeout
+
+
+def _cut(why):
+    """The result of a command that did not run for lack of time."""
+    return {"code": 124, "tail": [why], "lines": [], "scan": [], "report": None, "names": None, "seconds": 0.0,
+            "cached": False}
+
+
+def _shared(entry, asked, replay_failure):
+    """What an agent that waited takes: the run that ended after it asked, a failure too, or a pass stored meanwhile."""
+    last = _stored(entry.with_suffix(".last"))
+    ended = last.pop("ended", None) if last else None
+    if isinstance(ended, (int, float)) and ended >= asked:
+        return last
+    return _replayable(entry, replay_failure)
+
+
+def _run_once(manifest, key, cmd, timeout, entry, last, line):
+    """Runs the command, keeps its result (in `last` for the callers that wait, whatever the tree did meanwhile; in the
+    cache when the tree stood still) and logs it."""
+    import verification
     clear_report(manifest, key)
     lines = []
     code, tail = verification.run_command(cmd, timeout=timeout, scan=lines)
-    seconds = round(verification.last_seconds, 2)
+    ended, seconds = time.time(), round(verification.last_seconds, 2)
     scan, report = verification.scan_lines(manifest, key, lines)
     result = {"code": code, "tail": tail, "lines": lines, "scan": scan, "report": report,
               "names": ran_names(manifest, key)}
-    if entry and code not in NOT_STORED and tree_key() == tree:  # the tree it ran on is the tree it started on
+    if last and code != 124:  # cut at its own limit, which may be shorter than a waiting caller's
+        _store(last, dict(result, ended=ended))
+    if entry and code not in NOT_STORED and tree_key() == line["tree"]:  # the tree it started on
         _store(entry, result)
-    _append({"command": shown, "tree": tree, "seconds": seconds, "exit": code, "cached": False, "by": by})
+    before = {"passed_before": True} if line["by"] in VERIFIED_BY and _passed_key(line) in _passed_before() else {}
+    _append({**line, "seconds": seconds, "exit": code, "cached": False, **before})
     return dict(result, seconds=seconds, cached=False)
+
+
+# ---------- what an earlier run had already verified (design 0098, issue 250): measured, never reused ----------
+
+def _passed_key(line):
+    return hashlib.sha256(f"{line['command']}\0{line['tree']}".encode("utf-8")).hexdigest()
+
+
+def _passed_before():
+    """The keys of PASSED_BEFORE, oldest first; [] when it is missing or broken."""
+    try:
+        found = json.loads(PASSED_BEFORE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return found if isinstance(found, list) and all(isinstance(k, str) for k in found) else []
+
+
+def _keep_passed():
+    """Before a run empties the log: adds the verify and baseline commands that passed in the one that ends."""
+    lines = _lines()
+    if not lines and not PASSED_BEFORE.exists():
+        return
+    passed = [_passed_key(x) for x in lines if x.get("by") in VERIFIED_BY and x.get("exit") == 0 and x.get("tree")
+              and isinstance(x.get("command"), str)]
+    keys = list(dict.fromkeys(reversed(_passed_before() + passed)))[:PASSED_KEPT]
+    with contextlib.suppress(OSError):
+        PASSED_BEFORE.write_text(json.dumps(keys[::-1]), encoding="utf-8")
 
 
 def log_raw(argv, owner):
@@ -213,6 +344,7 @@ def log_step(step, seconds):
 
 def reset():
     """A run starts with no log and no cache: a result never outlives the run that produced it."""
+    _keep_passed()
     try:
         COMMAND_LOG.unlink(missing_ok=True)
     except OSError:
@@ -330,6 +462,15 @@ def timings():
     result = {"seconds": total, "steps": _by_seconds(steps.values()), "commands": _by_seconds(commands.values())}
     gaps = _gaps(lines)
     result = dict(result, gaps=gaps) if gaps else result
+    shared = [x for x in lines if x.get("shared")]
+    if shared:
+        waited = round(sum(x["waited"] for x in shared if isinstance(x.get("waited"), (int, float))), 1)
+        result["shared"] = {"runs": len(shared), "waited": waited}
+    if PASSED_BEFORE.exists():
+        again = [x for x in lines if x.get("passed_before")]
+        result["passed_before"] = {
+            "runs": len(again), "seconds": round(sum(x.get("seconds") or 0.0 for x in again), 2),
+            "failed_now": sum(x.get("exit") not in (0, *NOT_STORED) for x in again)}
     cuts = _outputs(lines)
     return dict(result, outputs=cuts) if cuts else result
 

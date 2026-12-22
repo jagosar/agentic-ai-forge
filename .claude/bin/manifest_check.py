@@ -12,15 +12,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from core import (  # noqa: E402
     AC_MENTION_RE, ARCHIVE_DIR, FILES_TOKEN, FLOW_NAME, ManifestError, RESERVED_IDS, ROOT, RULES_DIR, RULES_LIBRARY,
-    TEMPLATE_MARKER,
-    VERIFY_PHASES,
-    WORKER_MODEL, WP_ID_RE, at_entity, die, docs_entity, entities, is_flow_repo, load_manifest, maintainer_mode,
-    never_owned_problem, owner_conflict, owns, qa_entity, source_files, TEST_PATH_RE, wps
+    TEMPLATE_MARKER, VERIFY_PHASES,
+    WORKER_MODEL, WP_ID_RE, at_entity, die, docs_entity, entities, is_flow_repo,
+    load_manifest, maintainer_mode, never_owned_problem, owner_conflict, owns, qa_entity, source_files,
+    TEST_PATH_RE, wps
 )
 from brief import AC_RE as AC_LINE_RE, blocks, split, subsections  # noqa: E402
 # Moved to inline_code so the hook can read them without loading this module (design 0047).
 from inline_code import CODE_SHELLS, FILE_FLAGS, is_code_flag, runs_code, words  # noqa: E402, F401
-from pins_scan import pins_errors, pins_shape_errors, version_errors  # noqa: E402
+from pins_scan import before_run, own_tests, pins_errors, pins_shape_errors, version_errors  # noqa: E402
 from scoping import until_final_errors  # noqa: E402
 
 MIRROR_RE = re.compile(r"^([^:]+?)(?::(\d+)(?:-(\d+))?)?$")  # path[:start[-end]]
@@ -768,17 +768,14 @@ def plan_criteria(manifest, text):
 
 
 def test_numbers(manifest, text):
-    """{AC-NNN: [files]} for the repository's test files, minus those the plan names (its own)."""
+    """{AC-NNN: [files]} for the repository's test files, minus those the plan names (its own). An
+    acceptance file a run wrote counts as it was before that run (design 0098, issue 330)."""
     zones = list(at_entity(manifest)["files"]) + list(qa_entity(manifest)["files"])
-    numbers = {}
+    numbers, own = {}, own_tests()
     for rel in source_files():
         if rel in text or not (TEST_PATH_RE.search(rel) or any(owns(z, rel) for z in zones)):
             continue
-        try:
-            content = (ROOT / rel).read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        for n in {int(x) for x in AC_MENTION_RE.findall(content)}:
+        for n in {int(x) for x in AC_MENTION_RE.findall(before_run(rel, own) or "")}:
             numbers.setdefault(f"AC-{n:03d}", []).append(rel)
     return numbers
 
