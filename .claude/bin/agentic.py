@@ -32,7 +32,9 @@ Subcommands:
                       Saves the workflow JSON in .claude/state/runs/workflow-result.json (from FILE, which it
                       deletes, or from stdin). The launcher cannot write in .claude/, a protected path. With --run,
                       adds the token usage of that workflow run, read from Claude Code's own files when they are there.
-  feedback [--json]   The last run's feedback report: facts with no name of the project; it stays on this machine.
+  feedback [--json]   The last run's feedback report: facts with no name of the project. --offer: the text and the link
+                      to send it, when it adds something and the person allowed it (--allow yes|never). --check: reads
+                      an issue from stdin and prints only its checked fields.
   receipt [--json] [FILE]
                       The run's receipt (goal, result, changed, verified, not verified, risks, approval needed,
                       metrics), from .claude/state/runs/workflow-result.json alone; no model (design 0052).
@@ -512,7 +514,12 @@ def cmd_receipt(args):
 
 def cmd_feedback(args):
     if args not in ([], ["--json"]):
-        die("Usage: feedback [--json]")
+        answer = sibling("feedback_issue").command(args, compat.read_stdin_text)  # design 0102
+        if answer is None:
+            die("Usage: feedback [--json | --offer | --allow yes|never | --check]")
+        if answer[0]:
+            print(answer[0])
+        return answer[1]
     feedback = sibling("feedback")
     report = feedback.last_report()
     if report is None:

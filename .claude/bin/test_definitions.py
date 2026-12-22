@@ -378,9 +378,10 @@ class CIHardeningTests(unittest.TestCase):
 
     def sources(self):
         yield ".github/workflows/agentic-flow-ci.yml", (ROOT / ".github/workflows/agentic-flow-ci.yml").read_text(encoding="utf-8")
-        release = ROOT / ".github/workflows/agentic-flow-release.yml"
-        if release.exists():  # the flow's own release workflow; projects do not carry it
-            yield ".github/workflows/agentic-flow-release.yml", release.read_text(encoding="utf-8")
+        for name in ("agentic-flow-release.yml", "agentic-field-report.yml"):
+            own = ROOT / ".github/workflows" / name
+            if own.exists():  # the flow's own workflows; projects do not carry them
+                yield f".github/workflows/{name}", own.read_text(encoding="utf-8")
         guide_path = ROOT / "docs/how-to/ci-github-actions.md"
         if guide_path.exists():  # a project may not carry the flow's guides; its copy of the CI file is still checked
             guide = guide_path.read_text(encoding="utf-8")
