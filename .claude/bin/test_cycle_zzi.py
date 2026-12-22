@@ -349,6 +349,30 @@ class InformativeLineTests(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertEqual(self.message("exit status 1\n" + line), shown)
 
+    def test_a_first_line_from_pytest_is_shown_without_its_message_too(self):
+        for line, shown in (("FAILED t.py::b - AssertionError: 7 != a81f", "FAILED t.py::b"),
+                            ("ERROR tests/b.py - ImportError: y", "ERROR tests/b.py"),
+                            ("ERROR db - Error: timeout", "ERROR db - Error: timeout")):
+            with self.subTest(line=line):
+                self.assertEqual(self.message(line), shown)
+
+    def test_a_pytest_first_line_that_already_failed_stays_a_pre_existing_failure(self):
+        suite = ("import sys\nbody = open('fails.txt').read()\n"
+                 "open('t.xml', 'w').write('<testsuite><testcase name=\"gate\"><failure>' + body"
+                 " + '</failure></testcase></testsuite>')\nsys.exit(1)\n")
+        repo = temp_repo(self, dict(MANIFEST, verify={"tests": f"{PY} suite.py"}, reports={"tests": "t.xml"}))
+        repo.write("suite.py", suite)
+        repo.write("acc.py", "print('1 passed')\n")
+        repo.write("fails.txt", "FAILED t.py::a - AssertionError: x\nFAILED t.py::b - AssertionError: 7 != a81f")
+        repo.run("baseline")
+        for fails, status in (("FAILED t.py::b - AssertionError: 7 != a81f", "pre-existing failure"),
+                              ("FAILED t.py::b - AssertionError: 7 != c93d", "pre-existing failure"),
+                              ("FAILED t.py::new - AssertionError: x", "regression")):
+            with self.subTest(fails=fails):
+                repo.write("fails.txt", fails)
+                out = json.loads(repo.run("verify").stdout.strip().splitlines()[-1])
+                self.assertEqual({p["name"]: p.get("status") for p in out["phases"]}["tests"], status)
+
     def test_a_later_line_that_only_describes_values_does_not_replace_the_first(self):
         """Design 0099: such a line often holds an id or a date, and made an old failure look new."""
         for line in ("Expected: 200", "expected id 7 but got a81f-1700000001", "Error: request 91c3 timed out",

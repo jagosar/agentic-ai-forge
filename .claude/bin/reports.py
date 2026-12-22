@@ -73,7 +73,7 @@ MESSAGE_FORM = 3  # how a baseline's lines were chosen: one of another form is c
 def _message(node):
     """The informative line of a failure: its first one, unless it says nothing and a later one names what failed."""
     lines = _message_lines(node)
-    if not lines or MARKER_RE.search(lines[0]):
+    if not lines or MARKER_RE.search(lines[0]) and not NAMED_RE.search(lines[0]):
         return lines[0] if lines else ""
     return next((_named(x) for x in lines if NAMED_RE.search(x)), lines[0])
 
