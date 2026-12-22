@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import command_log  # noqa: E402
 import compat  # noqa: E402  - the operating-system layer, next to this file
 from reports import (  # noqa: E402
-    AT_ONLY_RE, failed_tests, failure_positions, failure_text, known_lines, positions_in, report_path
+    AT_ONLY_RE, MESSAGE_FORM, failed_tests, failure_positions, failure_text, known_lines, positions_in, report_path
 )
 from scoping import scope_argv as _scope_argv, scope_of, scoped_selection  # noqa: E402, F401
 from unrun_scan import unrun_tests  # noqa: E402
@@ -643,7 +643,7 @@ def baseline(manifest):
         mark = {"lint_form": 2} if ph.get("name") == "lint" else {}  # design 0093: lint lines read by position
         if failures is not None and ph.get("report") == "read":  # design 0097: every failure a case holds is known
             known = failure_lines(known_lines(ROOT / report_path(manifest, ph["name"])), ph["name"])
-            failures, mark = sorted({*failures, *known}), dict(mark, message_form=2)
+            failures, mark = sorted({*failures, *known}), dict(mark, message_form=MESSAGE_FORM)
         saved.append(dict(ph, failures=failures, **mark) if failures is not None else ph)
     STATE.mkdir(parents=True, exist_ok=True)
     BASELINE.write_text(json.dumps({"phases": saved}, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -720,7 +720,7 @@ def _classify(ph, base):
         known = None  # a report read on one side only: the lines differ in form, compare the phase
     if ph["name"] == "lint" and base.get("lint", {}).get("lint_form") != 2:
         known = None  # a baseline from before design 0093 kept lint's lines in another form
-    if ph.get("report") == "read" and base.get(ph["name"], {}).get("message_form") != 2:
+    if ph.get("report") == "read" and base.get(ph["name"], {}).get("message_form") != MESSAGE_FORM:
         known = None  # a baseline from before design 0097 kept each case's first line, not its informative one
     found = failure_lines(ph["_scan"], ph["name"])
     new = [f for f in found if f not in set(known)] if known is not None else []

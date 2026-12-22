@@ -1,4 +1,4 @@
-# Architecture: the split findings of #244's package I and the cost of the review: a blocked part of a split finding is handed over to the package that can fix it, and the review's groups and calls are recorded (issues 332, 334; agentic-flow 2.42.0)
+# Architecture: the split findings of #244's package I and the cost of the review: a blocked part of a split finding is handed over to the package that can fix it, and the review's groups and calls are recorded (issues 332, 334, 324; agentic-flow 2.42.0)
 Type: fix · Size: standard
 
 Executed by hand by the maintainer, tests first: each test of `test_cycle_zzk.py` fails on release/2.42 a470a4e, except those that guard what already works. It ships in the same version as design 0098, which is not released yet.
@@ -6,12 +6,13 @@ Executed by hand by the maintainer, tests first: each test of `test_cycle_zzk.py
 ## 1. Goal
 - **#332:** in a fix wave, a package answered `BLOCKED` to its part of a split finding, whose fix belonged to another package of a later wave, and the run stopped before that wave. (a) A finding whose `fix` names files is split by those, not by the files its evidence mentions. (b) A `BLOCKED` part is handed over to a sibling part's package, and the run goes on.
 - **#334 (the user's decision: "solo medir"):** the result and the receipt say how many groups the review had, how large, and how many agent calls it took. The thresholds do not change.
+- **#324, a fault of 2.41.0:** a test that failed before the run counted as a regression when the line shown held an id or a date. A later line replaces the first one only when it names a test.
 
 ## 2. Scope
 
 ### Included
 - `findings.py`, `pipeline_parts.py`, `pipeline.py`, `pipeline_repair.py` and `agentic-implement.js` (#332, #334).
-- `receipt.py`.
+- `receipt.py`; `reports.py` and `verification.py` (#324).
 - Texts: `implement.md`, `how-it-works.md`; the notes of 2.42.0; the budget.
 
 ### Excluded (non-goals)
@@ -31,6 +32,9 @@ Python 3.9+ standard library and `unittest`; Node 18+.
 .claude/bin/pipeline_repair.py         WP-01  _first_reviews records the groups
 .claude/workflows/agentic-implement.js WP-01  the same in JS
 .claude/bin/receipt.py                 WP-01  handed over, the review's groups and calls
+.claude/bin/reports.py                 WP-01  _message, known_lines, NAMED_RE, MESSAGE_FORM
+.claude/bin/verification.py            WP-01  message_form
+.claude/bin/test_cycle_zzi.py          maintainer (outside the run)  the tests of #324
 .claude/commands/implement.md          WP-01  handed_over, review_cost
 docs/how-it-works.md                   WP-01
 .claude/bin/upgrade_notes.py           WP-01  more notes in "2.42.0"
@@ -75,6 +79,12 @@ def handed_over(by_wp, wp_ids, reports, gone):  # {wp: sorted packages} of the p
 #   `fingerprint` is that value. The sibling's package is not in `gone` and, when it is in this wave, its report is DONE
 #   or DONE_WITH_CONCERNS. Each defect takes the first such package in id order
 def wave_states(wp_ids, reports, fix_count=None, handed=()):  # a package in `handed` is "done"
+# reports.py
+NAMED_RE  # a line that names what failed: "--- FAIL", "FAIL" as a word, "FAILED <test>", "ERROR: <test> (", "ERROR <file>.py", "[-]", a cross, "panic:"
+MESSAGE_FORM = 3  # written with a baseline's phase read from a report; another form is compared phase by phase
+def _message(node):  # the first line when it holds a marker (MARKER_RE) or no later line names a failure; else the
+#   first line that names one, without pytest's " - <message>"
+def known_lines(path):  # one line per line that names a failure
 # receipt.py: risks["handed_over"], the list of the result; metrics review_groups, review_group_lines, review_calls (None
 #   without review_cost)
 ```
@@ -116,10 +126,16 @@ No type annotations; lines up to 120 characters, functions up to 60 lines, files
   - Check: `test_cycle_zzk.py`.
   - WP: WP-01
 
+- AC-005 · An old failure whose values change is not new
+  - Expected: a case that fails at baseline with "order total is wrong" and "expected id 7 but got a81f-1700000001", and later with another id, is a pre-existing failure. A new "--- FAIL: TestNew" inside a case that already failed is still a regression.
+  - Must not: hide a new failure that a line names.
+  - Check: `test_cycle_zzi.py`.
+  - WP: WP-01
+
 ### Work packages
 
 #### WP-01 · Package I
-- Wave: 1. Files: section 4. ACs: AC-001 .. AC-004.
+- Wave: 1. Files: section 4. ACs: AC-001 .. AC-005.
 - Patterns to mirror: `.claude/bin/pipeline_parts.py:155-181`, `.claude/bin/findings.py:235-287`.
 - Gotchas:
   - a package handed over keeps its `BLOCKED` report in `run.work_packages`;
@@ -139,8 +155,8 @@ No type annotations; lines up to 120 characters, functions up to 60 lines, files
   "pins": {"literals": [], "untouched": [{"file": "acceptance/test_docs.py", "reason": "it checks links, headings and lengths of the guides; how-it-works only gains text"}]},
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
-     "files": [".claude/bin/findings.py", ".claude/bin/pipeline_parts.py", ".claude/bin/pipeline.py", ".claude/bin/pipeline_repair.py", ".claude/workflows/agentic-implement.js", ".claude/bin/receipt.py", ".claude/commands/implement.md", "docs/how-it-works.md", ".claude/bin/upgrade_notes.py", ".claude/flow-budget.json"],
-     "acs": ["AC-001", "AC-002", "AC-003", "AC-004"], "mirror": [".claude/bin/pipeline_parts.py:155-181", ".claude/bin/findings.py:235-287"]}
+     "files": [".claude/bin/findings.py", ".claude/bin/pipeline_parts.py", ".claude/bin/pipeline.py", ".claude/bin/pipeline_repair.py", ".claude/workflows/agentic-implement.js", ".claude/bin/receipt.py", ".claude/bin/reports.py", ".claude/bin/verification.py", ".claude/commands/implement.md", "docs/how-it-works.md", ".claude/bin/upgrade_notes.py", ".claude/flow-budget.json"],
+     "acs": ["AC-001", "AC-002", "AC-003", "AC-004", "AC-005"], "mirror": [".claude/bin/pipeline_parts.py:155-181", ".claude/bin/findings.py:235-287"]}
   ]
 }
 ```
@@ -160,6 +176,7 @@ No type annotations; lines up to 120 characters, functions up to 60 lines, files
 | Same version as design 0098 (user's choice) | A patch of its own | One release a day. |
 
 ## 11. Risks and open questions
+- #324: a first line that itself holds a changing value looks new, as before 2.41.0. A report with one case per command whose inner runner prints its failures in a form `NAMED_RE` does not know shows its first line again.
 - #332: a fix that names one file by its path and another only by its name gives no part to the second one's package.
 - #334: `calls` counts what the engines launch; the tokens are in the usage record.
 - Rollback: install 2.41.0.

@@ -135,6 +135,9 @@ NOTES = {
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
     "2.42.0": [
+        "fix: a test that already failed is no longer taken for a regression when its message holds an id or a date"
+        " that changes: only a later line that names a test stands for the first one. A baseline from 2.41.0 is "
+        "compared phase by phase until it is measured again (#324).",
         "fix: a finding that touches files of several packages is split by the files its fix names, and a package "
         "that cannot fix its part no longer stops the run when another package has a sibling part (#332).",
         "feat: the result and the receipt say how many groups the review had, how large, and how many agent calls "
