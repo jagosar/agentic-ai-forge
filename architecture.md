@@ -1,277 +1,238 @@
-# Architecture: the local feedback report: after every run, green, stopped or failed, a report of facts with no name of the project in it (issue 245; agentic-flow 2.44.0)
-Type: feature · Size: standard
+# Architecture: sending the feedback report with the person's permission: after a run that stopped, the flow offers a rounded report as a prefilled public issue, and a script with no AI checks what arrives (issue 245; agentic-flow 2.45.0)
+Type: feature · Size: large
 
-Executed by hand by the maintainer, tests first: each test of `test_cycle_zzm.py` fails on main c0461f8, except those that guard what already works.
+Executed by hand by the maintainer, tests first: each test of `test_cycle_zzn.py` fails on release/2.44 6a3b3ed, except those that guard what already works.
 
 ## 1. Goal
-What goes wrong or costs too much in a repository that uses the flow reaches this one today because somebody compiles it by hand. From now on a script writes it after every saved run: which version, on what system, how it ended, a fixed code for why it stopped, what each mechanism of the flow did, and the time and tokens it took. It is written for a later version in which the person can send it, so it holds nothing that names the project. Nothing is sent now.
+Design 0101 leaves a local report after every run, and somebody has to carry it here. From now on, when a run went wrong and the person said once that the flow may offer it, the flow prints a rounded version of the report and a link to an issue of this repository already filled in. The person reads it and presses Submit with their own account: the flow sends nothing by itself. Anybody can write an issue that looks like one, so a script with no AI checks each and labels it, and a command gives a reader only the checked fields.
 
 ## 2. Scope
 
 ### Included
-- `feedback.py`: the report, the check that lets only known words and numbers into it, and the summary of the run before (user's decisions of 2026-12-22 on #245).
-- A fixed code for each known stop, beside its class (`run_history.py`).
-- `agentic.py feedback [--json]`: shows the last report.
+- `feedback_issue.py`: the public form of a report, its text, its link, the reading of an issue, the permission and when to offer.
+- `agentic.py feedback --offer`, `--allow yes|never` and `--check`.
+- The issue form and the workflow that labels what arrives.
+- `/implement`: the offer, after the receipt. A guide: `docs/how-to/feedback.md`, with what is sent, who gets it and how to turn it off.
 
 ### Excluded (non-goals)
-- Sending it, asking for permission, a random id for it, and rounding its numbers: they come with the sending.
-- Any text written by a model or a person; the repository's name, the plan's title or hash, the run's id, dates, paths, commands, test names and messages.
-- Asking the person what they did after a stop: the next run's report says how the one before ended and whether the plan changed.
-- Joining several reports into one; `stats` stays as it is.
+- Sending without the person's click: no request to the network, no `gh`, no token.
+- An endpoint of our own; grouping reports; telling the person that a stop is fixed in a later version.
+- The offer in the fallback engine and in unattended runs: the local report stays there.
+- Any text of the model in the issue. The person may add a comment in the form; no agent reads it.
 
 ## 3. Stack
-Python 3.9+ standard library and `unittest`; Node 18+ for the suites that read the workflow.
+Python 3.9+ standard library and `unittest`; GitHub Actions and issue forms (YAML); Node 18+ for the suites that read the workflow.
 
 ## 4. Repository structure
 ```
-.claude/bin/feedback.py                WP-01  new: the report, its check, start, record, render
-.claude/bin/run_history.py             WP-01  STOP_TABLE gets a code per row; stop_code; record calls feedback
-.claude/bin/agentic.py                 WP-01  the feedback command; pipeline-plan calls feedback.start; save-result names the report
-.claude/bin/launch.py                  WP-01  engine="fallback" on the line it has
-.claude/bin/installer.py               WP-01  feedback in INSTALL_BIN
-.claude/commands/implement.md          WP-01  one sentence on the report
-docs/how-it-works.md                   WP-01  a glossary entry
-.claude/bin/upgrade_notes.py           WP-01  the notes of 2.44.0
-.claude-plugin/plugin.json             WP-01  version
-.claude/flow-budget.json               WP-01  measured by test_lean, with its why
-.claude/bin/test_cycle_zzm.py          AT
-.claude/bin/test_cycle_ze.py           maintainer (outside the run)  the rows of STOP_TABLE have three values, and one is the fallback's only
-.claude/bin/test_cycle_zzd.py          maintainer (outside the run)  its paths for FEEDBACK and LAST_RUN go to its temporary folder too
-.claude/bin/test_definitions.py        maintainer (outside the run)  51 commands
-.claude/flow-history.json              maintainer (last commit)
-docs/architecture/0101-feedback-report.md   maintainer (archive copy), with its row in docs/architecture/README.md
+.claude/bin/feedback_issue.py               WP-01  new: public, text, link, read_issue, offer, allow
+.claude/bin/agentic.py                      WP-01  the three options of feedback, its usage and its line in the docstring
+.claude/bin/core.py                         WP-01  "feedback": True in DEFAULT_CONFIG
+.claude/bin/installer.py                    WP-01  feedback_issue in INSTALL_BIN
+.claude/commands/implement.md               WP-01  the offer
+.github/ISSUE_TEMPLATE/field-report.yml     WP-01  new: the form
+.github/workflows/agentic-field-report.yml  WP-01  new: the check and the label
+docs/how-to/feedback.md                     WP-01  new: the guide
+docs/how-it-works.md                        WP-01  the glossary entry of the feedback report
+.github/workflows/agentic-flow-ci.yml       WP-01  its paths get the form and the new workflow
+.claude/bin/upgrade_notes.py                WP-01  the notes of 2.45.0
+.claude-plugin/plugin.json                  WP-01  version
+.claude/flow-budget.json                    WP-01  measured by test_lean, with its why
+.claude/bin/test_cycle_zzn.py               AT
+.claude/bin/test_definitions.py             maintainer (outside the run)  the new workflow joins the checks of the others
+.claude/flow-history.json                   maintainer (last commit)
+docs/architecture/0102-feedback-issue.md    maintainer (archive copy), with its row in docs/architecture/README.md
 ```
 
 ## 4b. Existing code context
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| Both engines save through one function | `.claude/bin/run_history.py:69-90` | `record(result)`, after `stamp`; it swallows OSError so that a run's result is always saved | read |
-| The two callers | `.claude/bin/agentic.py:455-468`, `.claude/bin/launch.py:741-746` | `launch.py` is at 800 of 800 lines: it cannot grow | read |
-| The table of stops | `.claude/bin/run_history.py:17-64` | opening words of both engines' texts; a test checks each is in both | read |
-| Three stops are not in the table | `.claude/workflows/agentic-implement.js:1509`, its `SIDE_REFUSED` and, in the fallback only, `.claude/bin/pipeline.py:230-231` | the last three rows of section 6 | read |
-| A test calls `record` in its own process | `.claude/bin/test_cycle_zzd.py:22-53` | it patches HISTORY and RESULTS only: the new paths too, or it writes in the real state | read |
-| A test checks each row against the native engine | `.claude/bin/test_cycle_ze.py:68-75` | NATIVE_ONLY exists; the fallback needs its own exemption | read |
-| A test counts the commands | `.claude/bin/test_definitions.py:509-511` | 50 becomes 51 | read |
-| `save-result` writes the result with no OSError handling | `.claude/bin/agentic.py:459-461` | unchanged | read |
-| Where a run starts | `.claude/bin/agentic.py:308-314` | `command_log.reset()` empties the log of the run before; the engines repeat the preparation once when it is lost | read |
-| The log of a run | `.claude/bin/command_log.py:420-476` | lines with `step`, or with `command` | read |
-| Full results kept | `.claude/bin/run_history.py:93-106` | by run id, checked as a plain name, the newest 30 | read |
-| Tolerant readers | `.claude/bin/receipt.py:47-53` | `_list` and `_dict`: an ill-typed key never raises | read |
-| The records of the engines | `.claude/workflows/agentic-implement.js:474-476` | every key of a result | read |
+| The report and its closed lists | `.claude/bin/feedback.py:14-65` | every value is a number or one of these words | read |
+| The last report | `.claude/bin/feedback.py:338-341` | `last_report()`, None when there is none | read |
+| The command | `.claude/bin/agentic.py:512-521` | `feedback [--json]` | read |
+| The project's settings | `.claude/bin/core.py:104-112`, `.claude/bin/core.py:226-233` | DEFAULT_CONFIG and `agentic.json` over it | read |
+| How a workflow is hardened here | `.github/workflows/agentic-flow-release.yml:1-44` | actions pinned by SHA, write permission on the job alone, no credentials kept, values through env, `if: github.repository == …` | read |
+| The checks of the workflows | `.claude/bin/test_definitions.py:376-412` | it covers the CI's, the release's and a guide's, by name: the new one joins | read |
+| Two pinned sentences | `.claude/bin/test_cycle_zzm.py:470-473` | the line with `agentic.py feedback` in `implement.md` and how-it-works says "nothing is sent": both keep those words | read |
+| What starts the CI | `.github/workflows/agentic-flow-ci.yml:1-40` | two lists of paths, each on one line, as `.claude/bin/test_ci.py:63-66` asks: the form and the new workflow are added at their end | read |
+| Files near the limit | `.claude/bin/agentic.py:1-769`, `.claude/bin/upgrade_notes.py:1-781` | 800 lines: the logic goes in `feedback_issue.py`, and the notes are short | read |
+| A guide outside the hub's table | `docs/how-to/nightly-routine.md:1-10` | the hub is at 260 of 260 lines and its table is pinned: a guide can be linked from elsewhere | read |
+| Where /implement shows the receipt | `.claude/commands/implement.md:55` | the sentence on the feedback report is there | read |
+| What a repository made from the template keeps | `.github/workflows/reset-readme.yml:1-22` | it can only change the README: the form and the workflow stay there | read |
 
 ## 5. Data model
 
-`.claude/state/feedback/<run id>.json`, with `no-id` for a run that has none, or an odd one, and `-unstarted-<code>` after it for one that never started (git-ignored; the newest 30 are kept). A value nobody recorded is null, never 0.
+**The public form of a report.** An ordered set of lines `key: value`, all of them always present; `none` stands for null and for an empty list, and lists join their words with ", " in alphabetical order.
 
-| Key | Holds |
+| Key | Value |
 |---|---|
 | `schema` | 1 |
-| `flow_version`, `engine`, `os`, `python`, `stack`, `other_languages` | `x.y.z`, `dev` or `other`; `native` or `fallback`; `linux`, `macos`, `windows` or `other`; `3.12`; the plan's languages that have rules in the library, and how many have none |
-| `result`, `stage`, `stop_class`, `stop_code`, `kind` | `OK`, `REVIEW` or `other`; the stage without its number (`wave 0` keeps it); as in `run_history`; `kind` joins stage, code and failing phases (`verification/no-owner/lint+tests`), the same in every version and project; null in an OK run |
-| `previous` | null, or `{"result": "OK", "REVIEW", "other" or "unfinished", "stop_code", "same_plan"}` |
-| `plan` | `packages`, `waves`, `criteria`: counts, null without a readable manifest |
-| `statuses` | how many packages ended in each status |
-| `fix_cycles`, `agent_calls`, `verifications` | as in the result; `verifications` is `mode`, `full`, `scoped` |
-| `phases` | the last verification's phases, each with its status |
-| `review` | per axis (`spec`, `standards`), how many findings were `confirmed`, `refuted`, `advisory`; `groups` and `calls`. After a re-review the axes are null: its lists hold only what is open |
-| `qa` | `status` and how many `defects` |
-| `acted` | how many times each mechanism acted: `acceptance_repairs`, `test_file_repairs`, `qa_test_repairs`, `at_test_repairs`, `flaky_claims`, `handed_over`, `environment_retries`, `gate_timeouts`, `mechanical_closed`, `qa_known_failures`, `gate_denials` |
-| `pending` | how many items of each type |
-| `seconds` | `total` and, in `steps`, one per step |
-| `commands` | per role (`build`, `types`, `lint`, `tests`, `security`, `acceptance`, `shared`, `other`): `runs`, `cached`, `repeats`, `seconds`. The role is the manifest's entry whose command, written as the log writes it, is this one; `shared` when two entries have it |
-| `tokens` | per agent type: `calls`, `input`, `output`, `cache_read`, `cache_write` |
+| `flow_version`, `engine`, `os` | as in the report; a version is up to three numbers of one to four ASCII digits, `dev` or `other` |
+| `stack` | the languages; `other` is added when there are more |
+| `result`, `stage`, `stop_class`, `stop_code`, `kind` | as in the report |
+| `previous`, `previous_stop`, `same_plan` | the result, the code, and `yes`, `no` or `none` |
+| `packages`, `waves` | `0`, `1`, `2-3`, `4-7`, `8+` |
+| `fix_cycles` | `0`, `1`, `2`, `3+` |
+| `agent_calls` | `0`, `1-9`, `10-29`, `30-99`, `100+` |
+| `minutes` | of `seconds.total`, whole minutes, rounded down: `<5`, `5-29`, `30-59`, `60-179`, `180+` |
+| `tokens` | `input` plus `output` of all the agents, in one sum, each range up to the next one's start: `<100k`, `100k-499k`, `500k-1.9M`, `2M-9.9M`, `10M+` |
+| `acted` | the mechanisms that acted at least once |
+| `pending` | the types of the pending items |
 
-A word outside its closed list (a new pending type, an agent of the project) counts as `other`.
+The Python version, the counts of the review and of QA, the phases, the steps, the commands and the tokens per agent stay in the local report.
 
-**Sources.** The lists come from the code that owns them: statuses from the implementer's schema (`DONE`, `DONE_WITH_CONCERNS`, `NEEDS_CONTEXT`, `BLOCKED`); phases from `core.VERIFY_PHASES`, `acceptance` and the flow's own `quality`; phase statuses `ok`, `fails`, `regression` and `pre-existing failure` (a word of the list may hold a space); QA's `PASS`, `FAIL` and `BLOCKER`; modes `full` and `scoped-until-final`; stages `prepare`, `baseline`, `budget`, `wave 0`, `wave`, `fix wave`, `review`, `verification`, `qa` and `stopped`; steps from `launch.SEQ_COMMANDS` and `suite`; languages from `repo_scan.STACK_SIGNALS`; agents from the flow's own `.claude/agents` names, written as a list; the pending types, written as a list that a test compares with both engines' sources. `phases` and `kind` give any other phase as `other`. `review` counts `review.spec` and `review.standards`, not their unions, and `groups` (how many) and `calls` come from `review_cost`. `gate_denials` holds a count per package: it is summed. `tokens.calls` counts the records of `usage.by_agent`, grouped by their `agent`. In a native run `input` already includes `cache_write`: they are not added.
-
-`.claude/state/last-run.json`: `{"plan": <hash>, "result", "stage", "stop_code", "file", "started", "before": null or {"plan", "result", "stop_code"}}`; `result`, `stage`, `stop_code` and `file` (the report's name) are null until a result is saved; `started` is false for a run that never reached `pipeline-plan`. It is local: a report takes from it a result, a code and whether two hashes are equal.
+**The person's choices.** `.claude/state/feedback-choice.json` (git-ignored, local): `{"allowed": true, false or null, "offered": [{"kind", "flow_version", "at"}]}`, the newest 50. `at` is a UTC time in ISO format; `kind` is the report's subject (section 6). A file of another shape counts as no choice, and a row of another shape is skipped. The variable `AGENTIC_FEEDBACK` (`on` or `off`) wins over the file, also over a "never": a cloud session starts with no state.
 
 ## 6. Contracts between modules
 
 ```python
-# run_history.py
-STOP_TABLE  # rows of (opening words, class, code). A code is lowercase words joined by "-", unique unless two rows are one cause
-def stop_code(result):  # None for OK; the row's code; "open-items" for another REVIEW with no failed_stage; else "unknown"
-def record(result, engine=None):  # as today, and then returns feedback.record(result, engine or "native"), also when the
-#   history could not be written
-
-# feedback.py
-FEEDBACK = STATE / "feedback"
-LAST_RUN = STATE / "last-run.json"
-KEPT = 30
-WORDS  # frozenset of every word the report may hold, as a key or a value, built from the lists of section 5
-def build_report(result, engine, previous):  # the dict of section 5; never raises, whatever the types inside result
-def problems(report):  # the places of a report that hold neither a number, a boolean, null, a version nor a word of WORDS
-#   ("kind" is words of WORDS joined by "/" and "+"); [] when it is clean. A key is checked as a value is. It names the place, not the value
-def start():  # a run begins, called by pipeline-plan before command_log.reset(): sets LAST_RUN, whose "before" is the run before.
-#   An OSError is ignored: pipeline-plan never fails for this file
-def record(result, engine):  # writes the report, updates LAST_RUN, returns the report's path or None. A report with
-#   problems is not written. An OSError returns None: a report never costs a result
-def last_report():  # the newest report, or None
-def render(report):  # Markdown, a line per key, empty ones left out
+# feedback_issue.py
+ISSUES = "https://github.com/jagosar/agentic-ai-forge/issues/new"
+TEMPLATE = "field-report.yml"
+URL_MAX = 7500  # encoded; what VS Code uses for the same purpose
+DAYS_BETWEEN = 7
+FIELDS  # ordered {key: check}: a check says whether a text is a good value of that key
+def public(report):  # {key: text} of section 5, from a local report. Never raises on an ill-typed key
+def render(fields):  # the lines "key: value"
+def link(fields):  # ISSUES with template, title ("Field report: <subject>") and report, encoded; None past URL_MAX or
+#   when read_fields(render(fields)) != fields
+def read_fields(text):  # fields, or None: every key of FIELDS once, in order, each value good, and nothing else but blank lines
+def read_issue(body):  # ("ok", fields), ("bad", None) or ("other", None). It reads the section under the heading "### Report" up to the
+#   next "### ", without its code fence. "other": the body has no such heading. A body over 65536 characters is "bad"
+def setting(environ, config, choice):  # config: agentic.json's dict, {} when there is none, None when it is unreadable or no JSON object; choice: the whole file's dict.
+#   "on", "off" or "ask". The first that answers decides:
+#   1. DO_NOT_TRACK set to anything but "" and "0": off
+#   2. agentic.json cannot be read, or its "feedback" is anything but true (absent: true): off. The repository can only say off
+#   3. AGENTIC_FEEDBACK is "on" or "off": that; another value counts as not set
+#   4. the person's choice: yes is on, never is off
+#   5. ask
+def subject(report):  # what a report is about: its kind when the run stopped, "unfinished" when its stop_code is null or "open-items"
+def worth(report, choice, now):  # now: an aware datetime. True when the run stopped (a stop_code other than null and "open-items") or the one before was
+#   "unfinished", its subject was not offered yet for this flow_version, and DAYS_BETWEEN have passed since the last offer
+def offer(now=None):  # the text to show, "" when there is nothing to offer (also with no link). It reads agentic.json itself:
+#   core.load_config raises on a bad file or variable, and an offer never fails. See below
+def allow(value):  # "yes" or "never": keeps the choice; False when it could not be written, and then the command says so and exits 1
 ```
 
-**The run before.** `start` reads LAST_RUN and the log, and writes this plan's hash with no result and a new `before`:
-- no LAST_RUN, or one that cannot be read: `before` is null;
-- it has a result: `before` is its plan, result and code;
-- it has none, and the log holds a command, or a step other than `hooks-check`, `pipeline-plan` and `briefs` (a line of an agent's cut output is neither): the run died or was stopped by hand: its plan, `unfinished`, code null;
-- it has none and nothing else ran: the preparation was repeated, or somebody asked for the plan by hand: `before` stays what it was.
+**`agentic.py feedback --offer`** always exits 0, but when the command itself is refused outside the repository, and prints one of:
+- nothing: no report, `off`, or not `worth` it;
+- `ask`: one line that starts with `ASK:` with the question for the person and the two commands that keep the answer. It is not counted as an offer;
+- `on`: the lines of the report, where they go ("a public issue of <repository>, with your GitHub account"), what a click does ("opening the link hands this text to GitHub's form; it is published only when you press Submit"), how to turn it off, and the link. The offer is noted when it is printed: the flow cannot know whether the person sent it, and says so.
 
-`record` turns `before` into `previous`, with `same_plan` true when its plan is LAST_RUN's `plan`, the one this run started with: a plan edited between two starts is seen. It keeps `before`, so saving a result twice gives the same report.
+An offer whose note cannot be written is made all the same. When the last one cannot be read, it counts as no choice.
 
-**Whose result it is.** Every run but one that stops at `prepare` went through `start`, so its result belongs to LAST_RUN: saved again, under this id or another, it goes to the same `file`. A result whose stage is `prepare` belongs to LAST_RUN when its `plan` is still this plan's hash, and:
-- LAST_RUN has no result and the log holds nothing but the preparation's steps: `start` ran in this run; or
-- LAST_RUN has a result of `prepare` with the same code: it is saved again.
+**`agentic.py feedback --check`** reads an issue's body from stdin and prints JSON: `{"verdict": "ok", "fields": {...}}`, `{"verdict": "bad"}` or `{"verdict": "other"}`. Exit 0, 3 and 0. It never repeats a text it refused, and the fields it prints are built from the closed lists.
 
-Any other result of `prepare` is of a run that never reached `pipeline-plan` (the hook check failed, or the answer was lost before): `record` calls `start` itself, which works out the run before by its own rules, and names the file `<run id>-unstarted-<code>.json`, because in the fallback the id is still that of the run before, whose report must stay. With no LAST_RUN, or one that cannot be read, `previous` is null, `record` writes this plan's hash, and a result of `prepare` is taken for one that never started.
+**The form** (`field-report.yml`): name "Field report"; a first block of text that says it is public and what not to write; a `textarea` with id `report`, label `Report`, required, rendered as `text`; a `textarea` with id `comment`, label `Comment`, optional, "read by people only". No label and no assignee.
 
-The id: only `command_log.reset()` writes the flow's own, so the first run of a repository can have none: `no-id` stands for it, and for an id that is no plain name. A report with problems leaves no file; LAST_RUN is updated all the same.
+**The workflow** (`agentic-field-report.yml`), on `issues: [opened, edited]`, only in this repository, one run at a time per issue (`concurrency` by its number, the newest wins):
+- job `check`, permission `contents: read`: checks out the default branch with no credentials kept, takes the body from the event's file (`$GITHUB_EVENT_PATH`) with `jq` into a file, never into a variable, whose size is limited, and runs `feedback --check` on it. Its output is one word: the verdict; `bad` when the command ends in any way but 0 or 3;
+- job `label`, permission `issues: write`, no checkout. It runs when `check` succeeded, and also when it failed (`!cancelled()` and its result, so not when it was skipped or cancelled), which counts as `bad`: a check that did not happen is not a pass. Its steps have a time limit shorter than the job's, so that a slow one fails. It reads the issue's labels as they are now, not as the event saw them. An `other` with none of the two labels is an ordinary issue and stays as it is; with one, it counts as `bad`. It takes off the label that is no longer true, and fails if it cannot; creates `field-report` and `field-report-check` when they are missing; and puts the one of the verdict. It uses the word and the issue's number, never the issue's text.
 
-**The stops.**
+**What an agent may read.** The label says that the body was good when it was checked. A reader pipes the body through `feedback --check` at the moment it reads it, and uses its fields alone. The guide says so.
 
-| Opening words | Class | Code |
-|---|---|---|
-| the gatekeeper returned no usable result | environment | `gatekeeper-lost` |
-| the gatekeeper could not find .claude/bin/agentic.py | environment | `not-at-root` |
-| the guardrail hook is not running | environment | `hook-not-running` |
-| the baseline could not be measured | environment | `baseline-not-measured` |
-| the budget of | environment | `budget` |
-| QA did not run: the environment refused | environment | `qa-refused-by-environment` |
-| verification timed out | environment | `verification-timeout` |
-| the stage could not be opened | environment | `stage-not-opened` |
-| the acceptance stage could not be | environment | `stage-not-opened` |
-| the review stage could not be opened | environment | `stage-not-opened` |
-| the QA stage could not be opened | environment | `stage-not-opened` |
-| a verification phase fails and no work package owns the failure | project | `no-owner` |
-| the wave ended with blockers | project | `wave-blocked` |
-| the test-author could not repair the acceptance tests | project | `acceptance-not-repaired` |
-| the test-author's fix did not pass | project | `fix-not-accepted` |
-| the test-author's repair of old tests did not pass | project | `fix-not-accepted` |
-| the existing suite is not green before the refactor | project | `suite-not-green` |
-| pipeline-plan failed: the manifest is not valid | project | `manifest-invalid` |
-| the fix ended with blockers | project | `fix-blocked` |
-| the test-author cannot test some criterion | project | `criterion-untestable` |
-| acceptance did not end up red | project | `acceptance-not-red` |
-| files changed during | flow | `wrote-outside` |
-| the reviewer returned no | flow | `no-report` |
-| the standards reviewer returned no | flow | `no-report` |
-| pipeline-plan produced no readable output | flow | `plan-unreadable` |
-| the test-author returned no usable report | flow | `no-report` |
-| the test-auditor returned no report | flow | `no-report` |
-| QA returned no report | flow | `no-report` |
-| briefs failed | flow | `briefs-failed` |
-| the close of the stage refused what the repair of its lint findings changed | project | `fix-not-accepted` |
-| the run was stopped with `agentic.py stop` | unknown | `stopped-by-hand` |
-
-**The times.** A run that never started has null `seconds` and `commands`: the log is still that of the run before.
-
-**The engine.** `launch.py` passes `engine="fallback"` on the line it has. `save-result` says nothing.
-
-**What the person sees.** `save-result` adds "; feedback report: `agentic.py feedback`" after the result, before the usage and the stop's class, when a report was written. `feedback` prints the last report as Markdown (`--json`: as it is), and exits 1 with a message when there is none.
+**`/implement`**, after the receipt: run `feedback --offer`, but not when nobody is there to read it: an offer is noted when it is made. With no output, say nothing. With `ASK:`, ask the person with AskUserQuestion, run the command of their answer, and run `--offer` again only when `--allow yes` exited 0. Otherwise show the output as it is. The model never opens the link.
 
 ## 7. Conventions
-No type annotations; lines up to 120 characters, functions up to 60 lines, files up to 800. `how-it-works.md` names no version. The prompt bytes are at their limit: `implement.md` pays for its sentence.
+No type annotations, as in the rest of the flow's code; lines up to 120 characters, functions up to 60 lines, files up to 800. `how-it-works.md` and the guides name no version. The prompt bytes rise by the offer's text, with their why.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · Every saved run leaves a report
-  - Scenario: a result saved by `save-result`: OK; stopped at `fix wave 2`; stopped at `verification`; REVIEW with no stage; and one saved by the fallback engine. Each follows a `pipeline-plan` of its own.
-  - Expected: one file each, with the keys of section 5, its `result`, `stage` ("fix wave"), `stop_code` and `engine`. `kind` is the same for `fix wave 1` and `fix wave 2`. The newest 30 stay. A result saved again with no `pipeline-plan` in between replaces its report.
-  - Must not: use as a file name a run id that is no plain name; change what `save-result`, `stats` or `receipt` answer today beyond the words added.
-  - Check: `test_cycle_zzm.py`.
+- AC-001 · The public form is rounded and closed
+  - Expected: the fields of section 5 with their ranges, at both edges of each; a report with ill-typed keys gives good fields too; `read_fields(render(f)) == f` for every report of the tests of design 0101.
+  - Must not: hold an exact number other than `schema`, the version and the small counts of section 5; hold a mark planted in any key of the report.
+  - Check: `test_cycle_zzn.py`.
   - WP: WP-01
 
-- AC-002 · Nothing of the project gets in
-  - Scenario: a result whose every string, key and nested value holds a mark (a path, a test name, a secret), in every key the engines write and in unknown ones; a manifest with marks in its commands, packages and `stack`.
-  - Expected: no mark in the report, and `problems(report)` is `[]`. A report with a string placed by hand in any depth, as a key or a value, has a problem that names the place and not the string, and is not written.
-  - Must not: clean a text by pattern; copy the run's id, the plan's hash or a date.
-  - Check: `test_cycle_zzm.py`.
+- AC-002 · The link carries what was shown
+  - Expected: the text decoded from the link's `report` is the text printed; the link goes to ISSUES with the form's file name, and its `report` is an id of the form; the longest possible fields fit in URL_MAX.
+  - Must not: make a request to the network; put anything in the title but words of the closed lists.
+  - Check: `test_cycle_zzn.py`.
   - WP: WP-01
 
-- AC-003 · A report never costs a result
-  - Scenario: each key of a result replaced by a value of another type (null, a number, a text, a list, an object); a `.claude/state/feedback` or a `last-run.json` that cannot be written; no manifest.
-  - Expected: both engines write the result before they ask for the report; `build_report` answers, `save-result` and `pipeline-plan` exit 0 and the result is saved.
-  - Must not: show an unrecorded value as 0.
-  - Check: `test_cycle_zzm.py`.
+- AC-003 · Nothing is offered without permission, nor when it adds nothing
+  - Expected: `ask` with no choice and `on` after `--allow yes`; the table of `setting` and of `worth`, row by row, a missing `agentic.json` and a choice file of another shape included; a second offer of the same kind and version, or within seven days, prints nothing; an OK run after an OK run prints nothing; a run after one that died is offered. `--allow` whose choice cannot be written says so and exits 1.
+  - Must not: let `agentic.json` turn it on; count a question as an offer; let `--offer` exit with an error because a file cannot be read or written.
+  - Check: `test_cycle_zzn.py`.
   - WP: WP-01
 
-- AC-004 · Every stop has a code
-  - Expected: each row has a code; the table is the one of section 6; every text either engine passes to `stop` (constants included) gets a code other than `unknown`.
-  - Must not: change the class of a stop that has a row today.
-  - Check: `test_cycle_zzm.py`, `test_cycle_ze.py`.
+- AC-004 · Hostile issues give nothing to a reader
+  - Expected: `ok` for the form's own body, with or without a comment, and with CRLF; `bad` for a value outside its list, a key missing, repeated, unknown or out of order, text beside the lines, a second `### Report`, invisible characters and a body too long; `other` for an issue with no report. The output holds nothing of a refused text, nor the comment.
+  - Must not: repeat, cut or clean a refused text.
+  - Check: `test_cycle_zzn.py`.
   - WP: WP-01
 
-- AC-005 · The next run says how the one before ended
-  - Expected: after a stop and a relaunch with the same plan, `previous` has its code and `same_plan` true; with another plan, false, also when `pipeline-plan` was run by hand between the stop and the edit, and also when the hook check stops that relaunch; the relaunch after it, with the plan unedited, has true. A run that worked and saved nothing is `unfinished`. A repeated preparation changes nothing. A run the hook check stops, in both engines, has the run before it as `previous`, leaves that run's report as it was (but in the fallback, that of another run that never started with the same code), and is itself the `previous` of the next: after a run that ended and after one that died. Two in a row with the same code and plan are one: one report, the same `previous`. The very first run of a repository, stopped so and with no id, leaves its report too. The first run has null.
-  - Must not: call a run unfinished because its result was saved twice or its preparation was repeated.
-  - Check: `test_cycle_zzm.py`.
+- AC-005 · The workflow gives no text to a script or a model
+  - Expected: the hardening every workflow here has; no `${{ … }}` inside a `run`; the body is read only from the event's file, in the job that has no write permission; a job `check` that fails gives `field-report-check`; the job that writes has no checkout.
+  - Must not: use an AI action or a secret other than the job's own token.
+  - Check: `test_cycle_zzn.py`, `test_definitions.py`.
   - WP: WP-01
 
-- AC-006 · The person can read it, and the release
-  - Expected: `agentic.py feedback` prints it and `--json` gives the file's data; `implement.md` and how-it-works say what it is, that it stays on the machine and that nothing is sent; the notes of 2.44.0 name `#245`, the strongest is `feat:`, and `version-check` passes.
-  - Must not: raise the prompt bytes; name a version in how-it-works.
-  - Check: `test_cycle_zzm.py`, `test_lean.py`, `test_definitions.py`.
+- AC-006 · The person knows what happens, and the release
+  - Expected: `implement.md` has the offer; the guide says what is sent and what is not, that it is public with their account, who maintains it and what for, that GitHub gets the text when the link is opened, how to ask for its deletion, how to turn it off, and how an agent must read a report; how-it-works links the guide; the notes of 2.45.0 name `#245`, the strongest is `feat:`, and `version-check` passes.
+  - Must not: say that a report was sent; need a manual step to upgrade.
+  - Check: `test_cycle_zzn.py`.
   - WP: WP-01
 
 ### Work packages
 
-#### WP-01 · The report
+#### WP-01 · The offer and the check
 - Wave: 1. Files: section 4. ACs: AC-001 .. AC-006.
-- Patterns to mirror: `.claude/bin/run_history.py:69-106` (a record that never costs the run), `.claude/bin/receipt.py:47-53` (tolerant readers).
+- Patterns to mirror: `.claude/bin/feedback.py:233-251` (a check that names the place and not the text), `.github/workflows/agentic-flow-release.yml:1-44` (a hardened workflow).
 - Gotchas:
-  - `run_history` imports `feedback` inside `record`, and `feedback` imports `run_history` for the codes: import inside the functions, as `run_history` does with `stage`;
-  - a boolean is an int in Python: a count is never a boolean;
-  - NaN and infinity are not JSON numbers: `problems` refuses them;
-  - the detail of a stop may end in notes (timeouts, a lost answer's reason): a row compares its start only;
-  - `test_cycle_ze.py` unpacks rows of two values.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzm.py`, then the full verify.
+  - the test file reaches projects: what reads the form, the workflow or the guide needs `FLOW_REPO_ONLY`, and the new entry of `test_definitions.py` an `exists()`;
+  - GitHub writes an empty optional field as `_No response_`, and a rendered field inside a fence of three backticks with its language;
+  - GitHub may send the body with CRLF;
+  - a value never holds a line break, a backtick or `#`: the closed lists guarantee it;
+  - `sys.stdin` is read with `compat.read_stdin_text()`;
+  - 7 days are counted with `now` as a parameter: the tests do not read the clock.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzn.py`, then the full verify.
 
 ```json wp-manifest
 {
   "maintainer": true,
-  "flow_version": "2.43.0",
+  "flow_version": "2.44.0",
   "stack": ["python", "typescript"],
   "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(node .claude/bin/test_workflow.mjs:*)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_zzm.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zzm.py"},
+  "acceptance": {"files": [".claude/bin/test_cycle_zzn.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zzn.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": [], "codemap": null},
   "pins": {"literals": [], "untouched": [
-    {"file": "acceptance/test_docs.py", "reason": "it checks headings, links and lengths; how-it-works only gains an entry"},
-    {"file": "bench/acceptance/test_acceptance_bench.py", "reason": "it reads the version from plugin.json"},
+    {"file": "acceptance/test_docs.py", "reason": "it checks headings, links and lengths; how-it-works changes one entry"},
+    {"file": "bench/acceptance/test_acceptance_bench.py", "reason": "it reads the version from plugin.json; of the CI file it asks for two lists of paths, each on one line, with the entries of bench, and the suites' commands: all stay"},
     {"file": "bench/test_bench.py", "reason": "it writes a plugin.json of its own in a temporary folder"}]},
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
-     "files": [".claude/bin/feedback.py", ".claude/bin/run_history.py", ".claude/bin/agentic.py", ".claude/bin/launch.py", ".claude/bin/installer.py", ".claude/commands/implement.md", "docs/how-it-works.md", ".claude/bin/upgrade_notes.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
-     "acs": ["AC-001", "AC-002", "AC-003", "AC-004", "AC-005", "AC-006"], "mirror": [".claude/bin/run_history.py:69-106", ".claude/bin/receipt.py:47-53"]}
+     "files": [".claude/bin/feedback_issue.py", ".claude/bin/agentic.py", ".claude/bin/core.py", ".claude/bin/installer.py", ".claude/commands/implement.md", ".github/ISSUE_TEMPLATE/field-report.yml", ".github/workflows/agentic-field-report.yml", ".github/workflows/agentic-flow-ci.yml", "docs/how-to/feedback.md", "docs/how-it-works.md", ".claude/bin/upgrade_notes.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
+     "acs": ["AC-001", "AC-002", "AC-003", "AC-004", "AC-005", "AC-006"], "mirror": [".claude/bin/feedback.py:233-251", ".github/workflows/agentic-flow-release.yml:1-44"]}
   ]
 }
 ```
 
 ## 9. Test strategy
-`test_cycle_zzm.py` first: units on `feedback.py` and `run_history.py`, and `save-result`, `pipeline-plan` and `feedback` as commands in a temporary repo. Then every suite, those of `bench` too, by hand.
+`test_cycle_zzn.py` first: units on `feedback_issue.py`, the command in a temporary repo, and the YAML files read as text (the standard library has no YAML reader). Then every suite, those of `bench` too, by hand. The form, the labels and the link can only be tried on GitHub once merged: section 11.
 
 ## 10. Decisions
 | Decision | Discarded | Why |
 |---|---|---|
-| Closed list of facts, no names (user's choice) | A paragraph by the orchestrator; the repository's name and title | It costs tokens and can carry the project's data; the names would have to go when the sending comes. |
-| The next run says what happened after a stop (user's choice) | Asking the person | It interrupts, and does not work at night. It cannot tell a hand-made fix from a plain relaunch. |
-| Every saved run, and the one that saved nothing (user's choice) | Only green runs | Most of the useful evidence comes from stops. |
-| Allow what is known | Remove what looks private | A pattern misses what nobody thought of. |
-| A readable `kind` | A hash | It holds only the flow's words: a hash would hide nothing and be harder to group by hand. |
-| Exact numbers | Ranges | The report stays on the machine; ranges come with the sending. |
-| One JSON file, Markdown on demand | Two files | What is shown and what is kept cannot differ. |
-| The report is written by `record` | A step of `/implement` | It costs no tokens and nobody can forget it, in both engines. |
+| A prefilled public issue the person submits (user's choice) | Sending it with `gh`; an endpoint | No token and no server, and the last click is a person's: neither a model nor a text in the repository can give it. |
+| Only after a stop, one per kind and version, one a week (user's choice) | After every run | It is asked when it adds something. |
+| Rounded, with languages and system (user's choice) | Exact numbers; no languages | The login already says who reports; the languages say where to fix. |
+| A check with no AI, now (user's choice) | Reading by hand | Issues have been used to take over agents that read them. |
+| The text of a report, a contract designed twice: lines `key: value` | A JSON block | A person has to read it before pressing Submit, and a line is easier to check whole: any other character makes it bad. |
+| One permission, then the link with its text | A second question per report | Submit is the second question, and the person sees the text twice: here and in the form. |
+| A variable for the person's choice | Only the local file | A cloud session starts with no state and would ask every time. |
+| The repository can only turn it off | A key that turns it on | Who clones a repository has not agreed to anything. |
+| Labels put by the workflow | Labels in the form | The form's label would say "checked" of something nobody checked. |
 
 ## 11. Risks and open questions
-- A run with a fix does not say how many findings its first review confirmed or refuted: the engines keep only the last review's lists. Keeping both changes the two engines, and is left for another version.
-- In the fallback, of several runs in a row that never started, one report per code stays: the newest.
-- Two runs in a row that never started, with the same code and plan, count as one: the id is not looked at, because one result can be saved again under another.
-- A `verify` or an `acceptance` run by hand after a `pipeline-plan` run by hand looks like a run that died: the next report says `unfinished`.
-- A run stopped by hand and never followed by another leaves no trace.
-- A stop's text added later without a row gives `unknown`: AC-004's test reads the engine's source and fails first.
-- The version, the system and the languages together may be enough to guess whose report it is. It matters when it is sent, and that design must answer it.
-- Rollback: install 2.43.0; the folder `.claude/state/feedback/` can be deleted.
+- **Not checked before the merge:** that GitHub fills the form from the link, how it writes the body, and the labels. After it: open one report by hand, look at its label, and fix with a PATCH if it fails. Until then, reports are not read by any agent.
+- A public issue shows the person's login. An account managed by a company may not be able to open it: the local report is still there.
+- A false report with good values passes the check: a report is a sign, and a fix starts from a case that is reproduced.
+- The label is stale while the check of an edit runs, or if GitHub loses that run: that is why a reader runs the check again.
+- A model could keep a "yes" the person did not give: the only effect is that a link is printed.
+- A repository made from the template gets the form too; its workflow does nothing there.
+- Rollback: `"feedback": false` in `agentic.json` or `AGENTIC_FEEDBACK=off` stops the offers at once; installing 2.44.0 removes them; in this repository, deleting the form and the workflow closes the intake.

@@ -1,0 +1,83 @@
+# Checks each issue that says it is a field report (docs/how-to/feedback.md) and labels it: field-report when a script
+# with no AI could read every field, field-report-check when a person has to look. It runs only in the flow's repo.
+#
+# Hardened: an issue is hostile text. The job that reads it cannot write, takes it from the event's file and gives one
+# word; the job that writes never sees it. Actions pinned by SHA, no credentials persisted in the checkout.
+name: agentic-field-report
+on:
+  issues:
+    types: [opened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agentic-field-report-${{ github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    if: github.repository == 'jagosar/agentic-ai-forge'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      verdict: ${{ steps.verdict.outputs.verdict }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          persist-credentials: false
+      - name: One word for the issue
+        id: verdict
+        timeout-minutes: 3
+        run: |
+          jq -j '.issue.body // ""' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/body"
+          code=0
+          python3 .claude/bin/agentic.py feedback --check < "$RUNNER_TEMP/body" > "$RUNNER_TEMP/answer" || code=$?
+          verdict=bad
+          if [ "$code" = 0 ]; then
+            verdict=$(jq -r '.verdict' "$RUNNER_TEMP/answer")
+          fi
+          case "$verdict" in
+            ok|other) ;;
+            *) verdict=bad ;;
+          esac
+          echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+
+  label:
+    needs: check
+    if: ${{ !cancelled() && (needs.check.result == 'success' || needs.check.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number }}
+          VERDICT: ${{ needs.check.outputs.verdict }}
+        run: |
+          # The labels as they are now, not as the event saw them: the run before this one may have just added one.
+          live=$(gh api "repos/$REPO/issues/$NUMBER/labels" --jq '.[].name')
+          has() { printf '%s\n' "$live" | grep -qx "$1"; }
+          if [ "$VERDICT" = other ] && ! has field-report && ! has field-report-check; then
+            exit 0  # an ordinary issue
+          fi
+          put=field-report-check
+          off=field-report
+          if [ "$VERDICT" = ok ]; then
+            put=field-report
+            off=field-report-check
+          fi
+          # First the one that is no longer true: if it cannot be taken off, the job fails and somebody sees it.
+          if has "$off"; then
+            gh api -X DELETE "repos/$REPO/issues/$NUMBER/labels/$off"
+          fi
+          # Creating a label that exists fails, and that is fine: if it is missing for another reason, the next line fails.
+          gh api "repos/$REPO/labels" -f name=field-report -f color=0e8a16 -f description="A report a script could read" || true
+          gh api "repos/$REPO/labels" -f name=field-report-check -f color=fbca04 -f description="A person has to look" || true
+          gh api "repos/$REPO/issues/$NUMBER/labels" -f "labels[]=$put"

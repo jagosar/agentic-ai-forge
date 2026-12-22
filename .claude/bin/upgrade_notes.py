@@ -134,6 +134,11 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.45.0": [
+        "feat: after a run that stopped, and once the person allowed it, /implement shows a rounded feedback report "
+        "and a link to a public issue already filled in. The person submits it, or not: the flow sends nothing (#245).",
+        "feat: turn the offers off with AGENTIC_FEEDBACK=off, DO_NOT_TRACK=1 or \"feedback\": false in agentic.json.",
+    ],
     "2.44.0": [
         "feat: every saved run, green, stopped or failed, leaves a feedback report in .claude/state/feedback, written "
         "by a script: version, system, result, a fixed code for the stop, what each mechanism did, times and tokens. "

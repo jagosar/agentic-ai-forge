@@ -9,9 +9,9 @@ on:
   # runners) for every change.
   push:
     branches: [main]
-    paths: [".claude/**", ".claude-plugin/**", "plugin/**", "docs/**", "*.md", ".github/workflows/agentic-flow-ci.yml", "bench/**", ".github/workflows/agentic-bench.yml", ".github/workflows/agentic-flow-release.yml"]
+    paths: [".claude/**", ".claude-plugin/**", "plugin/**", "docs/**", "*.md", ".github/workflows/agentic-flow-ci.yml", "bench/**", ".github/workflows/agentic-bench.yml", ".github/workflows/agentic-flow-release.yml", ".github/workflows/agentic-field-report.yml", ".github/ISSUE_TEMPLATE/field-report.yml"]
   pull_request:
-    paths: [".claude/**", ".claude-plugin/**", "plugin/**", "docs/**", "*.md", ".github/workflows/agentic-flow-ci.yml", "bench/**", ".github/workflows/agentic-bench.yml", ".github/workflows/agentic-flow-release.yml"]
+    paths: [".claude/**", ".claude-plugin/**", "plugin/**", "docs/**", "*.md", ".github/workflows/agentic-flow-ci.yml", "bench/**", ".github/workflows/agentic-bench.yml", ".github/workflows/agentic-flow-release.yml", ".github/workflows/agentic-field-report.yml", ".github/ISSUE_TEMPLATE/field-report.yml"]
   # The full matrix on demand, for a pull request that touches platform code (Actions tab, "Run workflow").
   workflow_dispatch:
 

@@ -107,6 +107,7 @@ DEFAULT_CONFIG = {
     # "inherit": they inherit the environment as is (useful in CI with an API key).
     "auth": "subscription",
     "max_fix_cycles": 2,  # further --fix cycles on the same WP escalate to the human or to /architect
+    "feedback": True,  # false: the flow never offers to report a stopped run (design 0102); true does not turn it on
     "escalation": True,  # the last fix attempt of a package (2 or later) runs on the spec's escalation_model
     # "max_agent_calls": a whole number caps the model agent calls of a run (absent or null: no budget)
 }

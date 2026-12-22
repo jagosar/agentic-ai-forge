@@ -1,0 +1,23 @@
+name: Field report
+description: A run of the flow that stopped, as `agentic.py feedback --offer` prepared it.
+title: "Field report"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is **public** and shows your GitHub account. The report holds only numbers in ranges and the flow's own words. Do not add names, paths, code or secrets.
+  - type: textarea
+    id: report
+    attributes:
+      label: Report
+      description: The flow filled this in. A script checks it, so leave it as it is.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: comment
+    attributes:
+      label: Comment
+      description: Optional, and read by people only.
+    validations:
+      required: false
