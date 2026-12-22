@@ -1,6 +1,6 @@
 ---
 name: doc-updater
-description: Brings the project's documentation (README, CHANGELOG, guides) up to date with the code that has just been accepted. Use it from /implement, at the end of the cycle. It only writes in the manifest's "docs" zone.
+description: Updates the project's documentation to match the code just accepted, at the end of /implement. Writes only in the plan's docs zone, and only what it can check in the code or the plan.
 model: sonnet
 tools: Read, Write, Edit, Glob, Grep, Bash, StructuredOutput
 ---

@@ -1,6 +1,6 @@
 ---
 model: sonnet
-description: Takes architecture.md to verified code with the native agentic-implement workflow (wave 0, parallel waves, verification, adversarial review, QA, capped fix cycles and living documentation). If workflows are unavailable, uses the fallback mode.
+description: Takes an approved architecture.md to verified code with the native agentic-implement workflow (baseline, acceptance tests by an agent that does not implement, parallel packages that write only their own files, verification, review on two axes, QA, capped fixes and documentation). You approve the commit. If workflows are unavailable, uses the fallback mode.
 argument-hint: "[start wave] [fallback]"
 ---
 
@@ -14,7 +14,7 @@ Arguments: $ARGUMENTS
 
 # 1. Pre-flight validation
 
-First make sure the current directory is the project root, the folder that holds `.claude/bin/agentic.py`: if it is not, `cd` to `$CLAUDE_PROJECT_DIR` when it is set, else to the output of `git rev-parse --show-toplevel`, and check that `.claude/bin/agentic.py` exists there (if not, stop and tell the user to start Claude Code in the project's root). Every command of the flow, and the workflow's gatekeeper, runs from that root, since `.claude/bin/agentic.py` is a relative path (design 0048).
+First make sure the current directory is the project root, the folder that holds `.claude/bin/agentic.py`: if it is not, `cd` to `$CLAUDE_PROJECT_DIR` when it is set, else to the output of `git rev-parse --show-toplevel`, and check that `.claude/bin/agentic.py` exists there (if not, stop and tell the user to start Claude Code in the project's root). Every command of the flow, and the workflow's gatekeeper, runs from that root, since `.claude/bin/agentic.py` is a relative path.
 
 1. Run `python3 .claude/bin/agentic.py hooks-check`. If it exits 3, the guardrail hook does not run in this session: stop, show the user its message and the hints it prints (its JSON's `diagnosis` holds Git Bash on Windows, the settings it read, the roots, the heartbeats it found, the worktree and what `python3` resolves to). On Windows the usual cause is that Claude Code does not find Git Bash: `python3 .claude/bin/agentic.py doctor --fix` writes `CLAUDE_CODE_GIT_BASH_PATH` to `.claude/settings.local.json`; then restart Claude Code and check again. Otherwise offer `/implement fallback` (each agent runs as `claude -p`, which loads the repository's hooks) or a session with this repository alone. Do not launch the native workflow without guardrails.
 2. Run `python3 .claude/bin/agentic.py sessions-check`. If it exits 3, another Claude Code session used this folder in the last 10 minutes, and a session that commits, switches branches or edits files here stops the run. Show the user the sessions it lists (`others`) and ask whether they are closed: a restart of Claude Code or `/clear` leaves the previous session's calls behind under another id. If the user says they are, run `python3 .claude/bin/agentic.py sessions-check --ignore <id>` for each and go on. Otherwise stop and recommend a git worktree of its own for this cycle (`git worktree add ../<folder> -b <branch>`).
@@ -28,7 +28,7 @@ First make sure the current directory is the project root, the folder that holds
 
 Launch the saved workflow with the Workflow tool:
 - **name:** `agentic-implement`;
-- **`args`:** `{ "root": "<the absolute project root>" }` (the root you moved to above, as `pwd` prints it), plus `"start_wave": N` if you were given a wave. Every gatekeeper call then runs `cd "<root>" && python3 .claude/bin/agentic.py …`, so a later `cd` of yours cannot break the run (design 0069).
+- **`args`:** `{ "root": "<the absolute project root>" }` (the root you moved to above, as `pwd` prints it), plus `"start_wave": N` if you were given a wave. Every gatekeeper call then runs `cd "<root>" && python3 .claude/bin/agentic.py …`, so a later `cd` of yours cannot break the run.
 
 **A resumed run** (you were given a wave): the agents of the stopped run still hold their claims, and the new agents could not claim. First ask the user to confirm in `/workflows` that no `agentic-implement` run is still running (you cannot see it), then run `python3 .claude/bin/agentic.py release` (it frees every claim), then launch. Never free claims while a run is live.
 
@@ -83,7 +83,7 @@ Then run `python3 .claude/bin/agentic.py receipt` and show its output first: the
 - **Stages the hook did not guard:** a stage `check` that contains `GUARDRAIL HOOK SAW NO FLOW AGENT` means files changed with no hook call from an agent of the flow, so only the file comparison applied. Say so, and point to the `agent_type` recorded in `.claude/state/hook-seen.json` and to `/implement fallback`.
 - **Environment retries (`environment_retries`):** the calls that were repeated once because the reply was lost or the interpreter crashed before `agentic.py` answered (only prepare and opening a stage). Each names the call, its exit code and the start of its output; one that keeps appearing points at the machine, not the code.
 - **QA test repairs (`qa_test_repairs`):** each time a failing test of QA's zone went back to QA: its files, QA's status and the defects it reported.
-- **Old acceptance test repairs (`at_test_repairs`):** each time failing acceptance tests no package owned went back to the test-author: its files and the test-author's status. `BLOCKED` means it kept the tests and the run stopped for a person.
+- **Old acceptance test repairs (`at_test_repairs`):** each time failing acceptance tests no package owned went back to the test-author: its files and the test-author's status. `BLOCKER` means it kept the tests and the run stopped for a person.
 - **Mechanical findings closed (`mechanical_closed`):** reflex findings on a quality limit (line width, function or file length) that hold now and left `pending`.
 - **Acceptance repairs (`acceptance_repairs`):** each wave whose packages were blocked only by the acceptance tests: the wave, the packages relaunched and the test-author's status. At most one per wave; a repair whose test-author answered `BLOCKER` stopped the run, and the person reviews the tests.
 - **Gate denials (`gate_denials`):** per WP, how many times the stop gate refused a finished report because its acceptance tests failed; an `AT` or `QA` entry means the test-author or QA was held to the quality limits of its own files. A package with denials and no later fix cycle is a good sign; one at the cap of two deserves a look at its tests.

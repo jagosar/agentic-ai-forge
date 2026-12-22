@@ -4124,7 +4124,7 @@
           "blocker": null
         },
         {
-          "status": "BLOCKED",
+          "status": "BLOCKER",
           "coverage": [],
           "blocker": "test_x still describes what the plan wants"
         }

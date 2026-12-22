@@ -81,7 +81,7 @@ flowchart TD
 
 ## 2. One run, step by step
 
-`/implement` validates and launches the native workflow `agentic-implement`, which runs in the background. The script decides what comes next; the deterministic steps are run by the `gatekeeper` agent through `agentic.py`, several at a time (`agentic.py seq a + b + c` stops at the first that fails), so a run with two waves and no docs section needs 10 gatekeeper calls instead of 13 (11 instead of 17 with docs). `baseline` and `verify` run the whole suite, so each goes in a call of its own: bundled with other commands, a long suite could exceed one Bash timeout. The flow's `settings.json` raises Bash's limit to 30 minutes (`env.BASH_DEFAULT_TIMEOUT_MS` and `BASH_MAX_TIMEOUT_MS`), so long test runs stay in the foreground instead of being moved to the background, for the gatekeeper and for every other agent. Dashed arrows are replies, each one validated against a JSON Schema.
+`/implement` validates and launches the native workflow `agentic-implement`, which runs in the background. The script decides what comes next; the deterministic steps are run by the `gatekeeper` agent through `agentic.py`, several at a time (`agentic.py seq a + b + c` stops at the first that fails), so a run with two waves and no docs section needs 11 gatekeeper calls. `baseline` and `verify` run the whole suite, so each goes in a call of its own: bundled with other commands, a long suite could exceed one Bash timeout. The flow's `settings.json` raises Bash's limit to 30 minutes (`env.BASH_DEFAULT_TIMEOUT_MS` and `BASH_MAX_TIMEOUT_MS`), so long test runs stay in the foreground instead of being moved to the background, for the gatekeeper and for every other agent. Dashed arrows are replies, each one validated against a JSON Schema.
 
 ```mermaid
 sequenceDiagram
@@ -125,10 +125,12 @@ sequenceDiagram
         AG-->>W: reports (status, files, checks)
         W->>G: close-stage N + open-stage N+1 (ownership + ledger)
     end
-    W->>G: verify + open-stage review + callers (phases against the baseline + acceptance, alone; then the callers of the changed symbols)
+    W->>G: verify (the phases against the baseline, alone)
+    W->>G: acceptance (the whole command, alone)
+    W->>G: open-stage review + callers (the callers of the changed symbols)
     W->>AG: reviewer (Spec, with the callers outside the diff) and standards-reviewer (Standards), in parallel
     AG-->>W: findings
-    par one verifier per serious finding
+    par one verifier per finding that blocks
         W->>AG: try to refute it
     end
     W->>G: close-stage review + open-stage qa
@@ -166,7 +168,7 @@ In **auto mode**, Claude Code resolves a command that matches an allow rule befo
 
 A Standards finding is not always fixable: an acceptance test can pin the very line it points at (a test that reads the source and looks for `ShowBalloonTip(10000`, against a rule that asks for a named constant). Fixing it would turn acceptance red, and not fixing it keeps the finding, so the fix cycles would be spent for nothing. After each review the engine therefore runs `agentic.py pinned` on the confirmed reflex findings that have a line. The command looks in the acceptance zone for a test file that reads some file as text and names the finding's file; if a string literal of that test (eight characters or more, with one of `()[]{}=;`, regular-expression wildcards read as plain text) occurs on the finding's line or the one before or after it, the finding is pinned. A pinned finding leaves the fix queue, is recorded in `review.standards.pinned`, and becomes a pending item of type `acceptance conflict` with the test, its line and the text: the person changes the test to check behaviour, or waives the rule for that file in the plan. The step never stops a run: when it fails or answers no JSON, nothing is pinned and the finding is fixed as before. It does not see regular-expression literals of other languages, concatenated strings or patterns held in variables. To keep such tests from being written, the test-author is told not to assert on source text that the behaviour can show, and the test-auditor reports a test that pins a form section 7 or the rules forbid. Before the result is written, a pending reflex finding on a quality limit (line width, function or file length, named by its rule) is checked against the file as it is now with `agentic.py mechanical`, with no model; one that holds is moved from `pending` to `mechanical_closed`.
 
-QA leaves the tests of its medium and low defects red on purpose, and names them in its report's `red_tests`, each with the defect it reproduces. Those tests did not exist when the baseline was taken, so after a fix cycle the verification sees them as new failures. Both engines then read QA's last report: a failed phase whose failing lines are all tests QA declared (and fewer than the ten verification keeps) no longer blocks, the lines go to `qa_known_failures`, and the run goes on to the review. A failing line that names an open QA defect by its id (`test_d1_...`) goes to that defect's package as a fix; anything else stops as before, and the stop's detail names QA's open defects. `agentic.py pinned` reads QA's zone as well as the acceptance zone, so a QA test that reads a line of the source also pins it, and the conflict's `pinned_by` names the `zone`. When a failing verification names a test of QA's zone and no package owns the failure, both engines send QA a repair limited to those tests (`qa_suspects` in the verification, the prompt `qa_repair`), once per run, then verify again; each repair is recorded in `qa_test_repairs`. A failing test of the acceptance zone that no package owns (`at_suspects`) goes the same way to the test-author, once per run: it may change a test only where the plan changed the behaviour that test reads, naming the section, and otherwise answers `BLOCKED` and the run stops as before; each repair is recorded in `at_test_repairs`. Verification itself stops after the first phase that blocks: the phases after it are skipped with `cut_after` and run at the next verification; a pre-existing failure does not cut, the `quality` phase always runs, and the baseline is never cut.
+QA leaves the tests of its medium and low defects red on purpose, and names them in its report's `red_tests`, each with the defect it reproduces. Those tests did not exist when the baseline was taken, so after a fix cycle the verification sees them as new failures. Both engines then read QA's last report: a failed phase whose failing lines are all tests QA declared (and fewer than the ten verification keeps) no longer blocks, the lines go to `qa_known_failures`, and the run goes on to the review. A failing line that names an open QA defect by its id (`test_d1_...`) goes to that defect's package as a fix; anything else stops as before, and the stop's detail names QA's open defects. `agentic.py pinned` reads QA's zone as well as the acceptance zone, so a QA test that reads a line of the source also pins it, and the conflict's `pinned_by` names the `zone`. When a failing verification names a test of QA's zone and no package owns the failure, both engines send QA a repair limited to those tests (`qa_suspects` in the verification, the prompt `qa_repair`), once per run, then verify again; each repair is recorded in `qa_test_repairs`. A failing test of the acceptance zone that no package owns (`at_suspects`) goes the same way to the test-author, once per run: it may change a test only where the plan changed the behaviour that test reads, naming the section, and otherwise answers `BLOCKER` and the run stops as before; each repair is recorded in `at_test_repairs`. Verification itself stops after the first phase that blocks: the phases after it are skipped with `cut_after` and run at the next verification; a pre-existing failure does not cut, the `quality` phase always runs, and the baseline is never cut.
 
 This is the prompt WP-02 received in a real run, after the reviewer and QA found the same defect independently:
 
@@ -321,7 +323,7 @@ flowchart LR
 | Where it works | CLI, Desktop, IDEs, `claude -p` and the cloud | Wherever the CLI is: terminal, Desktop, IDEs |
 | Orchestration | The script, deterministically | `pipeline.py`, deterministically: the same stages, limits and prompts |
 | Reports | JSON validated against a schema | JSON validated against the same schema (`--json-schema`) |
-| Test audit, review | Test-auditor; adversarial verification of every serious finding | The same |
+| Test audit, review | Test-auditor; adversarial verification of every finding that blocks | The same |
 | Usage limit on Pro | The run pauses and resumes by itself (interactive sessions) | Running agents fail; `run-pipeline --resume` continues after the last finished wave |
 | Following it | `/workflows` and the ledger | The progress it prints and the ledger |
 
@@ -333,11 +335,12 @@ The two engines are kept identical on purpose. The schemas, prompts and limits l
 .claude/
 ├── commands/
 │   ├── architect.md        /architect   (latest Opus)
-│   └── implement.md        /implement   (latest Sonnet)
+│   ├── implement.md        /implement   (latest Sonnet)
+│   └── retro.md            /retro       what a finished run teaches
 ├── agents/
 │   ├── plan-reviewer.md    latest Opus, read-only
 │   ├── gatekeeper.md       runs agentic.py for the workflow (latest Haiku)
-│   ├── verifier.md         tries to refute serious findings, read-only
+│   ├── verifier.md         tries to refute what blocks, read-only
 │   ├── test-author.md      wave 0
 │   ├── test-auditor.md     checks the wave 0 tests are not weak, read-only
 │   ├── implementer.md      one work package
@@ -345,6 +348,8 @@ The two engines are kept identical on purpose. The schemas, prompts and limits l
 │   ├── standards-reviewer.md  the Standards axis, read-only
 │   ├── qa.md               exploratory
 │   └── doc-updater.md      living documentation, docs zone
+├── skills/
+│   └── red-green-proof/    proves a suspected bug with a test that fails first
 ├── workflows/
 │   ├── agentic-implement.js   the whole pipeline as a native workflow
 │   └── pipeline-spec.json     schemas, prompts and limits shared with the fallback engine
@@ -372,6 +377,7 @@ The two engines are kept identical on purpose. The schemas, prompts and limits l
 │   ├── idle.py             status: the agents of a run with no tool call for 15 minutes
 │   ├── pipeline.py         the pipeline as a Python engine: fallback mode and CI
 │   ├── quality.py          the clean-code ratchet: function length, nesting, file size and long lines
+│   ├── (the other modules  one check or helper each: the first line of the file says which)
 │   ├── conformance.json    scenarios that both engines must resolve identically
 │   ├── test_agentic.py     tests of agentic.py, the hook and the installer
 │   ├── test_definitions.py tests of the definitions: agents, rules, plugin, CI and documentation
