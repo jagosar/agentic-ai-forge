@@ -32,6 +32,7 @@ Subcommands:
                       Saves the workflow JSON in .claude/state/runs/workflow-result.json (from FILE, which it
                       deletes, or from stdin). The launcher cannot write in .claude/, a protected path. With --run,
                       adds the token usage of that workflow run, read from Claude Code's own files when they are there.
+  feedback [--json]   The last run's feedback report: facts with no name of the project; it stays on this machine.
   receipt [--json] [FILE]
                       The run's receipt (goal, result, changed, verified, not verified, risks, approval needed,
                       metrics), from .claude/state/runs/workflow-result.json alone; no model (design 0052).
@@ -308,6 +309,7 @@ def cmd_run_qa(args):
 def cmd_pipeline_plan(args):
     if args:
         die("Uso: pipeline-plan")
+    sibling("feedback").start()  # before the log of the run before is gone (design 0101)
     command_log.reset()  # a run starts here: its timings and its reused results are its own
     manifest = require_runnable()
     plan_provenance(references=False)
@@ -455,14 +457,14 @@ def cmd_save_result(args):
     note = _usage_note(data, run) if run is not None else ""
     data["timings"] = command_log.timings()
     data = run_history.stamp(data, run)  # design 0071: the version, the run id and the stop's class
-    run_history.record(data)
+    report = "; feedback report: `agentic.py feedback`" if run_history.record(data) else ""
     out = STATE / "runs" / "workflow-result.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     if src:
         src.unlink()  # only once it is saved
     stop = f" [stop: {data['stop_class']}]" if data.get("stop_class") else ""
-    print(f"Saved to {out.relative_to(ROOT)} (result: {data.get('result', '?')}){note}{stop}")
+    print(f"Saved to {out.relative_to(ROOT)} (result: {data.get('result', '?')}){report}{note}{stop}")
 
 
 def cmd_stats(args):
@@ -506,6 +508,16 @@ def cmd_receipt(args):
     receipt = sibling("receipt")
     data = receipt.build_receipt(record, title)
     print(json.dumps(data, ensure_ascii=False) if as_json else receipt.render_receipt(data))
+
+
+def cmd_feedback(args):
+    if args not in ([], ["--json"]):
+        die("Usage: feedback [--json]")
+    feedback = sibling("feedback")
+    report = feedback.last_report()
+    if report is None:
+        die("feedback: there is no feedback report yet; every saved run leaves one.")
+    print(json.dumps(report, ensure_ascii=False) if args else feedback.render(report))
 
 
 def cmd_mechanical(args):
@@ -723,6 +735,7 @@ COMMANDS = {
     "suite": cmd_suite,
     "snapshot": cmd_snapshot, "check-wave": cmd_check_wave, "run-wave": cmd_run_wave, "doctor": cmd_doctor,
     "plan-picture": cmd_plan_picture, "sessions-check": cmd_sessions_check, "receipt": cmd_receipt,
+    "feedback": cmd_feedback,
     "debt": cmd_debt,
 }
 

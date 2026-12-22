@@ -15,51 +15,65 @@ DETAIL_MAX = 500  # a history line's detail, cut: the full one is in RESULTS
 RESULTS_KEPT = 30  # the newest full results kept
 RUN_ID_RE = re.compile(r"^[\w.-]{1,80}$")
 STOP_CLASSES = ("flow", "environment", "project", "unknown")
-# (opening words of a stop's detail, its class), checked in order. The texts are both engines' (test_cycle_ze checks).
+# (opening words of a stop's detail, its class, its code), checked in order. The texts are both engines' (test_cycle_ze
+# checks). A code is the same in every version: the feedback report groups by it (design 0101).
 STOP_TABLE = (
-    ("the gatekeeper returned no usable result", "environment"),
-    ("the gatekeeper could not find .claude/bin/agentic.py", "environment"),
-    ("the guardrail hook is not running", "environment"),
-    ("the baseline could not be measured", "environment"),
-    ("the budget of", "environment"),
-    ("QA did not run: the environment refused", "environment"),
-    ("verification timed out", "environment"),
-    ("the stage could not be opened", "environment"),
-    ("the acceptance stage could not be", "environment"),
-    ("the review stage could not be opened", "environment"),
-    ("the QA stage could not be opened", "environment"),
-    ("a verification phase fails and no work package owns the failure", "project"),
-    ("the wave ended with blockers", "project"),
-    ("the test-author could not repair the acceptance tests", "project"),
-    ("the test-author's fix did not pass", "project"),
-    ("the test-author's repair of old tests did not pass", "project"),
-    ("the existing suite is not green before the refactor", "project"),
-    ("pipeline-plan failed: the manifest is not valid", "project"),
-    ("the fix ended with blockers", "project"),
-    ("the test-author cannot test some criterion", "project"),
-    ("acceptance did not end up red", "project"),
-    ("files changed during", "flow"),
-    ("the reviewer returned no", "flow"),
-    ("the standards reviewer returned no", "flow"),
-    ("pipeline-plan produced no readable output", "flow"),
-    ("the test-author returned no usable report", "flow"),
-    ("the test-auditor returned no report", "flow"),
-    ("QA returned no report", "flow"),
+    ("the gatekeeper returned no usable result", "environment", "gatekeeper-lost"),
+    ("the gatekeeper could not find .claude/bin/agentic.py", "environment", "not-at-root"),
+    ("the guardrail hook is not running", "environment", "hook-not-running"),
+    ("the baseline could not be measured", "environment", "baseline-not-measured"),
+    ("the budget of", "environment", "budget"),
+    ("QA did not run: the environment refused", "environment", "qa-refused-by-environment"),
+    ("verification timed out", "environment", "verification-timeout"),
+    ("the stage could not be opened", "environment", "stage-not-opened"),
+    ("the acceptance stage could not be", "environment", "stage-not-opened"),
+    ("the review stage could not be opened", "environment", "stage-not-opened"),
+    ("the QA stage could not be opened", "environment", "stage-not-opened"),
+    ("a verification phase fails and no work package owns the failure", "project", "no-owner"),
+    ("the wave ended with blockers", "project", "wave-blocked"),
+    ("the test-author could not repair the acceptance tests", "project", "acceptance-not-repaired"),
+    ("the test-author's fix did not pass", "project", "fix-not-accepted"),
+    ("the test-author's repair of old tests did not pass", "project", "fix-not-accepted"),
+    ("the existing suite is not green before the refactor", "project", "suite-not-green"),
+    ("pipeline-plan failed: the manifest is not valid", "project", "manifest-invalid"),
+    ("the fix ended with blockers", "project", "fix-blocked"),
+    ("the test-author cannot test some criterion", "project", "criterion-untestable"),
+    ("acceptance did not end up red", "project", "acceptance-not-red"),
+    ("files changed during", "flow", "wrote-outside"),
+    ("the reviewer returned no", "flow", "no-report"),
+    ("the standards reviewer returned no", "flow", "no-report"),
+    ("pipeline-plan produced no readable output", "flow", "plan-unreadable"),
+    ("the test-author returned no usable report", "flow", "no-report"),
+    ("the test-auditor returned no report", "flow", "no-report"),
+    ("QA returned no report", "flow", "no-report"),
+    ("briefs failed", "flow", "briefs-failed"),
+    ("the close of the stage refused what the repair of its lint findings changed", "project", "fix-not-accepted"),
+    ("the run was stopped with `agentic.py stop`", "unknown", "stopped-by-hand"),
 )
 
 
-def stop_class(result):
-    """None for an OK result; the table's class when the detail starts with a row's words (checked first: QA's
-    environment stop has no failed_stage); "project" for any other REVIEW with no failed_stage; else "unknown"."""
+def _stop(result, column, unstaged):
+    """The table's value in `column` for a result that is not OK: the row its detail starts with (checked first: QA's
+    environment stop has no failed_stage), else `unstaged` with no failed_stage, else "unknown"; None when it is OK."""
     if not isinstance(result, dict):
         return "unknown"
     if result.get("result") == "OK":
         return None
     detail = result.get("detail") if isinstance(result.get("detail"), str) else ""
-    for words, cls in STOP_TABLE:
-        if detail.startswith(words):
-            return cls
-    return "project" if not result.get("failed_stage") else "unknown"
+    row = next((row for row in STOP_TABLE if detail.startswith(row[0])), None)
+    if row:
+        return row[column]
+    return unstaged if not result.get("failed_stage") else "unknown"
+
+
+def stop_class(result):
+    """None for an OK result, the table's class, "project" for any other REVIEW with no failed_stage, else "unknown"."""
+    return _stop(result, 1, "project")
+
+
+def stop_code(result):
+    """None for an OK result, the table's code, "open-items" for another REVIEW with no failed_stage, else "unknown"."""
+    return _stop(result, 2, "open-items")
 
 
 def stamp(result, run=None):
@@ -69,8 +83,10 @@ def stamp(result, run=None):
                 stop_class=stop_class(result))
 
 
-def record(result):
-    """Appends the result's history line to HISTORY, creating its folder; an OSError is ignored."""
+def record(result, engine=None):
+    """Appends the result's history line to HISTORY, creating its folder; an OSError is ignored. Then writes the
+    feedback report (design 0101), and returns its path or None."""
+    import feedback
     import stage
     timings = result.get("timings") if isinstance(result.get("timings"), dict) else {}
     seconds = timings.get("seconds")
@@ -87,6 +103,7 @@ def record(result):
         keep_result(result)
     except OSError:
         pass
+    return feedback.record(result, engine or "native")
 
 
 def keep_result(result):
@@ -97,8 +114,13 @@ def keep_result(result):
         return
     RESULTS.mkdir(parents=True, exist_ok=True)
     (RESULTS / f"{run}.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
-    kept = sorted(RESULTS.glob("*.json"), key=lambda p: (p.stat().st_mtime_ns, p.name))
-    for old in kept[:-RESULTS_KEPT]:
+    keep_newest(RESULTS, RESULTS_KEPT)
+
+
+def keep_newest(folder, kept):
+    """Deletes a folder's *.json files but the `kept` newest."""
+    found = sorted(folder.glob("*.json"), key=lambda p: (p.stat().st_mtime_ns, p.name))
+    for old in found[:-kept]:
         old.unlink(missing_ok=True)
 
 

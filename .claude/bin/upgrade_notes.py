@@ -134,6 +134,15 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.44.0": [
+        "feat: every saved run, green, stopped or failed, leaves a feedback report in .claude/state/feedback, written "
+        "by a script: version, system, result, a fixed code for the stop, what each mechanism did, times and tokens. "
+        "Nothing of the project gets in, and nothing is sent. `agentic.py feedback` shows the last one (#245).",
+        "feat: each report says how the run before ended and whether the plan changed since, a run that died without "
+        "saving its result included (#245).",
+        "fix: three stops that had no class have one or a code: the briefs that fail, the lint repair whose close is "
+        "refused and the run stopped with `agentic.py stop`.",
+    ],
     "2.43.0": [
         "feat: the common rules gain two lessons for the agents that write: a read or a check that failed is never "
         "shown as an empty result, and a reported problem names the file that must change. Both reviewers' fix names "
