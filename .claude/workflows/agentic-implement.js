@@ -579,9 +579,9 @@ const closeSeq = async (cmds, label) => {
 }
 // What a NEEDS_CONTEXT report asked for, as text, or null when the report is malformed (then it is a blocker).
 const missingContext = rep => {
-  const mc = rep.missing_context
-  if (!mc || typeof mc !== 'object' || typeof mc.what !== 'string') return null
-  return mc.what + (typeof mc.section === 'string' && mc.section ? ` (section ${mc.section})` : '')
+  const mc = rep.missing_context || {}
+  const where = typeof mc.section === 'string' && mc.section ? ` (section ${mc.section})` : ''
+  return typeof mc.what === 'string' ? mc.what + where : null
 }
 // pipeline_parts.gate_timeout_note: the same text.
 const gateTimeoutNote = labels => (labels.length
@@ -862,9 +862,14 @@ const awaitingTests = []
 const repairAfterFixes = async (wave, byWp) => {
   const wps = awaitingTests.splice(0).sort(), where = `fix wave ${wave}`
   if (!wps.length) return null
-  return affords(1 + cycleCost(Object.values(byWp).flat()) - Object.keys(byWp).length)
-    ? repairTests(wave, wps, where, { fix_cycle: run.fix_cycles }) : { stopped: stop(where, FIX_STOPPED) }
+  const stopped = !affords(1 + cycleCost(Object.values(byWp).flat()) - Object.keys(byWp).length)
+    ? { stopped: stop(where, FIX_STOPPED) } : await repairTests(wave, wps, where, { fix_cycle: run.fix_cycles })
+  if (!stopped && reviewed) newPending.push(...wps.map(repairedItem))
+  return stopped
 }
+const repairedItem = wp => ({ type: 'needs validation', source: 'test-author', wp, file: null, kind: 'repaired test',
+  claim: 'the repaired test may check less than its criterion asks', how_to_check: 'read its diff against the criterion',
+  fact: 'the test-author changed acceptance tests after the review, and no judge read that change' })
 // A wave blocked only by the acceptance tests, once per wave (design 0082): the test-author repairs them, then the
 // blocked packages run again. null when it does not apply; { stopped } or { ok } otherwise.
 async function repairAcceptance(wave, wpIds, output) {
@@ -1328,8 +1333,7 @@ const QA_REPAIR = failing => 'Repair the tests of your zone that fail at verific
   `the defect. Run only these tests${suiteAgain(plan.scoped_until_final)}; do not repeat the rest of your pass.`
 const fitsQaRepair = () => affords(2 + (plan.docs ? 1 : 0))
 const repairQaTests = async v => {
-  const found = v && typeof v === 'object' ? v.qa_suspects : null
-  const files = found && Array.isArray(found.files) ? found.files : []
+  const found = (v && v.qa_suspects) || {}, files = Array.isArray(found.files) ? found.files : []
   if (qaTestsRepaired || !files.length || !fitsQaRepair()) return null
   qaTestsRepaired = true
   const opened = step(await seq(['open-stage qa'], 'open-stage qa'), 0)
@@ -1339,17 +1343,14 @@ const repairQaTests = async v => {
     { agentType: 'qa', label: 'qa (test repair)', schema: QA_SCHEMA })
   const status = r ? r.status : null, verdict = status === 'PASS' ? 'pass' : 'fail'
   const closed = await closeSeq([`close-stage qa QA=${verdict}`], 'close-stage qa')
-  const wrote = 'files changed during the QA test repair outside its zone'
-  if (!ok(step(closed, 0))) return { end: stop('verification', wrote) }
+  if (!ok(step(closed, 0))) return { end: stop('verification', 'files changed during the QA test repair outside its zone') }
   const defects = r && Array.isArray(r.defects) ? r.defects : []
   run.qa_test_repairs.push({ files, status, defects })
-  const impl = defects.filter(d => d && d.kind === 'implementation' && blocks(d) && isWp(d.wp))
-    .map(d => ({ source: 'qa', ...d }))
-  const eligible = impl.length ? splitByLimit(impl) : []
+  const eligible = splitByLimit(defects.filter(d => d && d.kind === 'implementation' && blocks(d) && isWp(d.wp))
+    .map(d => ({ source: 'qa', ...d })))
   const fixed = eligible.length ? await fixCycle(eligible, false) : null
   if (fixed) return fixed.stopped ? { end: fixed.stopped } : { again: true, post: fixed.post }
-  const tail = await fullVerify()
-  return { again: true, post: tail ? tail.steps : [] }
+  return { again: true, post: ((await fullVerify()) || {}).steps || [] }
 }
 let atTestsRepaired = false // pipeline_repair.repair_at_tests: an old acceptance test no package owns (0064)
 const AT_REPAIR = failing => 'Some acceptance tests of your zone that no package of this run owns fail at ' +
@@ -1374,8 +1375,7 @@ const repairAtTests = async v => {
   if (status !== 'DONE') return null
   const failed = "the test-author's repair of old tests did not pass the close of the acceptance stage"
   if (!closed) return { end: stop('verification', failed) }
-  const tail = await fullVerify()
-  return { again: true, post: tail ? tail.steps : [] }
+  return { again: true, post: ((await fullVerify()) || {}).steps || [] }
 }
 // pipeline_parts.side_findings and RepairMixin.side_repairs (design 0095, #315): the lint and security findings in the
 // tests of QA and of the acceptance zone, beside a package fix cycle. lint_scan.MISSING_SYMBOL_RE: the code owes those.

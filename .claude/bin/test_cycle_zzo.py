@@ -12,6 +12,7 @@ from pathlib import Path
 BIN = Path(__file__).resolve().parent
 sys.path.insert(0, str(BIN))
 import core  # noqa: E402
+import pipeline_parts  # noqa: E402
 import receipt  # noqa: E402
 import run_history  # noqa: E402
 import test_pipeline  # noqa: E402
@@ -55,6 +56,18 @@ class RepairTests(unittest.TestCase):
         self.assertEqual((s["gates"].count(OPEN), s["gates"][last + 1:].count(OPEN)), (2, 1), "wave 0's, and this one")
         prompt = next(p for k, p in s["prompts"].items() if k.startswith(REPAIR))
         self.assertTrue("dies in its double" in prompt and "another address" in prompt, prompt)
+
+    def test_ac_001_a_test_repaired_after_the_review_goes_to_a_person(self):
+        """The re-review and QA read the packages' diffs, not the test-author's: nobody would judge that change."""
+        decl = "a split part blocked by the acceptance tests goes on"
+        self.assertEqual((run(decl)["result"], run(decl)["pending"]), ("OK", ["needs validation"]))
+        item = pipeline_parts.repaired_item("WP-01")
+        self.assertEqual((item["type"], item["wp"], "severity" in item), ("needs validation", "WP-01", False))
+        native = (ROOT / ".claude/workflows/agentic-implement.js").read_text(encoding="utf-8")
+        for key in ("kind", "claim", "fact", "how_to_check"):
+            self.assertIn(f"{key}: '{item[key]}'", native)
+        before = run("a fix wave blocked by the acceptance tests is repaired")
+        self.assertEqual(before["pending"], [], "the full review comes after this repair")
 
     def test_ac_001_a_split_part_goes_on(self):
         s = run("a split part blocked by the acceptance tests goes on")

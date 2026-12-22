@@ -136,7 +136,8 @@ NOTES = {
     ],
     "2.45.1": [
         "fix: a package that finds a wrong acceptance test while it fixes a defect no longer stops the run: after the "
-        "fixes of that cycle the test-author repairs the test, once, and the verification decides (#338).",
+        "fixes of that cycle the test-author repairs the test, once, and the verification decides. After the "
+        "review, it is also left for you to check (#338).",
         "fix: the receipt counts the verifications that ran; it added one to the failed ones (#339).",
     ],
     "2.45.0": [

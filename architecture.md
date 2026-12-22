@@ -87,7 +87,8 @@ def _verifications(result):  # full + scoped of result["verifications"]; without
 2. `launch_wave`: a package in `await_tests` closes as `done`, like a handed over one. Any other blocker in the wave still closes it as failed, and the run stops as today: writes outside ownership too.
 3. After the close of the cycle's **last** wave, and before `verify_tail`, `repair_after_fixes`: one call to the test-author for all the packages that wait. A later wave of the cycle is not held by them.
 4. When the acceptance stage cannot be opened, the run stops at `fix wave N` with "the acceptance stage could not be reopened to repair the tests". When the test-author does not answer `DONE`, or the close of the acceptance stage fails, the run stops at `fix wave N` with "the test-author could not repair the acceptance tests", the text it has in an implement wave (code `acceptance-not-repaired`).
-5. Then the verification runs, as after any fix. A test still red, or a defect the re-review does not call ADDRESSED, goes to the next cycle or to the person, within the cap of cycles.
+5. When the run already had its review, each of those packages gets a pending item (`repaired_item`: `needs validation`, from the test-author, kind `repaired test`): the re-review and QA read the packages' diffs, not this one. Before the first review there is none: the full review comes later.
+6. Then the verification runs, as after any fix. A test still red, or a defect the re-review does not call ADDRESSED, goes to the next cycle or to the person, within the cap of cycles.
 
 The package keeps its `BLOCKED` report and is not "done" for a sibling's part (`not_done`), as today.
 
@@ -174,12 +175,13 @@ No type annotations; lines up to 120 characters, functions up to 60 lines, files
 |---|---|---|
 | #338 is reversed from design 0032: a fix cycle repairs too | Leaving it out | The reason was the cap and the history of a fix wave: without a relaunch, no attempt is added and no diff is written twice. |
 | No relaunch | As in an implement wave | The package said its part is done; the verification and the re-review check it. A second launch in the same attempt would overwrite the diff the reviewer reads. |
+| A pending item for a test repaired after the review (found by the code review) | Giving its diff to the re-review and QA | It would change the prompts of both and QA's `kept` mode for a rare case; the person who approves the commit can read one diff. |
 | One repair per cycle, after its last wave | One per wave | A test-author call and a stage less, and the later waves do not wait. |
 | #339: read the engines' count | Not adding one when the run stopped | The engines already count every verification that answers. |
 | A PATCH (user's choice of scope) | 2.46.0 | Only fixes, and one of them stops the runs of a consumer. |
 
 ## 11. Risks and open questions
-- A test-author that weakens the test passes the verification. The prompt forbids it, and `acceptance_repairs` and the receipt show the repair, but no judge reads that diff, as in an implement wave.
+- A test-author that weakens the test passes the verification. After the first review no judge reads that change, so a person has to: the pending item says so. It does not hold the run.
 - #339's cause comes from reading the code: the run's record was not available. If the field record has a `verifications` of its own that says 1, the receipt will say 1.
 - With `scoped_until_final` the verification after the repair is a scoped one, and the full one comes at the end.
 - Rollback: install 2.45.0.

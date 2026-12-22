@@ -16,7 +16,7 @@ from pipeline_parts import (
     AXES, AXIS_NAMES, LOST, RE_REVIEW_SCHEMA, REVIEW_SOURCES, WAVE_TAIL, VERIFY_HEAD, VERIFY_TAIL, acceptance_blocked,
     brief, compact,
     lines_json, pending_key, render, qa_texts, NOT_VERIFIED_WHOLE,
-    DONE_STATUSES, handed_over, tests_blocked,
+    DONE_STATUSES, handed_over, repaired_item, tests_blocked,
 )
 
 AT_DIFF = ".claude/state/runs/AT.fix-1.diff"  # the test-author's changes, written by close-stage acceptance --fix
@@ -229,7 +229,10 @@ class RepairMixin:
         after = self.cycle_cost([d for defects in defects_by_wp.values() for d in defects]) - len(defects_by_wp)
         if most is not None and 1 + after > most - self.run["agent_calls"]:
             return {"stopped": self.stop(where, "the fix ended with blockers or writes outside ownership")}
-        return self.repair_tests(wave, wps, where, fix_cycle=self.run["fix_cycles"])
+        stopped = self.repair_tests(wave, wps, where, fix_cycle=self.run["fix_cycles"])
+        if not stopped and self.reviewed:  # later judges read the packages' diffs, not this one
+            self.new_pending += [repaired_item(wp) for wp in wps]
+        return stopped
 
     def fits_repair(self, wave, blocked):
         """Whether the budget pays for the repair and the rest of the run, counted as budget_at_start counts it."""

@@ -453,6 +453,14 @@ def tests_blocked(wp_ids, reports):
                   and isinstance(rep.get("blocker"), dict) and rep["blocker"].get("in") == "acceptance")
 
 
+def repaired_item(wp):
+    """The pending item of an acceptance test repaired after the review, which no judge reads (design 0104)."""
+    return {"type": "needs validation", "source": "test-author", "wp": wp, "file": None, "kind": "repaired test",
+            "claim": "the repaired test may check less than its criterion asks",
+            "fact": "the test-author changed acceptance tests after the review, and no judge read that change",
+            "how_to_check": "read its diff against the criterion"}
+
+
 def acceptance_blocked(wp_ids, reports):
     """The packages that are BLOCKED only by the acceptance tests (blocker.in "acceptance"), sorted; [] unless every
     other report of the wave is DONE or DONE_WITH_CONCERNS. A missing report counts as not done (design 0032)."""
