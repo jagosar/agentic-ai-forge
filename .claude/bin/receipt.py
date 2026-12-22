@@ -80,6 +80,7 @@ def _metrics(result):
             "verifier_model": result.get("verifier_model"),
             "cache_read": total.get("cache_read"), "cache_write": total.get("cache_write"),
             "verifications": len(_list(result.get("verification_failures"))) + 1, "accepted_packages": accepted,
+            "verification_mode": result.get("verifications"),
             "tokens": tokens, "tokens_per_accepted_package": tokens // accepted if tokens is not None and accepted
             else None}
 

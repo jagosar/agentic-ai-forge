@@ -5663,6 +5663,424 @@
           ]
         }
       ]
+    },
+    {
+      "name": "scoped until final: a QA fix is verified in scope and the whole project once at the end",
+      "plan": {
+        "scoped_until_final": true,
+        "verify_scoped": true,
+        "docs": true,
+        "codemap": "docs/CODEMAP.md"
+      },
+      "qa": [
+        {
+          "status": "FAIL",
+          "plan": [],
+          "defects": [
+            {
+              "id": "D1",
+              "severity": "high",
+              "wp": "WP-02",
+              "kind": "implementation",
+              "section": "6",
+              "repro": "x"
+            }
+          ],
+          "gaps": []
+        },
+        {
+          "status": "PASS",
+          "plan": [],
+          "defects": [],
+          "gaps": []
+        }
+      ]
+    },
+    {
+      "name": "scoped until final: a final verification that fails goes to a fix cycle",
+      "plan": {
+        "scoped_until_final": true,
+        "verify_scoped": true,
+        "docs": true,
+        "codemap": "docs/CODEMAP.md"
+      },
+      "qa": [
+        {
+          "status": "FAIL",
+          "plan": [],
+          "defects": [
+            {
+              "id": "D1",
+              "severity": "high",
+              "wp": "WP-02",
+              "kind": "implementation",
+              "section": "6",
+              "repro": "x"
+            }
+          ],
+          "gaps": []
+        },
+        {
+          "status": "PASS",
+          "plan": [],
+          "defects": [],
+          "gaps": []
+        }
+      ],
+      "verify": [
+        null,
+        null,
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-02": {
+                "phases": [
+                  "tests"
+                ],
+                "files": [
+                  "src/b/x.py"
+                ],
+                "acs": [
+                  "AC-002"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "fails",
+                "tail": [
+                  "FAILED src/b/x.py test_ac_002"
+                ]
+              }
+            ]
+          }
+        },
+        null
+      ]
+    },
+    {
+      "name": "scoped until final: no fix, one verification",
+      "plan": {
+        "scoped_until_final": true,
+        "verify_scoped": true,
+        "docs": true,
+        "codemap": "docs/CODEMAP.md"
+      }
+    },
+    {
+      "name": "scoped until final: a run held by a defect does not pay for the full one",
+      "plan": {
+        "scoped_until_final": true,
+        "verify_scoped": true,
+        "docs": true,
+        "codemap": "docs/CODEMAP.md"
+      },
+      "qa": [
+        {
+          "status": "FAIL",
+          "plan": [],
+          "defects": [
+            {
+              "id": "D1",
+              "severity": "high",
+              "wp": "WP-02",
+              "kind": "implementation",
+              "section": "6",
+              "repro": "x"
+            },
+            {
+              "id": "D2",
+              "severity": "high",
+              "wp": null,
+              "kind": "design",
+              "section": "6",
+              "repro": "y"
+            }
+          ],
+          "gaps": []
+        },
+        {
+          "status": "FAIL",
+          "plan": [],
+          "defects": [
+            {
+              "id": "D2",
+              "severity": "high",
+              "wp": null,
+              "kind": "design",
+              "section": "6",
+              "repro": "y"
+            }
+          ],
+          "gaps": []
+        }
+      ]
+    },
+    {
+      "name": "scoped until final: a verification fix goes to the review after its scoped verify",
+      "plan": {
+        "scoped_until_final": true,
+        "verify_scoped": true,
+        "docs": true,
+        "codemap": "docs/CODEMAP.md"
+      },
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-02": {
+                "phases": [
+                  "tests"
+                ],
+                "files": [
+                  "src/b/x.py"
+                ],
+                "acs": [
+                  "AC-002"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "fails",
+                "tail": [
+                  "FAILED src/b/x.py test_ac_002"
+                ]
+              }
+            ]
+          }
+        },
+        null
+      ]
+    },
+    {
+      "name": "a test file no suite runs is pending",
+      "verify": [
+        {
+          "exit_code": 0,
+          "output": {
+            "ok": true,
+            "blocking": [],
+            "preexisting_failures": [],
+            "suspects": {},
+            "unrun_tests": [
+              "tests/test_b.py"
+            ],
+            "phases": [
+              {
+                "name": "tests",
+                "passed": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a stop at verification says why the docs did not run",
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "suspects": {},
+            "phases": []
+          }
+        }
+      ],
+      "plan": {
+        "docs": true
+      }
+    },
+    {
+      "name": "scoped until final: final verifications that keep failing end in REVIEW",
+      "plan": {
+        "scoped_until_final": true,
+        "verify_scoped": true,
+        "docs": true,
+        "codemap": "docs/CODEMAP.md"
+      },
+      "qa": [
+        {
+          "status": "FAIL",
+          "plan": [],
+          "defects": [
+            {
+              "id": "D1",
+              "severity": "high",
+              "wp": "WP-02",
+              "kind": "implementation",
+              "section": "6",
+              "repro": "x"
+            }
+          ],
+          "gaps": []
+        },
+        {
+          "status": "PASS",
+          "plan": [],
+          "defects": [],
+          "gaps": []
+        }
+      ],
+      "verify": [
+        null,
+        null,
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-02": {
+                "phases": [
+                  "tests"
+                ],
+                "files": [
+                  "src/b/x.py"
+                ],
+                "acs": [
+                  "AC-002"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "fails",
+                "tail": [
+                  "FAILED src/b/x.py test_ac_002"
+                ]
+              }
+            ]
+          }
+        },
+        null,
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-02": {
+                "phases": [
+                  "tests"
+                ],
+                "files": [
+                  "src/b/x.py"
+                ],
+                "acs": [
+                  "AC-002"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "fails",
+                "tail": [
+                  "FAILED src/b/x.py test_ac_002"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "scoped until final: a scoped failure that QA's red tests explain still owes the full one",
+      "plan": {
+        "scoped_until_final": true,
+        "verify_scoped": true,
+        "docs": true,
+        "codemap": "docs/CODEMAP.md"
+      },
+      "qa": [
+        {
+          "status": "FAIL",
+          "plan": [],
+          "defects": [
+            {
+              "id": "D1",
+              "severity": "high",
+              "wp": "WP-02",
+              "kind": "implementation",
+              "section": "6",
+              "repro": "x"
+            },
+            {
+              "id": "D2",
+              "severity": "medium",
+              "wp": "WP-01",
+              "kind": "implementation",
+              "section": "6",
+              "repro": "y"
+            }
+          ],
+          "gaps": [],
+          "red_tests": [
+            {
+              "test": "qa/test_d2.py::test_d2",
+              "defect": "D2"
+            }
+          ]
+        },
+        {
+          "status": "PASS",
+          "plan": [],
+          "defects": [],
+          "gaps": []
+        }
+      ],
+      "verify": [
+        null,
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {},
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "fails",
+                "failing_lines": [
+                  "FAILED qa/test_d2.py::test_d2"
+                ]
+              }
+            ]
+          }
+        },
+        null
+      ]
     }
   ]
 }

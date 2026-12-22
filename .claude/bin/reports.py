@@ -61,21 +61,26 @@ def clear_report(manifest, key):
             pass
 
 
-def _one_line(text):
-    first = (text or "").strip().splitlines()
-    return first[0].strip()[:MAX_MESSAGE] if first else ""
+# Design 0097 (issue 324): what marks the line of a message that says what failed.
+MARKER_RE = re.compile(r"--- FAIL|^\s*FAIL\b|panic:|Error|error:|[Ee]xpected")
 
 
 def _message(node):
-    """The first line of the failure (or error) child's message attribute, or of its text."""
+    """The informative line of a failure: its first one, unless only a later line holds a failure marker."""
+    lines = _message_lines(node)
+    return next((x for x in lines if MARKER_RE.search(x)), lines[0] if lines else "")
+
+
+def _message_lines(node):
+    """The lines of the failure (or error) child's message attribute, or of its text, each cut to MAX_MESSAGE."""
     for child in node:
         if child.tag in ("failure", "error"):
             msg = child.get("message")
             if msg is None:
                 sub = child.find("message")
                 msg = sub.text if sub is not None else child.text
-            return _one_line(msg)
-    return ""
+            return [x.strip()[:MAX_MESSAGE] for x in (msg or "").splitlines() if x.strip()]
+    return []
 
 
 def _junit(root):
@@ -103,21 +108,62 @@ def _nunit(node, suites, failed):
     return failed
 
 
-def failed_tests(path):
-    """The failing tests of a JUnit or NUnit 2/3 report: [{"name", "file", "message"}], [] when it parsed and nothing
-    failed. None when the file is missing, larger than MAX_REPORT_BYTES, unreadable, not XML, or neither format."""
+def _root(path):
+    """The report's root element, or None when the file is missing, larger than MAX_REPORT_BYTES, unreadable or not
+    XML."""
     path = Path(path)
     try:
         if not path.is_file() or path.stat().st_size > MAX_REPORT_BYTES:
             return None
-        root = ET.parse(path).getroot()
+        return ET.parse(path).getroot()
     except (ET.ParseError, OSError, ValueError):
+        return None
+
+
+def _is_nunit(root):
+    return root.tag in ("test-results", "test-run") or root.find(".//test-case") is not None
+
+
+def _failing_cases(root):
+    """[(the test as failed_tests gives it, its element)] of a report's failing cases."""
+    if root is None:
+        return []
+    if root.tag in ("testsuites", "testsuite"):
+        failing = [c for c in root.iter("testcase") if any(x.tag in ("failure", "error") for x in c)]
+        return list(zip(_junit(root), failing))
+    failing = [c for c in root.iter("test-case") if (c.get("result") or "").lower() in NUNIT_FAILED]
+    return list(zip(_nunit(root, [], []), failing)) if _is_nunit(root) else []
+
+
+def known_lines(path):
+    """Design 0097 (issue 324): each failing case's line as failure_text writes it, once per marker line of its message,
+    so a baseline knows every failure a case holds and not only the one shown."""
+    return [line for test, case in _failing_cases(_root(path)) for x in _message_lines(case) if MARKER_RE.search(x)
+            for line in failure_text([dict(test, message=x)])]
+
+
+def all_names(path):
+    """Design 0097 (issue 312): the name of every test case of a report, passed or not, after its class or suites; None
+    when the report cannot be read or is of neither format."""
+    root = _root(path)
+    if root is None:
+        return None
+    if root.tag in ("testsuites", "testsuite"):
+        return [f"{c.get('classname') or ''} {c.get('name') or ''}".strip() for c in root.iter("testcase")]
+    if not _is_nunit(root):
+        return None
+    return [x.get("name") or "" for x in root.iter() if x.tag in ("test-suite", "test-case")]
+
+
+def failed_tests(path):
+    """The failing tests of a JUnit or NUnit 2/3 report: [{"name", "file", "message"}], [] when it parsed and nothing
+    failed. None when the file is missing, larger than MAX_REPORT_BYTES, unreadable, not XML, or neither format."""
+    root = _root(path)
+    if root is None:
         return None
     if root.tag in ("testsuites", "testsuite"):
         return _junit(root)
-    if root.tag in ("test-results", "test-run") or root.find(".//test-case") is not None:
-        return _nunit(root, [], [])
-    return None
+    return _nunit(root, [], []) if _is_nunit(root) else None
 
 
 def positions_in(text):
@@ -157,22 +203,8 @@ def failure_positions(path, bare_for=()):
     failed_tests writes it, the positions from the whole failure text; tests with the same name share an entry.
     A test named in bare_for also gets the paths named with no position (design 0094, issue 310). {} when the report
     is missing, too large or unreadable."""
-    path = Path(path)
-    try:
-        if not path.is_file() or path.stat().st_size > MAX_REPORT_BYTES:
-            return {}
-        root = ET.parse(path).getroot()
-    except (ET.ParseError, OSError, ValueError):
-        return {}
-    cases = []
-    if root.tag in ("testsuites", "testsuite"):
-        cases = [(t, c) for t, c in zip(_junit(root), [c for c in root.iter("testcase")
-                                                       if any(x.tag in ("failure", "error") for x in c)])]
-    elif root.tag in ("test-results", "test-run") or root.find(".//test-case") is not None:
-        failing = [c for c in root.iter("test-case") if (c.get("result") or "").lower() in NUNIT_FAILED]
-        cases = list(zip(_nunit(root, [], []), failing))
     found = {}
-    for test, case in cases:
+    for test, case in _failing_cases(_root(path)):
         mine, text = found.setdefault(test["name"], []), _case_text(case)
         more = positions_in(text) + (paths_in(text) if test["name"] in bare_for else [])
         mine += [p for p in more if p not in mine]

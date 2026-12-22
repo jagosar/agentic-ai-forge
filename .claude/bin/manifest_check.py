@@ -21,6 +21,7 @@ from brief import AC_RE as AC_LINE_RE, blocks, split, subsections  # noqa: E402
 # Moved to inline_code so the hook can read them without loading this module (design 0047).
 from inline_code import CODE_SHELLS, FILE_FLAGS, is_code_flag, runs_code, words  # noqa: E402, F401
 from pins_scan import pins_errors, pins_shape_errors, version_errors  # noqa: E402
+from scoping import until_final_errors  # noqa: E402
 
 MIRROR_RE = re.compile(r"^([^:]+?)(?::(\d+)(?:-(\d+))?)?$")  # path[:start[-end]]
 
@@ -94,7 +95,7 @@ def validate(manifest, references=True, dirty=None):
     table = wps(manifest)
     maintainer = maintainer_mode(manifest)
     errors = maintainer_errors(manifest) + package_errors(manifest, table, references, dirty or frozenset())
-    errors += ownership_errors(manifest, maintainer)
+    errors += ownership_errors(manifest, maintainer) + until_final_errors(manifest)
     errors += command_errors(manifest) + shape_errors(manifest) + report_errors(manifest) + retry_errors(manifest)
     errors += stack_errors(manifest) + docs_errors(manifest) + qa_guide_errors(manifest, references)
     errors += agent_model_errors(manifest) + waiver_errors(manifest) + scoped_tests_errors(manifest)

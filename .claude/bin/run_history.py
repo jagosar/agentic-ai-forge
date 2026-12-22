@@ -78,7 +78,7 @@ def record(result):
             "run_id": result.get("run_id"), "plan": stage.plan_hash(), "result": result.get("result"),
             "failed_stage": result.get("failed_stage"), "stop_class": result.get("stop_class"),
             "detail": str(result.get("detail"))[:DETAIL_MAX] if result.get("detail") else None,
-            "fix_cycles": result.get("fix_cycles"),
+            "fix_cycles": result.get("fix_cycles"), "verification_mode": result.get("verifications"),
             "step_seconds": seconds if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) else None}
     try:
         HISTORY.parent.mkdir(parents=True, exist_ok=True)

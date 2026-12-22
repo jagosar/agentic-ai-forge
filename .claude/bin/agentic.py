@@ -137,8 +137,11 @@ import run_history  # noqa: E402
 from units_scan import port_warnings, shared_unit_warnings  # noqa: E402
 from pins_scan import plan_rule_warnings  # noqa: E402
 from plan_rules import dated_findings, reach_entries, reach_findings  # noqa: E402
-from plan_text import missing_sections, plan_round, unowned_files, whole_scope_validations  # noqa: E402
-from lint_scan import at_lint_findings, lint_warnings, toolchain_warnings  # noqa: E402
+from plan_text import (  # noqa: E402
+    missing_sections, plan_round, unowned_files, unowned_selectors, whole_scope_validations
+)
+from lint_scan import at_lint_findings, lint_warnings, secret_warnings, toolchain_warnings  # noqa: E402
+from scoping import until_final_warnings  # noqa: E402
 from stage import (  # noqa: E402
     STAGE_LABELS, agent_acceptance, agent_suite, check_stage, close_stage, open_stage, snapshot, stage_label
 )
@@ -287,12 +290,13 @@ def cmd_validate(args):
         sys.exit(1)
     print("Manifest valid.")
     for warning in (complexity_warnings(manifest) + plan_shape_warnings(manifest, text)
-                    + dated + warnings + unowned_files(manifest, text) + whole_scope_validations(manifest, text)
+                    + dated + warnings + unowned_files(manifest, text) + unowned_selectors(manifest, text)
+                    + whole_scope_validations(manifest, text)
                     + reused_criteria(manifest, text) + shared_unit_warnings(manifest) + port_warnings(manifest)
                     + plan_rule_warnings(manifest)
                     + command_log.timeout_warnings() + command_log.suite_time_warnings()
                     + command_log.verify_share_warnings(manifest) + lint_warnings(manifest)
-                    + toolchain_warnings(manifest)):
+                    + toolchain_warnings(manifest) + secret_warnings(manifest) + until_final_warnings(manifest)):
         print(f"warning: {warning}")
 
 

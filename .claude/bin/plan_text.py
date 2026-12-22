@@ -7,7 +7,9 @@ import json
 import re
 
 from brief import WP_RE, blocks, split, subsections
-from core import ROOT, STATE, at_entity, docs_entity, ignored, never_owned_problem, owns, qa_entity
+from core import (
+    ROOT, STATE, TEST_PATH_RE, at_entity, docs_entity, ignored, never_owned_problem, owns, qa_entity, source_files
+)
 from manifest_check import LINE_SUFFIX_RE, PATH_TOKEN_RE, _criteria_blocks
 
 ARCH_NAME = "architecture.md"  # the plan itself, which no zone owns
@@ -55,6 +57,41 @@ def unowned_files(manifest, text):
             if not skipped and (ROOT / path).is_file() and not any(owns(z, path) for z in zones):
                 warnings.append(f"{ac} names {path}, a file no package owns: give it to the package that changes "
                                 "it, or say in the criterion that it stays as it is")
+    return warnings
+
+
+# Design 0097 (issue 305): a selector a criterion names in backticks, and the files that may render it.
+SELECTOR_RE = re.compile(r"(?<![\w/.-])(data-[A-Za-z][\w-]*|#[A-Za-z][\w-]*)")
+TEMPLATE_EXTS = (".svelte", ".vue", ".jsx", ".tsx", ".html", ".astro", ".hbs", ".erb", ".cshtml", ".razor", ".php")
+MAX_RENDERERS = 3  # a selector in more files is too common to say whose it is
+
+
+def _renders(selector, text):
+    if selector.startswith("#"):
+        return re.search(rf"""\bid=(["']){re.escape(selector[1:])}\1""", text) is not None
+    return re.search(rf"(?<![\w-]){re.escape(selector)}(?![\w-])", text) is not None
+
+
+def unowned_selectors(manifest, text):
+    """'<AC> names <selector>, rendered by <files>, ...' for each data-* attribute or #id a criterion names in backticks
+    that a few template files render, none of them owned by a package in time for the criterion's own."""
+    asked = [(ac, s) for ac, block in _criteria_blocks(text or "").items()
+             for s in dict.fromkeys(s for code in CODE_RE.findall(block) for s in SELECTOR_RE.findall(code))]
+    if not asked:
+        return []
+    ignore = manifest.get("ignore", [])
+    templates = {f: (ROOT / f).read_text(encoding="utf-8", errors="replace") for f in source_files()
+                 if f.endswith(TEMPLATE_EXTS) and not TEST_PATH_RE.search(f) and not ignored(f, ignore)}
+    packages = [wp for wp in manifest.get("work_packages", []) if isinstance(wp, dict)]
+    warnings = []
+    for ac, selector in asked:
+        files = [f for f, body in templates.items() if _renders(selector, body)]
+        waves = [wp["wave"] for wp in packages if ac in wp.get("acs", [])]
+        zones = [z for wp in packages if not waves or wp["wave"] <= max(waves) for z in wp.get("files", [])]
+        if 0 < len(files) <= MAX_RENDERERS and not any(owns(z, f) for z in zones for f in files):
+            warnings.append(f"{ac} names {selector}, rendered by {', '.join(files)}, which no package owns by its "
+                            "wave: give the file to the package that changes it, or say in the criterion that it stays "
+                            "as it is")
     return warnings
 
 
