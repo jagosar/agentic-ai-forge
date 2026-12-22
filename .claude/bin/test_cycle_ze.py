@@ -28,6 +28,7 @@ HISTORY = [
 EXPECTED = {"runs": 4, "plans": 3, "first_run_ok": 1, "first_run_ok_rate": 0.33,
             "stops": {"project": 1, "environment": 1}}
 PYTHON_TEXTS = ("pipeline.py", "pipeline_parts.py", "pipeline_repair.py", "findings.py")
+FALLBACK_ONLY = ("the run was stopped with `agentic.py stop`",)
 NATIVE_ONLY = ("the gatekeeper could not find .claude/bin/agentic.py",)
 
 
@@ -43,7 +44,7 @@ class StopClassTests(unittest.TestCase):
     def test_ac_001_the_table_and_its_fallbacks(self):
         self.assertIsNone(self.rh.stop_class({"result": "OK"}))
         self.assertEqual(self.rh.stop_class({"result": "REVIEW", "failed_stage": None}), "project")
-        for words, cls in self.rh.STOP_TABLE:
+        for words, cls, _ in self.rh.STOP_TABLE:
             with self.subTest(words=words):
                 self.assertEqual(self.rh.stop_class({"result": "REVIEW", "failed_stage": "x",
                                                      "detail": words + " and more"}), cls)
@@ -68,9 +69,10 @@ class StopClassTests(unittest.TestCase):
     def test_ac_001_every_row_is_a_text_the_engines_use(self):
         native = (ROOT / ".claude/workflows/agentic-implement.js").read_text(encoding="utf-8").replace("\\'", "'")
         python = "".join((BIN / name).read_text(encoding="utf-8") for name in PYTHON_TEXTS)
-        for words, _ in self.rh.STOP_TABLE:
+        for words, _, _ in self.rh.STOP_TABLE:
             with self.subTest(words=words):
-                self.assertIn(words, native)
+                if words not in FALLBACK_ONLY:
+                    self.assertIn(words, native)
                 if words not in NATIVE_ONLY:
                     self.assertIn(words, python)
 

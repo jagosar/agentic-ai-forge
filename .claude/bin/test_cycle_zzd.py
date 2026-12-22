@@ -14,6 +14,7 @@ from unittest import mock
 
 BIN = Path(__file__).resolve().parent
 sys.path.insert(0, str(BIN))
+import feedback  # noqa: E402
 import run_history  # noqa: E402
 from test_agentic import Repo  # noqa: E402
 from test_cycle_u import plan  # noqa: E402
@@ -24,8 +25,10 @@ class HistoryTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="history-"))
         self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
         self.history, self.results = tmp / "history.jsonl", tmp / "results"
-        for name, value in (("HISTORY", self.history), ("RESULTS", self.results)):
-            patcher = mock.patch.object(run_history, name, value)
+        for module, name, value in ((run_history, "HISTORY", self.history), (run_history, "RESULTS", self.results),
+                                    (feedback, "FEEDBACK", tmp / "feedback"),
+                                    (feedback, "LAST_RUN", tmp / "last.json")):
+            patcher = mock.patch.object(module, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
 
