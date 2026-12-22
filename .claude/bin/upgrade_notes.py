@@ -134,6 +134,11 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.45.1": [
+        "fix: a package that finds a wrong acceptance test while it fixes a defect no longer stops the run: after the "
+        "fixes of that cycle the test-author repairs the test, once, and the verification decides (#338).",
+        "fix: the receipt counts the verifications that ran; it added one to the failed ones (#339).",
+    ],
     "2.45.0": [
         "feat: after a run that stopped, and once the person allowed it, /implement shows a rounded feedback report "
         "and a link to a public issue already filled in. The person submits it, or not: the flow sends nothing (#245).",

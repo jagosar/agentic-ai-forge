@@ -187,9 +187,9 @@ class RepairTests(EngineCase):
         self.assertEqual(s["agents"].count("implementer:WP-02"), 1)
         self.both_agree(name)
 
-    def test_ac_006_no_repair_over_the_budget_or_in_a_fix_wave(self):
+    def test_ac_006_no_repair_over_the_budget(self):
         cases = (("a repair that does not fit the budget stops as before", "wave 1", WAVE_STOP),
-                 ("a fix wave blocked by the acceptance tests is not repaired", "fix wave 1",
+                 ("a repair in a fix cycle that does not fit the budget stops", "fix wave 1",
                   "the fix ended with blockers or writes outside ownership"))
         for name, stage, detail in cases:
             with self.subTest(scenario=name):

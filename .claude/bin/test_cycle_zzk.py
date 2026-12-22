@@ -69,7 +69,6 @@ class HandOverTests(unittest.TestCase):
 
     def test_ac_002_what_is_not_a_part_with_a_sibling_stops_the_run_as_before(self):
         for name, stage in (("a blocked split part whose sibling is blocked too stops the run", "fix wave 2"),
-                            ("a split part blocked by the acceptance tests stops the run", "fix wave 1"),
                             ("a blocked package with a defect of its own is not handed over", "fix wave 1")):
             with self.subTest(name=name):
                 s = run(name)

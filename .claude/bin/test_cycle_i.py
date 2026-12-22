@@ -19,7 +19,7 @@ import test_pipeline  # noqa: E402
 FLOW_REPO_ONLY = unittest.skipUnless(core.is_flow_repo(ROOT), "the flow's own repo")
 FLAKY = "a package in a fix cycle reports a flaky test"
 FIRST = "a flaky claim in a first implementation is a blocker"
-ACCEPTANCE = "a fix wave blocked by the acceptance tests is not repaired"
+ACCEPTANCE = "a repair in a fix cycle that does not fit the budget stops"
 COMPARED = ("result", "failed_stage", "detail", "pending", "gates", "agents", "prompts", "flaky_claims")
 
 
