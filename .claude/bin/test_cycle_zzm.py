@@ -10,6 +10,7 @@ import re
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 BIN = Path(__file__).resolve().parent
 sys.path.insert(0, str(BIN))
@@ -171,6 +172,31 @@ class ContentTests(unittest.TestCase):
         self.assertEqual(kinds, {"fix wave/fix-blocked"})
         self.assertIsNone(self.build({"result": "OK"})["kind"])
 
+    def commands(self, verify, acceptance, *logged):
+        import feedback
+        manifest = {"verify": verify, "acceptance": {"command": acceptance}}
+        rows = [{"command": text, "runs": 1, "seconds": 2.0} for text in logged]
+        with mock.patch.object(feedback, "load_manifest", return_value=manifest):
+            found = self.build({"result": "OK", "timings": {"commands": rows}})["commands"]
+        return {role: row["runs"] for role, row in found.items()}
+
+    def test_ac_001_a_command_with_quotes_has_its_role(self):
+        import command_log
+        text = 'python3 -m unittest discover  -p "test_*.py"'
+        logged = command_log.display(command_log._argv(text))
+        self.assertNotEqual(logged, text)
+        self.assertEqual(self.commands({"tests": text}, "run-acc", logged, "run-acc"), {"tests": 1, "acceptance": 1})
+
+    def test_ac_001_a_command_of_two_roles_is_shared(self):
+        self.assertEqual(self.commands({"tests": "run-all", "lint": "run-lint"}, "run-all", "run-all", "run-lint"),
+                         {"shared": 1, "lint": 1})
+
+    def test_ac_003_a_review_after_a_fix_does_not_count_as_the_first_one(self):
+        """A re-review keeps only what is open, so its lists say nothing of what the review found."""
+        r = self.build({**FULL, "review": {**FULL["review"], "scoped": True}})
+        none = {"confirmed": None, "refuted": None, "advisory": None}
+        self.assertEqual(r["review"], {"spec": none, "standards": none, "groups": 1, "calls": 5})
+
     def test_ac_003_what_nobody_recorded_is_null_and_not_zero(self):
         r = self.build({"result": "OK"})
         for key in ("fix_cycles", "agent_calls", "verifications", "statuses", "phases", "review", "qa", "pending",
@@ -182,7 +208,7 @@ class ContentTests(unittest.TestCase):
     def test_ac_003_no_type_breaks_it(self):
         import feedback
         for key in FULL:
-            for odd in (None, 3, True, "text", [1, None, "x", [2]], {"a": 1, "b": {"c": []}}, float("nan")):
+            for odd in (None, 3, True, "text", [1, None, "x", [2]], {"a": 1, "b": {"c": []}}, float("nan"), 10 ** 400):
                 with self.subTest(key=key, odd=odd):
                     self.assertEqual(feedback.problems(self.build({**FULL, key: odd})), [])
         for odd in (None, 3, "text", []):
@@ -240,6 +266,12 @@ class CostTests(RunCase):
                 saved = json.loads((self.repo.dir / ".claude/state/runs/workflow-result.json").read_text("utf-8"))
                 self.assertEqual(saved["result"], "OK")
                 target.unlink() if target.is_file() else target.rmdir()
+
+    def test_ac_003_both_engines_save_the_result_before_the_report(self):
+        for name in ("agentic.py", "launch.py"):
+            source = (BIN / name).read_text(encoding="utf-8")
+            with self.subTest(file=name):
+                self.assertLess(source.rindex("out.write_text(json.dumps("), source.index("run_history.record("))
 
     def test_ac_003_with_no_plan_the_counts_are_null(self):
         (self.repo.dir / "architecture.md").unlink()
@@ -370,6 +402,9 @@ class PreviousTests(RunCase):
         self.assertEqual(len(self.reports()), 2)
         unstarted = name.replace(".json", "-unstarted-hook-not-running")
         self.assertEqual(self.previous(unstarted), {**self.STOPPED, "same_plan": True})
+        self.assertIsNotNone(before["seconds"])
+        times = [self.report(unstarted)[key] for key in ("seconds", "commands")]
+        self.assertEqual(times, [None, None], "the log is still that of the run before")
         self.full_run("wf_next", result="OK")
         self.assertEqual(self.previous("wf_next"),
                          {"result": "REVIEW", "stop_code": "hook-not-running", "same_plan": True})

@@ -36,7 +36,7 @@ MODES = ("full", "scoped-until-final")
 AXES = ("spec", "standards")
 VERDICTS = ("confirmed", "refuted", "advisory")
 STEPS = tuple(sorted(SEQ_COMMANDS | {"suite"}))
-ROLES = (*VERIFY_PHASES, "acceptance")
+ROLES = (*VERIFY_PHASES, "acceptance", "shared")  # shared: one command declared for two of them
 AGENTS = ("test-author", "test-auditor", "implementer", "reviewer", "standards-reviewer", "verifier", "qa",
           "doc-updater", "gatekeeper", "plan-reviewer")
 PENDING = ("needs validation", "new finding", "flaky test", "tests never run", "review unread", "red test",
@@ -53,7 +53,7 @@ KEYS = ("schema", "flow_version", "engine", "os", "python", "stack", "other_lang
         "steps", "commands", "tokens")
 WORDS = frozenset((*KEYS, *SYSTEMS.values(), *ENGINES, *RESULTS, "unfinished", *STAGES, *run_history.STOP_CLASSES,
                    *CODES, *STATUSES, *QA_STATUSES, *PHASES, *PHASE_STATUSES, *MODES, *AXES, *VERDICTS, *STEPS, *AGENTS,
-                   *PENDING, *ACTED, *RUNS, *TOKENS, *STACK_SIGNALS, "dev", "other"))
+                   *PENDING, *ACTED, *RUNS, *TOKENS, *STACK_SIGNALS, "shared", "dev", "other"))
 
 
 def _dict(value):
@@ -73,8 +73,12 @@ def _word(value, allowed):
 
 def _number(value):
     """A finite number that is no boolean, else None."""
-    good = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-    return value if good else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        return value if math.isfinite(value) else None
+    except OverflowError:  # an integer beyond any float
+        return None
 
 
 def _count(value):
@@ -147,7 +151,8 @@ def _review(result):
     review, cost = _dict(result.get("review")), _dict(result.get("review_cost"))
     if not review and not cost:
         return None
-    axes = {axis: {v: _count(_dict(review.get(axis)).get(v)) for v in VERDICTS} for axis in AXES}
+    first = {} if review.get("scoped") else review  # a re-review keeps what is open, not what the review found
+    axes = {axis: {v: _count(_dict(first.get(axis)).get(v)) for v in VERDICTS} for axis in AXES}
     return {**axes, "groups": _count(cost.get("groups")), "calls": _number(cost.get("calls"))}
 
 
@@ -163,7 +168,12 @@ def _commands(timings, manifest):
         return None
     entries = {**_dict(_dict(manifest).get("verify")),
                "acceptance": _dict(_dict(manifest).get("acceptance")).get("command")}
-    roles = {text: role for role, text in entries.items() if isinstance(text, str)}
+    roles = {}
+    for role, text in entries.items():
+        argv = command_log._argv(text) if isinstance(text, str) else None
+        if argv:
+            logged = command_log.display(argv)
+            roles[logged] = "shared" if logged in roles else role
     rows = [dict(row, role=roles.get(str(row.get("command")), "other")) for row in _rows(timings["commands"])]
     return _sums(rows, "role", ROLES, RUNS)
 
@@ -270,7 +280,7 @@ def _begun(last):
     elif last:  # the preparation repeated, or the plan asked for by hand
         before = last.get("before")
     return {"plan": stage.plan_hash(), "result": None, "stage": None, "stop_code": None, "file": None,
-            "before": before if isinstance(before, dict) else None}
+            "started": True, "before": before if isinstance(before, dict) else None}
 
 
 def start():
@@ -310,12 +320,14 @@ def record(result, engine):
     own = _is_of_last(last, stop_stage, code)
     if not own or last is None:
         last = _begun(last)
-    before = _dict(last.get("before"))
+    started, before = own and last.get("started") is not False, _dict(last.get("before"))
     previous = dict(before, same_plan=before.get("plan") == last.get("plan")) if before else None
     name = _file_name(result, last, own, code)
-    report, path = build_report(result, engine, previous), FEEDBACK / f"{name}.json"
+    timings = result.get("timings") if started else None  # else the log is still that of the run before
+    report, path = build_report(dict(result, timings=timings), engine, previous), FEEDBACK / f"{name}.json"
     try:
-        ended = {"result": str(result.get("result")), "stage": stop_stage, "stop_code": code, "file": name}
+        ended = {"result": str(result.get("result")), "stage": stop_stage, "stop_code": code, "file": name,
+                 "started": started}
         _write(LAST_RUN, {**last, **ended})
     except OSError:
         pass

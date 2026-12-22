@@ -74,19 +74,19 @@ docs/architecture/0101-feedback-report.md   maintainer (archive copy), with its 
 | `statuses` | how many packages ended in each status |
 | `fix_cycles`, `agent_calls`, `verifications` | as in the result; `verifications` is `mode`, `full`, `scoped` |
 | `phases` | the last verification's phases, each with its status |
-| `review` | per axis (`spec`, `standards`), how many findings were `confirmed`, `refuted`, `advisory`; `groups` and `calls` |
+| `review` | per axis (`spec`, `standards`), how many findings were `confirmed`, `refuted`, `advisory`; `groups` and `calls`. After a re-review the axes are null: its lists hold only what is open |
 | `qa` | `status` and how many `defects` |
 | `acted` | how many times each mechanism acted: `acceptance_repairs`, `test_file_repairs`, `qa_test_repairs`, `at_test_repairs`, `flaky_claims`, `handed_over`, `environment_retries`, `gate_timeouts`, `mechanical_closed`, `qa_known_failures`, `gate_denials` |
 | `pending` | how many items of each type |
 | `seconds` | `total` and, in `steps`, one per step |
-| `commands` | per role (`build`, `types`, `lint`, `tests`, `security`, `acceptance`, `other`): `runs`, `cached`, `repeats`, `seconds`. The role is the manifest's entry whose text is the command's |
+| `commands` | per role (`build`, `types`, `lint`, `tests`, `security`, `acceptance`, `shared`, `other`): `runs`, `cached`, `repeats`, `seconds`. The role is the manifest's entry whose command, written as the log writes it, is this one; `shared` when two entries have it |
 | `tokens` | per agent type: `calls`, `input`, `output`, `cache_read`, `cache_write` |
 
 A word outside its closed list (a new pending type, an agent of the project) counts as `other`.
 
 **Sources.** The lists come from the code that owns them: statuses from the implementer's schema (`DONE`, `DONE_WITH_CONCERNS`, `NEEDS_CONTEXT`, `BLOCKED`); phases from `core.VERIFY_PHASES`, `acceptance` and the flow's own `quality`; phase statuses `ok`, `fails`, `regression` and `pre-existing failure` (a word of the list may hold a space); QA's `PASS`, `FAIL` and `BLOCKER`; modes `full` and `scoped-until-final`; stages `prepare`, `baseline`, `budget`, `wave 0`, `wave`, `fix wave`, `review`, `verification`, `qa` and `stopped`; steps from `launch.SEQ_COMMANDS` and `suite`; languages from `repo_scan.STACK_SIGNALS`; agents from the flow's own `.claude/agents` names, written as a list; the pending types, written as a list that a test compares with both engines' sources. `phases` and `kind` give any other phase as `other`. `review` counts `review.spec` and `review.standards`, not their unions, and `groups` (how many) and `calls` come from `review_cost`. `gate_denials` holds a count per package: it is summed. `tokens.calls` counts the records of `usage.by_agent`, grouped by their `agent`. In a native run `input` already includes `cache_write`: they are not added.
 
-`.claude/state/last-run.json`: `{"plan": <hash>, "result", "stage", "stop_code", "file", "before": null or {"plan", "result", "stop_code"}}`; `result`, `stage`, `stop_code` and `file` (the report's name) are null until a result is saved. It is local: a report takes from it a result, a code and whether two hashes are equal.
+`.claude/state/last-run.json`: `{"plan": <hash>, "result", "stage", "stop_code", "file", "started", "before": null or {"plan", "result", "stop_code"}}`; `result`, `stage`, `stop_code` and `file` (the report's name) are null until a result is saved; `started` is false for a run that never reached `pipeline-plan`. It is local: a report takes from it a result, a code and whether two hashes are equal.
 
 ## 6. Contracts between modules
 
@@ -165,6 +165,8 @@ The id: only `command_log.reset()` writes the flow's own, so the first run of a 
 | the close of the stage refused what the repair of its lint findings changed | project | `fix-not-accepted` |
 | the run was stopped with `agentic.py stop` | unknown | `stopped-by-hand` |
 
+**The times.** A run that never started has null `seconds` and `commands`: the log is still that of the run before.
+
 **The engine.** `launch.py` passes `engine="fallback"` on the line it has. `save-result` says nothing.
 
 **What the person sees.** `save-result` adds "; feedback report: `agentic.py feedback`" after the result, before the usage and the stop's class, when a report was written. `feedback` prints the last report as Markdown (`--json`: as it is), and exits 1 with a message when there is none.
@@ -192,7 +194,7 @@ No type annotations; lines up to 120 characters, functions up to 60 lines, files
 
 - AC-003 · A report never costs a result
   - Scenario: each key of a result replaced by a value of another type (null, a number, a text, a list, an object); a `.claude/state/feedback` or a `last-run.json` that cannot be written; no manifest.
-  - Expected: `build_report` answers, `save-result` and `pipeline-plan` exit 0 and the result is saved.
+  - Expected: both engines write the result before they ask for the report; `build_report` answers, `save-result` and `pipeline-plan` exit 0 and the result is saved.
   - Must not: show an unrecorded value as 0.
   - Check: `test_cycle_zzm.py`.
   - WP: WP-01
@@ -265,6 +267,7 @@ No type annotations; lines up to 120 characters, functions up to 60 lines, files
 | The report is written by `record` | A step of `/implement` | It costs no tokens and nobody can forget it, in both engines. |
 
 ## 11. Risks and open questions
+- A run with a fix does not say how many findings its first review confirmed or refuted: the engines keep only the last review's lists. Keeping both changes the two engines, and is left for another version.
 - In the fallback, of several runs in a row that never started, one report per code stays: the newest.
 - Two runs in a row that never started, with the same code and plan, count as one: the id is not looked at, because one result can be saved again under another.
 - A `verify` or an `acceptance` run by hand after a `pipeline-plan` run by hand looks like a run that died: the next report says `unfinished`.

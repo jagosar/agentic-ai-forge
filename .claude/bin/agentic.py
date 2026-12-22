@@ -457,10 +457,10 @@ def cmd_save_result(args):
     note = _usage_note(data, run) if run is not None else ""
     data["timings"] = command_log.timings()
     data = run_history.stamp(data, run)  # design 0071: the version, the run id and the stop's class
-    report = "; feedback report: `agentic.py feedback`" if run_history.record(data) else ""
     out = STATE / "runs" / "workflow-result.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    report = "; feedback report: `agentic.py feedback`" if run_history.record(data) else ""  # once the result is safe
     if src:
         src.unlink()  # only once it is saved
     stop = f" [stop: {data['stop_class']}]" if data.get("stop_class") else ""
