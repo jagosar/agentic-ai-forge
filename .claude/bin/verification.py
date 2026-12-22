@@ -14,7 +14,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import command_log  # noqa: E402
 import compat  # noqa: E402  - the operating-system layer, next to this file
-from reports import AT_ONLY_RE, failed_tests, failure_positions, failure_text, positions_in, report_path  # noqa: E402
+from reports import (  # noqa: E402
+    AT_ONLY_RE, failed_tests, failure_positions, failure_text, known_lines, positions_in, report_path
+)
+from scoping import scope_argv as _scope_argv, scope_of, scoped_selection  # noqa: E402, F401
+from unrun_scan import unrun_tests  # noqa: E402
 from core import (  # noqa: E402
     BASELINE, ENTRY, FILES_TOKEN, QUALITY_BASELINE, ROOT, STATE, VERIFY_PHASES, at_entity, child_env, die, is_flow_repo,
     TEST_PATH_RE, ledger_stage, load_config, owns, qa_entity, sibling, source_files, symbol_re, wps
@@ -428,7 +432,7 @@ def run_phase(manifest, name, cmd, by, started):
     timeout = command_log.timeout_for(time.monotonic() - started)
     r = command_log.run_logged(manifest, name, cmd, by, timeout)
     phase = {"name": name, "command": cmd, "exit": r["code"], "passed": r["code"] == 0, "tail": r["tail"],
-             "_scan": r["scan"], "seconds": r["seconds"], "cached": r["cached"]}
+             "_scan": r["scan"], "_names": r.get("names"), "seconds": r["seconds"], "cached": r["cached"]}
     phase = timed(phase, r["code"], timeout)
     return dict(phase, report=r["report"]) if r["report"] else phase
 
@@ -469,7 +473,7 @@ def acceptance_phase(manifest, started, argv=None):
     r = acceptance_result(manifest, "green", argv=argv, by="verify", timeout=timeout)
     phase = {"name": "acceptance", "command": r["display"], "passed": r["ok"],
              "verdict": r["verdict"], "status": "ok" if r["ok"] else "fails", "_scan": r["scan"],
-             "seconds": r["seconds"], "cached": r["cached"]}
+             "_names": r.get("names"), "seconds": r["seconds"], "cached": r["cached"]}
     phase = timed(phase, r["code"], timeout)
     return dict(phase, report=r["report"]) if r["report"] else phase
 
@@ -634,9 +638,12 @@ def baseline(manifest):
     phases = retry_environment(manifest, run_phases(manifest, "baseline", started), started)
     saved = []
     for ph in phases:
-        scan = ph.pop("_scan", None)
+        scan, _ = ph.pop("_scan", None), ph.pop("_names", None)
         failures = failure_lines(scan, ph.get("name")) if ph.get("passed") is False else None
         mark = {"lint_form": 2} if ph.get("name") == "lint" else {}  # design 0093: lint lines read by position
+        if failures is not None and ph.get("report") == "read":  # design 0097: every failure a case holds is known
+            known = failure_lines(known_lines(ROOT / report_path(manifest, ph["name"])), ph["name"])
+            failures, mark = sorted({*failures, *known}), dict(mark, message_form=2)
         saved.append(dict(ph, failures=failures, **mark) if failures is not None else ph)
     STATE.mkdir(parents=True, exist_ok=True)
     BASELINE.write_text(json.dumps({"phases": saved}, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -648,38 +655,6 @@ def baseline(manifest):
     errored = [p["name"] for p in phases if p.get("exit") in (124, 126, 127)]
     sys.exit(1 if errored or environment else 0)
 
-def scoped_selection(manifest, wps_ids, previous=None):
-    """(tests, acceptance) of a scoped verify (design 0063): the test files the packages own and those the last
-    verify's tests phase names in its failures; this run's acceptance files when files_command is set."""
-    owned = [f for wid, wp in wps(manifest).items() if wid in wps_ids for f in wp.get("files", [])]
-    tests = {f for f in source_files() if TEST_PATH_RE.search(f) and any(owns(o, f) for o in owned)}
-    if previous is None:
-        try:
-            previous = json.loads((STATE / "runs" / "verify.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            previous = {}
-    phase = next((p for p in (previous or {}).get("phases") or [] if isinstance(p, dict) and p.get("name") == "tests"),
-                 {})
-    zones = at_entity(manifest)["files"] + qa_entity(manifest)["files"]
-    for line in phase.get("new_failures") or phase.get("failing_lines") or []:
-        text = str(line).replace("\\", "/").replace(ROOT.as_posix() + "/", "")
-        tests |= {m.group(0) for m in FINDING_PATH_RE.finditer(text) if TEST_PATH_RE.search(m.group(0))
-                  and (ROOT / m.group(0)).is_file() and not any(owns(z, m.group(0)) for z in zones)}
-    acceptance = []
-    if at_entity(manifest).get("files_command"):
-        import stage  # stage imports this module: a lazy import breaks the cycle
-        acceptance = stage.run_files(manifest)
-    return sorted(tests), acceptance
-
-
-def _scope_argv(template, files):
-    """The command `template` with {files} replaced by `files`, each an argument of its own."""
-    argv = []
-    for token in compat.split(template):
-        argv += list(files) if token == FILES_TOKEN else [token]
-    return argv
-
-
 def verify(manifest, scope=None, part=None):
     """The verify phases and green acceptance. With a baseline, a phase that already failed is a 'pre-existing failure'
     (reported, does not block) and one that passed and now fails is a 'regression' (blocks). JSON output. scope: the
@@ -687,7 +662,7 @@ def verify(manifest, scope=None, part=None):
     issue 261): "head" runs every phase but acceptance, "acceptance" runs acceptance after the head's phases, so
     acceptance gets a Bash call of its own."""
     started = time.monotonic()
-    scoped = sorted(set(scope)) if scope and manifest.get("scoped_tests") else None
+    scoped = scope_of(manifest, scope)  # design 0097: with scoped_until_final, their dependents too
     tests, acceptance = scoped_selection(manifest, scoped) if scoped else ([], [])
     overrides = {"tests": _scope_argv(manifest["scoped_tests"], tests)} if scoped and tests else {}
     saved = json.loads(BASELINE.read_text(encoding="utf-8")).get("phases", []) if BASELINE.exists() else []
@@ -721,6 +696,9 @@ def _print_verify(manifest, phases, scoped, tests, acceptance, head=False):
     suspects, zone_suspects, qa_suspects, at_suspects = _suspects(manifest, phases)
     preexisting = [p["name"] for p in phases if p.get("status") == "pre-existing failure"]
     ok = not blocking
+    unrun = {"unrun_tests": unrun_tests(manifest, phases)} if ok and not head and not scoped else {}
+    for p in phases:
+        p.pop("_names", None)
     mark = " (scoped)" if scoped else ""
     if not head:
         ledger_stage("verification", f"OK{mark}" if ok else f"REVIEW{mark}: " + ", ".join(blocking))
@@ -729,7 +707,7 @@ def _print_verify(manifest, phases, scoped, tests, acceptance, head=False):
                    "zone_suspects": zone_suspects, "qa_suspects": qa_suspects, "at_suspects": at_suspects,
                    "timed_out": [p["name"] for p in phases if p.get("timed_out")],
                    "flaky": [{"phase": p["name"], "tests": p["flaky"]} for p in phases if p.get("flaky")],
-                   "phases": phases, **({"acceptance": "next"} if head else {})}, "verify.json")
+                   "phases": phases, **({"acceptance": "next"} if head else {}), **unrun}, "verify.json")
     sys.exit(0 if ok else 3)
 
 
@@ -742,6 +720,8 @@ def _classify(ph, base):
         known = None  # a report read on one side only: the lines differ in form, compare the phase
     if ph["name"] == "lint" and base.get("lint", {}).get("lint_form") != 2:
         known = None  # a baseline from before design 0093 kept lint's lines in another form
+    if ph.get("report") == "read" and base.get(ph["name"], {}).get("message_form") != 2:
+        known = None  # a baseline from before design 0097 kept each case's first line, not its informative one
     found = failure_lines(ph["_scan"], ph["name"])
     new = [f for f in found if f not in set(known)] if known is not None else []
     if ph["passed"]:

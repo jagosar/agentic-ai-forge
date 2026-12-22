@@ -75,6 +75,7 @@ Then run `python3 .claude/bin/agentic.py receipt` and show its output first: the
   - **Needs validation** (items of type `needs validation`): each item's claim, the fact to check and how; the person checks it, it never blocks.
   - **Concerns** (items of type `concern`): doubts an implementer raised about its own work (`DONE_WITH_CONCERNS`), per WP, each with the Spec reviewer's `verdict` from its `concern_verdicts`: `confirmed` (it is also a finding) or `dismissed` with its `evidence`. A concern the review did not settle with evidence is a `needs validation` item of kind `concern`: the person checks it.
   - **Failure paths not recorded** (items of type `failure paths not recorded`): the diffs add external reads and the Spec review recorded no verdict on them, so nobody can tell whether it checked; it never blocks.
+  - **Tests never run** (items of type `tests never run`): new test files that no report of `verify.tests` or of the acceptance command mentions, so no suite runs them; it never blocks.
   - **Review unread** (items of type `review unread`, high): package diffs a reviewer left unread after being asked once more; the run is never a clean `OK` with one.
   - **Acceptance conflicts** (items of type `acceptance conflict`): a Standards finding on a line whose text an acceptance test pins by reading the file (`pinned_by`: the test, its line, the text and its `zone`, `AT` or `QA`). No fix was attempted and the run ends `REVIEW`: the person changes the test to check behaviour, or adds a waiver for that rule and file.
   - **Fix limit reached (per WP), or no WP:** the user decides.
@@ -86,6 +87,7 @@ Then run `python3 .claude/bin/agentic.py receipt` and show its output first: the
 - **Mechanical findings closed (`mechanical_closed`):** reflex findings on a quality limit (line width, function or file length) that hold now and left `pending`.
 - **Acceptance repairs (`acceptance_repairs`):** each wave whose packages were blocked only by the acceptance tests: the wave, the packages relaunched and the test-author's status. At most one per wave; a repair whose test-author answered `BLOCKER` stopped the run, and the person reviews the tests.
 - **Gate denials (`gate_denials`):** per WP, how many times the stop gate refused a finished report because its acceptance tests failed; an `AT` or `QA` entry means the test-author or QA was held to the quality limits of its own files. A package with denials and no later fix cycle is a good sign; one at the cap of two deserves a look at its tests.
+- **Verifications (`verifications`):** how many full and scoped ones ran. With `mode` `scoped-until-final` and a `REVIEW`, say whether the last fix got its full one (`detail` says when it did not).
 - **Failed verifications (`verification_failures`):** each one's blocking phases and suspects, when a verification sent packages to a fix cycle.
 
 If `result` is `OK`, propose the commit messages (one per logical block, in the format of section 7) and **wait for the user's approval**. Do not commit or push without it.

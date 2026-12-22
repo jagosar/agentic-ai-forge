@@ -134,6 +134,19 @@ NOTES = {
         "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
         "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
     ],
+    "2.41.0": [
+        "feat: opt-in `scoped_until_final` (needs scoped_tests): each fix is verified in scope only, QA leaves the "
+        "whole suite alone and one full verification runs over the final tree before the run can end OK. Set "
+        "acceptance.files_command too, or each fix still runs the whole acceptance command (#326).",
+        "fix: a run that stops says in docs.skipped why the docs did not run (#325).",
+        "feat: new test files that no report of verify.tests or of the acceptance command mentions become a pending"
+        " item that does not block; it needs both reports, with one case per test (#312).",
+        "feat: validate warns when CI runs a secret scanner and verify has no security phase (#314), and when a "
+        "criterion names a selector rendered by a file that no package owns in time (#305).",
+        "feat: `agentic.py update` marks each failing line as already there or new with this version (#300).",
+        "fix: a failure of several lines shows the first one with a failure marker, not just the first; a baseline "
+        "from an earlier version is compared phase by phase until it is measured again (#324).",
+    ],
     "2.40.0": [
         "feat: the flow's versions follow a written SemVer criterion, measured by what upgrading asks of a project, "
         "and each release note starts with fix:, feat: or breaking: (#322).",

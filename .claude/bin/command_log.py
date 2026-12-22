@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compat  # noqa: E402
 from core import GATE_TIMEOUT_S, ROOT, RUN_ID, STATE, die, load_config  # noqa: E402
 from reports import clear_report  # noqa: E402
+from unrun_scan import ran_names  # noqa: E402
 
 COMMAND_LOG = STATE / "commands.jsonl"
 CACHE_DIR = STATE / "cache"
@@ -170,12 +171,12 @@ def run_logged(manifest, key, cmd, by, timeout=None, replay_failure=False):
     """Runs a manifest command, or replays its result when it already ran on this tree. `key` is its report key.
     A stored failure is replayed only with replay_failure (design 0069: the red close of an acceptance stage).
     timeout None: timeout_for(0); 0 or less: 124 without running. Returns {"code", "tail", "lines", "scan",
-    "report", "seconds", "cached"}."""
+    "report", "names", "seconds", "cached"}; names: every test its report holds (design 0097), or None."""
     import verification
     timeout = timeout_for(0) if timeout is None else timeout
     if timeout <= 0:
-        return {"code": 124, "tail": [NO_TIME_LEFT], "lines": [], "scan": [], "report": None, "seconds": 0.0,
-                "cached": False}
+        return {"code": 124, "tail": [NO_TIME_LEFT], "lines": [], "scan": [], "report": None, "names": None,
+                "seconds": 0.0, "cached": False}
     argv = _argv(cmd)
     shown = display(argv) if argv is not None else str(cmd)
     tree = tree_key()
@@ -192,7 +193,8 @@ def run_logged(manifest, key, cmd, by, timeout=None, replay_failure=False):
     code, tail = verification.run_command(cmd, timeout=timeout, scan=lines)
     seconds = round(verification.last_seconds, 2)
     scan, report = verification.scan_lines(manifest, key, lines)
-    result = {"code": code, "tail": tail, "lines": lines, "scan": scan, "report": report}
+    result = {"code": code, "tail": tail, "lines": lines, "scan": scan, "report": report,
+              "names": ran_names(manifest, key)}
     if entry and code not in NOT_STORED and tree_key() == tree:  # the tree it ran on is the tree it started on
         _store(entry, result)
     _append({"command": shown, "tree": tree, "seconds": seconds, "exit": code, "cached": False, "by": by})

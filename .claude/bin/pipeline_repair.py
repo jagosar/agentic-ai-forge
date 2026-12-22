@@ -7,15 +7,15 @@ the test-author's diff. Both mirror agentic-implement.js. The mixin uses Pipelin
 close_seq, call, stop, launch_wave and add_gate_denials; it never imports pipeline (no cycle).
 """
 from findings import (
-    blocks, docs_safe, docs_skip_reason, mechanical_args, mechanical_key, owned, split_by_owner, waiver_for,
-    with_fingerprints
+    QA_NOT_RUN_DETAIL, blocks, docs_safe, docs_skip_reason, mechanical_args, mechanical_key, owned,
+    qa_environment_blocked, split_by_owner, waiver_for, with_fingerprints
 )
 from pipeline_parts import (
     CALLERS_PROMPT, CALLERS_TRUNCATED, callers_of, close_refused, concern_ids, concern_verdicts, concerns_prompt,
     diffs_read,     failure_path_item, group_suffix, merge_reviews, review_calls, review_groups, side_findings,
     AXES, AXIS_NAMES, LOST, RE_REVIEW_SCHEMA, REVIEW_SOURCES, WAVE_TAIL, VERIFY_HEAD, VERIFY_TAIL, acceptance_blocked,
     brief, compact,
-    lines_json, pending_key, render
+    lines_json, pending_key, render, qa_texts, NOT_VERIFIED_WHOLE
 )
 
 AT_DIFF = ".claude/state/runs/AT.fix-1.diff"  # the test-author's changes, written by close-stage acceptance --fix
@@ -316,6 +316,44 @@ class RepairMixin:
             run["docs"] = {"skipped": docs_skip_reason(impl, qa_status, run["pending"], self.blocking)}
         return docs
 
+    def outcome(self, impl, qa):
+        """Sets the run's result from what is left, and says whether the docs stage runs."""
+        run = self.run
+        run["result"] = ("REVIEW" if impl or qa["status"] == "BLOCKER"
+                         or any(blocks(p, self.blocking) for p in run["pending"]) else "OK")
+        return self.docs_now(impl, qa["status"])
+
+    def end_run(self, impl, qa, close_qa):
+        """The run's end, with nothing left to fix: ("end", result), or ("again", steps) when the full verification that
+        a scoped one left owed (design 0097, issue 326) fails, so the loop treats it as any failed one."""
+        run, plan = self.run, self.plan
+        docs = self.outcome(impl, qa)
+        wrote = "files changed during the QA stage outside its zone"
+        verified = self.owes_full and (run["result"] == "OK" or docs)
+        if verified:
+            if not self.ok(self.step(self.close_seq([close_qa], "close-stage qa"), 0)):
+                return "end", self.stop("qa", wrote)
+            run["result"], run["docs"] = "REVIEW", None  # until this verification passes
+            tail = self.full_verify(review=False)
+            if self.owes_full:
+                return "again", (tail or {}).get("steps") or []
+            run["verification"] = self.note_retried(lines_json(self.step(tail, 0)["output"]))
+            run["pending"] = self.pending_now()
+            docs = self.outcome(impl, qa)
+        notes = ([QA_NOT_RUN_DETAIL] if qa_environment_blocked(qa) else []) + ([NOT_VERIFIED_WHOLE] if self.owes_full
+                                                                               else [])
+        run["detail"] = "; ".join(notes) or run.get("detail")
+        cmds = ([] if verified else [close_qa]) + (["codemap"] if docs and plan.get("codemap") else [])
+        cmds += ["open-stage docs"] if docs else []
+        fin = self.close_seq(cmds, "open-stage docs" if verified else "close-stage qa") if cmds else None
+        if not verified and not self.ok(self.step(fin, 0)):
+            return "end", self.stop("qa", wrote)
+        if docs:
+            self.document((fin or {}).get("steps", [])[0 if verified else 1:])
+            if any(blocks(p, self.blocking) for p in run["pending"]):
+                run["result"] = "REVIEW"
+        return "end", run
+
     def side_repairs(self, verification, eligible):
         """Design 0095 (issue 315): beside a package fix cycle, the lint and security findings in the tests of QA and of
         the acceptance zone go back to their agents, each zone once per run and only while the cycle still fits the
@@ -351,7 +389,8 @@ class RepairMixin:
         if not self.ok(self.step(self.seq(["open-stage qa"], "open-stage qa"), 0)):
             return "end", self.stop("verification", QA_NOT_OPENED)
         failing = compact({"files": files, "lines": found.get("lines") or []})
-        prompt = render(self.prompts["qa_repair"], failing=failing, rules=self.rules)
+        template, at_end = qa_texts(self.prompts["qa_repair"], self.plan.get("scoped_until_final"))
+        prompt = render(template, failing=failing, rules=self.rules) + at_end
         report = self.call("qa", "qa (test repair)", prompt, "QA")
         status = report.get("status") if isinstance(report, dict) else None
         if not self.ok(self.step(self.close_seq([f"close-stage qa QA={'pass' if status == 'PASS' else 'fail'}"],
@@ -415,21 +454,32 @@ class RepairMixin:
         self.run["pending"] = self.pending_now()
         return [d for d in impl if not shut(d)]
 
-    def full_verify(self):
-        """The full verify and the review's opening; with acceptance tests, acceptance in a gatekeeper call of its
-        own after the other phases pass (design 0080, issue 261)."""
+    def full_verify(self, review=True):
+        """The full verify and the review's opening (left out at the run's end); with acceptance tests, acceptance in a
+        gatekeeper call of its own after the other phases pass (design 0080, issue 261)."""
         if not self.plan.get("acceptance"):
-            return self.seq(WAVE_TAIL, "verify")
+            return self.verified("full", self.seq(WAVE_TAIL if review else WAVE_TAIL[:1], "verify"))
         head = self.seq([VERIFY_HEAD], "verify")
         step = self.step(head, 0)  # design 0093: a failed head that did not cut still runs acceptance
         then = self.ok(step) or (lines_json(step["output"]) or {}).get("acceptance") == "next" if step else False
-        return self.seq(VERIFY_TAIL, "verify") if then else head
+        return self.verified("full", self.seq(VERIFY_TAIL if review else VERIFY_TAIL[:1], "verify") if then else head)
+
+    def verified(self, kind, result):
+        """Counts a verification that answered; a full one that passes settles what the scoped ones left owed."""
+        answer = self.step(result, 0)
+        self.run["verifications"][kind] += 1 if answer else 0
+        if self.ok(answer):  # without scoped_until_final a full one always follows, so nothing is owed
+            self.owes_full = kind == "scoped" and bool(self.plan.get("scoped_until_final"))
+        return result
 
     def verify_tail(self):
         """The verify after a stage (design 0063): after a fix cycle that follows a failed verification, a scoped
-        verify of the fixed packages; when it passes, the full verify with the review's opening, as always."""
+        verify of the fixed packages; when it passes, the full verify with the review's opening, as always. With
+        scoped_until_final (design 0097), after every fix cycle, and the review follows it with no full verify."""
         wps, self.scope_next = self.scope_next, None
         if not self.plan.get("verify_scoped") or not wps:
             return self.full_verify()
-        scoped = self.seq([f"verify --scope {' '.join(wps)}"], "verify")
-        return self.full_verify() if self.ok(self.step(scoped, 0)) else scoped
+        until_final = self.plan.get("scoped_until_final")
+        cmds = [f"verify --scope {' '.join(wps)}"] + (WAVE_TAIL[1:] if until_final else [])
+        scoped = self.verified("scoped", self.seq(cmds, "verify"))
+        return scoped if until_final or not self.ok(self.step(scoped, 0)) else self.full_verify()

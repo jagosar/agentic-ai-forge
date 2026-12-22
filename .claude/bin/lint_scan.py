@@ -36,6 +36,7 @@ LINTERS = (
 CI_FILES = (".gitlab-ci.yml", ".github/workflows/*.yml", ".github/workflows/*.yaml", "azure-pipelines.yml",
             "bitbucket-pipelines.yml", "Jenkinsfile")
 MAX_CONFIGS = 3
+SCANNERS = ("gitleaks", "trufflehog", "ggshield", "detect-secrets")
 
 
 def _configs(files):
@@ -71,6 +72,20 @@ def lint_warnings(manifest, files=None):
     hint = f", e.g. what CI runs: `{ci[0]}` ({ci[1]})" if ci else ""
     return [f"{configs} configure {linters} but verify has no 'lint' phase: lint issues reach CI after a green run; "
             f"add verify.lint{hint}"]
+
+
+def secret_warnings(manifest, files=None):
+    """Design 0097 (issue 314): one warning when CI runs a secret scanner that nothing in verify runs; else []."""
+    verify = manifest.get("verify") if isinstance(manifest.get("verify"), dict) else {}
+    if verify.get("security"):
+        return []
+    files = source_files() if files is None else list(files)
+    for scanner in SCANNERS:
+        hit = None if any(scanner in str(cmd) for cmd in verify.values()) else _ci_line(files, scanner)
+        if hit:
+            return [f"CI runs the secret scanner {scanner} (`{hit[0]}`, {hit[1]}) but verify has no 'security' phase: "
+                    "a secret reaches CI after a green run; add verify.security"]
+    return []
 
 
 def _toolchains(manifest):

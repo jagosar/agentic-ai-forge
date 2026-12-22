@@ -16,7 +16,7 @@ import re
 
 from pipeline_repair import RepairMixin
 from findings import (
-    QA_NOT_RUN_DETAIL, blocks, claims_unseen, conflict_item, owned, pinned_args, qa_environment_blocked,
+    blocks, claims_unseen, conflict_item, docs_skip_reason, owned, pinned_args, qa_environment_blocked,
     qa_not_run_items, qa_triage, red_test_items, guide_step_items, split_pinned, verification_evidence,
 )
 from pipeline_parts import (  # noqa: F401 - re-exported: launch.py and the tests read them as pipeline.<name>
@@ -27,7 +27,8 @@ from pipeline_parts import (  # noqa: F401 - re-exported: launch.py and the test
     AXES, AXIS_NAMES, NO_RE_REVIEW, RE_REVIEW_SCHEMA, POINTED_RULES, rules_of, acceptance_blocked,
     OUTSIDE_ZONE_PROBLEM, outside_zone_files, only_outside_zone, NO_OWNER, open_defects_note, verification_stop_detail,
     gate_timeout_note, BASELINE_ERROR, FLAKY_PROBLEM, RETRIED_PROBLEM, is_flaky, guides_sentence, RELAUNCH,
-    RELAUNCH_AMENDED, wave0_texts, concerns_prompt, concern_verdicts, review_calls)
+    RELAUNCH_AMENDED, wave0_texts, concerns_prompt, concern_verdicts, review_calls,
+    qa_texts, unrun_item)
 
 
 def without_cleared(v, cleared):
@@ -71,6 +72,8 @@ class Pipeline(RepairMixin):
         self.at_tests_repaired = False  # the repair of old acceptance tests, once per run (design 0064)
         self.side_repaired = set()  # the zones whose lint findings were repaired beside a fix cycle (design 0095)
         self.scope_next = None  # the packages the next post-fix verify is scoped to (design 0063)
+        self.owes_full = False  # a scoped verify passed after the last full one (design 0097, issue 326)
+        self.unrun_pending = []  # the last full verify's test files no suite runs (design 0097, issue 312)
         # The review after the first full one is scoped: the confirmed findings of the packages fixed since then.
         self.reviewed, self.fixed_since_review, self.fix_count_at_review = False, set(), {}
         # QA after its first pass re-checks the packages fixed since, unless only Standards findings were fixed.
@@ -82,11 +85,14 @@ class Pipeline(RepairMixin):
                     "not_checked": [], "gate_denials": {}, "verification_failures": [], "agent_calls": 0,
                     "environment_retries": [], "qa_passes": [], "acceptance_repairs": [], "qa_known_failures": [],
                     "gate_timeouts": [], "test_file_repairs": [], "flaky_claims": [], "verifier_model": None,
-                    "qa_test_repairs": [], "mechanical_closed": [], "at_test_repairs": []}
+                    "qa_test_repairs": [], "mechanical_closed": [], "at_test_repairs": [],
+                    "verifications": {"mode": "full", "full": 0, "scoped": 0}}
 
     # ---------- utilities ----------
     def stop(self, stage, detail, **extra):
         detail += gate_timeout_note(self.run["gate_timeouts"])
+        if self.plan and self.plan.get("docs") and not self.run["docs"]:  # design 0097 (issue 325)
+            extra = {"docs": {"skipped": f"the run stopped at {stage}"}, **extra}
         return {**self.run, "result": "REVIEW", "failed_stage": stage, "detail": detail, "relaunch": RELAUNCH_AMENDED if self.amended else RELAUNCH, **extra}
 
     def seq(self, cmds, label):
@@ -172,7 +178,7 @@ class Pipeline(RepairMixin):
     def pending_now(self):
         return [*self.qa_pending, *self.outside_zone_pending, *self.limit_pending, *self.flaky_pending,
                 *self.conflict_pending, *concern_verdicts(self.concern_pending, []), *self.new_pending,
-                *self.audit_pending, *self.unread_pending]
+                *self.audit_pending, *self.unread_pending, *self.unrun_pending]
 
     def split_by_limit(self, defects):
         eligible = []
@@ -241,6 +247,8 @@ class Pipeline(RepairMixin):
         plan = self.plan
         self.rules, self.run["rules"] = rules_of(plan)
         self.run["verifier_model"] = plan.get("verifier_model")
+        if plan.get("scoped_until_final"):
+            self.run["verifications"]["mode"] = "scoped-until-final"
         short = self.budget_at_start()
         if short:
             return short
@@ -432,6 +440,8 @@ class Pipeline(RepairMixin):
             self.fix_history[wp] = self.fix_history.get(wp, []) + [by[wp]]
         waves = self.waves_of(by)
         by_wave = {w: sorted(wp for wp in by if self.plan["wave_of"][wp] == w) for w in waves}
+        if self.plan.get("scoped_until_final"):  # design 0097: every fix is verified in scope, not only this one's
+            self.scope_next = sorted(by)
         out = self.run_waves(waves, by_wave, by, opened)
         for wp in by:
             self.fix_count[wp] = self.fix_count.get(wp, 0) + 1
@@ -444,7 +454,11 @@ class Pipeline(RepairMixin):
         return out
 
     def note_retried(self, verification):
-        """Each phase verification passed only on its retry goes to a person (design 0076, issue 241)."""
+        """What a verification passed but a person should see: each phase that passed only on its retry (design 0076,
+        issue 241), and the run's test files that no suite runs (design 0097, issue 312)."""
+        unrun = verification.get("unrun_tests") if isinstance(verification, dict) else None
+        if isinstance(unrun, list):
+            self.unrun_pending = [unrun_item(unrun)] if unrun else []
         flaky = verification.get("flaky") if isinstance(verification, dict) else None
         for f in (f for f in flaky if isinstance(f, dict)) if isinstance(flaky, list) else []:
             item = {"type": "flaky test", "severity": "medium", "tier": "finish", "wp": None,
@@ -579,14 +593,16 @@ class Pipeline(RepairMixin):
         mode = "full" if full else "kept" if sources == {"standards-reviewer"} else "scoped"
         if mode == "full":
             guides = guides_sentence(self.plan.get("qa_guides") or [])
-            report = self.call("qa", "qa", render(self.prompts["qa"], guides=guides, rules=self.rules), "QA")
+            template, at_end = qa_texts(self.prompts["qa"], self.owes_full)
+            report = self.call("qa", "qa", render(template, guides=guides, rules=self.rules) + at_end, "QA")
         elif mode == "scoped":
             scope = sorted(self.fixed_since_qa)
             diffs = ", ".join(f".claude/state/runs/{wp}.fix-{n}.diff" for wp in scope
                               for n in range(self.fix_count_at_qa.get(wp, 0) + 1, self.fix_count.get(wp, 0) + 1))
+            template, at_end = qa_texts(self.prompts["qa_recheck"], self.owes_full)
             report = self.call("qa", "qa (re-check)", render(
-                self.prompts["qa_recheck"], wps=", ".join(scope), diffs=diffs, defects=compact(run["qa"]["defects"]),
-                rules=self.rules), "QA", resume=True)
+                template, wps=", ".join(scope), diffs=diffs, defects=compact(run["qa"]["defects"]),
+                rules=self.rules) + at_end, "QA", resume=True)
         if mode != "kept":
             if not report:
                 return None
@@ -607,7 +623,9 @@ class Pipeline(RepairMixin):
             if not any(x["phase"] == k["phase"] and x["line"] == k["line"] for x in run["qa_known_failures"]):
                 run["qa_known_failures"].append({"fix_cycle": run["fix_cycles"], **k})
         if triage["all_cleared"] and str(v.get("cmd")).startswith("verify --scope"):  # design 0063: confirm it
-            return "again", (self.full_verify() or {}).get("steps") or []
+            if not self.plan.get("scoped_until_final"):
+                return "again", (self.full_verify() or {}).get("steps") or []
+            self.owes_full = True  # design 0097: the full one runs at the end
         if triage["all_cleared"]:
             res = self.seq(["open-stage review", "callers"], "open-stage review")
             if not self.ok(self.step(res, 0)):
@@ -623,6 +641,9 @@ class Pipeline(RepairMixin):
         eligible = self.split_by_limit(defects)
         run["pending"] = self.pending_now()
         if not eligible:
+            if self.plan.get("docs"):
+                run["docs"] = {"skipped": docs_skip_reason([], (run["qa"] or {}).get("status"), run["pending"],
+                                                           self.blocking)}
             return "end", run
         stopped = self.side_repairs(run["verification"], eligible)  # design 0095
         if stopped:
@@ -677,20 +698,11 @@ class Pipeline(RepairMixin):
             self.qa_pending = baseline
             run["pending"] = self.pending_now()
             if not eligible:
-                impl = self.close_mechanical(impl)  # design 0062
-                run["detail"] = QA_NOT_RUN_DETAIL if qa_environment_blocked(qa) else run.get("detail")
-                run["result"] = ("REVIEW" if impl or qa["status"] == "BLOCKER"
-                                 or any(blocks(p, self.blocking) for p in run["pending"]) else "OK")
-                docs = self.docs_now(impl, qa["status"])
-                fin = self.close_seq([close_qa] + ((["codemap"] if plan.get("codemap") else []) + ["open-stage docs"] if docs else []),
-                               "close-stage qa")
-                if not self.ok(self.step(fin, 0)):
-                    return self.stop("qa", "files changed during the QA stage outside its zone")
-                if docs:
-                    self.document(fin["steps"][1:])
-                    if any(blocks(p, self.blocking) for p in run["pending"]):
-                        run["result"] = "REVIEW"
-                return run
+                kind, value = self.end_run(self.close_mechanical(impl), qa, close_qa)  # design 0062
+                if kind == "end":
+                    return value
+                post = value
+                continue
 
             first_wave = self.waves_of(self.group_by_wp(eligible))[0]
             fin = self.close_seq([close_qa, f"open-stage {first_wave}"], "close-stage qa")

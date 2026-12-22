@@ -4,6 +4,7 @@ the agents' permissions, and the shipped-content history maintainers publish.
 import fnmatch
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -21,7 +22,7 @@ INSTALL_BIN = ("agentic core manifest_check repo_scan verification stage install
                "quality compat waiting pipeline pipeline_parts brief upgrade doctor plan_picture findings reports "
                "workflow_usage command_log outputs shell_writes idle pipeline_repair inline_code receipt debt "
                "mechanical gate_guard run_history pins_scan units_scan plan_rules upgrade_notes lint_scan "
-               "plan_text")
+               "plan_text scoping unrun_scan")
 INSTALL_GLOBS = [f".claude/bin/{name}.py" for name in INSTALL_BIN.split()] + [
     ".claude/agents/*.md",
     ".claude/commands/*.md",
@@ -155,12 +156,16 @@ def install(target, force=False, dry_run=False, allow_dirty=False):
 
 UPDATE_STEPS = (["validate", "--finished"], ["quality"])  # what an update checks in the target (design 0088)
 UPDATE_TAIL = 20  # the lines of a failed step shown
+NOT_COMPARED = "  not compared with the version before: no earlier flow could run this step here"
+UNUSABLE_RE = re.compile(r"^(?:Usage:|Uso:|Traceback \(most recent call last\))", re.M)
 
 
 def update(target, allow_dirty=False):
     """Design 0088 (issue 285): install (or upgrade) the flow in TARGET, then validate its plan as finished and run the
     strict quality check there, with this flow (as install's own check). Nothing is committed. Returns 0 when every
-    step passed."""
+    step passed. Design 0097 (issue 300): the target's own flow runs the same steps first, so each line of a failure
+    says whether it was already there."""
+    before = _steps_before(target.resolve())
     install(target, allow_dirty=allow_dirty)
     target, failed = target.resolve(), None
     for step in UPDATE_STEPS:
@@ -168,18 +173,43 @@ def update(target, allow_dirty=False):
         if step[0] == "validate" and not (target / "architecture.md").exists():
             print(f"update: {name}: skipped (no architecture.md)")
             continue
-        r = subprocess.run([sys.executable, str(ENTRY), *step], cwd=target,  # the new flow, not a kept old entry
-                           capture_output=True, text=True, encoding="utf-8", errors="replace",
-                           env=dict(os.environ, CLAUDE_PROJECT_DIR=str(target)))
+        r = _run_step(ENTRY, step, target)  # the new flow, not a kept old entry
         out = (r.stdout + r.stderr).strip().splitlines()
         finished = sum(x.startswith("warning: finished plan: ") for x in out)
         extra = f" ({finished} finished-plan warning{'s' * (finished > 1)})" if finished else ""
         print(f"update: {name}: OK{extra}" if r.returncode == 0 else f"update: {name}: FAILED")
         if r.returncode:
-            print("\n".join(f"  {x}" for x in out[-UPDATE_TAIL:]))
+            print("\n".join(_marked(out[-UPDATE_TAIL:], before.get(name))))
             failed = failed or name
     print(f"UPDATE: FAILED: {failed}" if failed else "UPDATE: OK (nothing committed)")
     return 1 if failed else 0
+
+def _run_step(entry, step, target, **env):
+    return subprocess.run([sys.executable, str(entry), *step], cwd=target, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace",
+                          env=dict(os.environ, CLAUDE_PROJECT_DIR=str(target), **env))
+
+
+def _steps_before(target):
+    """{step name: the lines its run printed} with the flow the target has now, before the install; a step it could not
+    run is left out. It writes nothing there."""
+    entry, found = target / ".claude/bin/agentic.py", {}
+    if not entry.is_file():
+        return found
+    for step in UPDATE_STEPS:
+        r = _run_step(entry, step, target, PYTHONDONTWRITEBYTECODE="1")
+        if not UNUSABLE_RE.search(r.stdout + "\n" + r.stderr):
+            found[" ".join(step)] = {x.strip() for x in (r.stdout + r.stderr).splitlines()}
+    return found
+
+
+def _marked(lines, before):
+    """The lines of a failed step, each marked as already there or new against the lines printed before the update."""
+    if before is None:
+        return [f"  {x}" for x in lines] + [NOT_COMPARED]
+    marks = {True: "[already there]", False: "[new with this version]"}
+    return [f"  {x}" if x.startswith("{") else f"  {marks[x.strip() in before]} {x}" for x in lines]
+
 
 def install_plan(target, upgrade, force):
     """What install would do: the record, the history, the files to ship and how each is classified, the removals."""

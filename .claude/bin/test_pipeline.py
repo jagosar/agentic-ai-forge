@@ -198,6 +198,7 @@ def summarize(result, state):
                                 for r in result.get("qa_test_repairs") or []],
             "at_test_repairs": result.get("at_test_repairs") or [],
             "docs_skipped": (result.get("docs") or {}).get("skipped"),  # design 0095
+            "verifications": result.get("verifications"),  # design 0097
             "mechanical_closed": [p.get("type") for p in result.get("mechanical_closed") or []],
             "gate_timeouts": result.get("gate_timeouts") or [],
             "environment_retries": [{"cmd": r["cmd"], "exit_code": r["exit_code"]}
@@ -265,7 +266,7 @@ class ConformanceTests(unittest.TestCase):
                         "agent_calls", "models", "re_review", "qa_passes", "acceptance_repairs", "review_wps",
                         "test_file_repairs", "flaky_claims", "relaunch", "verifier_model",
                         "qa_test_repairs", "mechanical_closed", "at_test_repairs", "review_diffs_read",
-                        "docs_skipped")
+                        "docs_skipped", "verifications")
                 for key in keys:
                     self.assertEqual(mine[key], theirs[key], key)
                 self.assertEqual(mine["prompts"], theirs["prompts"], "the agents must receive the same prompts")

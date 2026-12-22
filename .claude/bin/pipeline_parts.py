@@ -39,6 +39,24 @@ def guides_sentence(paths):
     return GUIDES_SENTENCE.format(paths=", ".join(paths)) if paths else ""
 
 
+# Design 0097 (issue 326): while the run owes its one full verification, QA does not run the whole suite either.
+SUITE_AGAIN = " and the full suite again"
+QA_AT_END = (" This run verifies the whole project once, at its end: do not run the full suite now, whatever your "
+             "instructions say. Run the tests in your zone and those of the packages named above, if any.")
+NOT_VERIFIED_WHOLE = "the last fix was verified in scope only: the full verification did not run"
+
+
+def qa_texts(template, owed):
+    """(the QA prompt's template, what goes after the prompt): with no full suite while a full verification is owed."""
+    return (template.replace(SUITE_AGAIN, ""), QA_AT_END) if owed else (template, "")
+
+
+def unrun_item(files):
+    """Design 0097 (issue 312): the pending item, never blocking, of the run's test files that no report mentions."""
+    return {"type": "tests never run", "files": files, "problem": "no test of these new files appears in the reports "
+            "of verify.tests or of the acceptance command: no suite runs them, or their names differ"}
+
+
 def brief(ident):
     """Where `agentic.py briefs` writes the slice of architecture.md an agent reads."""
     return f".claude/state/briefs/{ident}.md"

@@ -738,6 +738,7 @@ const summarize = ({ result, calls, gates, gateCalls }) => {
     qa_test_repairs: (result.qa_test_repairs || []).map(r => ({ files: r.files, status: r.status })),
     at_test_repairs: result.at_test_repairs || [],
     docs_skipped: (result.docs || {}).skipped || null,  // design 0095
+    verifications: result.verifications || null,  // design 0097
     mechanical_closed: (result.mechanical_closed || []).map(p => p.type),
     qa_known_failures: result.qa_known_failures || [],
     gate_timeouts: result.gate_timeouts || [],
