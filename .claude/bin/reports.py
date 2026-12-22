@@ -63,12 +63,24 @@ def clear_report(manifest, key):
 
 # Design 0097 (issue 324): what marks the line of a message that says what failed.
 MARKER_RE = re.compile(r"--- FAIL|^\s*FAIL\b|panic:|Error|error:|[Ee]xpected")
+# Design 0099: only a line that names what failed (a runner inside the case) stands for the first one. One that
+# describes values ("expected 7 but got a81f-17...") changes from run to run, and an old failure would look new.
+NAMED_RE = re.compile(r"^\s*(?:--- FAIL|FAIL\b|FAILED \S|ERROR: \w+ \(|ERROR [\w./\\-]+\.py\b|\[-\]|[✕✗×])|panic:")
+PYTEST_RE = re.compile(r"^((?:FAILED|ERROR) [^\s\[]+(?:\[.*?\](?= - |$))?) - .*$")  # its line, and the message it adds
+MESSAGE_FORM = 3  # how a baseline's lines were chosen: one of another form is compared phase by phase
 
 
 def _message(node):
-    """The informative line of a failure: its first one, unless only a later line holds a failure marker."""
+    """The informative line of a failure: its first one, unless it says nothing and a later one names what failed."""
     lines = _message_lines(node)
-    return next((x for x in lines if MARKER_RE.search(x)), lines[0] if lines else "")
+    if not lines or MARKER_RE.search(lines[0]) and not NAMED_RE.search(lines[0]):
+        return lines[0] if lines else ""
+    return next((_named(x) for x in lines if NAMED_RE.search(x)), lines[0])
+
+
+def _named(line):
+    """A line that names a failure, without the message pytest adds after the test's name."""
+    return PYTEST_RE.sub(r"\1", line)
 
 
 def _message_lines(node):
@@ -136,10 +148,10 @@ def _failing_cases(root):
 
 
 def known_lines(path):
-    """Design 0097 (issue 324): each failing case's line as failure_text writes it, once per marker line of its message,
-    so a baseline knows every failure a case holds and not only the one shown."""
-    return [line for test, case in _failing_cases(_root(path)) for x in _message_lines(case) if MARKER_RE.search(x)
-            for line in failure_text([dict(test, message=x)])]
+    """Design 0097 (issue 324): each failing case's line as failure_text writes it, once per line of its message that
+    names a failure, so a baseline knows every failure a case holds and not only the one shown."""
+    return [line for test, case in _failing_cases(_root(path)) for x in map(_named, _message_lines(case))
+            if NAMED_RE.search(x) for line in failure_text([dict(test, message=x)])]
 
 
 def all_names(path):

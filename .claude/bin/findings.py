@@ -235,7 +235,8 @@ def _original(f, wp, new_wp, paths, by_owner, unowned, mine):
 def split_by_owner(findings, owners, root):
     """One axis's confirmed findings, each with "fingerprint". Its `file` is read path by path. A finding whose wp
     owns none of its owned paths goes to the owner of the first one ("wp_from" keeps the reviewer's). Every other
-    package that owns a path of `file`, or whose files the evidence or fix names, gets a part in ascending id order,
+    package that owns a path of `file`, or whose files the fix names, gets a part in ascending id order; a fix that
+    names no package's file leaves it to the evidence (design 0099: the evidence also mentions callers and context),
     with that package's "wp", "file", "scope" and "split_from", no "line", and its own fingerprint (suffixed -2,
     -3 ... when taken). A finding with one path, on its owner, that names no other package is the same object."""
     owners = owners if isinstance(owners, dict) else {}
@@ -254,11 +255,13 @@ def split_by_owner(findings, owners, root):
             (by_owner.setdefault(o, []) if o else unowned).append(path)
         new_wp = next(iter(by_owner)) if by_owner and wp not in by_owner else wp
         low = _without_root(_text(f.get("evidence")) + "\n" + _text(f.get("fix")), root).translate(ASCII_LOWER)
+        fix = _without_root(_text(f.get("fix")), root).translate(ASCII_LOWER)
+        says = fix if any(_named(files, fix) for files in owners.values() if isinstance(files, list)) else low
         others = {}
         for o in sorted(owners):
             if o == new_wp or not isinstance(owners[o], list):
                 continue
-            files = sorted(set(by_owner.get(o, []) + _named(owners[o], low)))
+            files = sorted(set(by_owner.get(o, []) + _named(owners[o], says)))
             if files:
                 others[o] = files
         if new_wp == wp and not others and len(paths) <= 1:

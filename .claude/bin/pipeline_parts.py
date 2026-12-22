@@ -166,18 +166,43 @@ def is_flaky(report):
             and isinstance(blocker.get("options"), list) and bool(blocker["options"]))
 
 
-def wave_states(wp_ids, reports, fix_count=None):
+DONE_STATUSES = ("DONE", "DONE_WITH_CONCERNS")
+
+
+def handed_over(by_wp, wp_ids, reports, gone):
+    """Design 0099 (issue 332): {wp: [packages]} of the packages of a fix wave whose BLOCKED does not stop the run: each
+    defect they got is a part of a split finding, and a sibling part is with another package. `by_wp`: the cycle's
+    defects; `gone`: the packages of its earlier waves whose report was not DONE."""
+    mine = dict(zip(wp_ids, reports))
+
+    def can(wp):
+        return wp not in gone and (wp not in mine or (mine[wp] or {}).get("status") in DONE_STATUSES)
+
+    def sibling(wp, defect):
+        group = defect.get("split_from")
+        return group and next((o for o in sorted(by_wp) if o != wp and can(o) and any(
+            group in (d.get("split_from"), d.get("fingerprint")) for d in by_wp[o])), None)
+    found = {}
+    for wp, rep in mine.items():
+        if not rep or rep.get("status") != "BLOCKED" or (rep.get("blocker") or {}).get("in") in ("acceptance", "flaky"):
+            continue
+        to = [sibling(wp, d) for d in by_wp[wp]]
+        if to and all(to):
+            found[wp] = sorted(set(to))
+    return found
+
+
+def wave_states(wp_ids, reports, fix_count=None, handed=()):
     """The close-stage marks of a wave. DONE and DONE_WITH_CONCERNS are done; no report is error; anything else
     (NEEDS_CONTEXT after its re-dispatch, BLOCKED, or a status outside the schema) is a blocker. In a fix wave
     (fix_count given) each mark carries the attempt in this run, @N, which names the diff the next attempt reads,
-    and a flaky claim with evidence is done (design 0049)."""
-    done = ("DONE", "DONE_WITH_CONCERNS")
-
-    def mark(rep):
+    and a flaky claim with evidence is done (design 0049), as is a package in `handed` (design 0099)."""
+    def mark(wp, rep):
         if not rep:
             return "error"
-        return "done" if rep.get("status") in done or (fix_count is not None and is_flaky(rep)) else "blocker"
-    return [f"{wp}={mark(rep)}" + ("" if fix_count is None else f"@{fix_count.get(wp, 0) + 1}")
+        passed = rep.get("status") in DONE_STATUSES or wp in handed or (fix_count is not None and is_flaky(rep))
+        return "done" if passed else "blocker"
+    return [f"{wp}={mark(wp, rep)}" + ("" if fix_count is None else f"@{fix_count.get(wp, 0) + 1}")
             for wp, rep in zip(wp_ids, reports)]
 
 

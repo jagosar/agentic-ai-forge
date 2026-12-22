@@ -15,10 +15,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from core import (  # noqa: E402
     ARCHIVE_DIR, BASELINE, CLAIMS, GATE, GATE_MAX_DENIALS, GATE_MAX_LINES, GATE_STATUSES, GATE_TIMEOUT_S,
-    ARCH, HOOK_SEEN, LEDGER_STATES, ManifestError, PROTECTED_CONFIG_RE, ROOT, RUN_FILES, SECRET_RES, SKIP_MARKER_RE,
-    STATE,
-    TEST_PATH_RE, WP_ID_RE, ZONE_GATE_STATUSES, at_entity, codemap_path, die, docs_entity, entities,
-    flow_path_refused, ignored,
+    ARCH, HOOK_SEEN, LEDGER_STATES, ManifestError, OWN_TESTS, PROTECTED_CONFIG_RE, ROOT, RUN_FILES, SECRET_RES,
+    SKIP_MARKER_RE, STATE, TEST_PATH_RE, WP_ID_RE, ZONE_GATE_STATUSES, at_entity, codemap_path, die, docs_entity,
+    entities, flow_path_refused, ignored,
     ledger_read, ledger_stage, ledger_update, load_manifest, locked_json, owns, qa_entity,
     review_entity, shortcut_problems, sibling, stage_of, wps
 )
@@ -234,6 +233,7 @@ def check_stage(manifest, label):
             owned.append((path, owner))
         else:
             violations.append(path)
+    remember_tests([path for path, _ in owned])
     for oid, files in report.items():
         print(f"{oid}: {len(files)} file(s) changed" + (": " + ", ".join(files) if files else ""))
     ok = True
@@ -329,6 +329,16 @@ def write_run_files(files):
     STATE.mkdir(parents=True, exist_ok=True)
     RUN_FILES.write_text(json.dumps({"plan": plan_hash(), "run": command_log.run_id(), "files": files}),
                          encoding="utf-8")
+    remember_tests(files)
+
+def remember_tests(files):
+    """Design 0098 (issue 330): adds to the plan's own tests the ones its run wrote, for validate."""
+    from pins_scan import own_tests, plan_title  # here, not above: the hook loads this module, not that one
+    kept = sorted(f for f in own_tests() | set(files) if (ROOT / f).is_file())
+    try:
+        OWN_TESTS.write_text(json.dumps({"plan": plan_title(), "files": kept}), encoding="utf-8")
+    except OSError:
+        pass  # it costs a warning of validate, never the stage
 
 def record_run_files(manifest):
     """At the close of the acceptance stage (a repair's close too): the run's files, kept for the gate."""
@@ -339,6 +349,8 @@ def record_run_files(manifest):
 def show_run(shown, result):
     """What an agent sees of a command: how it ended, whether it was reused, and its failing lines."""
     how = "(reused)" if result["cached"] else f"({result['seconds']} s)"
+    if "waited" in result:
+        how = f"(shared with a run already going, waited {result['waited']} s)"
     print(f"$ {shown}  ->  exit {result['code']} {how}")
     failing = result["scan"][:GATE_MAX_LINES] if result["code"] != 0 else []
     for line in failing or result["tail"]:

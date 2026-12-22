@@ -336,7 +336,62 @@ class InformativeLineTests(unittest.TestCase):
                          "--- FAIL: TestX (0.1s)")
         self.assertEqual(self.message("AssertionError: 1 != 2\npanic: other"), "AssertionError: 1 != 2")
         self.assertEqual(self.message("first\nsecond"), "first")
-        self.assertEqual(self.message("the route is wrong\nExpected: 200"), "Expected: 200")
+        for line in ("FAIL: test_x (mod.Case)", "ERROR: test_x (mod.Case)", "FAILED t.py::test_x - boom",
+                     "  [-] returns 3 12ms", "  ✕ opens the link", "panic: nil map"):
+            with self.subTest(line=line):
+                self.assertEqual(self.message("? pkg [no test files]\n" + line), line.strip().split(" - ")[0])
+
+    def test_a_pytest_line_is_shown_without_its_message(self):
+        for line, shown in (("FAILED t.py::test_a[x y] - assert 7 == a81f", "FAILED t.py::test_a[x y]"),
+                            ("FAILED t.py::test_a[a - b] - assert 7", "FAILED t.py::test_a[a - b]"),
+                            ("ERROR tests/b.py - ImportError: y", "ERROR tests/b.py"),
+                            ("ERROR t.py::test_a - fixture 'db' not found", "ERROR t.py::test_a")):
+            with self.subTest(line=line):
+                self.assertEqual(self.message("exit status 1\n" + line), shown)
+
+    def test_a_first_line_from_pytest_is_shown_without_its_message_too(self):
+        for line, shown in (("FAILED t.py::b - AssertionError: 7 != a81f", "FAILED t.py::b"),
+                            ("ERROR tests/b.py - ImportError: y", "ERROR tests/b.py"),
+                            ("ERROR db - Error: timeout", "ERROR db - Error: timeout")):
+            with self.subTest(line=line):
+                self.assertEqual(self.message(line), shown)
+
+    def test_a_pytest_first_line_that_already_failed_stays_a_pre_existing_failure(self):
+        suite = ("import sys\nbody = open('fails.txt').read()\n"
+                 "open('t.xml', 'w').write('<testsuite><testcase name=\"gate\"><failure>' + body"
+                 " + '</failure></testcase></testsuite>')\nsys.exit(1)\n")
+        repo = temp_repo(self, dict(MANIFEST, verify={"tests": f"{PY} suite.py"}, reports={"tests": "t.xml"}))
+        repo.write("suite.py", suite)
+        repo.write("acc.py", "print('1 passed')\n")
+        repo.write("fails.txt", "FAILED t.py::a - AssertionError: x\nFAILED t.py::b - AssertionError: 7 != a81f")
+        repo.run("baseline")
+        for fails, status in (("FAILED t.py::b - AssertionError: 7 != a81f", "pre-existing failure"),
+                              ("FAILED t.py::b - AssertionError: 7 != c93d", "pre-existing failure"),
+                              ("FAILED t.py::new - AssertionError: x", "regression")):
+            with self.subTest(fails=fails):
+                repo.write("fails.txt", fails)
+                out = json.loads(repo.run("verify").stdout.strip().splitlines()[-1])
+                self.assertEqual({p["name"]: p.get("status") for p in out["phases"]}["tests"], status)
+
+    def test_a_later_line_that_only_describes_values_does_not_replace_the_first(self):
+        """Design 0099: such a line often holds an id or a date, and made an old failure look new."""
+        for line in ("Expected: 200", "expected id 7 but got a81f-1700000001", "Error: request 91c3 timed out",
+                     "ERROR 2026-12-22 connection a81f lost", "AssertionError: 1 != 2"):
+            with self.subTest(line=line):
+                self.assertEqual(self.message("order total is wrong\n" + line), "order total is wrong")
+
+    def test_an_old_failure_whose_values_change_stays_a_pre_existing_one(self):
+        suite = ("n = open('n.txt').read()\nopen('t.xml', 'w').write('<testsuite><testcase name=\"total\"><failure>"
+                 "order total is wrong\\nexpected id 7 but got a81f-' + n + '</failure></testcase></testsuite>')\n"
+                 "raise SystemExit(1)\n")
+        repo = temp_repo(self, dict(MANIFEST, verify={"tests": f"{PY} suite.py"}, reports={"tests": "t.xml"}))
+        repo.write("suite.py", suite)
+        repo.write("acc.py", "print('1 passed')\n")
+        repo.write("n.txt", "1700000001")
+        repo.run("baseline")
+        repo.write("n.txt", "1700009999")
+        out = json.loads(repo.run("verify").stdout.strip().splitlines()[-1])
+        self.assertEqual({p["name"]: p.get("status") for p in out["phases"]}["tests"], "pre-existing failure")
 
     def test_ac_006_an_old_baseline_is_compared_by_phase(self):
         def phase():
@@ -345,7 +400,11 @@ class InformativeLineTests(unittest.TestCase):
         ph = phase()
         verification._classify(ph, old)
         self.assertEqual(ph["status"], "pre-existing failure")
-        old["tests"]["message_form"] = 2
+        old["tests"]["message_form"] = 2  # 2.41.0's: it kept other lines
+        ph = phase()
+        verification._classify(ph, old)
+        self.assertEqual(ph["status"], "pre-existing failure")
+        old["tests"]["message_form"] = reports.MESSAGE_FORM
         ph = phase()
         verification._classify(ph, old)
         self.assertEqual(ph["status"], "regression")

@@ -3,10 +3,11 @@ changes, or an old value the plan declares in pins.literals. A hit in a test no 
 pins.untouched, or the plan is refused: an old test that pins what the cycle changes stops the run otherwise.
 It imports core, plan_rules (design 0079: a plan older than the rule only warns) and the standard library.
 """
+import json
 import re
 import subprocess
 
-from core import ROOT, TEST_PATH_RE, at_entity, owns, qa_entity, source_files
+from core import ARCH, OWN_TESTS, ROOT, TEST_PATH_RE, at_entity, owns, qa_entity, source_files
 from plan_rules import NO_VERSION, RULES_SINCE, version_errors, written_before  # noqa: F401 - version_errors
 
 PIN_CODE_SUFFIXES = (".py", ".pyi", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".svelte", ".vue", ".go", ".rs",
@@ -59,6 +60,37 @@ def in_head():
     except OSError:
         return None
     return set(r.stdout.decode("utf-8", "replace").split("\0")) - {""} if r.returncode == 0 else None
+
+
+def plan_title():
+    """The first line of architecture.md: an amended plan keeps it, a new plan has its own."""
+    try:
+        return ARCH.read_text(encoding="utf-8").split("\n", 1)[0].strip()
+    except OSError:
+        return None
+
+
+def own_tests():
+    """The files the runs of this plan wrote (design 0098, issue 330); empty for another plan's record or a broken
+    one."""
+    try:
+        found = json.loads(OWN_TESTS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    mine = isinstance(found, dict) and found.get("plan") == plan_title() and isinstance(found.get("files"), list)
+    return {f for f in found["files"] if isinstance(f, str)} if mine else set()
+
+
+def before_run(rel, own):
+    """The text a test file had before this cycle's run: HEAD's for a file a run wrote ("" when HEAD has none), else the
+    one on disk; None when it cannot be read."""
+    if rel not in own:
+        return _read(rel)
+    try:
+        r = subprocess.run(["git", "show", f"HEAD:./{rel}"], cwd=ROOT, capture_output=True)
+    except OSError:
+        return ""
+    return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else ""
 
 
 def _read(rel):

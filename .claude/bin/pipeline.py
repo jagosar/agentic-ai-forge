@@ -86,7 +86,9 @@ class Pipeline(RepairMixin):
                     "environment_retries": [], "qa_passes": [], "acceptance_repairs": [], "qa_known_failures": [],
                     "gate_timeouts": [], "test_file_repairs": [], "flaky_claims": [], "verifier_model": None,
                     "qa_test_repairs": [], "mechanical_closed": [], "at_test_repairs": [],
-                    "verifications": {"mode": "full", "full": 0, "scoped": 0}}
+                    "verifications": {"mode": "full", "full": 0, "scoped": 0},
+                    "handed_over": [], "review_cost": {"groups": [], "calls": 0}}
+        self.not_done = set()  # the packages of this fix cycle whose report was not DONE (design 0099)
 
     # ---------- utilities ----------
     def stop(self, stage, detail, **extra):
@@ -356,7 +358,8 @@ class Pipeline(RepairMixin):
             for item in untested_items(wp, rep):
                 if not any(pending_key(p) == pending_key(item) for p in self.concern_pending):
                     self.concern_pending.append(item)
-        marks = wave_states(wp_ids, reports, self.fix_count if defects_by_wp else None)
+        handed = self.hand_over(defects_by_wp, wp_ids, reports) if defects_by_wp else {}
+        marks = wave_states(wp_ids, reports, self.fix_count if defects_by_wp else None, handed)
         return f"close-stage {wave} {' '.join(marks)}{' --fix' if defects_by_wp else ''}"
 
     def attempt_options(self, wp):
@@ -438,6 +441,7 @@ class Pipeline(RepairMixin):
         by = self.group_by_wp(defects)
         for wp in by:
             self.fix_history[wp] = self.fix_history.get(wp, []) + [by[wp]]
+        self.not_done = set()
         waves = self.waves_of(by)
         by_wave = {w: sorted(wp for wp in by if self.plan["wave_of"][wp] == w) for w in waves}
         if self.plan.get("scoped_until_final"):  # design 0097: every fix is verified in scope, not only this one's
@@ -513,7 +517,10 @@ class Pipeline(RepairMixin):
 
     def review_stage(self, post):
         """The first review of the run is full; every later one re-reviews what the fixes since were meant to close."""
-        return self.re_review(post) if self.reviewed else self.review(post)
+        before = self.run["agent_calls"]
+        out = self.re_review(post) if self.reviewed else self.review(post)
+        self.run["review_cost"]["calls"] += self.run["agent_calls"] - before  # design 0099, issue 334
+        return out
 
     def reviewed_now(self, by_axis):
         """What the next review starts from: these confirmed findings, and no package fixed since."""

@@ -155,16 +155,17 @@ FINGERPRINT_IN_PROMPT = re.compile(r'"fingerprint":"(F[0-9a-f]{8}(?:-\d+)?)"')
 
 def re_review(decl, state, agent_type, prompt):
     """A re-review report: the declared entry of this call (the last one repeats; default ADDRESSED) gives one verdict
-    to every fingerprint of the prompt, or none when its verdict is null; a null entry is no report."""
+    to every fingerprint of the prompt, or none when its verdict is null; `verdicts` gives one per fingerprint, in order
+    (the last one repeats); a null entry is no report."""
     n = state["re_reviews"][agent_type] = state["re_reviews"].get(agent_type, 0) + 1
     entries = (decl.get("re_review") or {}).get(agent_type) or [{"verdict": "ADDRESSED"}]
     entry = entries[min(n, len(entries)) - 1]
     if entry is None:
         return None
-    verdict = entry.get("verdict")
-    verdicts = [] if verdict is None else [{"fingerprint": fp, "verdict": verdict, "evidence": "line 3"}
-                                           for fp in FINGERPRINT_IN_PROMPT.findall(prompt)]
-    return {"status": "FAIL" if verdict == "NOT_ADDRESSED" else "PASS", "verdicts": verdicts,
+    each = entry.get("verdicts") or [entry.get("verdict")]
+    verdicts = [{"fingerprint": fp, "verdict": each[min(i, len(each) - 1)], "evidence": "line 3"}
+                for i, fp in enumerate(FINGERPRINT_IN_PROMPT.findall(prompt)) if each[0] is not None]
+    return {"status": "FAIL" if "NOT_ADDRESSED" in each else "PASS", "verdicts": verdicts,
             "new_findings": entry.get("new_findings") or [], "not_checked": []}
 
 
@@ -199,6 +200,7 @@ def summarize(result, state):
             "at_test_repairs": result.get("at_test_repairs") or [],
             "docs_skipped": (result.get("docs") or {}).get("skipped"),  # design 0095
             "verifications": result.get("verifications"),  # design 0097
+            "handed_over": result.get("handed_over"), "review_cost": result.get("review_cost"),  # design 0099
             "mechanical_closed": [p.get("type") for p in result.get("mechanical_closed") or []],
             "gate_timeouts": result.get("gate_timeouts") or [],
             "environment_retries": [{"cmd": r["cmd"], "exit_code": r["exit_code"]}
@@ -266,7 +268,7 @@ class ConformanceTests(unittest.TestCase):
                         "agent_calls", "models", "re_review", "qa_passes", "acceptance_repairs", "review_wps",
                         "test_file_repairs", "flaky_claims", "relaunch", "verifier_model",
                         "qa_test_repairs", "mechanical_closed", "at_test_repairs", "review_diffs_read",
-                        "docs_skipped", "verifications")
+                        "docs_skipped", "verifications", "handed_over", "review_cost")
                 for key in keys:
                     self.assertEqual(mine[key], theirs[key], key)
                 self.assertEqual(mine["prompts"], theirs["prompts"], "the agents must receive the same prompts")

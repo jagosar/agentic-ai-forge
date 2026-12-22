@@ -15,7 +15,8 @@ from pipeline_parts import (
     diffs_read,     failure_path_item, group_suffix, merge_reviews, review_calls, review_groups, side_findings,
     AXES, AXIS_NAMES, LOST, RE_REVIEW_SCHEMA, REVIEW_SOURCES, WAVE_TAIL, VERIFY_HEAD, VERIFY_TAIL, acceptance_blocked,
     brief, compact,
-    lines_json, pending_key, render, qa_texts, NOT_VERIFIED_WHOLE
+    lines_json, pending_key, render, qa_texts, NOT_VERIFIED_WHOLE,
+    DONE_STATUSES, handed_over
 )
 
 AT_DIFF = ".claude/state/runs/AT.fix-1.diff"  # the test-author's changes, written by close-stage acceptance --fix
@@ -125,6 +126,8 @@ class RepairMixin:
         opened = lines_json(post[1]["output"]) if len(post) > 1 and post[1] else None
         diffs = [d for d in (opened or {}).get("diffs") or [] if isinstance(d, dict)]
         groups, seen = review_groups(diffs, self.most_groups()), {d.get("wp") for d in diffs}
+        self.run["review_cost"]["groups"] = [{"wps": len(g), "lines": sum(d.get("lines") or 0 for d in g)}
+                                             for g in groups]
         loose = {c["wp"] for c in concern_ids(self.concern_pending)} - seen  # no diff: the first group shows them
         calls = []
         for axis in ("reviewer", "standards-reviewer"):
@@ -315,6 +318,16 @@ class RepairMixin:
         if self.plan.get("docs") and not docs:
             run["docs"] = {"skipped": docs_skip_reason(impl, qa_status, run["pending"], self.blocking)}
         return docs
+
+    def hand_over(self, by_wp, wp_ids, reports):
+        """The packages of this fix wave whose blocked part a sibling's package has (design 0099), recorded."""
+        handed = handed_over(by_wp, wp_ids, reports, self.not_done)
+        self.not_done |= {wp for wp, r in zip(wp_ids, reports) if (r or {}).get("status") not in DONE_STATUSES}
+        self.run["handed_over"] += [{
+            "wp": wp, "to": to, "findings": [d.get("fingerprint") for d in by_wp[wp]],
+            "fix_cycle": self.run["fix_cycles"], "blocker": reports[wp_ids.index(wp)].get("blocker")}
+            for wp, to in handed.items()]
+        return handed
 
     def outcome(self, impl, qa):
         """Sets the run's result from what is left, and says whether the docs stage runs."""
