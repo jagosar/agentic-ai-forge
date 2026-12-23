@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -372,6 +373,8 @@ def show_run(shown, result):
     for line in failing or result["tail"]:
         print("  " + line)
 
+FLOW_BUILDS = "`agentic.py acceptance` builds it"  # design 0114: the end of a stale line, when it does
+
 def newest_file(entries):
     """(mtime, relative path) of the newest file under those entries (a folder ends in /), or None."""
     found = []
@@ -387,9 +390,25 @@ def newest_file(entries):
                 continue
     return max(found) if found else None
 
+def last_build(manifest):
+    """(what the flow's last build says of the output, whether the flow may build it): (None, False) with no record
+    (design 0114, issue 333)."""
+    if not (STATE / "build.json").exists():
+        return None, False
+    import build_output  # here, not above: the hook loads this module
+    return build_output.verdict(manifest), build_output.may_build(manifest)
+
+def being_built():
+    """Whether another package's `acceptance` is building the output now (design 0114)."""
+    if not (STATE / "build.json").exists():
+        return False
+    import build_output
+    return build_output.building()
+
 def stale_build(manifest):
     """Design 0065 (issue 230): the line saying the build output acceptance reads is older than its sources, or
-    None: no acceptance.build (or not a dict of lists), no source file, or an output at least as new."""
+    None: no acceptance.build (or not a dict of lists), no source file, or an output at least as new. A build of the
+    flow counts before the files' times (design 0114)."""
     build = at_entity(manifest).get("build")
     if not isinstance(build, dict) or not all(isinstance(build.get(k), list) for k in ("outputs", "sources")):
         return None
@@ -402,6 +421,14 @@ def stale_build(manifest):
     how = f"run the build ({command}) before acceptance." if not builder else (
         f"{builder['id']} builds it in wave {builder.get('wave')}: packages before that wave need not run acceptance; "
         f"after it, run the build ({command}) before acceptance.")
+    said, mine = last_build(manifest)
+    how = f"{FLOW_BUILDS} and runs." if mine else how
+    if said in ("failed", "old"):
+        why = "the last build of {} by the flow did not end well" if said == "failed" else \
+            "a source changed after the last build of {}"
+        return f"STALE BUILD: {why.format(', '.join(build['outputs']))}; {how}"
+    if said == "current":
+        return None
     if output is None:
         return f"STALE BUILD: no build output in {', '.join(build['outputs'])}; {how}"
     if source[0] > output[0]:
@@ -425,13 +452,25 @@ def agent_acceptance(manifest, whole=False):
     cmd = at_entity(manifest)["command"]
     if not cmd:
         die("The manifest has no 'acceptance' section.")
+    start = time.monotonic()
     stale = stale_build(manifest)
+    if stale and last_build(manifest)[1]:
+        import build_output
+        code = build_output.refresh(manifest, start)
+        if code == 124:
+            print("BUILD: timed out waiting for another package's build; run it again")
+            return code
+        stale = code and (stale_build(manifest) or stale)
     if stale:
         print(stale)
         return 3
     files = [] if whole else run_files(manifest)
     argv = acceptance_argv(manifest, files)
-    result = command_log.run_logged(manifest, "acceptance", argv or cmd, "agent")
+    result = command_log.run_logged(manifest, "acceptance", argv or cmd, "agent",
+                                    command_log.timeout_for(time.monotonic() - start))
+    if result["code"] and result.get("rebuilt"):
+        import build_output
+        result = build_output.judged_again(manifest, argv or cmd, start) or result
     show_run(command_log.display(argv) if argv else cmd, result)
     if argv:
         print(f"Scope: {len(files)} acceptance file(s) of this run; the whole suite runs at verification.")
@@ -477,6 +516,9 @@ def open_stage(manifest, label, only=None):
         marker.unlink(missing_ok=True)
     owners = sorted(o["id"] for o in stage_owners(manifest, label))
     if owners:
+        if (manifest.get("acceptance") or {}).get("build"):
+            import build_output  # here, not above: the hook loads this module
+            build_output.stage_opened(owners)
         gate_reset(owners)
         if label == "acceptance":
             write_run_files(*(run_record() or ([], [])))
@@ -487,6 +529,21 @@ def open_stage(manifest, label, only=None):
     said = {"diffs": diffs, "diffs_base": diff_base()} if owners and diffs else {}  # 0090; 0105: from which commit
     print(json.dumps({"stage": label, "owners": owners, **said}))
     sys.exit(0 if owners else 3)
+
+def judged_files(files):
+    """Those of a red close: an earlier run's file that still fails would hide a new test that already passes."""
+    carried = (run_record() or ([], []))[1]
+    return [f for f in files if f not in carried]
+
+def note_build(manifest, label, ok, new_run):
+    """Design 0114: at the good close of the builder's wave the flow may build its output; at a new run's, not yet."""
+    if not (manifest.get("acceptance") or {}).get("build"):
+        return
+    import build_output
+    if ok and label.isdigit():
+        build_output.wave_closed(manifest, label)
+    elif new_run:
+        build_output.run_started()
 
 def close_stage(manifest, label, items):
     """close-stage L ID=state[@N]... [--expect red|green] [--fix] [--amended]: ownership, states, acceptance and fix
@@ -532,14 +589,13 @@ def close_stage(manifest, label, items):
     files = record_run_files(manifest) if label == "acceptance" else []
     if expect:
         # wave 0 and the test-file repair (--fix, design 0064) run only this run's files; a plain green close, all
-        if expect == "red":  # an earlier run's file that still fails would hide a new test that already passes
-            carried = (run_record() or ([], []))[1]
-            files = [f for f in files if f not in carried]
+        files = judged_files(files) if expect == "red" else files
         argv = acceptance_argv(manifest, files) if expect == "red" or fix else None
         result = acceptance_result(manifest, expect, argv)
         scope = f" ({len(files)} acceptance file(s) of this run)" if argv else ""
         print(f"ACCEPTANCE ({expect}): {result['verdict']}{scope}")
         ok = ok and result["ok"]
+    note_build(manifest, label, ok, new_run=expect == "red" and not amended)
     if amended:  # design 0091: the rewritten files were judged; the gate goes back to the whole acceptance command
         RUN_FILES.unlink(missing_ok=True)
     gate = gate_line(marks)
@@ -677,7 +733,7 @@ def gate_check(owner_id, status):
         if unchanged_since_stage(manifest, owner_id):  # design 0068: nothing of the package changed since its stage
             return None
         stale = stale_build(manifest)
-        if stale and build_waits(manifest, owner_id):  # design 0074: the builder's wave is not over yet
+        if stale and (build_waits(manifest, owner_id) or being_built()):  # 0074: not the builder's turn yet; 0114
             return None
         if stale:  # design 0065: the tests would read an old build output
             gate_denials(lambda d: {**d, owner_id: {"denials": d.get(owner_id, {}).get("denials", 0) + 1,
@@ -685,8 +741,8 @@ def gate_check(owner_id, status):
             return [stale]
         argv = acceptance_argv(manifest, run_files(manifest))  # the run's tests; the whole suite is verify's
         result = command_log.run_logged(manifest, "acceptance", argv or cmd, f"gate:{owner_id}", GATE_TIMEOUT_S)
-        if result["code"] == 0 or result["code"] in (124, 126, 127):
-            return None
+        if result["code"] == 0 or result["code"] in (124, 126, 127) or result.get("rebuilt"):
+            return None  # rebuilt: the flow built the output under it (design 0114)
         own = own_failure(manifest, owner_id, result["scan"])
         if not own:
             return None

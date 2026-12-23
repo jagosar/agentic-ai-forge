@@ -205,11 +205,20 @@ def _append(line):
         pass
 
 
-def _replayable(entry, replay_failure):
+def _outputs_now(manifest):
+    """The signature of acceptance's build output, which git ignores and the tree's key misses; None with none declared
+    (design 0114)."""
+    if not (manifest.get("acceptance") or {}).get("build"):
+        return None
+    import build_output
+    return build_output.signature(manifest)
+
+
+def _replayable(entry, replay_failure, outputs):
     """The stored result this caller may be given, or None. A failure may come from load, the environment or a change
-    the key misses: it is run again, unless the caller asks for it (design 0069)."""
+    the key misses: it is run again, unless the caller asks for it (design 0069). Only over the build output it left."""
     hit = _stored(entry)
-    return hit if hit is not None and (hit["code"] == 0 or replay_failure) else None
+    return hit if hit is not None and (hit["code"] == 0 or replay_failure) and hit.get("outputs") == outputs else None
 
 
 @contextlib.contextmanager
@@ -250,7 +259,7 @@ def run_logged(manifest, key, cmd, by, timeout=None, replay_failure=False):
     cached = argv is not None and tree is not None and os.environ.get("AGENTIC_NO_CACHE") != "1"
     entry = _entry(key, argv, tree) if cached else None
     line = {"command": display(argv) if argv is not None else str(cmd), "tree": tree, "by": by}
-    hit = _replayable(entry, replay_failure) if entry else None
+    hit = _replayable(entry, replay_failure, _outputs_now(manifest)) if entry else None
     if hit is not None:
         _append({**line, "seconds": 0.0, "exit": hit["code"], "cached": True})
         return dict(hit, seconds=0.0, cached=True)
@@ -266,7 +275,7 @@ def run_logged(manifest, key, cmd, by, timeout=None, replay_failure=False):
             return run(timeout, entry.with_suffix(".last") if mine else None)
     with _turn(entry, _patience(line["command"], timeout)) as mine:
         waited = time.monotonic() - start
-        shared = _shared(entry, asked, replay_failure) if mine else None
+        shared = _shared(manifest, entry, asked, replay_failure) if mine else None
         left = round(timeout - waited)
         if shared is None and left >= 1:
             return run(left, entry.with_suffix(".last") if mine else None)
@@ -290,13 +299,13 @@ def _cut(why):
             "cached": False}
 
 
-def _shared(entry, asked, replay_failure):
+def _shared(manifest, entry, asked, replay_failure):
     """What an agent that waited takes: the run that ended after it asked, a failure too, or a pass stored meanwhile."""
     last = _stored(entry.with_suffix(".last"))
     ended = last.pop("ended", None) if last else None
     if isinstance(ended, (int, float)) and ended >= asked:
         return last
-    return _replayable(entry, replay_failure)
+    return _replayable(entry, replay_failure, _outputs_now(manifest))
 
 
 def _refusals(lines):
@@ -323,7 +332,7 @@ def _run_once(manifest, key, cmd, timeout, entry, last, line):
     cache when the tree stood still) and logs it."""
     import verification
     clear_report(manifest, key)
-    lines = []
+    lines, start = [], time.time()
     code, tail = verification.run_command(cmd, timeout=timeout, scan=lines)
     ended, seconds = time.time(), round(verification.last_seconds, 2)
     scan, report = verification.scan_lines(manifest, key, lines)
@@ -332,13 +341,31 @@ def _run_once(manifest, key, cmd, timeout, entry, last, line):
     if policy_refused(code, [*lines, *tail], ran_any(manifest, key)):  # it blames nobody, as one that never started
         code = 126
         result.update(code=code, tail=[*tail, POLICY_REFUSED], scan=[])
+    result.update(_build_marks(manifest, key, start))
     if last and code != 124:  # cut at its own limit, which may be shorter than a waiting caller's
         _store(last, dict(result, ended=ended))
-    if entry and code not in NOT_STORED and tree_key() == line["tree"]:  # the tree it started on
+    if entry and code not in NOT_STORED and "rebuilt" not in result and tree_key() == line["tree"]:  # its own tree
         _store(entry, result)
     before = {"passed_before": True} if line["by"] in VERIFIED_BY and _passed_key(line) in _passed_before() else {}
     _append({**line, "seconds": seconds, "exit": code, "cached": False, **before})
     return dict(result, seconds=seconds, cached=False)
+
+
+def _build_marks(manifest, key, start):
+    """What a result says of acceptance's build output (design 0114): the one it ended with and, when the flow built it
+    while the command ran, `rebuilt`: it may have read half of one. {} with none declared."""
+    outputs = _outputs_now(manifest)
+    if outputs is None:
+        return {}
+    import build_output
+    return {"outputs": outputs, **({"rebuilt": True} if key != "build" and build_output.ran_since(start) else {})}
+
+
+def run_fresh(manifest, key, cmd, by, timeout):
+    """Runs a manifest command for real: neither replayed, nor stored, nor shared; logged as any run."""
+    argv = _argv(cmd)
+    line = {"command": display(argv) if argv is not None else str(cmd), "tree": tree_key(), "by": by}
+    return _run_once(manifest, key, cmd, timeout, None, None, line) if timeout > 0 else _cut(NO_TIME_LEFT)
 
 
 # ---------- what an earlier run had already verified (design 0098, issue 250): measured, never reused ----------

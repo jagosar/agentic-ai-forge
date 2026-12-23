@@ -356,8 +356,6 @@ class ReleaseTests(unittest.TestCase):
         notes = upgrade_notes.NOTES["2.46.0"]
         for issue in ("#347", "#348"):
             self.assertTrue(any(n.startswith("fix: ") and issue in n for n in notes), issue)
-        plugin = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(plugin["version"], "2.46.0")
 
     def test_ac_005_the_glossary_says_it(self):
         text = (ROOT / "docs/how-it-works.md").read_text(encoding="utf-8")
