@@ -85,7 +85,7 @@ def stamp(result, run=None):
 
 def record(result, engine=None):
     """Appends the result's history line to HISTORY, creating its folder; an OSError is ignored. Then writes the
-    feedback report (design 0101), and returns its path or None."""
+    feedback report (design 0101), and returns its path or None. The fallback's record then offers it at a terminal."""
     import feedback
     import stage
     timings = result.get("timings") if isinstance(result.get("timings"), dict) else {}
@@ -103,7 +103,11 @@ def record(result, engine=None):
         keep_result(result)
     except OSError:
         pass
-    return feedback.record(result, engine or "native")
+    path = feedback.record(result, engine or "native")
+    if engine == "fallback" and path:  # design 0106: a person at the terminal gets the offer /implement makes
+        import feedback_issue
+        feedback_issue.terminal_offer()
+    return path
 
 
 def keep_result(result):

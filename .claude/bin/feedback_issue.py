@@ -5,6 +5,7 @@ person sends it, with their own account.
 import json
 import os
 import re
+import sys
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
@@ -247,9 +248,10 @@ QUESTION = (
     f"Keep the answer with `{COMMAND} --allow yes` or `{COMMAND} --allow never`.")
 
 
-def _offer_text(text, url):
+def _offer_text(text, url, known=()):
     return "\n".join([
         "This run stopped, or the one before it died. You can report it to the flow's maintainers:", "", text, "",
+        *known, *([""] if known else []),
         f"Where it goes: a public issue of {REPOSITORY}, with your GitHub account.",
         "Opening the link hands this text to GitHub's form; it is published only when you press Submit. "
         "The flow sends nothing itself, and cannot know whether you did.", "", url, "",
@@ -266,6 +268,9 @@ def offer(now=None):
         report = None
     if not worth(report, choice, now):
         return ""
+    known = _known(report)
+    if any(k["advice"] == "upgrade" for k in known[0]):  # from before a fix this flow knows: nothing to report
+        return "\n".join(known[1])
     if state == "ask":
         return QUESTION
     fields = public(report)
@@ -274,7 +279,37 @@ def offer(now=None):
         return ""
     row = {"kind": subject(report), "flow_version": report.get("flow_version"), "at": now.isoformat()}
     _keep({**choice, "offered": (choice["offered"] + [row])[-OFFERS_KEPT:]})
-    return _offer_text(render(fields), url)
+    return _offer_text(render(fields), url, known[1])
+
+
+def _known(report):
+    """(items, sentences) of what is known of a report's kind (design 0106); empty when the file cannot be used."""
+    import known_problems
+    try:
+        entries, kind, version = known_problems.load(), report.get("kind"), report.get("flow_version")
+        return known_problems.known(kind, version, entries), known_problems.lines(kind, version, entries)
+    except (OSError, ValueError, TypeError, KeyError):
+        return [], []
+
+
+def attended(environ=None, stdin=None, stdout=None):
+    """Whether a person is at the terminal: both streams are one, and CI is not set."""
+    environ = os.environ if environ is None else environ
+    streams = (sys.stdin if stdin is None else stdin, sys.stdout if stdout is None else stdout)
+    try:
+        return not environ.get("CI") and all(callable(getattr(s, "isatty", None)) and s.isatty() for s in streams)
+    except (OSError, ValueError):  # a closed stream
+        return False
+
+
+def terminal_offer():
+    """Prints the offer at the end of a fallback run a person started (design 0106). Never raises."""
+    try:
+        text = offer() if attended() else ""
+        if text:
+            print(text)
+    except (OSError, ValueError):
+        pass
 
 
 def command(args, stdin):
@@ -283,7 +318,9 @@ def command(args, stdin):
         return offer(), 0
     if args == ["--check"]:
         verdict, fields = read_issue(stdin())
-        return json.dumps({"verdict": verdict, **({"fields": fields} if fields else {})}), 3 if verdict == "bad" else 0
+        known = _known(fields)[0] if fields else []
+        answer = {"verdict": verdict, **({"fields": fields} if fields else {}), **({"known": known} if known else {})}
+        return json.dumps(answer), 3 if verdict == "bad" else 0
     if args in (["--allow", "yes"], ["--allow", "never"]):
         kept = allow(args[1])
         return (f"Kept: {args[1]}.", 0) if kept else (f"The answer could not be kept in {CHOICE.name}.", 1)

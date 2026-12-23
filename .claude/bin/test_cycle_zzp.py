@@ -76,7 +76,7 @@ class WholeTests(unittest.TestCase):
         self.assertEqual(whole(f"{NAV}:3 and api/src/x.ts"), f"{NAV}:3 and api/src/x.ts", "whole paths stay")
 
     def test_ac_002_no_list_of_files_does_not_raise(self):
-        with mock.patch.object(path_forms, "repo_files", side_effect=OSError("no git")):
+        with mock.patch.object(path_forms, "_repo_index", side_effect=OSError("no git")):
             self.assertEqual(path_forms.whole("./src/a.py:3", ["src/a.py"]), "src/a.py:3")
         self.assertEqual(whole("src\\ui\\x.ts", files=[]), "src/ui/x.ts")
 
@@ -90,7 +90,9 @@ class ReaderTests(unittest.TestCase):
     """The four readers of a failure's text, in this process, against a list of files of their own."""
 
     def setUp(self):
-        patcher = mock.patch.object(path_forms, "repo_files", lambda: FILES + ["qa/sub/test_q.py", "acceptance/t.py"])
+        # The index, not the list: it is kept for the process, and an earlier test may have filled it.
+        index = path_forms._by_name(FILES + ["qa/sub/test_q.py", "acceptance/t.py"])
+        patcher = mock.patch.object(path_forms, "_repo_index", lambda: index)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -116,6 +118,12 @@ class ReaderTests(unittest.TestCase):
                                 path_forms.owned(dict(WEB, qa={"files": ["qa/"]})))
         self.assertEqual(found.get("files"), ["qa/sub/test_q.py"])
         self.assertEqual(found.get("lines"), ["tests: FAILED qa/sub/test_q.py::test_one - Error"])
+
+    def test_ac_003_a_line_that_names_the_whole_path_is_kept_as_the_tool_wrote_it(self):
+        found = {}
+        line = "qa/sub/test_q.py: W605 error: invalid escape sequence '\\d' see https://example.invalid/rules"
+        verification.zone_lines(found, "lint", [line], ["qa/"], ["qa/"])
+        self.assertEqual(found.get("lines"), ["lint: " + line])
 
     def test_ac_003_a_lint_line_from_a_subfolder_reaches_its_side_repair(self):
         import pipeline_parts

@@ -115,7 +115,7 @@ The number follows SemVer, measured by what happens to a repo that upgrades. The
 
 Publish one release per lot, and at most one release a day. The exception: a fix for something that blocks a consumer repository ships as a PATCH right away.
 
-1. In the pull request, bump `version` in `.claude-plugin/plugin.json` (the version lives only there; the marketplace entry does not repeat it) and add its entry to `NOTES` in `.claude/bin/upgrade_notes.py`: what changed for projects, one sentence per change, each with its prefix. Those notes become the release's description. If the release adds its own `.claude/bin/test_acceptance_*.py`, move the previous release's unique checks into the unit suites and delete that file: only the current release's acceptance file may stay. Preview the notes with:
+1. In the pull request, bump `version` in `.claude-plugin/plugin.json` (the version lives only there; the marketplace entry does not repeat it) and add its entry to `NOTES` in `.claude/bin/upgrade_notes.py`: what changed for projects, one sentence per change, each with its prefix. Those notes become the release's description. When the release fixes something that stopped runs, add it to `.claude/workflows/known-problems.json` (the kind of stop, the issue, `fixed` and the version); a test checks that a note of that version names the issue. If the release adds its own `.claude/bin/test_acceptance_*.py`, move the previous release's unique checks into the unit suites and delete that file: only the current release's acceptance file may stay. Preview the notes with:
 
    ```bash
    python3 .claude/bin/agentic.py release-notes

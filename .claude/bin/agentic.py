@@ -526,7 +526,8 @@ def cmd_feedback(args):
     report = feedback.last_report()
     if report is None:
         die("feedback: there is no feedback report yet; every saved run leaves one.")
-    print(json.dumps(report, ensure_ascii=False) if args else feedback.render(report))
+    print(json.dumps(report, ensure_ascii=False) if args
+          else feedback.render(report) + sibling("known_problems").text(report))
 
 
 def cmd_mechanical(args):

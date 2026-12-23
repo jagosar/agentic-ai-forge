@@ -5,6 +5,11 @@ from upgrade_notes_old import OLD
 NOTES = {
     **OLD,
     "2.46.0": [
+        "feat: every release carries its known problems (.claude/workflows/known-problems.json): `agentic.py "
+        "feedback` and the offer say when a cause of a stop is known or fixed, `feedback --check` gives a maintainer "
+        "the same, and an upgrade lists, under `fixed for you:`, what it fixes among the stops this repository had.",
+        "feat: a fallback run started by a person (`run-pipeline` at a terminal) ends with the feedback offer that "
+        "/implement makes; a run with no terminal, or with CI set, still leaves the local report only.",
         "fix: a failure that names a file relative to the folder the tool ran in, quoted with doubled backslashes or "
         "with ./ before it now finds the package that owns the file, when one file of the repository ends with that "
         "path; before, the run stopped with no suspect (#347).",

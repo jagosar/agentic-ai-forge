@@ -1,179 +1,201 @@
-# Architecture: a failure that names a file in another form of its path finds its owner, and the review diffs start at the commit the run began from (issues 347 and 348; agentic-flow 2.46.0, lot 1 of 7 of issue 352's delivery)
-Type: fix · Size: standard
+# Architecture: a file of known problems in every release, which the flow compares with a stop to say "a cause of this was fixed in X", and the feedback offer at the end of a fallback run started by a person (issue 352, lot 5's remainder; agentic-flow 2.46.0, lot 2 of 7)
+Type: feature · Size: standard
 
-Executed by hand by the maintainer, tests first: each test of `test_cycle_zzp.py` fails on main f4a2087, except those that guard what already works. Written with Fable 5.2, the model the user chose at the gate of 2b.
+Executed by hand by the maintainer, tests first: each test of `test_cycle_zzq.py` fails on release/2.46.0 at lot 1, except those that guard what already works. Written with Fable 5.2, the model the user chose for this delivery.
 
 ## 1. Goal
-- **#347:** a verification phase failed naming two files that two packages own, and `suspects` was empty, so the run stopped instead of going to a fix cycle. The type checker ran in a subfolder and printed the paths from there. Attribution looks for the whole path from the repository's root, so it found nothing. Two more forms fail in the same way: a path quoted as JSON, with doubled backslashes, and a path that starts with `./`.
-- **#348:** the per-package diffs the reviewers read are taken against `HEAD`. After a relaunch on work that is already committed they are all empty, the index is `[]` and the reviewers get no package diff.
-
-Reproduction: for #347, on main f4a2087, in `.claude/bin`:
-```
-python3 -c "import agentic; m={'work_packages':[{'id':'WP-06','files':['next/web/src/ui/SideNav.svelte']}]}; print(agentic.attribute(m, ['src\\\\ui\\\\SideNav.svelte:12:3 Error: Type']))"
-{}
-```
-The same call with `'{\"file\": \"next\\\\\\\\web\\\\\\\\src\\\\\\\\ui\\\\\\\\SideNav.svelte\"}'` (doubled backslashes) and with `./next/web/src/ui/SideNav.svelte` also prints `{}`. #348 is read in the code, not run: `stage.write_review_diffs` diffs `HEAD` against the working tree and skips an empty diff.
+The feedback report gives every stop a `kind`: its stage, its code and its failing phases, the same words in every version. Nothing tells the person who hits a stop that its cause is already known, or already fixed. From now on every release carries a file of known problems, each with the kind it shows as, its issue, its status and the version that fixed it; the flow compares it with a report wherever a report is shown, read or left behind by an upgrade. Also, a fallback run that a person starts in a terminal ends with the same offer `/implement` makes; a run with nobody in front of it still leaves the local report only.
 
 ## 2. Scope
 
 ### Included
-- `path_forms.py`, new: one function that turns a tool's output into text whose paths are whole paths from the root, and the list of the repository's files it needs.
-- Its use where a failure's text is matched against owned files: `verification.attribute`, `verification.zone_lines`, `stage.own_failure`, `scoping.scoped_selection`.
-- `run_base.py`, new: the commit a run began from, kept when the baseline runs, and its use in `stage.write_review_diffs`.
-- `upgrade_notes_old.py`, new: the notes of the versions before 2.12.0 move there, since `upgrade_notes.py` is at its limit of lines.
-- The version (2.46.0), its first notes, the budget and two sentences of `docs/how-it-works.md`.
+- `.claude/workflows/known-problems.json`, shipped with the flow, and `known_problems.py`, which reads and compares it.
+- Its four uses: `agentic.py feedback`, `feedback --offer`, `feedback --check` and the report of an install that upgrades.
+- The offer at the end of `run-pipeline` when a person is at the terminal.
+- A test that keeps the file true to the release notes; the guides.
 
 ### Excluded (non-goals)
-- Paths that differ in the case of a folder or a file name.
-- File names with brackets or parentheses (`[id]/page.tsx`, `(group)/x.ts`) printed from a subfolder: a path in a message is often wrapped in them, and the pattern cannot tell the two apart. `+` and `@` are read.
-- `lint_scan._relative` and `findings._without_root`: other readers of paths, with their own tests; they stay as they are.
-- Telling the reviewers in their prompt that no diff was written: with the run's base the index is empty only when no package file differs from it.
-- #349 and #350.
+- Any request to the network: a release's file knows the versions up to its own, so a fix can be named to a maintainer who reads a report, to a person whose last report is older than the flow they now have, and by the install that brings the fix. A flow cannot learn by itself that a later version exists, so it never tells its own user to upgrade.
+- A finer fingerprint than the kind: two causes can show as the same kind, and every sentence says "a cause of".
+- A new field in the public form of a report; reading the form's comment.
+- Changing `/implement`'s text: it already makes the offer after either engine.
 
 ## 3. Stack
-Python 3.9+ standard library and `unittest`; `git`. Node 18+ for `test_workflow.mjs`, which this lot does not change.
+Python 3.9+ standard library and `unittest`.
 
 ## 4. Repository structure
 ```
-.claude/bin/path_forms.py            WP-01  new
-.claude/bin/run_base.py              WP-01  new
-.claude/bin/upgrade_notes_old.py     WP-01  new: OLD, the notes before 2.12.0
-.claude/bin/upgrade_notes.py         WP-01  NOTES = {**OLD, ...} and the notes of 2.46.0
-.claude/bin/verification.py          WP-01  attribute and zone_lines read path_forms.whole
-.claude/bin/stage.py                 WP-01  own_failure reads path_forms.whole; write_review_diffs diffs from run_base.commit()
-.claude/bin/scoping.py               WP-01  scoped_selection reads path_forms.whole
-.claude/bin/agentic.py               WP-01  cmd_baseline records the run's base
-.claude/bin/installer.py             WP-01  INSTALL_BIN gets path_forms, run_base and upgrade_notes_old
-.claude-plugin/plugin.json           WP-01  version 2.46.0
-.claude/flow-budget.json             WP-01  code_lines as test_lean measures it, with its why
-docs/how-it-works.md                 WP-01  the glossary entries "Review diffs" and "`acs`"
-.claude/bin/test_cycle_zzp.py        AT
-.claude/flow-history.json            maintainer (last commit of the delivery)
-docs/architecture/0105-path-forms.md maintainer (archive copy), with its row in docs/architecture/README.md
+.claude/workflows/known-problems.json  WP-01  new
+.claude/bin/known_problems.py          WP-01  new
+.claude/bin/feedback_issue.py          WP-01  offer and --check use it; attended() and terminal_offer()
+.claude/bin/run_history.py             WP-01  record offers at a terminal when the engine is the fallback
+.claude/bin/agentic.py                 WP-01  the plain `feedback` adds the known lines
+.claude/bin/installer.py               WP-01  INSTALL_BIN; install_report lists the kept stops the upgrade fixes
+.claude/bin/upgrade_notes.py           WP-01  two notes of 2.46.0
+.claude/flow-budget.json               WP-01  code_lines, with its why
+docs/how-to/feedback.md                WP-01  "Known problems" and the fallback sentence
+docs/how-to/plugin.md                  WP-01  one sentence in step 1 of a release
+docs/how-it-works.md                   WP-01  the glossary entry "Feedback report"
+.claude/bin/test_cycle_zzq.py          AT
+docs/architecture/0106-known-problems.md  maintainer (archive copy), with its row in docs/architecture/README.md
 ```
 
 ## 4b. Existing code context
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| Attribution | `.claude/bin/verification.py:480-498` | backslashes to `/`, the root removed, then each owned path looked for whole, with a lookbehind that refuses `./` before it | read |
-| The other readers of a failure's paths | `.claude/bin/verification.py:763-770`, `.claude/bin/stage.py:606-619`, `.claude/bin/scoping.py:61-64` | the same two replacements, written again in each | read |
-| What a path looks like | `.claude/bin/verification.py:348` | `FINDING_PATH_RE` | read |
-| Removing the root whatever the case of its letters | `.claude/bin/findings.py:174-187` | `_without_root(text, root)`: ASCII-lowercased comparison; `receipt.py` imports it too | read |
-| The repository's files | `.claude/bin/core.py:386-395` | `source_files()`: git's tracked and untracked files that are not ignored, without dependency and build folders | read |
-| The review diffs | `.claude/bin/stage.py:574-592` | `git diff HEAD <tree> -- <files>` per package; an empty diff is skipped | read |
-| The tree of the working state | `.claude/bin/stage.py:77-93` | `git_tree()`, None without git | read |
-| Where a run that starts from nothing begins | `.claude/bin/agentic.py:371-372` | `cmd_baseline`; a relaunch with a start wave does not call it | read |
-| The plan's hash changes with every edit of the plan | `.claude/bin/stage.py:288-293` | so it cannot say "the same plan" after an amendment: the title line can | read |
-| A test that pins the old behaviour | `.claude/bin/test_agentic.py:553-563` | `"error in lib/util.py"` gives `{}` for a package that owns `util.py`: it stays true (no file ends with `/lib/util.py`, and `util.py` at the root is another path). Its assertions stay (the file is at its allowance of lines); `test_cycle_zzp.py` adds one: `"./src/a.py:3: AssertionError"` names WP-01, which owns `src/a.py` (known through `owned`, though this repository has no such file) | read |
-| The notes file is at its limit | `.claude/bin/upgrade_notes.py:1-136` | 792 lines of 800; the entries of 1.1.0 to 2.11.0 are lines 5 to 136 | read |
-| A test rewrites the notes file | `.claude/bin/test_release.py:156-159` | it replaces the text `NOTES = {` once: that text stays, at the start of a line | read |
-| What `install` copies | `.claude/bin/installer.py:21-25` | `INSTALL_BIN`: a module that is not there is not installed | read |
-| What the hook may import | `.claude/bin/test_hook_path.py:15-30`, `.claude/bin/test_lean_hook.py:20-30` | `findings` and other heavy modules must not load on the hook's path; both tests stay as they are | read |
-| The budget | `.claude/bin/test_lean.py:44-73` | `code_lines` may not pass `flow-budget.json`, and its `why` names the design | read |
-| The glossary | `docs/how-it-works.md:414`, `docs/how-it-works.md:454` | one entry per term; no version numbers; the entry "Review diffs" keeps the text `runs/review/index.json`, which `.claude/bin/test_cycle_zl.py:118` asks for | read |
-
-What must not change: a path that exists from the root is read as today; an absolute path outside the repository names nobody; `attribute`'s result keeps its shape.
+| The kind of a stop | `.claude/bin/feedback.py:121-128` | `[stage/]code[/phase+phase]`; None for a run that did not stop | read |
+| The check of a kind's text | `.claude/bin/feedback_issue.py:54-63` | `_is_kind` | read |
+| The offer | `.claude/bin/feedback_issue.py:259-277` | "" when off or not worth it; the question when the person was not asked; else the text and the link, noted | read |
+| The commands | `.claude/bin/feedback_issue.py:280-290`, `.claude/bin/agentic.py:517-529` | `--check` prints `{"verdict", "fields"}`; the plain `feedback` prints `feedback.render(report)` | read |
+| The intake workflow reads only the verdict | `.github/workflows/agentic-field-report.yml:40-48` | `jq -r '.verdict'`: a new key beside it changes nothing there | read |
+| The fallback's end | `.claude/bin/launch.py:739-750` | the result is saved, `run_history.record(result, engine="fallback")`, a JSON line, then `RESULT:` as the last line | read |
+| `launch.py` is at its limit, and a test pins its call | `.claude/bin/launch.py:1-800`, `.claude/bin/test_cycle_zzm.py:138` | 800 lines of 800, and the text `run_history.record(result, engine="fallback")` is asserted: `launch.py` does not change | read |
+| The kinds of the two entries | `.claude/bin/test_cycle_zzm.py:109-115`, `.claude/bin/test_cycle_zzm.py:154-172` | those stop texts give `fix wave/fix-blocked` and `verification/no-owner[/phases]` | read |
+| The record of a run | `.claude/bin/run_history.py:86-106` | it returns the report's path or None | read |
+| The install's report | `.claude/bin/installer.py:308-345` | the upgrade notes are printed there, from the version the repo had to this one | read |
+| Versions compared | `.claude/bin/upgrade.py:62-68` | `version_key`: a tuple, None for `dev` | read |
+| What `install` copies | `.claude/bin/installer.py:26-33` | every `.claude/workflows/*.json` | read |
+| The notes that name each fix | `.claude/bin/upgrade_notes.py:6-20` | `#338` is in a note of 2.45.1, `#347` in one of 2.46.0 | read |
+| A test pins the offer's sentence in `/implement` | `.claude/bin/test_cycle_zzn.py:361-364` | that prompt does not change here | read |
+| The guides | `docs/how-to/feedback.md:1-45`, `docs/how-to/plugin.md:118-121` | no version numbers in a guide's prose; `plugin.md` and `feedback.md` have no table in the hub | read |
 
 ## 5. Data model
-`.claude/state/run-base.json` (local, never committed): `{"commit": "<40 hex>", "title": "<the first line of architecture.md>"}`. Written when the baseline runs; removed when there is no commit to record.
+
+`.claude/workflows/known-problems.json`:
+```json
+{"schema": 1, "problems": [
+  {"fingerprint": "fix wave/fix-blocked", "issue": 338, "status": "fixed", "fixed_in": "2.45.1"},
+  {"fingerprint": "verification/no-owner", "issue": 347, "status": "fixed", "fixed_in": "2.46.0"}
+]}
+```
+- `fingerprint`: a kind, or its beginning up to a `/` (`verification/no-owner` covers `verification/no-owner/types`). It passes `feedback_issue._is_kind` and is not `none`.
+- `issue`: a whole number above 0, of the flow's repository.
+- `status`: `open` or `fixed`. `fixed_in`: a version of up to three numbers, present when and only when the status is `fixed`.
+- The file is good when it is an object with `schema` 1 and a list `problems` of such entries, with no other key in an entry and no entry twice. A file that is missing, unreadable or not good counts as an empty list everywhere but in the test that reads the repository's own.
+
+Those two entries are the real ones of today: the stops of #338 and #347, as their designs (0104, 0105) describe them.
 
 ## 6. Contracts between modules
 
 ```python
-# path_forms.py
-def repo_files():  # git's tracked and untracked files that are not ignored, every folder included (core.source_files()
-#   leaves out .claude, build and others, and a file left out could not be counted), without those deleted from the
-#   working tree, which the index still lists; source_files() without git. Kept for the process, with an index by file name
-def owned(manifest):  # every pattern somebody owns: the packages' files, the acceptance zone's and QA's
-def whole(text, owned=(), files=None):  # the text with its paths in one form. owned: patterns as owned() gives them;
-#   files: the list to resolve against, repo_files() by default
+# known_problems.py
+FILE = ".claude/workflows/known-problems.json"  # relative to a flow's root
+def file_problems(data):  # [text]: what is wrong with a file's content; [] when it is good
+def load(root=None):  # the entries of the file under root (core.ROOT by default); [] when missing, unreadable or not good
+def known(kind, flow_version, entries):  # [{"issue", "status", "fixed_in", "advice"}], in the file's order, for the
+#   entries whose fingerprint is `kind` or its beginning up to a "/". kind None or not a string: []
+def lines(kind, flow_version, entries):  # a sentence per item of known(), for a person
+def text(report):  # "" or two line breaks and the sentences of a report's kind and version, with load(): what the plain `feedback` adds
+def fixed_by_upgrade(reports, old, new, entries):  # [text]: for an install; see below
 ```
-A path `P` is **known** when it is a file of the list or a pattern of `owned` owns it (`core.owns`): a file a package owns and has not written yet, or has deleted, is still its own.
-`whole` does, in this order:
-1. every `\` becomes `/`, and a run of two or more `/` becomes one;
-2. the repository's root and the `/` after it are removed, whatever the case of the root's letters (`findings._without_root`); the root goes through step 1 too, so a network root that starts with `//` still matches;
-3. each path of the text is resolved. A path here is what `(?<![\w./+@-])((?:\.\.?/)*)([\w.+@-]+(?:/[\w.+@-]+)*\.[A-Za-z]\w*)(?![\w-])` matches: an optional run of `./` and `../`, then the path `P`. Its candidates are the files of the list that end with `/P`, and `P` itself when it is known.
-   - No prefix and `P` is known: the text stays as it was (a whole path is read as today, whatever else ends like it).
-   - No prefix and `P` has no `/` (a bare file name): the text stays as it was.
-   - Any other case (a prefix, or an unknown `P` with a `/`): exactly one candidate replaces prefix and `P`; with none, or with more than one, the text stays as it was. So `./index.ts` printed where both `index.ts` and `web/index.ts` exist names nobody, and `../api/src/x.ts` resolves to `api/src/x.ts` when that is the only candidate.
+`advice` is one of:
+- `open`: the entry is open;
+- `upgrade`: it is fixed in a version later than `flow_version`;
+- `again`: it is fixed in `flow_version` or an earlier one, or `flow_version` is no version (`dev`, `other`).
 
-An absolute path outside the repository never matches: after step 2 it still starts with `/`, and the lookbehind refuses a path that follows one. `whole` never raises: when the list of files cannot be read it is empty, and step 3 knows only the owned patterns. The root is passed to `_without_root` as `ROOT.as_posix()`, a string.
+The sentences (`{kind}` is never printed: it is the report's own word, already shown):
+- `upgrade`: `A cause of this kind of stop was fixed in {fixed_in} (issue #{issue}); this report comes from {flow_version}, before that fix.` The flow that prints it holds the file that names the fix, so it normally has the fix already: the sentence does not tell the person to upgrade. The word `upgrade` is for the maintainer who reads `--check`.
+- `again`: `A cause of this kind of stop was fixed in {fixed_in} (issue #{issue}), and it stopped again on {flow_version}: another cause, or a fix that did not hold.` When `flow_version` is no version, `on {flow_version}` reads `on this copy of the flow`.
+- `open`: `This kind of stop is known (issue #{issue}, not fixed yet).`
+
+**`agentic.py feedback`** (plain): the report as today, then a blank line and the sentences, when there are any: `feedback.render(report) + sibling("known_problems").text(report)`, in the statement that prints today, wrapped onto a second line to stay within 120 characters. `--json` prints the report alone, as today.
+
+**`feedback --offer`**, after the checks of today (`off`, not worth it):
+- some item's advice is `upgrade` (the stop is from before a fix this flow knows): it prints the sentences and nothing else. No question, no link, and nothing is noted: a later stop of another kind is still offered.
+- else, as today; when the offer is made (state `on`), the sentences follow the report's lines, before "Where it goes".
+
+**`feedback --check`**: with the verdict `ok`, `"known": [...]` (the items of `known()` for the fields' `kind` and `flow_version`) is added when it is not empty. A maintainer reads there that a report comes from a version before the fix (`upgrade`) or from the fixed version or a later one (`again`: the case opens again).
+
+**`install`**, when it upgrades a repo: after the upgrade notes, the installer reads the kept reports of the target (`.claude/state/feedback/*.json`) and `fixed_by_upgrade(reports, old, new, entries)` gives one line per entry, each entry once: `this upgrade fixes a cause of a stop this repository had on {flow_version} (issue #{issue}, fixed in {fixed_in})`, under the heading `fixed for you:`. An entry is listed when all of these hold:
+- it is `fixed`, and a report's kind matches it;
+- `fixed_in` is later than that report's `flow_version` (a report whose version is no version is skipped);
+- `fixed_in` is later than `old`, the version the repo had, when `old` is a version: an earlier upgrade already brought the rest. With `old` unknown (None, or no version) this condition is left out;
+- `fixed_in` is not later than `new`; when `new` is no version (`dev`), nothing is listed.
+
+With several reports for one entry, `{flow_version}` is the latest of theirs. `old` is `record.get("version")` and `new` is `flow_version()`, as for the notes. The entries are `load(SOURCE_ROOT)`, those of the flow that installs: `core.ROOT` follows `CLAUDE_PROJECT_DIR` and may be the target, whose file is the old one. A report that cannot be read is skipped; with no line, no heading. A dry run prints it too: it writes nothing.
 
 ```python
-# run_base.py
-BASE = STATE / "run-base.json"
-def record():  # HEAD's commit and the plan's title (pins_scan.plan_title()) into BASE, creating STATE; BASE is removed
-#   when there is no git, no commit or no plan. A write that fails is ignored: the diffs are then against HEAD
-def commit():  # the commit to diff from, or None: BASE's commit when its title is the plan's first line now,
-#   the commit still exists and is an ancestor of HEAD (`git merge-base --is-ancestor`); None in any other case, never raises
+# feedback_issue.py
+def attended(environ=None, stdin=None, stdout=None):  # True when both streams are a terminal and CI is not set to a non-empty value
+def terminal_offer():  # prints offer()'s text when attended() and there is any; never raises
+# run_history.py
+def record(result, engine=None):  # as today; when engine is "fallback" and a report was written (feedback.record
+#   returned its path), feedback_issue.terminal_offer(); with no report of this run there is no offer, or it would be of an older run's
 ```
-
-- `verification.attribute`, `verification.zone_lines`, `stage.own_failure` and `scoping.scoped_selection` replace their two `.replace(...)` calls with `path_forms.whole(text, path_forms.owned(manifest))`. `zone_lines` has no manifest: its signature becomes `zone_lines(found, phase, scan, zone, owned=())`, and its two callers in `verification._suspects` pass `path_forms.owned(manifest)`, computed once before the loop. `zone_lines` keeps each line as rewritten, so `pipeline_parts.side_findings`, which looks for the file's whole path in its lines, finds it (found by the code review). `zone_lines` and `scoped_selection` still take the paths out of the text with `FINDING_PATH_RE`, which reads no `+` or `@`: those characters are read by `attribute` and `own_failure`. Nothing else of the four changes.
-- `agentic.cmd_baseline` calls `run_base.record()` before `baseline(...)`, which may exit.
-- `stage.write_review_diffs` diffs `stage.diff_base()` (`run_base.commit() or "HEAD"`) against the tree, and its docstring says so. `open-stage review` prints it beside `diffs` as `diffs_base`, so the record says what the diffs started from. It imports `run_base` inside the function, as `stage.py:336` does with `pins_scan`: the hook loads `stage` on every tool call.
-- `upgrade_notes.py`: `from upgrade_notes_old import OLD`, and `NOTES = {` is followed by `**OLD,` on its own line. `NOTES["2.46.0"]` starts with the two notes of this lot, each beginning `fix: `. `upgrade_notes_old.py` is a new file, so it has no allowance of long lines: the five lines of the moved entries that pass 120 characters are wrapped again inside their string literals, the text of each note unchanged.
+`launch.run_pipeline` already calls `run_history.record(result, engine="fallback")`, and `save-result` calls it with no engine: the signature does not change. The offer is printed before the JSON line, and `RESULT:` stays the last line. Launched by `/implement` the run is in the background, not at a terminal: it prints no offer, and `/implement` makes it afterwards, as today. At a terminal the question is the same line `ASK:`, which names the two commands that keep the answer.
 
 ## 7. Conventions
-No type annotations, as in the rest of the flow's code; lines up to 120 characters, functions up to 60 lines, files up to 800. `how-it-works.md` names no version. A new module starts with a docstring that names its design (0105) and its issues.
+No type annotations, as in the rest of the flow's code (the existing style wins over the Python rule that asks for them on public signatures); lines up to 120 characters, functions up to 60 lines, files up to 800. Guides and `how-it-works.md` name no version. Nothing here raises to its caller: a broken file of known problems costs its sentences, never a report or a result.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · A path relative to the folder the tool ran in finds its owner
-  - Scenario: a repository with `next/web/src/ui/SideNav.svelte` (WP-06) and `next/web/src/ui/AppMark.svelte` (WP-04), and a verify phase that fails printing `src\ui\SideNav.svelte:12:3 Error` and `imported from ./AppMark.svelte`.
-  - Action: `agentic.py verify`.
-  - Expected: `suspects` holds WP-06 and WP-04, each with its file, and each one's `lines` holds its own line.
-  - Must not: name a package for a path that two files of the repository end with; for `./index.ts` when both `index.ts` and `web/index.ts` exist; for a bare file name with no `./` before it; for an absolute path outside the repository; name another package's file for a path that a package owns and has not written (`src/a.ts` owned and missing, `packages/x/src/a.ts` existing: the owner of `src/a.ts` is named, as today).
-  - Check: `test_cycle_zzp.py`.
+- AC-001 · The file is shipped and true
+  - Expected: the repository's file is good; `INSTALL_BIN` holds `known_problems`; every `fixed` entry's version has release notes and one of them names `#<issue>`; no `fixed_in` is later than `plugin.json`'s version.
+  - Must not: accept an entry with another key, a `fixed` one without `fixed_in`, an `open` one with it, a fingerprint that is no kind, or the same entry twice.
+  - Check: `test_cycle_zzq.py`.
   - WP: WP-01
 
-- AC-002 · The other forms: quoted, with `./`, with another case in the root
-  - Scenario: the same repository.
-  - Action: `path_forms.whole` and `verification.attribute` on a line with the whole path quoted as JSON (doubled backslashes), with `./` before it, and absolute with the root's letters in another case.
-  - Expected: each names WP-06.
-  - Must not: change a path that already is whole; raise when the list of files cannot be read.
-  - Check: `test_cycle_zzp.py`.
+- AC-002 · What a kind is compared with
+  - Scenario: the two entries of section 5 and an open one.
+  - Action: `known_problems.known` and `lines`.
+  - Expected: `verification/no-owner/types` on 2.45.0 gives `upgrade` for #347; on 2.46.0, on 2.47.1 and on `dev`, `again`; the open entry gives `open` on any version; the sentences are those of section 6.
+  - Must not: match `verification/no-owner-x` or `verification` with the fingerprint `verification/no-owner`; raise on a kind that is None or a number.
+  - Check: `test_cycle_zzq.py`.
   - WP: WP-01
 
-- AC-003 · The stop gate, the zones and the scoped tests read the same forms
-  - Scenario: an acceptance failure that names a package's file from a subfolder; a failing line that names a QA test and an acceptance test from a subfolder.
-  - Action: `stage.own_failure`, `verification.zone_lines`, `scoping.scoped_selection`.
-  - Expected: the package's own lines are found; the zone gets its file; the scoped selection holds the test file by its whole path.
-  - Must not: keep a copy of the two replacements in any of the four functions.
-  - Check: `test_cycle_zzp.py`.
+- AC-003 · The report and the offer say it
+  - Scenario: a kept report of a stop whose kind is known.
+  - Action: `agentic.py feedback`, `feedback --json`, `feedback --offer`.
+  - Expected: the plain report ends with the sentences; with `upgrade`, the offer is the sentences alone, in the states `on` and `ask`; with `again` or `open`, the offer of today with the sentences in it.
+  - Must not: print anything when feedback is off; note an offer that was not made; change `--json`; fail when the file of known problems is broken (the offer is then today's).
+  - Check: `test_cycle_zzq.py`.
   - WP: WP-01
 
-- AC-004 · The review diffs start where the run began
-  - Scenario: a repository whose baseline ran at commit X; a package's file is then changed and committed, and another one is changed and left uncommitted.
-  - Action: `agentic.py open-stage review`.
-  - Expected: `runs/review/index.json` lists both packages, and the first one's diff holds its committed change.
-  - Must not: use the base of another plan (another title), of a commit that is no ancestor of `HEAD` or that no longer exists; in those cases, and with no `run-base.json`, the diff is against `HEAD` as today. A baseline that runs again moves the base to the `HEAD` of that moment.
-  - Check: `test_cycle_zzp.py`.
+- AC-004 · A maintainer reads it from an issue
+  - Action: `feedback --check` on an issue's body.
+  - Expected: `ok` with `known` for a known kind; `ok` without the key for an unknown one; `bad` and `other` as today.
+  - Must not: print `known` with a verdict other than `ok`.
+  - Check: `test_cycle_zzq.py`.
   - WP: WP-01
 
-- AC-005 · The release pieces
-  - Expected: `INSTALL_BIN` holds `path_forms`, `run_base` and `upgrade_notes_old`; `NOTES` holds every version it held, in the same order of keys, and `2.46.0` with a `fix: ` note that names #347 and another that names #348 (later lots add theirs); `plugin.json` says 2.46.0; `upgrade_notes.py` has 700 lines at most; `agentic.py quality` exits 0; the two glossary entries say what changed.
-  - Must not: drop or reword a note of an earlier version.
-  - Check: `test_cycle_zzp.py`.
+- AC-005 · An upgrade says what it fixes for this repository
+  - Scenario: a target with a kept report of `fix wave/fix-blocked` on 2.44.0, upgraded from 2.44.0.
+  - Action: `known_problems.fixed_by_upgrade`, and `agentic.py install` on a copy.
+  - Expected: one line that names #338 and 2.45.1, under `fixed for you:`.
+  - Must not: list an entry fixed in the report's version or before it, one the repo's previous version already had (a report of 2.44.0 in a repo upgraded from 2.46.0), an open one, or the same entry twice; list anything when the new version is `dev`; print the heading with no line; fail on a report that is not JSON.
+  - Check: `test_cycle_zzq.py`.
+  - WP: WP-01
+
+- AC-006 · The fallback offers at a terminal only
+  - Action: `feedback_issue.attended` and `terminal_offer`; `run_history.record(result, engine="fallback")` and `run_history.record(result)`.
+  - Expected: `attended` is true only with both streams a terminal and no `CI`; `terminal_offer` prints the offer's text then, and nothing otherwise; the record of the fallback asks for it when a report was written, and does not when none was; the record of `save-result` (no engine) never does.
+  - Must not: print after `RESULT:`; raise when a stream has no `isatty`.
+  - Check: `test_cycle_zzq.py`.
+  - WP: WP-01
+
+- AC-007 · Notes and guides
+  - Expected: two `feat: ` notes in `NOTES["2.46.0"]`, one for the known problems and one for the fallback's offer; `feedback.md` has a section "Known problems" and says when a fallback run offers; `plugin.md`'s release step names the file; the glossary entry names it.
+  - Must not: name a version in a guide.
+  - Check: `test_cycle_zzq.py`.
   - WP: WP-01
 
 ### Work packages
 
-#### WP-01 · Path forms and the run's base
-- Wave: 1. Files: section 4. ACs: AC-001 .. AC-005.
-- Patterns to mirror: `.claude/bin/scoping.py:1-20` (a small module beside verification, with its docstring), `.claude/bin/findings.py:174-187` (the root removed without regard to case), `.claude/bin/stage.py:77-93` (git calls that never raise).
+#### WP-01 · Known problems and the fallback's offer
+- Wave: 1. Files: section 4. ACs: AC-001 .. AC-007.
+- Patterns to mirror: `.claude/bin/feedback_issue.py:175-184` (a JSON file read without raising), `.claude/bin/feedback_issue.py:259-277` (the offer), `.claude/bin/upgrade.py:62-76` (versions compared).
 - Gotchas:
-  - the hook loads `guardrail`, `stage`, `verification` and now `path_forms` on every tool call, and two tests forbid `findings` there: `path_forms` imports only `core` at its top and imports `_without_root` inside `whole()`, with a comment that says why; `run_base` is imported inside the two functions that use it (`agentic.cmd_baseline` through `sibling("run_base")`);
-  - `verification.py` has 780 lines of 800 and `agentic.py` 776: each call site changes in place, with no new function there;
-  - `repo_files()` is kept for the process (`functools.lru_cache`): a test that changes the repository's files calls `repo_files.cache_clear()`;
-  - `own_lines` calls `attribute` once per line: the list of files must not be read again each time;
-  - a diff from a commit to a tree is `git diff <commit> <tree> -- <files>`, as today with `HEAD`;
-  - `record()` runs before the baseline's early exit (`sys.exit(0)` when the plan has no verify commands);
-  - the title is the first line of `architecture.md`, stripped; an amended plan keeps it.
-- Exact imports. `path_forms`: `from core import ROOT, at_entity, owns, qa_entity, source_files, wps` at the top; `from findings import _without_root` inside `whole()`. `run_base`: `from core import ROOT, STATE` and `from pins_scan import plan_title`.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzp.py`, then every suite.
+  - `launch.py` has 800 lines and does not change; `agentic.py` has 778: its printing statement changes in place, one line longer, and the joining of the sentences lives in `known_problems.text`;
+  - `known_problems` imports `core` and, inside its functions, `upgrade.version_key` and `feedback_issue._is_kind`; `feedback_issue` imports `known_problems` inside the functions that use it, so no module imports the other at its top;
+  - `run_history.record` must not fail a saved result: `terminal_offer` catches `OSError` and `ValueError` (a closed stream);
+  - a stream of a test is a `StringIO`: `isatty()` is False there, and an object with no `isatty` counts as no terminal;
+  - `fixed_by_upgrade` gets the reports already read, so the installer reads the target's files and the function stays pure;
+  - the heading and its lines go after `upgrade notes:` and only when the repo had a flow.
+- Exact imports: `from core import ROOT`; in `installer.install_report`, `sibling("known_problems")` and the installer's own `SOURCE_ROOT`.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzq.py`, then every suite.
 
 ```json wp-manifest
 {
@@ -181,40 +203,38 @@ No type annotations, as in the rest of the flow's code; lines up to 120 characte
   "flow_version": "2.45.1",
   "stack": ["python"],
   "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(node .claude/bin/test_workflow.mjs:*)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_zzp.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zzp.py"},
+  "acceptance": {"files": [".claude/bin/test_cycle_zzq.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zzq.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": [], "codemap": null},
   "pins": {"literals": [], "untouched": [
-    {"file": "acceptance/test_docs.py", "reason": "it checks headings, links and lengths; how-it-works changes two entries"},
-    {"file": "bench/acceptance/test_acceptance_bench.py", "reason": "it reads the version from plugin.json"},
-    {"file": "bench/test_bench.py", "reason": "it writes a plugin.json of its own in a temporary folder"}]},
+    {"file": "acceptance/test_docs.py", "reason": "it checks headings, links and lengths; the guides gain a section and a sentence"},
+    {"file": "qa/test_qa_docs.py", "reason": "it checks links and lengths of the guides, which stay within them"}]},
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
-     "files": [".claude/bin/path_forms.py", ".claude/bin/run_base.py", ".claude/bin/upgrade_notes_old.py", ".claude/bin/upgrade_notes.py", ".claude/bin/verification.py", ".claude/bin/stage.py", ".claude/bin/scoping.py", ".claude/bin/agentic.py", ".claude/bin/installer.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json", "docs/how-it-works.md"],
-     "acs": ["AC-001", "AC-002", "AC-003", "AC-004", "AC-005"], "mirror": [".claude/bin/scoping.py:1-20", ".claude/bin/findings.py:174-187", ".claude/bin/stage.py:77-93"]}
+     "files": [".claude/workflows/known-problems.json", ".claude/bin/known_problems.py", ".claude/bin/feedback_issue.py", ".claude/bin/run_history.py", ".claude/bin/agentic.py", ".claude/bin/installer.py", ".claude/bin/upgrade_notes.py", ".claude/flow-budget.json", "docs/how-to/feedback.md", "docs/how-to/plugin.md", "docs/how-it-works.md"],
+     "acs": ["AC-001", "AC-002", "AC-003", "AC-004", "AC-005", "AC-006", "AC-007"], "mirror": [".claude/bin/feedback_issue.py:175-184", ".claude/bin/feedback_issue.py:259-277", ".claude/bin/upgrade.py:62-76"]}
   ]
 }
 ```
 
 ## 9. Test strategy
-`test_cycle_zzp.py` first, red; then the code; then, by hand, every suite: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`, `-s acceptance`, `-s qa`, `-s bench -p "test_*.py"`, `-s bench/acceptance`, `node .claude/bin/test_workflow.mjs` and `python3 .claude/bin/agentic.py quality`. The tests build their repository in a temporary folder with `testutil`, with real `git` and no network.
+`test_cycle_zzq.py` first, red; then the code; then, by hand, every suite: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`, `-s acceptance`, `-s qa`, `-s bench -p "test_*.py"`, `-s bench/acceptance`, `node .claude/bin/test_workflow.mjs` and `python3 .claude/bin/agentic.py quality`. The tests keep their state in a temporary folder and patch the module's paths; none reaches the network or a terminal.
 
 ## 10. Decisions
 | Decision | Discarded | Why |
 |---|---|---|
-| Resolve a relative path against the repository's files, and only when exactly one file ends with it | Match the end of each owned path | A package may own a folder, whose files the manifest does not list; and "one file in the whole repository" refuses more than "one owner". |
-| A bare file name counts only after `./` or `../` | Any bare name that is unique | A stack line of a dependency names `index.js`; the folder of dependencies is not in the list, so the only `index.js` left would be blamed. |
-| One function for the four readers | Fix `attribute` alone | The stop gate and the zones failed in the same way, and the four copies had already drifted from `findings`. |
-| The base is the `HEAD` of the last baseline, checked by the plan's title and by ancestry | The merge base with the default branch | The flow does not know that branch's name; a baseline is the moment a run starts from nothing. |
-| Title, not hash, to say "the same plan" | `stage.plan_hash()` | An amended plan has another hash, and its relaunch is the case of #348. |
-| Hypotheses of #347, each tested by the reproduction: (1) backslashes are not normalised: false, they are; (2) the path is relative to a subfolder: true, `{}`; (3) a quoted path doubles its backslashes: true, `{}`; (4) a `./` prefix: true, `{}`; (5) the root in another case: false on Linux for a folder's case (`findings` covers the letter of a drive, `attribute` does not): covered by step 2 | | |
-| The old notes move to their own file | Shorten notes | The limit is of lines per file; no note is lost. |
-| Fable 5.2 wrote this plan | The latest Opus, as the gate recommends | The user switched to it at the gate. |
+| The fingerprint is the kind, or its beginning | A hash of more facts | The kind is what a report already carries and a person can read; a hash would need a new field in the public form. |
+| "A cause of", in every sentence | "Fixed in X" | Two causes can show as one kind (#347 is one cause of a stop with no owner); the flow cannot tell them apart. |
+| Only `upgrade` holds back the offer | Also `open` | An open entry of a coarse kind would silence the report of another cause. |
+| The upgrade tells what it fixes for this repository | Only the maintainer's side | It is the one moment a person's own machine knows both the stop and the fix. |
+| No network | Fetching the newest file | The flow makes no request, by design 0102. |
+| The file under `.claude/workflows/` | A new folder | `install` already copies every JSON there. |
+| The offer through `run_history.record`, by the engine it is given | A call or a new argument in `launch.run_pipeline` | That file has no line left and a test pins its call; the record is where the report is written, and only the fallback passes its engine. |
+| A terminal on both streams, and no `CI` | A new option | A scheduled or piped run has no terminal; nothing to remember to pass. |
+| Fable 5.2 wrote this plan | The latest Opus | The user's choice for this delivery. |
 
 ## 11. Risks and open questions
-- A file printed from a subfolder whose real target is in an ignored folder (a dependency's `src/index.ts`) and whose path ends like exactly one file of the repository would be blamed on that file's owner. The cost is one fix attempt that finds nothing to fix.
-- #348 was matched by reading the code; the run's git state was not seen. The issue's run was relaunched with a start wave, which keeps the base. A relaunch from nothing runs the baseline again and moves the base to that `HEAD`: work committed before it is not in the diffs, as today; the way to keep it is to relaunch with a start wave.
-- History rewritten between the baseline and a relaunch (a rebase, an amend, a squash) leaves the base outside `HEAD`'s ancestors: the diffs are then against `HEAD`, as before this design, and `diffs_base` says `HEAD`. A merge of another branch after the baseline puts that branch's changes to the packages' files in their diffs. Both found by the code review; neither is handled.
-- A run that started before this version has no `run-base.json`: its review diffs are against `HEAD`, as before.
-- `version-check` asks for 2.45.2 while every note of 2.46.0 starts with `fix: `: it passes once a later lot of this delivery adds its `feat: ` note. It runs at the end of the delivery, with `flow-history`.
-- Rollback: revert the lot's commit; `run-base.json` is ignored by older versions.
+- The file is kept by hand at each release. The test ties a `fixed` entry to a note that names its issue; nothing forces a new entry for a new fix.
+- The stop texts of #338 and #347 give those kinds, as two tests confirm (4b); that each issue's run showed that text rests on designs 0104 and 0105, not on a field report.
+- `again` on a coarse kind will often be another cause; the sentence says so.
+- Rollback: revert the lot's commit; an older flow ignores the file.

@@ -18,6 +18,19 @@ You can add a comment. Only people read it: do not write names, paths, code or s
 
 An offer comes at most once a week, and once per kind of stop and version. A run with nobody in front of it only leaves the local report.
 
+A fallback run you start yourself (`agentic.py run-pipeline` at a terminal) ends with the same offer. The first time it only asks; after you answer with `feedback --allow yes`, see the offer with `python3 .claude/bin/agentic.py feedback --offer`. With no terminal, or with `CI` set, it prints nothing.
+
+## Known problems
+
+Every release carries a list of the problems its maintainers know, in `.claude/workflows/known-problems.json`: the kind of stop each one shows as, its issue, and the version that fixed it. Two different causes can show as the same kind, so the flow always says "a cause of", never that your stop is that one.
+
+- `agentic.py feedback` adds a sentence when the kind of your last stop is in the list: known and not fixed yet, or fixed in a version and seen again on yours.
+- A stop from before a fix your flow already has is not offered as a report: there is nothing new to tell.
+- An upgrade lists, under `fixed for you:`, the fixes it brings for stops this repository had.
+- `feedback --check` gives a maintainer the same as `known`: `upgrade` when the report comes from before the fix, `again` when it comes from the fixed version or a later one.
+
+The flow never looks for a newer version: it makes no request.
+
 ## Who gets it, and what for
 
 The people who maintain the flow's repository, to find and fix what stops runs. As the issue is public, anybody can read it. To have one removed, ask in the issue itself: a maintainer can delete it, its author cannot.

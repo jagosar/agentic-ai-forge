@@ -776,6 +776,7 @@ def zone_lines(found, phase, scan, zone, owned=()):
         if phase not in found["phases"]:
             found["phases"].append(phase)
         found["files"] = sorted(set(found["files"]) | set(files))
-        entry = f"{phase}: {text}"  # with the file's whole path, as side_findings looks for it (design 0105)
+        # The tool's own line, unless it lacks a file's whole path, which side_findings looks for (design 0105).
+        entry = f"{phase}: {line if all(f in line.replace(chr(92), '/') for f in files) else text}"
         if entry not in found["lines"] and len(found["lines"]) < SUSPECT_MAX_LINES:
             found["lines"].append(entry)
