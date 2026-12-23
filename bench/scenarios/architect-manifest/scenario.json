@@ -1,0 +1,17 @@
+{
+  "_comment": "Design 0110: /architect writes the manifest of a small plan whose request calls for five optional fields. It measures whether the fields' rules still reach the plan.",
+  "command": "architect",
+  "arguments": "the request in request.md",
+  "model": "opus",
+  "schema": false,
+  "prompt_text": "This run is not interactive: you cannot ask, and there is no repository to explore beyond request.md. Skip the interview, the model gate, the validation, the review and the archive. Do not write any file. Answer with the `json wp-manifest` block of the plan for that request, and nothing else.",
+  "expect": {
+    "text_mentions": [
+      "files_command",
+      "scoped_tests",
+      "outputs",
+      "retry",
+      "reports"
+    ]
+  }
+}

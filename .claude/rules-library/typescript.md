@@ -50,3 +50,4 @@ Extends the [common rules](common.md).
 | lint | `npx eslint .` |
 | tests | `npm test` or `npx vitest run` |
 | security | `npm audit --audit-level=high` |
+| retry | `npx playwright test {tests}`, when the project uses that runner |

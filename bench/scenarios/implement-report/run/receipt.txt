@@ -1,0 +1,48 @@
+# Run receipt
+
+## Goal
+
+Example
+
+## Result
+
+- result: REVIEW
+- detail: open items: a test left red on purpose
+- flow_version: 2.46.0
+- stop_class: project
+
+## Changed
+
+- WP-01: ['src/accounts.py', 'tests/test_accounts.py']
+- WP-02: ['src/api/']
+- WP-03: ['src/export.py']
+- QA: its files are not in the record; until the commit, `git status` shows them
+
+## Verified
+
+- build
+- lint
+- tests
+- acceptance
+- tests: flaky ['e2e_login']
+
+## Not verified
+
+none
+
+## Risks
+
+- pending: {'red test': 1, 'needs validation': 1}
+
+## Approval needed
+
+none
+
+## Metrics
+
+- agent_calls: 19
+- fix_cycles: 1
+- verifications: 2
+- accepted_packages: 3
+- verification_mode: {'mode': 'full', 'full': 2, 'scoped': 0}
+

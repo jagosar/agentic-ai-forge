@@ -70,6 +70,18 @@ class WholeTests(unittest.TestCase):
         self.assertEqual(whole("in web/src/a.ts: FAIL test/a.test.ts", owned=["web/src/"], files=files),
                          "in web/src/a.ts: FAIL web/test/a.test.ts")
 
+    def test_ac_001_an_import_is_read_from_the_file_its_line_names(self):
+        files = ["src/app.ts", "src/util/x.ts", "lib/config.json", "lib/x.ts", "src/ui/nav.ts", "src/ui/mark.ts"]
+        broken = "error TS2307: Cannot find module './config.json' imported from src/app.ts"
+        self.assertEqual(whole(broken, files=files), broken, "the import is broken beside src/app.ts: nobody else's")
+        self.assertEqual(whole("src/ui/nav.ts(3,1): cannot resolve './mark.ts'", files=files),
+                         "src/ui/nav.ts(3,1): cannot resolve 'src/ui/mark.ts'")
+        self.assertEqual(whole("src/ui/nav.ts: imports ../util/x.ts", files=files),
+                         "src/ui/nav.ts: imports src/util/x.ts")
+        self.assertEqual(whole("src/app.ts: imports ../../x.ts", files=files), "src/app.ts: imports ../../x.ts")
+        self.assertEqual(whole("imported from ./config.json", files=files), "imported from lib/config.json",
+                         "with no file on its line, the one file that ends with it")
+
     def test_ac_002_what_is_no_path_is_left_as_the_tool_wrote_it(self):
         line = "src/ui/SideNav.svelte:12:3 Error: expected 7 // 2 == 4, see https://example.invalid/doc"
         self.assertEqual(whole(line), "next/web/" + line)

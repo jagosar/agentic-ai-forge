@@ -83,6 +83,31 @@ def _is_tail(match, named, owned):
                for p in owned if p.endswith("/") for m in re.finditer(re.escape(p), line))
 
 
+def _beside(match, index):
+    """A path with ./ or ../ before it, read from the folder of the file its line names whole: that path when it is a
+    file of the repository, "" when it is not (the import is broken there, and no other file is meant), None when
+    the line names no file."""
+    text = match.string
+    start = text.rfind("\n", 0, match.start()) + 1
+    end = text.find("\n", match.end())
+    line = text[start:len(text) if end < 0 else end]
+    for other in PATH_RE.finditer(line):
+        prefix, path = other.groups()
+        if prefix or start + other.start() == match.start() or path not in index.get(path.rsplit("/", 1)[-1], ()):
+            continue
+        parts = path.split("/")[:-1]
+        for step in (match.group(1) + match.group(2)).split("/"):
+            if step == "..":
+                if not parts:
+                    return ""
+                parts.pop()
+            elif step != ".":
+                parts.append(step)
+        found = "/".join(parts)
+        return found if found in index.get(parts[-1], ()) else ""
+    return None
+
+
 def whole(text, owned=(), files=None):
     """The text with "\\" as "/", the root removed and each path that names one file of the repository written whole. A
     path is known when it is a file of the list or somebody owns it; a known path with nothing before it stays, a bare
@@ -97,6 +122,10 @@ def whole(text, owned=(), files=None):
         is_known = path in named or any(owns(pattern, path) for pattern in owned)
         if not prefix and (is_known or "/" not in path or _is_tail(match, named, owned)):
             return match.group(0)
+        if prefix:  # an import written from the file its line names is that file's, found or not
+            beside = _beside(match, index)
+            if beside is not None:
+                return beside or match.group(0)
         end = "/" + path
         candidates = [f for f in named if f.endswith(end)] + ([path] if is_known else [])
         return candidates[0] if len(candidates) == 1 else match.group(0)

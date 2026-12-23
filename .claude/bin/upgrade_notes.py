@@ -5,6 +5,10 @@ from upgrade_notes_old import OLD
 NOTES = {
     **OLD,
     "2.46.0": [
+        "feat: /architect labels its example manifest as an example and names no runner in the manifest's fields: "
+        "the form of a tests-on-files command, a report or a retry comes from your language's rules file. /implement "
+        "presents the result in fewer words, every field still named. A customised architect.md or implement.md "
+        "keeps its old text: compare it with the new one.",
         "feat: /retro proposes five changes at most, each with a cost the run recorded and a cause that is still "
         "there, and takes the first remedy that works of remove, check, link and instruct; what it leaves out is "
         "listed with its reason. A customised retro.md keeps the old report: compare it with the new one.",
