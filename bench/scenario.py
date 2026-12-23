@@ -73,12 +73,17 @@ def blocking_findings(report, blocking):
     return [f for f in findings or [] if isinstance(f, dict) and blocks(f, blocking)]
 
 
+def holds(text, mentions):
+    """Every mention is in the text, without case. A mention that is a list is met by any of its words."""
+    text = text.casefold()
+    return all(any(word.casefold() in text for word in ([m] if isinstance(m, str) else m)) for m in mentions)
+
+
 def mentions_found(report, expect, blocking):
     """The first blocking finding whose problem, evidence and rule hold every mention (casefolded), or None."""
-    mentions = [m.casefold() for m in expect.get("finding_mentions") or []]
     for f in blocking_findings(report, blocking):
-        text = " ".join(str(f.get(k, "")) for k in ("problem", "evidence", "rule")).casefold()
-        if all(m in text for m in mentions):
+        text = " ".join(str(f.get(k, "")) for k in ("problem", "evidence", "rule"))
+        if holds(text, expect.get("finding_mentions") or []):
             return f
     return None
 
@@ -109,8 +114,8 @@ def report_holds(report, expect, blocking):
 
 def met(report, expect, text=None, blocking=("critical", "high")):
     """Every part of the expectation holds: of the structured report, or of the text answer for text_mentions."""
-    mentions = [m.casefold() for m in expect.get("text_mentions") or []]
-    if mentions and not (isinstance(text, str) and all(m in text.casefold() for m in mentions)):
+    mentions = expect.get("text_mentions") or []
+    if mentions and not (isinstance(text, str) and holds(text, mentions)):
         return False
     rest = {k: v for k, v in expect.items() if k != "text_mentions"}
     if not rest:
