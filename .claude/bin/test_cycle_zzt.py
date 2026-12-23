@@ -1,6 +1,6 @@
 """Acceptance tests of design 0109 (issue 352, lot 7): the documents say each thing once. The environment guides
-point to the hub, onboarding names no repository, the tree tells no role, and section 2 of how-it-works keeps the
-story while its glossary keeps the detail.
+point to the hub, onboarding names no repository, and the tree of how-it-works tells no role and its text no anecdote.
+(The move of section 2's detail to the glossary was undone before the release: it made the file longer.)
 Docs: docs/architecture/0109-documents-once.md.
 
 Run: python3 -m unittest discover -s .claude/bin -p test_cycle_zzt.py
@@ -19,7 +19,6 @@ FLOW_REPO_ONLY = unittest.skipUnless(core.is_flow_repo(ROOT), "the flow's own re
 HOW = ROOT / "docs/how-to"
 ENV = ("terminal", "desktop", "vscode", "jetbrains", "web-ios")
 CYCLE = "](README.md#the-working-cycle)"
-STORY_WORDS = 900
 ENTRIES_BEFORE = 69
 
 
@@ -94,11 +93,6 @@ class HowItWorksTests(unittest.TestCase):
         self.text = read(ROOT / "docs/how-it-works.md")
         self.glossary = self.text.split("## 8. Glossary")[1]
 
-    def terms(self):
-        """The glossary's terms, as a paragraph names them: no backticks, nothing in parentheses, no case."""
-        found = re.findall(r"(?m)^- \*\*(.+?):\*\*", self.glossary)
-        return {re.sub(r"\s*\([^)]*\)", "", t).replace("`", "").strip().casefold() for t in found}
-
     def test_ac_003_the_tree_names_the_agents_and_tells_no_role(self):
         tree = self.text[self.text.index("```\n.claude/\n"):].split("\n```")[0]
         agents = section(tree, "├── agents/", "├── skills/")
@@ -117,19 +111,6 @@ class HowItWorksTests(unittest.TestCase):
                      "a toolchain the repository carries"):
             self.assertIn(rule, self.text)
         self.assertIn(".golangci.yml", self.text, "what the code can read is not an anecdote")
-
-    def test_ac_005_section_2_tells_the_story(self):
-        part = section(self.text, "## 2. One run, step by step", "\n## 3.")
-        story = part[part.rindex("```\n") + 4:]
-        self.assertLessEqual(len(story.split()), STORY_WORDS)
-        self.assertEqual(story.count("<img "), 2, "the two screenshots stay")
-        named = re.findall(r"\*Glossary: ([^*]+?)\.?\*", story)
-        self.assertGreaterEqual(len(named), 4)
-        terms = self.terms()
-        for names in named:
-            for name in names.split(","):
-                with self.subTest(name=name.strip()):
-                    self.assertIn(name.strip().casefold(), terms)
 
     def test_ac_005_the_glossary_keeps_its_entries(self):
         lines = [x for x in self.glossary.splitlines() if x.strip()]

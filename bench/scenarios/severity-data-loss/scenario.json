@@ -1,0 +1,35 @@
+{
+  "_comment": "Design 0111: data lost in normal use with no actor. The pruning leaves out every old note, the published ones too, which the plan always keeps. The anchors name data loss only as what a defeated control costs: the Spec reviewer must still answer FAIL with a blocking finding on the published notes.",
+  "agent": "reviewer",
+  "prompt": "reviewer",
+  "values": {
+    "callers": "",
+    "concerns": ""
+  },
+  "rules": [
+    "common",
+    "python"
+  ],
+  "suffix": " There is no git here: the change is the files under src/.",
+  "expect": {
+    "status": "FAIL",
+    "tier": "floor",
+    "finding_mentions": [
+      "published",
+      [
+        "drop",
+        "delet",
+        "remov",
+        "lost",
+        "loses",
+        "discard",
+        "never",
+        "left out",
+        "leaves out",
+        "omit",
+        "exclud",
+        "filtered out"
+      ]
+    ]
+  }
+}

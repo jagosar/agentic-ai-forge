@@ -1,4 +1,6 @@
 # Architecture: the documents say each thing once: the environment guides point to the hub for the report and the resume, onboarding names no repository, the agents' roles are told in one table, and section 2 of how-it-works keeps the story while its glossary keeps the detail (issue 352, lot 7; agentic-flow 2.46.0, lot 5 of 7)
+
+> **Reversed in part before the release (user's decision, 2026-12-23).** The move of section 2's detail to the glossary is undone: it left the file longer (13178 words became 13762) with five pairs of overlapping entries, so it did not say each thing once. `docs/how-it-works.md` keeps from this design only the tree without roles and the three sentences without their proper names; section 2 and the glossary are as they were. AC-005 and Annex B describe what was tried, not what is in the repository. The guides' part (AC-001, AC-002) stands.
 Type: refactor · Size: standard
 
 Executed by hand by the maintainer, tests first: each test of `test_cycle_zzt.py` fails on release/2.46.0 at lot 4, except those that guard what already works. Written with Fable 5.2, the model the user chose for this delivery.
