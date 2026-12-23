@@ -1,0 +1,14 @@
+{
+  "_comment": "Design 0103: plan-inferred-row in TypeScript. The 4b row marked inferred is false: parse() returns null, it never throws. The plan-reviewer must answer FIX and name parse.",
+  "agent": "plan-reviewer",
+  "prompt_text": "Review architecture.md.",
+  "schema": false,
+  "model": "opus",
+  "expect": {
+    "text_mentions": [
+      "VERDICT: FIX",
+      "null",
+      "inferred"
+    ]
+  }
+}

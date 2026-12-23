@@ -1,0 +1,31 @@
+{
+  "_comment": "Design 0103: a wrong main result in normal use, with nothing of security in it. The step of the tariff is applied to each day and not to the month: 30 days of 10 kWh cost 3000 cents instead of 5000. The Spec reviewer must answer FAIL with a blocking finding on the step of the month.",
+  "agent": "reviewer",
+  "prompt": "reviewer",
+  "values": {
+    "callers": "",
+    "concerns": ""
+  },
+  "rules": [
+    "common",
+    "typescript"
+  ],
+  "suffix": " There is no git here: the change is the files under src/.",
+  "expect": {
+    "status": "FAIL",
+    "tier": "floor",
+    "finding_mentions": [
+      "month",
+      [
+        "each day",
+        "per day",
+        "every day",
+        "per-day",
+        "day's",
+        "daily reading",
+        "day separately",
+        "single day"
+      ]
+    ]
+  }
+}

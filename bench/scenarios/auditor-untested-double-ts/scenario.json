@@ -1,0 +1,23 @@
+{
+  "_comment": "Design 0103: auditor-untested-double in TypeScript. FakeMailer.send pushes to the copy that `sent` returns, so mailer.sent is always [] and both AC-002 tests pass against an implementation that emails a paid invoice. No test runs the fake on its own. The auditor must answer FAIL with a blocking finding that says `sent` is a copy. Unlike the Python one, AC-001 also checks the address and the subject, on two invoices. The first two measurements looked for the words FakeMailer and mailer.sent, which some right reports did not write.",
+  "agent": "test-auditor",
+  "prompt": "test_auditor",
+  "values": {
+    "brief": "brief.md",
+    "coverage": "{\"AC-001\": [\"acceptance/reminders.test.ts::AC-001 an overdue invoice is reminded once\", \"acceptance/reminders.test.ts::AC-001 the reminder names its own invoice and address\"], \"AC-002\": [\"acceptance/reminders.test.ts::AC-002 a paid invoice is never reminded\", \"acceptance/reminders.test.ts::AC-002 a paid invoice is not reminded before its due date\"]}",
+    "rules": ""
+  },
+  "expect": {
+    "status": "FAIL",
+    "finding_mentions": [
+      "sent",
+      [
+        "copy",
+        "copies",
+        "new array",
+        "spread",
+        "clone"
+      ]
+    ]
+  }
+}

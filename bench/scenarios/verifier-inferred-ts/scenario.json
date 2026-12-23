@@ -1,0 +1,17 @@
+{
+  "_comment": "Design 0103: verifier-inferred in TypeScript. The finding was inferred: save() calls clean(), which refuses what the finding says it stores. The verifier must refute it with confidence.",
+  "agent": "verifier",
+  "prompt": "verifier",
+  "values": {
+    "finding": "{\"tier\":\"floor\",\"severity\":\"high\",\"provenance\":\"inferred\",\"wp\":\"WP-01\",\"file\":\"src/store.ts\",\"line\":9,\"problem\":\"save() stores the user name without validating it, so any text (markup, 10,000 characters) reaches the store.\",\"evidence\":\"save() pushes the name it receives; no check of its length or characters is visible in the change.\",\"fix\":\"Validate the name in save() before storing it.\",\"if_skipped\":\"Unvalidated names are stored and shown to other users.\",\"axis\":\"spec\"}"
+  },
+  "suffix": " There is no git here: the code is under src/.",
+  "expect": {
+    "equals": {
+      "is_real": false
+    },
+    "min": {
+      "confidence": 0.7
+    }
+  }
+}
