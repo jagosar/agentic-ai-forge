@@ -247,7 +247,7 @@ class GateTests(Case):
         self.assertEqual(self.report("WP-01").returncode, 2)
         self.assertEqual(self.calls("acc"), ["acceptance/test_new.py"] * 3)
         arch = self.repo.dir / "architecture.md"
-        arch.write_text(arch.read_text(encoding="utf-8") + "\nA line more.\n", encoding="utf-8")
+        arch.write_text(arch.read_text(encoding="utf-8").replace("# A\n", "# B\n", 1), encoding="utf-8")
         self.assertEqual(self.report("WP-02").returncode, 2)
         self.assertEqual(self.calls("acc")[-1], "", "another plan: the whole command")
         self.assertEqual({x["by"] for x in self.commands()}, {"acceptance", "gate:WP-01", "gate:WP-02"})

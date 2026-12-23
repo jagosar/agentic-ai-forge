@@ -177,6 +177,7 @@ The acceptance file first, red on main. It runs real child processes of `sys.exe
 | `doctor` does not read the policy | A check on Windows | It would start PowerShell on every `doctor`; the refusal now says the remedy itself. |
 
 ## 11. Risks and open questions
+- Added after the second code review, and not in the contracts above: a mark whose error names the user's `profile.ps1` does not count, since PowerShell goes on to run the command; `tests 3`, `fail 2` and `not ok 1` (TAP, `node --test`) count as tests that ran; and a report that exists and cannot be read counts as a runner that ran (`has_cases` gives None).
 - Not seen on a real Windows machine: the two lines are those the field report quoted, and the tests print them from a Python child. The third mark, for PowerShell 7, is from memory.
 - A policy set by the organisation wins over the user's scope: the guide says so; the message does not.
 - A failure that prints a mark with no report and no count of tests gets an ERROR where a red was due, and the run stops for a person with the remedy. Rare, and it errs to the safe side.

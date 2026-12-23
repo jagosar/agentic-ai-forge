@@ -168,9 +168,12 @@ def all_names(path):
 
 
 def has_cases(path):
-    """Whether a report holds a test case, passed or not: Pester writes one with suites only when no file loaded."""
+    """Whether a report holds a test case, passed or not: Pester writes one with suites only when no file loaded. None
+    when there is one that cannot be read; False with no report."""
     root = _root(path)
-    return root is not None and any(x.tag in ("testcase", "test-case") for x in root.iter())
+    if root is None:
+        return None if Path(path).is_file() else False
+    return any(x.tag in ("testcase", "test-case") for x in root.iter())
 
 
 def failed_tests(path):

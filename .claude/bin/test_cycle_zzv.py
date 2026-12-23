@@ -16,6 +16,7 @@ sys.path.insert(0, str(BIN))
 import command_log  # noqa: E402
 import core  # noqa: E402
 import reports  # noqa: E402
+import unrun_scan  # noqa: E402
 import verification  # noqa: E402
 from test_agentic import MANIFEST, PY, Repo  # noqa: E402
 
@@ -102,10 +103,20 @@ class OtherFailureTests(Case):
 
     def test_ac_014_an_output_that_counts_a_test_keeps_the_red(self):
         for count in ("1 failed, 2 passed in 0.10s", "Ran 3 tests in 0.1s", "Tests Passed: 0, Failed: 2, Skipped: 0",
-                      "--- FAIL: TestOpen (0.00s)", "Tests:       1 failed, 4 passed, 5 total"):
+                      "--- FAIL: TestOpen (0.00s)", "Tests:       1 failed, 4 passed, 5 total",
+                      "# tests 3", "# fail 2", "not ok 1 - opens"):
             with self.subTest(count=count):
-                r = self.result(["profile.ps1 cannot be loaded", CATEGORY, ERROR_ID, count])
+                r = self.result([CATEGORY, ERROR_ID, count])
                 self.assertEqual((r["code"], r["ok"], r["verdict"]), (1, True, RED))
+
+    def test_ac_014_a_refused_profile_is_not_the_command(self):
+        profile = [". : File C:\\Users\\x\\Documents\\WindowsPowerShell\\Microsoft.PowerShell_pro",
+                   "file.ps1 cannot be",
+                   "loaded because running scripts is disabled. See about_Execution_Policies.", CATEGORY, ERROR_ID]
+        r = self.result([*profile, "src/a.ts(3,5): error TS2322: Type x"])
+        self.assertEqual((r["code"], r["ok"], r["verdict"]), (1, True, RED))
+        r = self.result([*profile, "File C:\\p\\tests.ps1 cannot be loaded.", CATEGORY, ERROR_ID])
+        self.assertEqual(r["code"], 126)
 
     def test_ac_014_a_runner_that_counted_nothing_was_refused(self):
         for count in ("Tests Passed: 0, Failed: 0, Skipped: 0 NotRun: 0", "Container failed: 1", "Found 0 tests"):
@@ -118,7 +129,12 @@ class OtherFailureTests(Case):
             path.write_text('<test-results name="Pester"><test-suite name="Pester"><results>' + case
                             + "</results></test-suite></test-results>", encoding="utf-8")
             self.assertEqual(reports.has_cases(path), found)
-        self.assertFalse(reports.has_cases(self.dir / "none.xml"))
+        self.assertIs(reports.has_cases(self.dir / "none.xml"), False)
+        path.write_text("<testsuite><testcase name='a\x1b'/>", encoding="utf-8")
+        self.assertIsNone(reports.has_cases(path))
+        for found, ran in ((None, True), (True, True), (False, False)):
+            with mock.patch.object(unrun_scan, "has_cases", lambda path, found=found: found):
+                self.assertEqual(unrun_scan.ran_any({"reports": {"tests": "r.xml"}}, "tests"), ran)
         with mock.patch.object(command_log, "ran_any", lambda manifest, key: False):
             self.assertEqual(self.result([ERROR_ID])["code"], 126)
 

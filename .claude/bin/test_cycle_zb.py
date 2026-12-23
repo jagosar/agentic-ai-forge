@@ -26,6 +26,10 @@ class RunFilesTests(Case):
         arch = self.repo.dir / "architecture.md"
         arch.write_text(arch.read_text(encoding="utf-8") + "\nA revision.\n", encoding="utf-8")
 
+    def another_plan(self):  # design 0113: the title says whether it is the same plan
+        arch = self.repo.dir / "architecture.md"
+        arch.write_text(arch.read_text(encoding="utf-8").replace("# A\n", "# B\n", 1), encoding="utf-8")
+
     def test_ac_001_a_revised_plan_keeps_the_run_s_files(self):
         self.assertEqual(self.py(RESET).returncode, 0)
         self.wave_zero()
@@ -38,13 +42,13 @@ class RunFilesTests(Case):
         self.assertEqual(self.py(RESET).returncode, 0)
         self.wave_zero()
         self.assertEqual(self.py(RESET).returncode, 0)  # a new run
-        self.revise()
+        self.another_plan()
         self.repo.run("acceptance", env=FRESH)
         self.assertEqual(self.calls("acc")[-1], "")
 
-    def test_ac_001_without_a_run_id_a_revision_drops_them_as_before(self):
+    def test_ac_001_without_a_run_id_another_plan_drops_them(self):
         self.wave_zero()
-        self.revise()
+        self.another_plan()
         self.repo.run("acceptance", env=FRESH)
         self.assertEqual(self.calls("acc")[-1], "")
 

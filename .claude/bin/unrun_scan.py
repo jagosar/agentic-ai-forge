@@ -78,9 +78,10 @@ def ran_names(manifest, key):
 
 
 def ran_any(manifest, key):
-    """Whether the report a command just wrote holds a test."""
+    """Whether the report a command just wrote holds a test, or cannot be read: a runner wrote it, since the flow
+    deletes the old one before the command."""
     rel = report_path(manifest, key)
-    return bool(rel) and has_cases(ROOT / rel)
+    return bool(rel) and has_cases(ROOT / rel) is not False
 
 
 def _reported(manifest, phases):

@@ -44,11 +44,13 @@ POLICY_RE = re.compile(r"\bPSSecurityException\b|\bFullyQualifiedErrorId\s*:\s*U
 POLICY_REFUSED = ("PowerShell's execution policy refused a script, so the command did not complete. An agent never "
                   "changes that policy: a person allows scripts for their user (Set-ExecutionPolicy -Scope CurrentUser "
                   "RemoteSigned).")
-# A runner that counted a test did run: the refused script was another one, such as the user's profile. Pester's
-# "Container failed: 1" counts files, and "Passed: 0" counts nothing.
+PROFILE = "profile.ps1"  # refused at every start of PowerShell, and the command runs all the same
+POLICY_BLOCK_LINES = 8  # what one error takes, the script's path wrapped included
+# A runner that counted a test did run: the text came from a test. Pester's "Container failed: 1" counts files, and
+# "Passed: 0" counts nothing.
 TESTS_RAN_RE = re.compile(r"(?i)\b[1-9]\d*\s+(?:tests?|specs?|passed|passing|failed|failing|failures?|errors?)\b"
                           r"|(?<!container )\b(?:tests|passed|failed|failures|errors|total)\s*:\s*[1-9]"
-                          r"|^\s*--- (?:FAIL|PASS)\b")
+                          r"|^\W*(?:tests|pass|fail)\s+[1-9]|^\s*(?:not )?ok\s+\d|^\s*--- (?:FAIL|PASS)\b")
 RERUN_COST_S = 600  # the seconds of whole acceptance runs, by agents and gates, that validate warns at; not measured
 NEAR_TIMEOUT_SHARE = 0.8  # the share of its limit a command may take before validate warns; not measured
 
@@ -297,10 +299,22 @@ def _shared(entry, asked, replay_failure):
     return _replayable(entry, replay_failure)
 
 
+def _refusals(lines):
+    """How many of the policy's marks speak of a script other than the user's profile."""
+    start, found = 0, 0
+    for i, line in enumerate(lines):
+        if POLICY_RE.search(line):
+            block = "".join(lines[max(start, i + 1 - POLICY_BLOCK_LINES):i + 1])
+            found += PROFILE not in re.sub(r"\s+", "", block).lower()
+        if "FullyQualifiedErrorId" in line:  # the last line of an error
+            start = i + 1
+    return found
+
+
 def policy_refused(code, lines, reported):
     """Design 0112 (issue 336): the command failed because PowerShell would not run a script. Not when its report holds
-    a test (`reported`) or its output counts one: the runner ran, and the text came from a test or a profile."""
-    return code not in (0, *NOT_STORED) and not reported and any(map(POLICY_RE.search, lines)) \
+    a test (`reported`) or its output counts one: the runner ran."""
+    return code not in (0, *NOT_STORED) and not reported and _refusals(lines) > 0 \
         and not any(map(TESTS_RAN_RE.search, lines))
 
 
@@ -460,8 +474,8 @@ def _by_seconds(rows):
 
 
 def timings():
-    """The run result's "timings": seconds per step and per command, replays, and `repeats`, the executions beyond
-    the first that a command had on one tree."""
+    """The run result's "timings": seconds per step and per command, replays, `repeats`, the executions beyond
+    the first that a command had on one tree, and `callers`, how many executions each caller started."""
     steps, commands, trees = {}, {}, {}
     lines = _lines()
     for line in lines:
@@ -471,8 +485,11 @@ def timings():
             row["runs"] += 1
         elif isinstance(line.get("command"), str):
             row = commands.setdefault(line["command"], {"command": line["command"], "runs": 0, "cached": 0,
-                                                         "seconds": 0.0, "repeats": 0})
+                                                         "seconds": 0.0, "repeats": 0, "callers": {}})
             row["cached" if line.get("cached") else "runs"] += 1
+            if not line.get("cached"):
+                by = str(line.get("by") or "unknown")
+                row["callers"][by] = row["callers"].get(by, 0) + 1
             if not line.get("cached") and line.get("tree"):
                 seen = trees.setdefault((line["command"], line["tree"]), 0)
                 row["repeats"] += 1 if seen else 0

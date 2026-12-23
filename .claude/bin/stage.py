@@ -293,20 +293,30 @@ def plan_hash():
     except OSError:
         return None
 
-def stored_run_files():
-    """The files recorded for this run, or None: nothing recorded, unreadable, or another run's. The same run id
-    keeps them across a revised plan (design 0068); without one, the plan's hash decides."""
+def run_record():
+    """(files, carried) recorded for this run, or None: nothing recorded, unreadable, or another plan's. Kept with the
+    same run id (design 0068), the same hash of the plan, or the same title: a relaunch after an amendment has a new id
+    and a new hash (design 0113, issue 349). `carried`: those an earlier run wrote and this one has not touched."""
     try:
         data = json.loads(RUN_FILES.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(data, dict) or not isinstance(data.get("files"), list):
         return None
+    files, carried = ([f for f in data.get(key) or [] if isinstance(f, str)] for key in ("files", "carried"))
     current = command_log.run_id()
     same_run = current is not None and data.get("run") == current
     if not same_run and data.get("plan") != plan_hash():
-        return None
-    return [f for f in data["files"] if isinstance(f, str)]
+        from pins_scan import plan_title  # here, not above: the hook loads this module, not that one
+        if not data.get("title") or data["title"] != plan_title():
+            return None
+        return files, files
+    return files, carried
+
+def stored_run_files():
+    """The files of run_record, or None."""
+    record = run_record()
+    return record and record[0]
 
 def live_run_files(manifest):
     """The files of the acceptance zone that differ from the snapshot its stage opened with."""
@@ -320,16 +330,20 @@ def live_run_files(manifest):
 
 def run_files(manifest, stored=None):
     """The acceptance files this run created or changed that still exist: the recorded ones and those written since
-    the acceptance stage opened. [] for another plan, so its caller runs the whole command."""
+    the acceptance stage opened, inside the zone the plan has now. [] for another plan, so its caller runs the whole
+    command."""
     stored = stored_run_files() if stored is None else stored
     if stored is None:
         return []
-    return sorted(p for p in set(stored) | set(live_run_files(manifest)) if (ROOT / p).is_file())
+    zone = at_entity(manifest)["files"]
+    kept = {p for p in stored if any(owns(f, p) for f in zone)}
+    return sorted(p for p in kept | set(live_run_files(manifest)) if (ROOT / p).is_file())
 
-def write_run_files(files):
+def write_run_files(files, carried=()):
+    from pins_scan import plan_title
     STATE.mkdir(parents=True, exist_ok=True)
-    RUN_FILES.write_text(json.dumps({"plan": plan_hash(), "run": command_log.run_id(), "files": files}),
-                         encoding="utf-8")
+    RUN_FILES.write_text(json.dumps({"plan": plan_hash(), "title": plan_title(), "run": command_log.run_id(),
+                                     "files": files, "carried": sorted(carried)}), encoding="utf-8")
     remember_tests(files)
 
 def remember_tests(files):
@@ -343,8 +357,9 @@ def remember_tests(files):
 
 def record_run_files(manifest):
     """At the close of the acceptance stage (a repair's close too): the run's files, kept for the gate."""
-    files = run_files(manifest, stored_run_files() or [])
-    write_run_files(files)
+    stored, carried = run_record() or ([], [])
+    files = run_files(manifest, stored)
+    write_run_files(files, set(carried) & set(files) - set(live_run_files(manifest)))
     return files
 
 def show_run(shown, result):
@@ -464,7 +479,7 @@ def open_stage(manifest, label, only=None):
     if owners:
         gate_reset(owners)
         if label == "acceptance":
-            write_run_files(stored_run_files() or [])
+            write_run_files(*(run_record() or ([], [])))
         # the snapshot must not pollute the JSON output
         with open(os.devnull, "w", encoding="utf-8") as quiet, contextlib.redirect_stdout(quiet):
             snapshot(label)
@@ -517,6 +532,9 @@ def close_stage(manifest, label, items):
     files = record_run_files(manifest) if label == "acceptance" else []
     if expect:
         # wave 0 and the test-file repair (--fix, design 0064) run only this run's files; a plain green close, all
+        if expect == "red":  # an earlier run's file that still fails would hide a new test that already passes
+            carried = (run_record() or ([], []))[1]
+            files = [f for f in files if f not in carried]
         argv = acceptance_argv(manifest, files) if expect == "red" or fix else None
         result = acceptance_result(manifest, expect, argv)
         scope = f" ({len(files)} acceptance file(s) of this run)" if argv else ""
