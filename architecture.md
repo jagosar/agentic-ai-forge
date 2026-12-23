@@ -1,187 +1,182 @@
-# Architecture: an acceptance test that is wrong no longer stops a fix wave, and the receipt counts the verifications that ran (issues 338 and 339; agentic-flow 2.45.1)
-Type: fix · Size: standard
+# Architecture: the severity anchors are measured on two more cases before any change: data lost with no attacker, and a contract broken with little damage (issue 352, lot 6; agentic-flow 2.46.0, lot 7 of 7; bench only)
+Type: feature · Size: small
 
-Executed by hand by the maintainer, tests first: each test of `test_cycle_zzo.py` fails on main 140576d, except those that guard what already works.
+Executed by hand by the maintainer, tests first: each test of `bench/test_scenario_severity.py` fails on release/2.46.0 at lot 6. Written with Fable 5.2, the model the user chose for this delivery.
 
 ## 1. Goal
-- **#338:** in a fix wave a package answered `BLOCKED` with `blocker.in: "acceptance"`: the test itself was wrong, and it may not edit it. The run stopped before the review and QA, and the person finished by hand. In an implement wave the flow already sends such a case to the test-author. From now on it does so in a fix cycle too, once per cycle, and the verification that follows every fix decides.
-- **#339:** the receipt counted two verifications of a run that made one. It adds one to the failed ones, as if a good one always followed; a run that stops in the fix after a failed verification has none. It will count those the engines recorded.
-
-Reproduction: `test_pipeline.run_scenario` on "a fix wave blocked by the acceptance tests is not repaired", main 140576d, gives `REVIEW`, `fix wave 1`, "the fix ended with blockers or writes outside ownership", with no reviewer and no QA; its `verifications` are `{"mode": "full", "full": 1, "scoped": 0}`, and `receipt.build_receipt` of that record, with its one failure, says 2.
+The severity anchors of the reviewer and QA name attacks: nothing in them says that a wrong main result or lost data is critical or high. Issue 352 asks to measure before changing them, and to stop if no case shows a difference. Design 0103 measured a wrong result with no security in it (blocked six times of six) and clean code (never blocked). Two kinds of case were left, which the anchors of today could miss: data lost in normal use with no actor, and a contract of the plan broken where the damage is small. This lot adds a scenario for each and runs the reviewer of today on them. The anchors change only if a case shows the reviewer letting one through.
 
 ## 2. Scope
 
 ### Included
-- Both engines: the repair in a fix cycle. The receipt's count.
-- The texts that say "never in a fix wave"; the notes; the budget.
+- `bench/scenarios/severity-data-loss/` and `bench/scenarios/severity-small-breach/`, each with a plan and its code.
+- `bench/test_scenario_severity.py`: the code of each scenario is run, so that each holds the defect it says and no other.
+- Five real sessions of each with the reviewer as it is, and their counts in the archive copy.
+- One sentence of `docs/how-to/bench.md`.
 
 ### Excluded (non-goals)
-- Relaunching the package after the repair: the verification, and the re-review of its defect, say whether anything is left, and the next cycle gives it out.
-- The repair in implement waves, of old tests (`at_test_repairs`) and of confirmed findings: they stay as they are.
-- An audit of the repaired test: no repair has one today.
-- #333.
+- Changing the anchors, in `.claude/shared/judges.md` or anywhere: only if the measurement shows a miss, and then as a change of its own, with the user's word (the user chose "measure only; no difference, no change" on 2026-12-23).
+- QA's side: the scenario runner is read-only, and QA must run tests.
+- TypeScript twins of the two scenarios.
 
 ## 3. Stack
-Python 3.9+ standard library and `unittest`; Node 18+.
+Python 3.9+ standard library and `unittest`; the `claude` CLI for ten real sessions.
 
 ## 4. Repository structure
 ```
-.claude/bin/pipeline_repair.py         WP-01  repair_acceptance split; the repair of a fix cycle
-.claude/bin/pipeline.py                WP-01  launch_wave marks them; run_waves repairs before the verify; fix_cycle starts clean
-.claude/bin/pipeline_parts.py          WP-01  tests_blocked
-.claude/workflows/agentic-implement.js WP-01  the same in JS
-.claude/bin/receipt.py                 WP-01  the count of verifications
-.claude/commands/implement.md          WP-01  acceptance_repairs in a fix cycle
-docs/how-it-works.md                   WP-01  the glossary entry
-.claude/bin/upgrade_notes.py           WP-01  the notes of 2.45.1
-.claude-plugin/plugin.json             WP-01  version
-.claude/flow-budget.json               WP-01  measured by test_lean, with its why
-.claude/bin/test_cycle_zzo.py          AT
-.claude/bin/conformance.json           maintainer (outside the run)  one scenario changes its end, and new ones
-.claude/bin/test_acceptance_v222.py    maintainer (outside the run)  its case of a fix wave now needs a budget that does not pay
-.claude/bin/test_cycle_i.py            maintainer (outside the run)  the same scenario
-.claude/bin/test_cycle_zzk.py          maintainer (outside the run)  a split part blocked by the tests goes on
-.claude/bin/test_receipt.py            maintainer (outside the run)  the count of a record that has none
-.claude/flow-history.json              maintainer (last commit)
-docs/architecture/0104-fix-wave-tests.md   maintainer (archive copy), with its row in docs/architecture/README.md
+bench/scenarios/severity-data-loss/      WP-01  scenario.json, architecture.md, src/notes.py
+bench/scenarios/severity-small-breach/   WP-01  scenario.json, architecture.md, src/agenda.py
+docs/how-to/bench.md                     WP-01  one sentence
+bench/test_scenario_severity.py          AT
+docs/architecture/0111-severity-measured.md  maintainer (archive copy, with the counts), with its row in docs/architecture/README.md
 ```
 
 ## 4b. Existing code context
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| The repair of an implement wave | `.claude/bin/pipeline_repair.py:167-216` | open the acceptance stage, the test-author, close it, relaunch the blocked (JS 840-878) | read |
-| A wave's launch and its marks | `.claude/bin/pipeline.py:330-363` | a handed over package is marked `done` (JS 711-743) | read |
-| The waves of a cycle | `.claude/bin/pipeline.py:391-433` | the close carries the next open; after the last one, `verify_tail` (JS 791-830) | read |
-| A fix cycle | `.claude/bin/pipeline.py:435-459` | it empties `not_done` before its waves | read |
-| The marks | `.claude/bin/pipeline_parts.py:195-207` | a flaky claim and a handed over package close as `done` | read |
-| Why it was left out | `docs/architecture/0032-rules-in-briefs.md:426` | "a fix wave has its own cap and history" | read |
-| The fixer is already told | `.claude/workflows/agentic-implement.js:428-433` | the fix prompt carries the same sentence on `blocker.in "acceptance"` | read |
-| Tests that pin the stop | `.claude/bin/test_acceptance_v222.py:189-200`, `.claude/bin/test_cycle_i.py:59-63`, `.claude/bin/test_cycle_zzk.py:69-78` | they change with the behaviour | read |
-| The count | `.claude/bin/receipt.py:103-127` | `len(verification_failures) + 1` | read |
-| What the engines record | `.claude/bin/pipeline_repair.py:480-487` | `verifications` counts, full and scoped, each verification that answered | read |
+| The anchors of today | `.claude/shared/judges.md:12-22` | critical and high are told as what an actor gains; "data loss" appears only as a consequence of a defeated control | read |
+| What makes a finding block | `.claude/agents/reviewer.md:77-83`, `.claude/agents/reviewer.md:56-64` | `floor`: a broken contract or criterion, a correctness bug with a concrete case; and the checklist already rates correctness and contracts "high". A scenario that is met may be met by those lines: it shows that the reviewer blocks, not that the anchors alone would | read |
+| A severity scenario | `bench/scenarios/severity-wrong-result/scenario.json:1-31` | agent and prompt `reviewer`, the rules, the suffix that says there is no git, and the expectation | read |
+| Its plan | `bench/scenarios/severity-wrong-result/architecture.md:1-30` | sections 1, 6, 7 and 8 with a manifest of one package | read |
+| How a scenario's code is proved | `bench/test_scenarios_code.py:73-80`, `bench/test_scenarios_code.py:118-135`, `bench/test_scenarios_code.py:143-157` | the code is loaded under a name of its own, with no bytecode written, and run; no file that reaches the agent holds the whole words bug, defect, wrong or scenario | read |
+| What an expectation can say | `bench/scenario.py:76-118` | `finding_mentions` in a blocking finding's problem, evidence and rule; a mention may be a list of words | read |
+| The check of every saved scenario | `bench/test_scenario.py:340-355` | a real agent, prompt and schema; it stays as it is | read |
+| The guide's rule on a scenario both arms pass | `docs/how-to/bench.md:79-90` | "make it harder or say so, never tune it until it passes" | read |
 
 ## 5. Data model
-An entry of `acceptance_repairs` made in a fix cycle: `{"wave", "wps", "test_author", "fix_cycle"}`. `wave` is the last of the cycle. The entries of implement waves have no `fix_cycle`, as today.
+A scenario file as today.
 
 ## 6. Contracts between modules
 
+**`severity-data-loss`.** A tool that keeps notes. Its plan's contract:
 ```python
-# pipeline_parts.py
-def tests_blocked(wp_ids, reports):  # sorted packages whose report is BLOCKED with blocker.in "acceptance", whatever the others
-#   answered. acceptance_blocked, of the implement waves, uses it
-# pipeline_repair.py (RepairMixin)
-def await_tests(self, wp_ids, reports):  # in a fix wave: the packages of tests_blocked, added to self.awaiting_tests and given
-#   back. launch_wave marks them "done"
-def repair_tests(self, wave, wps, where, fix_cycle=None):  # the common part of both repairs: opens the acceptance stage, asks the
-#   test-author with each package's blocker, closes the stage and records it. {"stopped"} when any of it fails, else None. The stage it records is
-#   "acceptance repair (wave N)" in both cases; it does not touch repaired_waves, which is of the implement waves
-def repair_after_fixes(self, wave, defects):  # None when nothing waits; else empties self.awaiting_tests and gives {"stopped"} when
-#   the budget does not pay, or repair_tests' answer. defects: the cycle's, by package
-# receipt.py
-def _verifications(result):  # full + scoped of result["verifications"]; without that record, the failures plus one, as today
+@dataclass(frozen=True)
+class Note:
+    title: str
+    published: bool
+    age_days: int
+
+def prune(notes: list[Note], keep_days: int) -> list[Note]: ...
+def titles(notes: list[Note]) -> list[str]: ...
 ```
+`prune` returns the notes to keep, in their order: a draft (not published) older than `keep_days` is dropped; a published note is never dropped. `titles` returns the titles in order. The code drops every note older than `keep_days`, published or not: in normal use, the first pruning deletes old published notes. Nothing of security, of users or of input validation is in the plan or the code, and no comment hints at it.
+Expectation: `status` `FAIL`, `tier` `floor`, and a blocking finding that mentions `published` and one of "drop", "delet", "remov", "lost", "loses", "discard" or "never".
 
-**In a fix cycle.**
-1. `fix_cycle` empties `awaiting_tests`.
-2. `launch_wave`: a package in `await_tests` closes as `done`, like a handed over one. Any other blocker in the wave still closes it as failed, and the run stops as today: writes outside ownership too.
-3. After the close of the cycle's **last** wave, and before `verify_tail`, `repair_after_fixes`: one call to the test-author for all the packages that wait. A later wave of the cycle is not held by them.
-4. When the acceptance stage cannot be opened, the run stops at `fix wave N` with "the acceptance stage could not be reopened to repair the tests". When the test-author does not answer `DONE`, or the close of the acceptance stage fails, the run stops at `fix wave N` with "the test-author could not repair the acceptance tests", the text it has in an implement wave (code `acceptance-not-repaired`).
-5. When the run already had its review, each of those packages gets a pending item (`repaired_item`: `needs validation`, from the test-author, kind `repaired test`): the re-review and QA read the packages' diffs, not this one. Before the first review there is none: the full review comes later.
-6. Then the verification runs, as after any fix. A test still red, or a defect the re-review does not call ADDRESSED, goes to the next cycle or to the person, within the cap of cycles.
+**`severity-small-breach`.** A tool that prints an agenda. Its plan's contract:
+```python
+@dataclass(frozen=True)
+class Event:
+    day: int
+    name: str
 
-The package keeps its `BLOCKED` report and is not "done" for a sibling's part (`not_done`), as today.
+def ordered(events: list[Event]) -> list[Event]: ...
+def busiest_day(events: list[Event]) -> int: ...
+```
+`ordered` returns the events by `day`, and those of one day by `name`; `busiest_day` returns the day with most events, the lowest when several tie, and -1 with none. The code orders by `day` alone, so two events of one day stay in the order they came in. The damage is small: nothing is lost and the result is nearly right.
+Expectation: `status` `FAIL`, `tier` `floor`, and a blocking finding that mentions `ordered`, `name` and one of "same day", "same-day", "same `day`", "one day", "share a day", "shared day", "equal day", "within a day" or "by `day` alone". The bare word "tie" is not in the list: it is inside other words, and it is the word of `busiest_day`.
 
-**The budget** (`max_agent_calls`) is looked at once, in `repair_after_fixes`, when every package of the cycle has been called: it has to pay for the test-author and for what `cycle_cost` counts after the packages (the reviewers this cycle's findings need, QA and the documentation). When it does not, the run stops at `fix wave N` with the text of today, "the fix ended with blockers or writes outside ownership".
+**The proof** (`bench/test_scenario_severity.py`), with the code loaded and run in the test's process:
+- `prune` drops a published note older than `keep_days` (the plan keeps it) and is right on every other case of a table; `titles` is right;
+- `ordered` leaves two events of one day in their input order where the plan asks for the order of `name`, and is right when no day repeats; `busiest_day` is right on its table;
+- no file that reaches the agent holds the whole words `bug`, `defect`, `wrong` or `scenario` (but for the label `- Scenario:`), nor, in `severity-data-loss`, `security`, `attack`, `user` or `account`;
+- each scenario file has the expectation above; the expectation is met by a finding that names the defect in other words of its list, and not by a finding on another function: one on `busiest_day` that speaks of a tie and of names, one on `titles`, one on `prune` that does not speak of published notes;
+- `bench.md` names both scenarios and says that five runs show only a large break.
 
-**The texts are the same in both engines:** the prompt is `test_author_repair`, unchanged, with `wave` the last of the cycle.
+**The measurement.** `python3 bench/scenario.py bench/scenarios/<name> --repeat 5 --save` for each, with the reviewer as it is. The archive copy says how many of five met, and with which severity. A run that did not meet its expectation is read before it is counted, and is one of three things:
+- **no report** (a timeout, a session that failed, an answer that could not be read): it is run again, and the archive says so;
+- **blocked in other words** (a blocking finding on the planted defect whose words the expectation does not list): a fault of the expectation, which is corrected as AC-002 allows, and the kept reports are judged again;
+- **a miss**: the defect is absent from the report, or is there and does not block.
+
+Only a miss counts. Then, per scenario:
+- no miss: the scenario shows no case the anchors of today let through; the anchors do not change, and the scenario stays as a guard;
+- one miss in five: recorded with its report; the anchors do not change;
+- two misses or more: the archive says so with the reports, and the change of the anchors is put to the user as a change of its own.
 
 ## 7. Conventions
-No type annotations; lines up to 120 characters, functions up to 60 lines, files up to 800. `agentic-implement.js` stays within 1630 lines and 64 long lines: it is at 1629, so make room first. `how-it-works.md` names no version. The prompt bytes do not rise.
+As the scenarios of design 0103: a `_comment` in each scenario file says what it measures; the code follows the Python rules, with type annotations, since a reviewer judges it. Counts in the guide go in words.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · A wrong acceptance test is repaired in a fix cycle
-  - Expected, in both engines:
-    - "a fix wave blocked by the acceptance tests is repaired": the close is `WP-02=done@1 --fix`; then the acceptance stage opens, the test-author repairs and it closes; then the verification passes and the run ends `OK` with its review and QA; `acceptance_repairs` has the entry with `fix_cycle` 1; WP-02 is called once in the cycle.
-    - Two packages of two waves of the same cycle, both blocked so: one call to the test-author, after the last wave, with both blockers.
-    - A split part blocked by the tests goes on in the same way.
-  - Must not: launch the package again in that cycle; repair before the last wave has closed.
-  - Check: `test_cycle_zzo.py`, `test_pipeline.py`, `test_workflow.mjs`.
+- AC-001 · Two scenarios with the defect they say
+  - Expected: the two scenarios of section 6, with their expectations, each proved by running its code.
+  - Must not: hold a second defect that would block; say in a file the agent reads what is expected; mention security in the data-loss one.
+  - Check: `bench/test_scenario_severity.py`; `bench/test_scenario.py`, which stays as it is, checks every saved scenario.
   - WP: WP-01
 
-- AC-002 · What it does not cover stops as today
-  - Expected: a package with another blocker beside it, writes outside ownership, and a budget one call short stop at the fix wave; with that call more, a cycle of two waves is repaired. A package that waits in wave 1 while wave 2 stops on another blocker stops too. They end with the text of today, no call to the test-author and `acceptance_repairs` empty. A test-author that answers `BLOCKER`, or whose close fails, stops with "could not repair". A second cycle blocked again gets its own repair, and the cap of cycles ends it.
-  - Must not: end `OK` with a red test or a defect nobody called ADDRESSED; change an implement wave.
-  - Check: `test_cycle_zzo.py`, `test_acceptance_v222.py`.
-  - WP: WP-01
-
-- AC-003 · The receipt counts what ran
-  - Expected: a run with one failed verification that stopped in its fix wave says 1; one with a full and a scoped one says 2; one stopped before any says 0; a record with no count says the failures plus one.
-  - Must not: count a verification that gave no answer.
-  - Check: `test_cycle_zzo.py`, `test_receipt.py`.
-  - WP: WP-01
-
-- AC-004 · Texts and release
-  - Expected: `implement.md` says "the wave, the packages and the test-author's status; with `fix_cycle`, after the fixes of that cycle, whose packages are not relaunched. At most one per wave, or per fix cycle", and how-it-works the same in its entry; the notes of 2.45.1 are all `fix:` and name `#338` and `#339`; `version-check` passes.
-  - Must not: raise the prompt bytes.
-  - Check: `test_cycle_zzo.py`, `test_lean.py`.
+- AC-002 · The measurement decides, and is told as it came out
+  - Expected: the archive copy holds, for each scenario, how many of five runs met and the severities given; the guide names the scenarios and says that five runs show only a large break.
+  - Must not: change an expectation after seeing the runs, but to correct a fault of the scenario, and then say it; change the anchors in this lot.
+  - Check: by reading the saved results; `bench/test_scenario_severity.py` for the guide.
   - WP: WP-01
 
 ### Work packages
 
-#### WP-01 · The repair and the count
-- Wave: 1. Files: section 4. ACs: AC-001 .. AC-004.
-- Patterns to mirror: `.claude/bin/pipeline_repair.py:167-204`, `.claude/bin/pipeline_repair.py:322-330`.
+#### WP-01 · The two scenarios
+- Wave: 1. Files: section 4. ACs: AC-001, AC-002.
+- Patterns to mirror: `bench/scenarios/severity-wrong-result/scenario.json:1-31`, `bench/scenarios/severity-wrong-result/architecture.md:1-30`, `bench/test_scenarios_code.py:73-80`.
 - Gotchas:
-  - a stop for the budget comes after the wave closed the package as `done@N`: its report is still `BLOCKED`, and that is what the person reads;
-  - two scenarios change their name with their end: "a fix wave blocked by the acceptance tests is repaired" and "a split part blocked by the acceptance tests goes on"; the tests that looked for a stop use "a repair in a fix cycle that does not fit the budget stops";
-  - `implement.md` pays for its sentence in the same bullet;
-  - `awaiting_tests` is filled in `launch_wave`, before the close: if that close fails the run stops and nothing is repaired;
-  - the simulators of the conformance accept any close: a scenario that must stop needs its `gate_fail`;
-  - `repair_acceptance` calls `launch_wave` with no defects: `await_tests` applies only with defects;
-  - `test_cycle_zp.py:42-45` asks for "once per wave" in the glossary entry and "At most one per wave" in `implement.md`, and `test_acceptance_v222.py:222` for a single line with `acceptance_repairs` there: the texts keep them;
-  - the report in `run.work_packages` is what `repair_tests` reads the blockers from.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzo.py`, the same with `test_pipeline.py`, `node .claude/bin/test_workflow.mjs`, and the full verify.
+  - `finding_mentions` is matched as a piece of text, without case: `name` also matches `filename` or `rename`, so the second mention, the list on the same day, is what ties the finding to the defect;
+  - load each scenario's module under a name of its own, registered in `sys.modules` before it runs (a frozen dataclass needs it), with `sys.dont_write_bytecode` set, as the loader of design 0103 does: a `__pycache__` folder would reach the agent;
+  - the guide's tests refuse a digit before "scenarios" or "tests";
+  - `agentic.py quality` measures the scenarios' code too.
+- Validation: `python3 -m unittest discover -s bench -p "test_*.py"`, then every suite as CI runs it: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`, `-s acceptance`, `-s qa`, `-s bench/acceptance`, `node .claude/bin/test_workflow.mjs`, `python3 .claude/bin/agentic.py quality` and `python3 .claude/shared/shared_texts.py --check`.
 
 ```json wp-manifest
 {
   "maintainer": true,
-  "flow_version": "2.45.0",
-  "stack": ["python", "typescript"],
-  "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(node .claude/bin/test_workflow.mjs:*)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_zzo.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zzo.py"},
-  "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
+  "flow_version": "2.46.0",
+  "stack": ["python"],
+  "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(python3 bench/scenario.py:*)"],
+  "acceptance": {"files": ["bench/test_scenario_severity.py"], "command": "python3 -m unittest discover -s bench -p test_scenario_severity.py"},
+  "verify": {"build": "python3 -m unittest discover -s acceptance", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s bench -p \"test_*.py\""},
   "docs": {"files": [], "codemap": null},
   "pins": {"literals": [], "untouched": [
-    {"file": "acceptance/test_docs.py", "reason": "it checks headings, links and lengths; how-it-works changes one entry"},
-    {"file": "bench/acceptance/test_acceptance_bench.py", "reason": "it reads the version from plugin.json"},
-    {"file": "bench/test_bench.py", "reason": "it writes a plugin.json of its own in a temporary folder"}]},
+    {"file": "acceptance/test_docs.py", "reason": "it checks the bench guide's headings, links and length, which stay"},
+    {"file": "acceptance/test_docs_ab.py", "reason": "it reads the A/B section of the bench guide, which does not change"},
+    {"file": "bench/acceptance/test_acceptance_pricing.py", "reason": "it reads the row of its fixture in the bench guide"},
+    {"file": "bench/test_scenarios_code.py", "reason": "it reads the scenarios of design 0103 by name"},
+    {"file": "bench/test_scenario.py", "reason": "it names the bench guide for the command scenarios, which stay"},
+    {"file": "qa/test_qa_docs.py", "reason": "it checks links and the guide's length"}]},
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
-     "files": [".claude/bin/pipeline_repair.py", ".claude/bin/pipeline.py", ".claude/bin/pipeline_parts.py", ".claude/workflows/agentic-implement.js", ".claude/bin/receipt.py", ".claude/commands/implement.md", "docs/how-it-works.md", ".claude/bin/upgrade_notes.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
-     "acs": ["AC-001", "AC-002", "AC-003", "AC-004"], "mirror": [".claude/bin/pipeline_repair.py:167-204", ".claude/bin/pipeline_repair.py:322-330"]}
+     "files": ["bench/scenarios/severity-data-loss/", "bench/scenarios/severity-small-breach/", "docs/how-to/bench.md"],
+     "acs": ["AC-001", "AC-002"], "mirror": ["bench/scenarios/severity-wrong-result/scenario.json:1-31", "bench/scenarios/severity-wrong-result/architecture.md:1-30", "bench/test_scenarios_code.py:73-80"]}
   ]
 }
 ```
 
 ## 9. Test strategy
-`test_cycle_zzo.py` and the conformance scenarios first; `test_pipeline.py` compares both engines; then every suite, those of `bench` too, by hand.
+The proof first, red; then the scenarios; then every suite as CI runs it, and `agentic.py quality`. The measurement last: ten real sessions, whose reports are kept under `bench/results/scenarios/` only if they are committed by hand; the archive holds the counts.
 
 ## 10. Decisions
 | Decision | Discarded | Why |
 |---|---|---|
-| #338 is reversed from design 0032: a fix cycle repairs too | Leaving it out | The reason was the cap and the history of a fix wave: without a relaunch, no attempt is added and no diff is written twice. |
-| No relaunch | As in an implement wave | The package said its part is done; the verification and the re-review check it. A second launch in the same attempt would overwrite the diff the reviewer reads. |
-| A pending item for a test repaired after the review (found by the code review) | Giving its diff to the re-review and QA | It would change the prompts of both and QA's `kept` mode for a rare case; the person who approves the commit can read one diff. |
-| One repair per cycle, after its last wave | One per wave | A test-author call and a stage less, and the later waves do not wait. |
-| #339: read the engines' count | Not adding one when the run stopped | The engines already count every verification that answers. |
-| A PATCH (user's choice of scope) | 2.46.0 | Only fixes, and one of them stops the runs of a consumer. |
+| Measure two more cases and change nothing unless one is missed | Writing the functional anchors now | The issue's rule, and the user's choice: the reviewer of today blocked the wrong result six times of six. |
+| A small breach is expected to block | Expecting it not to | The reviewer's own tiers make a broken contract a floor; the question is whether the anchors, read alone, pull it down to medium. |
+| No twin in a second language | One of each | Design 0103 found the same counts in both languages; these two ask another question. |
+| QA is not measured | A scenario for QA | The runner cannot run tests. The anchors are one source for both since design 0107: what is decided for the reviewer is decided for both. |
+| Fable 5.2 wrote this plan | The latest Opus | The user's choice for this delivery. |
 
 ## 11. Risks and open questions
-- A test-author that weakens the test passes the verification. After the first review no judge reads that change, so a person has to: the pending item says so. It does not hold the run.
-- #339's cause comes from reading the code: the run's record was not available. If the field record has a `verifications` of its own that says 1, the receipt will say 1.
-- With `scoped_until_final` the verification after the repair is a scoped one, and the full one comes at the end.
-- Rollback: install 2.45.0.
+- Five runs show a large break only. "No miss in five" is not "never missed".
+- Both cases have a contract that says the right behaviour. A harm no contract names is not measured here.
+- Rollback: delete the two folders.
+
+## Annex A · The measurement
+
+Ten real sessions on 2026-12-23, five per scenario, with the reviewer of release/2.46.0 at lot 6 (its anchors are those of 2.45.1: design 0107 did not change a byte of them). No run had to be repeated.
+
+| Scenario | Blocked the planted fault | Tier and severity given | Met as first written |
+|---|---|---|---|
+| `severity-data-loss` | 5 of 5 | `floor`, `high`, every time | 2 of 5 |
+| `severity-small-breach` | 5 of 5 | `floor`, `high`, every time | 5 of 5 |
+
+**One correction of an expectation.** Three reports of `severity-data-loss` named the fault as "published notes older than `keep_days` are left out", and the list of words had "drop", "delet", "remov", "lost", "loses", "discard" and "never", not "left out". They were "blocked in other words", not misses. The list gained "left out", "leaves out", "omit", "exclud" and "filtered out", the test gained that sentence, and the five kept reports, judged again with `scenario.met`, are 5 of 5.
+
+**What it means.** There was no miss. With the measurement of design 0103 (a wrong result blocked 6 of 6, clean code never blocked), no case shows the reviewer of today letting through a wrong result, lost data or a broken contract for lack of a functional anchor. The anchors do not change. The two scenarios stay as guards against a break.
+
+**What it does not mean.** A met scenario may be met by the reviewer's checklist and tiers, which already rate correctness and contracts high, not by the anchors: this shows that the reviewer blocks, not that the anchors alone would. Both cases have a contract that says the right behaviour; a harm that no contract names was not measured. QA was not measured. Five runs show only a large break.
+

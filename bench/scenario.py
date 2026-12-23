@@ -1,6 +1,9 @@
 """Saved scenarios for one agent: its inputs, real `claude -p` runs of that agent on them, and whether each report met
 what the scenario expects. A prompt or agent change is tested like code: the old definition against the new one.
 
+A scenario may name a command of .claude/commands instead of an agent ("command": "implement"): the command's text,
+without its frontmatter, is then the start of the prompt, and --agent-file and --against name another text of it.
+
 A scenario folder holds one or more scenario files (scenario.json, or any other top-level .json) and the files the agent
 reads. A scenario file names the agent, the prompt (a key of pipeline-spec.json's prompts, or a literal prompt_text),
 the values that fill it, the schema when it is not the agent's (schema_name) and the expectation. run() copies the
@@ -43,6 +46,8 @@ from bench import ISOLATION_ENV, ISOLATION_FLAGS  # noqa: E402
 
 SPEC = CHECKOUT / ".claude" / "workflows" / "pipeline-spec.json"
 RULES_LIBRARY = ".claude/rules-library"
+COMMANDS = ".claude/commands"
+FRONTMATTER = "---"
 RESULTS = HERE / "results" / "scenarios"
 READ_ONLY_TOOLS = ["Read", "Glob", "Grep", "StructuredOutput"]
 MODEL = "sonnet"
@@ -143,19 +148,39 @@ def parse_answer(stdout, schema):
     return report, text
 
 
-def prepare(scenario_dir, work, agent, agent_file):
-    """The agent's world: the scenario's files (no scenario file) and the flow's agents and workflows."""
+def command_body(name, text=None):
+    """A command's text after its frontmatter; `text` is another definition of it (--agent-file, --against)."""
+    text = (CHECKOUT / COMMANDS / f"{name}.md").read_text(encoding="utf-8") if text is None else text
+    lines = text.replace("\r\n", "\n").split("\n")
+    if lines[0] == FRONTMATTER and FRONTMATTER in lines[1:]:
+        lines = lines[lines.index(FRONTMATTER, 1) + 1:]
+    return "\n".join(lines).strip("\n")
+
+
+def prepare(scenario_dir, work, agent, agent_file, command=None):
+    """The agent's world: the scenario's files (no scenario file) and the flow's agents and workflows. For a command
+    scenario, the commands and the rules library too, with the other definition, when there is one, in the command's
+    place: the old arm must not read the new text."""
     shutil.copytree(scenario_dir, work, ignore=lambda d, names: [
         n for n in names if n == "__pycache__" or (Path(d) == Path(scenario_dir) and n.endswith(".json"))])
-    for part in ("agents", "workflows"):
+    for part in ("agents", "workflows") + (("commands", "rules-library") if command else ()):
         shutil.copytree(CHECKOUT / ".claude" / part, work / ".claude" / part)
+    if command:
+        if agent_file:
+            shutil.copyfile(agent_file, work / COMMANDS / f"{command}.md")
+        return
     if agent_file:
         text = Path(agent_file).read_text(encoding="utf-8")
         (work / ".claude" / "agents" / f"{agent}.md").write_text(NAME_RE.sub(f"name: {agent}", text, count=1),
                                                                  encoding="utf-8")
 
 
-def prompt_of(meta, spec):
+def prompt_of(meta, spec, definition=None):
+    """The prompt of a run. For a command scenario: the command's text (`definition`, or the checkout's), its arguments
+    in place, then the scenario's own text, which alone has its values replaced."""
+    if "command" in meta:
+        body = command_body(meta["command"], definition).replace("$ARGUMENTS", meta.get("arguments", ""))
+        return body + "\n\n" + render(meta["prompt_text"], dict(meta.get("values") or {})) + meta.get("suffix", "")
     values = dict(meta.get("values") or {})
     if "rules" in meta:
         names = [f"{RULES_LIBRARY}/{n}.md" for n in meta["rules"]]
@@ -165,14 +190,17 @@ def prompt_of(meta, spec):
 
 
 def schema_of(meta, spec):
-    """The schema the report must follow: schema_name's (a re-review), else the agent's; None in text mode."""
-    return spec["schemas"][meta.get("schema_name", meta["agent"])] if meta.get("schema", True) else None
+    """The schema the report must follow: schema_name's (a re-review), else the agent's; None in text mode, which is
+    the only mode of a command scenario."""
+    if "command" in meta or not meta.get("schema", True):
+        return None
+    return spec["schemas"][meta.get("schema_name", meta["agent"])]
 
 
 def command(meta, spec, claude):
     base = claude or compat.resolve(shlex.split(os.environ.get("AGENTIC_CLAUDE", "claude")))
-    cmd = [*base, *ISOLATION_FLAGS, "-p", "--agent", meta["agent"], "--model", meta.get("model", MODEL),
-           "--output-format", "json"]
+    who = [] if "command" in meta else ["--agent", meta["agent"]]
+    cmd = [*base, *ISOLATION_FLAGS, "-p", *who, "--model", meta.get("model", MODEL), "--output-format", "json"]
     schema = schema_of(meta, spec)
     if schema is not None:
         cmd += ["--json-schema", json.dumps(schema, separators=(",", ":"))]
@@ -188,10 +216,12 @@ def run(target, claude=None, agent_file=None):
     tmp = Path(tempfile.mkdtemp(prefix="scenario-"))
     try:
         work = tmp / "project"
-        prepare(scenario_dir, work, meta["agent"], agent_file)
+        name = meta.get("command")
+        definition = Path(agent_file).read_text(encoding="utf-8") if name and agent_file else None
+        prepare(scenario_dir, work, meta.get("agent"), agent_file, name)
         env = dict(os.environ, **ISOLATION_ENV, CLAUDE_PROJECT_DIR=str(work))
         try:
-            proc = subprocess.run(command(meta, spec, claude), cwd=work, input=prompt_of(meta, spec),
+            proc = subprocess.run(command(meta, spec, claude), cwd=work, input=prompt_of(meta, spec, definition),
                                   capture_output=True, text=True, encoding="utf-8", errors="replace", env=env,
                                   timeout=TIMEOUT_S)
             report, text = parse_answer(proc.stdout, schema)

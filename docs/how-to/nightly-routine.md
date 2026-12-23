@@ -18,9 +18,9 @@ The routine is a proactive loop with these parts:
 Do it by hand first, on a real result:
 
 1. `python3 .claude/bin/agentic.py receipt`: the deterministic summary of the last run (`.claude/state/runs/workflow-result.json`).
-2. `/retro`: four analysts read the receipt and write `docs/retro/<date>-<slug>.md`, with findings that cite `path:line` and the checks they propose.
+2. `/retro`: four analysts read the receipt and write `docs/retro/<date>-<slug>.md`, with findings that cite `path:line` and, at most, five proposals.
 3. For each finding, decide one of three outcomes:
-   - an issue (a bug, or a proposed check);
+   - an issue (a bug, or a proposal of the report);
    - a note in an existing issue;
    - dismissed, with the reason.
 
@@ -54,8 +54,8 @@ Use a cheaper model for the routine itself. Let the person, or the most capable 
 URL, a note on an existing issue, or "dismissed: <reason>"), or after 30 turns. Steps:
 1. python3 .claude/bin/agentic.py receipt; if it exits 1, there was no run: write that in STATE.md and stop.
 2. /retro, unless docs/retro/ already holds tonight's report.
-3. For each finding: search the open issues first; open an issue only for a new bug or a proposed deterministic
-   check, quoting its path:line; otherwise add a note to the issue it belongs to, or dismiss it with the reason.
+3. For each finding: search the open issues first; open an issue only for a new bug or a proposal of the
+   report, quoting its path:line; otherwise add a note to the issue it belongs to, or dismiss it with the reason.
 4. Update docs/retro/STATE.md and commit it on a branch of its own; never push to main.
 ```
 

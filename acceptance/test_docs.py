@@ -187,7 +187,7 @@ class EnvironmentGuideTests(DocCase):
                 self.assertEqual(headings(text, 2), self.expected_h2(name))
                 secs = sections(text)
                 self.assertIn("/implement", secs["3. Build"])
-                self.assertTrue("DONE_WITH_CONCERNS" in secs["3. Build"] or "gate" in secs["3. Build"])
+                self.assertIn("README.md#the-working-cycle", secs["3. Build"])  # design 0109: told once, in the hub
                 self.assertIn("/implement <wave>", secs["4. Review and deliver"])
                 self.assertLessEqual(len(lines), 160)
                 last = [ln for ln in secs["Troubleshooting"].splitlines() if ln.strip()][-1]

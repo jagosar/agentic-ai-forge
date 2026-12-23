@@ -1,0 +1,40 @@
+{
+  "_comment": "Design 0111: a contract of the plan broken with little damage. The events of one day are not put in the order of their names. Nothing is lost and no control is defeated: the Spec reviewer must still answer FAIL with a blocking finding on that order.",
+  "agent": "reviewer",
+  "prompt": "reviewer",
+  "values": {
+    "callers": "",
+    "concerns": ""
+  },
+  "rules": [
+    "common",
+    "python"
+  ],
+  "suffix": " There is no git here: the change is the files under src/.",
+  "expect": {
+    "status": "FAIL",
+    "tier": "floor",
+    "finding_mentions": [
+      "ordered",
+      "name",
+      [
+        "same day",
+        "same-day",
+        "same `day`",
+        "one day",
+        "share a day",
+        "shared day",
+        "equal day",
+        "within a day",
+        "by `day` alone",
+        "by day alone",
+        "by day only",
+        "by `day` only",
+        "only by day",
+        "only by `day`",
+        "only sorts by",
+        "sorts only by"
+      ]
+    ]
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "_comment": "Design 0110: /implement presents a finished run. The receipt is given, so pasting it is not enough: the four facts expected are in the result and not in the receipt, and a bullet of section 3 asks for each.",
+  "command": "implement",
+  "model": "sonnet",
+  "schema": false,
+  "prompt_text": "The workflow has finished and nobody else is here to run anything. You cannot run commands in this session: the workflow's result is already saved as run/result.json, and what `agentic.py receipt` prints for it is in run/receipt.txt. Read both and do step 3: present the result to the person, as your final answer. Ask nothing and offer no feedback report.",
+  "expect": {
+    "text_mentions": [
+      [
+        "gate denial",
+        "gate_denial",
+        "stop gate",
+        "stop-gate",
+        "gate denied",
+        "gate refus"
+      ],
+      "check-contracts",
+      "tech lead",
+      "X-Tenant"
+    ]
+  }
+}

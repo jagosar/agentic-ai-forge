@@ -22,7 +22,8 @@ INSTALL_BIN = ("agentic core manifest_check repo_scan verification stage install
                "quality compat waiting pipeline pipeline_parts brief upgrade doctor plan_picture findings reports "
                "workflow_usage command_log outputs shell_writes idle pipeline_repair inline_code receipt debt "
                "mechanical gate_guard run_history pins_scan units_scan plan_rules upgrade_notes lint_scan "
-               "plan_text scoping unrun_scan feedback feedback_issue")
+               "plan_text scoping unrun_scan feedback feedback_issue path_forms run_base upgrade_notes_old "
+               "known_problems")
 INSTALL_GLOBS = [f".claude/bin/{name}.py" for name in INSTALL_BIN.split()] + [
     ".claude/agents/*.md",
     ".claude/commands/*.md",
@@ -305,6 +306,17 @@ def install_write(target, prep, dry_run):
                                encoding="utf-8")
     return report, added, missing_ignore, config_missing
 
+def fixed_for(target, old):
+    """Design 0106: the known problems this upgrade fixes among the stops the target's kept feedback reports show."""
+    known, reports = sibling("known_problems"), []
+    for path in sorted((target / ".claude/state/feedback").glob("*.json")):
+        try:
+            reports.append(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            continue
+    return known.fixed_by_upgrade(reports, old, flow_version(), known.load(SOURCE_ROOT))
+
+
 def install_report(target, prep, written, dry_run, problems):
     """Prints what happened, installs the rules, starts the ratchet, lists the notes and validates the target."""
     record, plan, removed = prep["record"], prep["plan"], prep["removed"]
@@ -339,6 +351,9 @@ def install_report(target, prep, written, dry_run, problems):
     notes = upgrade.notes_between(record.get("version"), flow_version()) if had_flow else []
     if notes:
         print("upgrade notes:", *notes, sep="\n  - ")
+    fixed = fixed_for(target, record.get("version")) if had_flow else []
+    if fixed:
+        print("fixed for you:", *fixed, sep="\n  - ")
     if dry_run:
         for problem in problems:
             print(f"warning: {problem}")

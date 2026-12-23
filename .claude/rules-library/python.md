@@ -44,3 +44,5 @@ Extends the [common rules](common.md).
 | lint | `ruff check .` (and `ruff format --check .`) |
 | tests | `python3 -m pytest -q` or `python3 -m unittest discover -s tests` |
 | security | `bandit -q -r src` |
+| tests on some files | `python3 -m pytest -q {files}` |
+| report | `--junitxml=<path>` on the tests command |

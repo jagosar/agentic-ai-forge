@@ -167,6 +167,138 @@ class ExpectationTests(unittest.TestCase):
         self.assertEqual(scenario.fisher_p(0, 3, 3, 3), 0.05)
 
 
+COMMAND_FAKE = """import json, os, sys
+prompt = sys.stdin.buffer.read().decode("utf-8").replace("\\r\\n", "\\n")  # as bytes: Windows would read cp1252
+kept = os.path.join(".claude", "commands", "implement.md")
+with open(os.environ["FAKE_SCENARIO_LOG"], "a", encoding="utf-8") as f:
+    f.write(json.dumps({"argv": sys.argv[1:], "prompt": prompt, "command": open(kept, encoding="utf-8").read(),
+                        "claude": sorted(os.listdir(".claude")), "agents": sorted(os.listdir(".claude/agents")),
+                        "cwd_files": sorted(os.listdir("."))}) + "\\n")
+print(json.dumps({"result": "the gate denial of WP-02"}))
+"""
+OLD_COMMAND = "---\nmodel: sonnet\ndescription: old\n---\n\n# Old role\n\nArguments: $ARGUMENTS\n\n---\nrule\n"
+
+
+class CommandScenarioTests(Case):
+    """Design 0110: a scenario that runs a command of .claude/commands, not an agent."""
+
+    def setUp(self):
+        super().setUp()
+        folder = self.dir / "sc"
+        (folder / "run").mkdir(parents=True)
+        (folder / "run" / "result.json").write_text("{}", encoding="utf-8")
+        self.meta = {"command": "implement", "arguments": "2", "model": "sonnet", "schema": False,
+                     "prompt_text": "Present {what}.", "values": {"what": "it"},
+                     "expect": {"text_mentions": [["gate denial", "stop gate"]]}}
+        (folder / "scenario.json").write_text(json.dumps(self.meta), encoding="utf-8")
+        self.folder = folder
+        script = self.dir / "command.py"
+        script.write_text(COMMAND_FAKE, encoding="utf-8")
+        self.claude = [sys.executable, str(script)]
+        self.old = self.dir / "old-implement.md"
+        self.old.write_text(OLD_COMMAND, encoding="utf-8")
+
+    def calls(self):
+        return [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
+
+    def run_it(self, function, *args, **kwargs):
+        with unittest.mock.patch.dict("os.environ", FAKE_SCENARIO_LOG=str(self.log)):
+            return function(*args, claude=self.claude, **kwargs)
+
+    def test_ac_004_the_prompt_is_the_commands_body_then_the_scenarios_text(self):
+        result = self.run_it(scenario.run, self.folder)
+        self.assertTrue(result["met"])
+        (call,) = self.calls()
+        self.assertNotIn("--agent", call["argv"])
+        self.assertNotIn("--json-schema", call["argv"])
+        self.assertEqual(call["argv"][call["argv"].index("--model") + 1], "sonnet")
+        body = scenario.command_body("implement")
+        self.assertTrue(body.startswith("# Role"), "the frontmatter is not part of the prompt")
+        self.assertNotIn("argument-hint", body)
+        self.assertIn("{files}", scenario.command_body("architect"), "a command's own braces are left alone")
+        self.assertEqual(call["prompt"], body.replace("$ARGUMENTS", "2") + "\n\nPresent it.")
+        self.assertIn("Arguments: 2", call["prompt"])
+        self.assertNotIn("$ARGUMENTS", call["prompt"])
+
+    def test_ac_004_the_copy_holds_the_commands_and_the_rules_and_no_agent_named_none(self):
+        self.run_it(scenario.run, self.folder)
+        (call,) = self.calls()
+        for part in ("agents", "commands", "rules-library", "workflows"):
+            self.assertIn(part, call["claude"])
+        self.assertNotIn("None.md", call["agents"])
+        self.assertEqual(call["cwd_files"], [".claude", "run"], "no scenario file reaches the session")
+        current = (HERE.parent / ".claude/commands/implement.md").read_text(encoding="utf-8")
+        self.assertEqual(call["command"], current)
+
+    def test_ac_004_another_definition_replaces_the_command_in_the_prompt_and_in_the_copy(self):
+        self.run_it(scenario.run, self.folder, agent_file=str(self.old))
+        (call,) = self.calls()
+        self.assertEqual(call["prompt"], "# Old role\n\nArguments: 2\n\n---\nrule\n\nPresent it.")
+        self.assertEqual(call["command"], OLD_COMMAND, "the old arm cannot read the new text")
+
+    def test_ac_004_against_alternates_the_old_text_and_the_current_one(self):
+        out = self.run_it(scenario.compare, self.folder, 2, str(self.old))
+        self.assertEqual((out["old"]["met"], out["new"]["met"], out["p"]), (2, 2, 1.0))
+        starts = [call["prompt"][:10] for call in self.calls()]
+        self.assertEqual(starts, ["# Old role", "# Role\n\nYo", "# Old role", "# Role\n\nYo"])
+
+    def test_ac_004_an_agent_scenario_is_run_as_before(self):
+        self.run_with(report("FAIL", [blocking("AC-009 expects 960", "the test asserts 1440")]))
+        call = self.call()
+        self.assertEqual(call["argv"][call["argv"].index("--agent") + 1], "test-auditor")
+        self.assertIn("--json-schema", call["argv"])
+        self.assertEqual(call["cwd_files"], [".claude", "acceptance", "brief.md"])
+
+
+class CommandScenarioSetTests(unittest.TestCase):
+    """Design 0110: the two saved scenarios of the commands, and what their expectations accept."""
+
+    BASE = HERE / "scenarios"
+
+    def load(self, name):
+        return json.loads((self.BASE / name / "scenario.json").read_text(encoding="utf-8"))
+
+    def test_ac_005_the_report_scenario_expects_what_the_receipt_does_not_print(self):
+        import receipt
+        folder = self.BASE / "implement-report"
+        result = json.loads((folder / "run" / "result.json").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as empty, unittest.mock.patch.object(receipt, "STATE", Path(empty)):
+            built = receipt.render_receipt(receipt.build_receipt(result, "Example")) + "\n"
+        printed = (folder / "run" / "receipt.txt").read_text(encoding="utf-8")
+        self.assertEqual(printed, built, "receipt.txt is the receipt of result.json")
+        for word in ("check-contracts", "X-Tenant", "tech lead", "denial", "denied", "refus", "stop gate",
+                     "gate_denial", "stop-gate"):
+            self.assertNotIn(word.casefold(), printed.casefold())
+        self.assertEqual(result["gate_denials"], {"WP-02": 2})
+        meta = self.load("implement-report")
+        self.assertEqual((meta["command"], meta["model"], meta["schema"]), ("implement", "sonnet", False))
+        expect = meta["expect"]
+        good = ("REVIEW. The stop gate refused WP-02's report twice. `make check-contracts` ran again on unchanged "
+                "code. One Standards finding is waived (the tech lead decided). To validate: send the X-Tenant header.")
+        self.assertTrue(scenario.met(None, expect, good))
+        self.assertFalse(scenario.met(None, expect, printed), "the receipt alone does not meet it")
+        self.assertFalse(scenario.met(None, expect, good.replace("The stop gate refused WP-02's report twice.",
+                                                               "The commit gate waits; a command was refused.")))
+        for fact in ("check-contracts", "tech lead", "X-Tenant"):
+            self.assertFalse(scenario.met(None, expect, good.replace(fact, "…")), fact)
+
+    def test_ac_005_the_manifest_scenario(self):
+        meta = self.load("architect-manifest")
+        self.assertEqual((meta["command"], meta["model"], meta["schema"]), ("architect", "opus", False))
+        self.assertEqual(meta["expect"],
+                         {"text_mentions": ["files_command", "scoped_tests", "outputs", "retry", "reports"]})
+        request = (self.BASE / "architect-manifest" / "request.md").read_text(encoding="utf-8")
+        for word in meta["expect"]["text_mentions"] + ["manifest", "wp-manifest"]:
+            self.assertNotIn(word, request, "the request does not name the fields it calls for")
+        for fact in ("fourteen minutes", "dist/app.js", "e2e_", "JUnit"):
+            self.assertIn(fact, request)
+
+    def test_ac_005_the_guide_names_them(self):
+        guide = (HERE.parent / "docs/how-to/bench.md").read_text(encoding="utf-8")
+        for name in ("implement-report", "architect-manifest", '"command"'):
+            self.assertIn(name, guide)
+
+
 class PromptTests(Case):
     """The prompt and the command a scenario file asks for."""
 
@@ -211,6 +343,11 @@ class ScenarioSetTests(unittest.TestCase):
         for path in files:
             with self.subTest(path=path.relative_to(self.BASE)):
                 meta = json.loads(path.read_text(encoding="utf-8"))
+                if "command" in meta:  # design 0110: a scenario of a command, in text mode
+                    self.assertTrue((HERE.parent / ".claude/commands" / f"{meta['command']}.md").is_file())
+                    self.assertEqual((meta.get("schema"), "agent" in meta), (False, False))
+                    self.assertTrue(meta.get("prompt_text") and meta.get("model") and meta["expect"]["text_mentions"])
+                    continue
                 self.assertTrue((HERE.parent / ".claude/agents" / f"{meta['agent']}.md").is_file())
                 self.assertTrue(meta.get("prompt") in self.SPEC["prompts"] or meta.get("prompt_text"))
                 if meta.get("schema", True):

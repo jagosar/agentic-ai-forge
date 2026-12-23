@@ -1,0 +1,214 @@
+{
+ "result": "REVIEW",
+ "flow_version": "2.46.0",
+ "run_id": "wf_example",
+ "stop_class": "project",
+ "detail": "open items: a test left red on purpose",
+ "fix_cycles": 1,
+ "agent_calls": 19,
+ "work_packages": {
+  "WP-01": {
+   "status": "DONE",
+   "files": [
+    "src/accounts.py",
+    "tests/test_accounts.py"
+   ],
+   "checks": [
+    "tests"
+   ]
+  },
+  "WP-02": {
+   "status": "DONE",
+   "files": [
+    "src/api/"
+   ],
+   "checks": [
+    "tests",
+    "acceptance"
+   ]
+  },
+  "WP-03": {
+   "status": "DONE_WITH_CONCERNS",
+   "files": [
+    "src/export.py"
+   ],
+   "checks": [
+    "tests"
+   ]
+  }
+ },
+ "test_audit": {
+  "status": "PASS",
+  "findings": []
+ },
+ "verification": {
+  "ok": true,
+  "flaky": [
+   {
+    "phase": "tests",
+    "tests": [
+     "e2e_login"
+    ]
+   }
+  ],
+  "phases": [
+   {
+    "name": "build",
+    "status": "ok",
+    "passed": true
+   },
+   {
+    "name": "lint",
+    "status": "ok",
+    "passed": true
+   },
+   {
+    "name": "tests",
+    "status": "ok",
+    "passed": true
+   },
+   {
+    "name": "acceptance",
+    "status": "ok",
+    "passed": true
+   }
+  ]
+ },
+ "verifications": {
+  "mode": "full",
+  "full": 2,
+  "scoped": 0
+ },
+ "review": {
+  "rules": "printed",
+  "spec": {
+   "confirmed": [],
+   "refuted": [],
+   "advisory": []
+  },
+  "standards": {
+   "confirmed": [],
+   "refuted": [],
+   "advisory": [],
+   "pinned": [],
+   "waived": [
+    {
+     "tier": "reflex",
+     "rule": "No magic numbers",
+     "wp": "WP-01",
+     "file": "src/accounts.py",
+     "line": 41,
+     "problem": "the page size is written as a number in the query",
+     "waiver": "the tech lead: the size is fixed by the partner's contract, see section 10"
+    }
+   ]
+  },
+  "diffs_read": {
+   "spec": [
+    ".claude/state/runs/review/WP-01.diff",
+    ".claude/state/runs/review/WP-02.diff",
+    ".claude/state/runs/review/WP-03.diff"
+   ],
+   "standards": [
+    ".claude/state/runs/review/WP-01.diff",
+    ".claude/state/runs/review/WP-02.diff",
+    ".claude/state/runs/review/WP-03.diff"
+   ]
+  },
+  "failure_paths": []
+ },
+ "qa": {
+  "status": "PASS",
+  "plan": [
+   "contracts",
+   "edge cases"
+  ],
+  "gaps": [],
+  "defects": [
+   {
+    "id": "D1",
+    "tier": "finish",
+    "severity": "low",
+    "wp": "WP-03",
+    "kind": "implementation",
+    "repro": "an export of no rows writes a file with only its header"
+   }
+  ]
+ },
+ "qa_passes": [
+  "full",
+  "kept"
+ ],
+ "gate_denials": {
+  "WP-02": 2
+ },
+ "timings": {
+  "seconds": 1840,
+  "steps": [
+   {
+    "step": "verify",
+    "seconds": 610
+   },
+   {
+    "step": "close-stage",
+    "seconds": 420
+   },
+   {
+    "step": "open-stage",
+    "seconds": 12
+   }
+  ],
+  "commands": [
+   {
+    "command": "make check-contracts",
+    "runs": 3,
+    "cached": 0,
+    "repeats": 2,
+    "seconds": 396
+   },
+   {
+    "command": "python3 -m unittest -q",
+    "runs": 4,
+    "cached": 2,
+    "repeats": 0,
+    "seconds": 210
+   }
+  ],
+  "shared": 0,
+  "passed_before": {
+   "commands": 0,
+   "seconds": 0,
+   "failed_now": 0
+  }
+ },
+ "docs": {
+  "files": [
+   "README.md"
+  ],
+  "codemap": true,
+  "check": "OK"
+ },
+ "pending": [
+  {
+   "type": "red test",
+   "wp": "WP-03",
+   "severity": "low",
+   "defect": "D1",
+   "test": "test_d1_empty_export",
+   "problem": "QA left this test red on purpose: an export of no rows writes only a header"
+  },
+  {
+   "type": "needs validation",
+   "kind": "external",
+   "wp": "WP-02",
+   "claim": "a request could read another tenant's accounts if the proxy does not check the tenant",
+   "fact": "whether the proxy in front of the service rejects a tenant that is not the caller's",
+   "how_to_check": "send one request with the X-Tenant header of another tenant and expect 403"
+  }
+ ],
+ "not_checked": {
+  "WP-03": [
+   "the export of more than a million rows"
+  ]
+ }
+}

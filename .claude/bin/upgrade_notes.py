@@ -1,138 +1,27 @@
-"""The release notes `install` prints when it upgrades a repo, by the version that introduced them (design 0080: moved out of upgrade.py,
-which every release made longer). upgrade re-exports NOTES."""
+"""The release notes `install` prints when it upgrades a repo, by the version that introduced them (design 0080: moved
+out of upgrade.py, which every release made longer). upgrade re-exports NOTES. The oldest are in upgrade_notes_old."""
+from upgrade_notes_old import OLD
 
 NOTES = {
-    "1.1.0": [
-        "Agents answer with the launcher's JSON schema; the text STATUS: format is gone. Agent files you customised "
-        "still work: compare them with the new versions.",
-        "The commands wave-plan, open-wave and close-wave were removed: update scripts or CI that call them.",
-        "Plans need '#### WP-NN' and '- AC-NNN ·' headings to give each agent only its slice (briefs); older plans "
-        "still work with the whole document.",
-        "install now updates the flow's own tests and CI copied from the template when they are intact, and keeps "
-        "edited files with the new version in .claude/state/upgrade/.",
-    ],
-    "1.1.4": [
-        "settings.json gets env.BASH_DEFAULT_TIMEOUT_MS and BASH_MAX_TIMEOUT_MS (30 minutes) where the project has not set "
-        "them, so the agents' long test runs stay in the foreground instead of being moved to the background.",
-        "A confirmed review finding or a blocking QA defect now goes through a fix cycle; before, the run stopped as if "
-        "the reviewer or QA had written outside its zone.",
-        "validate is stricter: ownership paths written with ./, // or backslashes, and acceptance or verify commands "
-        "that would allow anything (python3 or bash alone), are errors. If validate fails, fix the plan with /architect.",
-        "Closing a stage also fails on a commit, a change to git's config or hooks, or a secret, skipped test or relaxed "
-        "quality configuration added through Bash. Agents never commit during a run; the commit gate is at the end.",
-        "verify compares an already failing phase failure by failure: a new failure in it now blocks. A baseline saved "
-        "by an earlier version keeps the old comparison until the next baseline.",
-        "settings.json gets hooks on PermissionRequest, PostToolUse, PostToolUseFailure and SubagentStop: agentic.py "
-        "status shows which agent of a run is waiting for your permission or answer.",
-        "The gatekeeper no longer guesses an exit code that Bash did not show: a step that exited 0 (for example a "
-        "baseline with failing tests in a package that does not exist yet) no longer stops the run.",
-        "run-pipeline also reads an agent's report written as a ```json block after its prose, as the claude CLI "
-        "sometimes returns it, instead of stopping with NO REPORT.",
-        "The agents run-pipeline starts list StructuredOutput in their tools: without it, claude -p --agent returns "
-        "no structured report and every fallback run stopped at wave 0 with NO REPORT.",
-    ],
-    "2.3.0": [
-        "run-wave --fix reads the newest review and QA wherever they were saved: the run record "
-        "(.claude/state/runs/workflow-result.json, which the native workflow and run-pipeline both write), "
-        "run-pipeline's REVIEW-<n>.json / QA-<n>.json, or the one-off REVIEW.json / QA.json; it never reads a "
-        "finding the verifier refuted. --fix --all adds medium and low implementation defects; the fix-cycle cap "
-        "is the same.",
-        "The run result gains verification_failures: every failed verification (its blocking phases, suspects and "
-        "failing lines), so a fix cycle that verification triggered keeps its reason. /implement presents them.",
-    ],
-    "2.4.0": [
-        "The guardrail hook now leaves a heartbeat (.claude/state/hook-seen.json), and hooks-check says whether it runs "
-        "in this session. /implement runs it first, and both engines run it before any agent: a session where Claude "
-        "Code does not load the repository's hooks (a cloud session with several repositories, a thread inside a "
-        "Claude project, disableAllHooks) stops instead of running without guardrails. Use /implement fallback there.",
-        "close-stage refuses a stage whose files changed with no hook call from an agent of the flow "
-        "(GUARDRAIL HOOK SAW NO FLOW AGENT): the hook did not guard those writes. If it repeats in every stage of the "
-        "native workflow, use /implement fallback and report the agent_type recorded in hook-seen.json.",
-    ],
-    "2.4.1": [
-        "The fix-cycle prompt and implementer.md say that a caller outside every package that a change breaks is "
-        "kept working from the changed package's files (a default for a new parameter, a wrapper), and that BLOCKED "
-        "is only for when no compatible change exists or section 6 explicitly forbids it. A customised "
-        "implementer.md keeps the old wording: merge the two sentences.",
-    ],
-    "2.5.0": [
-        "The PreToolUse hook now runs through a small launcher, .claude/bin/hook.py, instead of agentic.py directly: "
-        "install rewrites the old command in .claude/settings.json (keeping your matcher and timeout) and ships "
-        "hook.py. A settings.json you maintain by hand needs the new command: "
-        "python3 \"$CLAUDE_PROJECT_DIR/.claude/bin/hook.py\".",
-        "Maintainer mode, for the agentic-flow repository only: a plan with \"maintainer\": true may give work "
-        "packages files under .claude/ (never settings.json, settings.local.json, .claude/state/, hook.py or "
-        "waiting.py). The run is judged by a frozen copy of the guard, and the gatekeeper accepts its command. "
-        "Projects are not affected: the flag is refused anywhere else.",
-    ],
-    "2.6.0": [
-        "A skill for the main session: /red-green-proof (.claude/skills/red-green-proof/SKILL.md, by RooAGI, MIT). "
-        "For a bug: verify the cause, write a test that fails on the current code, fix it, then revert the fix and "
-        "watch the test fail again before restoring it. Nothing in the flow's stages changes.",
-    ],
-    "2.6.1": [
-        "test_definitions.py no longer fails in a project: its check that every skill is listed and credited in the "
-        "README ran against the project's README and the project's own skills; it now runs only in the flow's repo.",
-    ],
-    "2.7.0": [
-        "A clean-code ratchet: install creates .claude/quality-baseline.json from your code as it is (commit it), and "
-        "verify gains a quality phase that fails when a function gets longer or deeper, a file grows, or long lines "
-        "are added, against that baseline (limits: 60-line functions, 100 in tests, nesting 4, 800-line files, "
-        "120 characters). A package that makes the code worse is sent back. Lower the baseline with "
-        "`agentic.py quality --update`; to accept something worse on purpose, edit the JSON by hand. "
-        "Agents cannot write it.",
-        "The hook no longer blocks commands that only mention a path such as .claude/bin next to a -p flag "
-        "(unittest's). Maintainer mode (2.5.0) works for runs by hand only: Claude Code protects .claude/ from agents "
-        "started with claude -p, and allow rules do not lift it.",
-    ],
-    "2.7.1": [
-        "The shipped tests no longer fail in a project: test_agentic.py's check that the flow measures its own "
-        "scripts, and test_definitions.py's check of the shipped skills, hold only in the flow's repo and now run "
-        "only there (the latter also broke the import of its whole file in a project with no README).",
-        "The shipped CI workflow (.github/workflows/agentic-flow-ci.yml, refreshed where yours is intact) drops macOS "
-        "from its matrix and gains a job that installs the flow into an empty project and runs the shipped tests "
-        "there; that job runs only in the agentic-flow repository.",
-    ],
-    "2.8.0": [
-        "agentic.py is split into modules by domain, installed beside it: core.py, manifest_check.py, repo_scan.py, "
-        "verification.py, stage.py, installer.py, launch.py and guardrail.py. Every command, argument, message and "
-        "exit code is the same; agentic.py keeps the command table and the names tests read. If install kept an "
-        "edited agentic.py of yours, it is the old self-contained file and keeps working alone; the new modules sit "
-        "beside it unused until you take the new agentic.py from .claude/state/upgrade/.",
-    ],
-    "2.8.1": [
-        "A command run from inside one repository while CLAUDE_PROJECT_DIR still names another (a cloud session's "
-        "variable follows its working directory, which moves between tool calls) is refused, with both paths in the "
-        "message, instead of validating, measuring or rewriting the other repository. install and flow-history, which "
-        "act on their target and the source, are exempt.",
-    ],
-    "2.9.0": [
-        "Maintainers: `agentic.py flow-history --check` says whether .claude/flow-history.json recognises every "
-        "published version and, while plugin.json carries an untagged version, the current content (exit 3 if not), "
-        "and `agentic.py release-notes [VERSION]` prints a version's upgrade notes. Projects see no change in "
-        "behaviour.",
-        "The shipped CI workflow gains a `history` job that only runs in the agentic-flow repository; install "
-        "refreshes the file where yours is intact.",
-    ],
-    "2.10.0": [
-        "Maintainer mode is retired: the frozen guard, `pipeline-plan --keep-guard` and `guard-release` are gone, and "
-        "the hook always runs the live agentic.py. A plan with \"maintainer\": true is now only a plan for the "
-        "agentic-flow repository itself, executed by hand: every command that starts agents refuses it. An edited "
-        "agentic-implement.js that still calls guard-release must be merged with the new one (.claude/state/upgrade/).",
-        "install removes the permission for the frozen guard's command from settings.json; a leftover "
-        ".claude/state/guard/ folder can be deleted.",
-        "The per-release acceptance test files in .claude/bin are retired; their remaining checks live in the unit "
-        "suites (new: test_install, test_guardrail, test_launcher, test_ci, test_manifest_check, test_repo_scan, "
-        "test_layout). install removes intact copies from projects and keeps edited ones.",
-    ],
-    "2.11.0": [
-        "Agent shortcuts are blocked: the hook refuses, and close-stage fails on, an exception swallowed with pass, an "
-        "empty catch block, an always-true assertion, a [DEBUG- log or a Python test without an assertion added to "
-        "code. Only what a change adds counts; what was already there is never blamed.",
-        "validate prints complexity warnings, never errors: a package with more than 15 files or 8 criteria, a wave "
-        "with more than 8 packages, a plan that is a chain of one-package waves. The thresholds are not measured.",
-        "A workflow-subagent (the type the Workflow tool's subagents may carry; not verified) cannot write files "
-        "before it claims its zone. Bash stays open, so a gatekeeper with that type keeps working.",
+    **OLD,
+    "2.46.0": [
+        "feat: /architect labels its example manifest as an example and names no runner in the manifest's fields: "
+        "the form of a tests-on-files command, a report or a retry comes from your language's rules file. /implement "
+        "presents the result in fewer words, every field still named. A customised architect.md or implement.md "
+        "keeps its old text: compare it with the new one.",
+        "feat: /retro proposes five changes at most, each with a cost the run recorded and a cause that is still "
+        "there, and takes the first remedy that works of remove, check, link and instruct; what it leaves out is "
+        "listed with its reason. A customised retro.md keeps the old report: compare it with the new one.",
+        "feat: every release carries its known problems (.claude/workflows/known-problems.json): `agentic.py "
+        "feedback` and the offer say when a cause of a stop is known or fixed, `feedback --check` gives a maintainer "
+        "the same, and an upgrade lists, under `fixed for you:`, what it fixes among the stops this repository had.",
+        "feat: a fallback run started by a person (`run-pipeline` at a terminal) ends with the feedback offer that "
+        "/implement makes; a run with no terminal, or with CI set, still leaves the local report only.",
+        "fix: a failure that names a file relative to the folder the tool ran in, quoted with doubled backslashes or "
+        "with ./ before it now finds the package that owns the file, when one file of the repository ends with that "
+        "path; before, the run stopped with no suspect (#347).",
+        "fix: the per-package review diffs start at the commit the run began from (kept when the baseline runs), so "
+        "a relaunch with a start wave on committed work no longer gives the reviewers an empty list (#348).",
     ],
     "2.45.1": [
         "fix: a package that finds a wrong acceptance test while it fixes a defect no longer stops the run: after the "

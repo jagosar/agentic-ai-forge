@@ -1,0 +1,4 @@
+{"schema": 1, "problems": [
+  {"fingerprint": "fix wave/fix-blocked", "issue": 338, "status": "fixed", "fixed_in": "2.45.1"},
+  {"fingerprint": "verification/no-owner", "issue": 347, "status": "fixed", "fixed_in": "2.46.0"}
+]}

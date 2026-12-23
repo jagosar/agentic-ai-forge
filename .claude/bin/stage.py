@@ -22,6 +22,7 @@ from core import (  # noqa: E402
     review_entity, shortcut_problems, sibling, stage_of, wps
 )
 import command_log  # noqa: E402
+import path_forms  # noqa: E402
 from reports import report_paths  # noqa: E402
 from verification import (  # noqa: E402
     acceptance_argv, acceptance_result, attribute, normal_failure, zone_quality_lines
@@ -468,7 +469,8 @@ def open_stage(manifest, label, only=None):
         with open(os.devnull, "w", encoding="utf-8") as quiet, contextlib.redirect_stdout(quiet):
             snapshot(label)
             diffs = write_review_diffs(manifest) if label == "review" else None
-    print(json.dumps({"stage": label, "owners": owners, **({"diffs": diffs} if owners and diffs else {})}))  # 0090
+    said = {"diffs": diffs, "diffs_base": diff_base()} if owners and diffs else {}  # 0090; 0105: from which commit
+    print(json.dumps({"stage": label, "owners": owners, **said}))
     sys.exit(0 if owners else 3)
 
 def close_stage(manifest, label, items):
@@ -571,16 +573,23 @@ READ_CALL_RE = re.compile(
     r"\bhttp\.(?:Get|Post|NewRequest)\w*\(|\bfetch\(|\baxios\b[.(]|\bInvoke-(?:WebRequest|RestMethod)\b|"
     r"\bStart-Process\b|\bnet\.Dial\w*\()", re.M)
 
+def diff_base():
+    """What the review diffs start from: the commit the run began from, or "HEAD" when it is not known (design 0105)."""
+    import run_base  # here, not at the top: the hook loads this module on every tool call
+    return run_base.commit() or "HEAD"
+
+
 def write_review_diffs(manifest):
-    """Design 0078 (issue 249): each package's diff against HEAD, new files included, as runs/review/<WP>.diff, and
+    """Design 0078 (issue 249): each package's diff against the commit the run began from (design 0105; HEAD when it
+    is not known), new files included, as runs/review/<WP>.diff, and
     runs/review/index.json listing them with their line counts: the reviewers read them in parts, since a long
     `git diff` output is cut. Returns the index; without git, an empty one."""
     shutil.rmtree(REVIEW_DIFFS, ignore_errors=True)
     REVIEW_DIFFS.mkdir(parents=True, exist_ok=True)
-    tree, index = git_tree(), []
+    tree, index, base = git_tree(), [], diff_base()
     for jid, wp in sorted(wps(manifest).items()) if tree else []:
         files = [f for f in wp.get("files", []) if isinstance(f, str)]
-        r = subprocess.run(["git", "diff", "--no-color", "--no-ext-diff", "HEAD", tree, "--", *files], cwd=ROOT,
+        r = subprocess.run(["git", "diff", "--no-color", "--no-ext-diff", base, tree, "--", *files], cwd=ROOT,
                            capture_output=True, text=True, encoding="utf-8", errors="replace") if files else None
         if not r or r.returncode != 0 or not r.stdout:
             continue
@@ -613,9 +622,11 @@ def own_failure(manifest, owner_id, lines):
     alone = [a for a in found["acs"] if a not in others]
     if not found["files"] and not alone:
         return []
-    text = "\n".join(lines).replace("\\", "/").replace(ROOT.as_posix() + "/", "")
-    markers = found["files"] + alone
-    own = [line for line in text.splitlines() if any(m in line for m in markers)]
+    markers, owned = found["files"] + alone, path_forms.owned(manifest)
+    pairs = [(raw, path_forms.whole(raw, owned)) for raw in "\n".join(lines).splitlines()]
+    # The tool's own line, unless it names the file in another form: then the line with its whole path (design 0105).
+    own = [raw if any(m in raw.replace("\\", "/") for m in markers) else plain
+           for raw, plain in pairs if any(m in plain for m in markers)]
     return own or lines[-3:]
 
 def unchanged_since_stage(manifest, owner_id):

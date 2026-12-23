@@ -369,7 +369,9 @@ def cmd_verify(args):
 
 
 def cmd_baseline(args):
-    baseline(require_valid())
+    manifest = require_valid()
+    sibling("run_base").record()  # the commit this run begins from (design 0105)
+    baseline(manifest)
 
 
 SAVE_RESULT_USAGE = "Uso: save-result [FILE | --from TASK_OUTPUT] [--run RUN_ID]"
@@ -524,7 +526,8 @@ def cmd_feedback(args):
     report = feedback.last_report()
     if report is None:
         die("feedback: there is no feedback report yet; every saved run leaves one.")
-    print(json.dumps(report, ensure_ascii=False) if args else feedback.render(report))
+    print(json.dumps(report, ensure_ascii=False) if args
+          else feedback.render(report) + sibling("known_problems").text(report))
 
 
 def cmd_mechanical(args):
