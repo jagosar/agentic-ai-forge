@@ -1,0 +1,83 @@
+"""The paths of a tool's output in one form: whole, from the repository's root (design 0105, issue 347).
+
+A tool prints a file as it sees it: with backslashes, quoted with them doubled, absolute, with ./ before it, or relative
+to the folder it ran in. The readers of a failure look for the whole path a package owns, so they read the text through
+`whole` first. Deterministic; no model.
+"""
+import functools
+import re
+import subprocess
+
+from core import ROOT, at_entity, owns, qa_entity, source_files, wps
+
+PATH_RE = re.compile(r"(?<![\w./+@-])((?:\.\.?/)*)([\w.+@-]+(?:/[\w.+@-]+)*\.[A-Za-z]\w*)(?![\w-])")
+SLASHES_RE = re.compile(r"/{2,}")
+
+
+@functools.lru_cache(maxsize=1)
+def repo_files():
+    """git's tracked and untracked files that are not ignored, every folder included: a file left out could not be
+    counted. Without those deleted from the working tree, which the index still lists: a moved file would count
+    twice. core.source_files() without git. Kept for the life of the process."""
+    def listed(*flags):
+        out = subprocess.run(["git", "ls-files", *flags, "-z"], cwd=ROOT, capture_output=True, check=True).stdout
+        return [p for p in out.decode("utf-8", errors="replace").split("\0") if p]
+    try:
+        gone = set(listed("--deleted"))
+        return tuple(p for p in listed("-co", "--exclude-standard") if p not in gone)
+    except (subprocess.CalledProcessError, OSError):
+        return tuple(source_files())
+
+
+def _by_name(files):
+    """{file name: [paths]}: a path's candidates are among the files of its own name."""
+    found = {}
+    for path in files:
+        found.setdefault(path.rsplit("/", 1)[-1], []).append(path)
+    return found
+
+
+@functools.lru_cache(maxsize=1)
+def _repo_index():
+    return _by_name(repo_files())
+
+
+def owned(manifest):
+    """Every pattern somebody owns: the packages' files, the acceptance zone's and QA's."""
+    zones = at_entity(manifest)["files"] + qa_entity(manifest)["files"]
+    return [f for wp in wps(manifest).values() for f in wp.get("files", []) if isinstance(f, str)] + list(zones)
+
+
+def _plain(text):
+    return SLASHES_RE.sub("/", text.replace("\\", "/"))
+
+
+def _index(files):
+    """The files by name: the repository's, kept for the process, or those of the list given."""
+    if files is not None:
+        return _by_name(files)
+    try:
+        return _repo_index()
+    except (OSError, ValueError):
+        return {}
+
+
+def whole(text, owned=(), files=None):
+    """The text with "\\" as "/", the root removed and each path that names one file of the repository written whole. A
+    path is known when it is a file of the list or somebody owns it; a known path with nothing before it stays, a bare
+    file name too, and any other is replaced when exactly one candidate ends with it. Never raises."""
+    from findings import _without_root  # here, not at the top: the hook loads this module, and findings is heavy
+    text = _without_root(_plain(text), _plain(ROOT.as_posix()))
+    index = _index(files)
+
+    def resolve(match):
+        prefix, path = match.groups()
+        named = index.get(path.rsplit("/", 1)[-1], ())
+        is_known = path in named or any(owns(pattern, path) for pattern in owned)
+        if not prefix and (is_known or "/" not in path):
+            return match.group(0)
+        end = "/" + path
+        candidates = [f for f in named if f.endswith(end)] + ([path] if is_known else [])
+        return candidates[0] if len(candidates) == 1 else match.group(0)
+
+    return PATH_RE.sub(resolve, text)

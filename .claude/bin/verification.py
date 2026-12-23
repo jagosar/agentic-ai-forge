@@ -13,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import command_log  # noqa: E402
+import path_forms  # noqa: E402
 import compat  # noqa: E402  - the operating-system layer, next to this file
 from reports import (  # noqa: E402
     AT_ONLY_RE, MESSAGE_FORM, failed_tests, failure_positions, failure_text, known_lines, positions_in, report_path
@@ -481,8 +482,8 @@ def attribute(manifest, lines, by_criteria=True):
     """Maps the output of a failure to the work packages that own what it mentions: a file of theirs (by path) or one
     of their criteria (AC-NNN in a test name, through the WP's "acs"). Deterministic; no model. by_criteria=False:
     only a path counts (the quality phase: a criterion's number in a test's name does not say who wrote the file)."""
-    # Absolute paths read as the repo's relative ones, with forward slashes whatever the system printed.
-    text = "\n".join(lines).replace("\\", "/").replace(ROOT.as_posix() + "/", "")
+    # Every path whole from the root, whatever form the tool printed it in (design 0105).
+    text = path_forms.whole("\n".join(lines), path_forms.owned(manifest))
     # Whole criteria and whole paths: 0x7f91ac30 is not AC-030, src/a.pyx is not src/a.py, lib/util.py is not util.py.
     seen = {f"AC-{int(n):03d}" for n in re.findall(r"(?<![A-Za-z0-9])AC[-_ ]?(\d+)", text, re.I)}
 
@@ -739,7 +740,7 @@ def _classify(ph, base):
 
 def _suspects(manifest, phases):
     """(suspects, zone_suspects, qa_suspects, at_suspects) of the blocking phases; pops each phase's _scan."""
-    suspects, zone_suspects, qa_suspects, at_suspects = {}, {}, {}, {}
+    suspects, zone_suspects, qa_suspects, at_suspects, owned = {}, {}, {}, {}, path_forms.owned(manifest)
     for ph in phases:
         scan = ph.pop("_scan", [])
         if ph.get("status") in ("regression", "fails"):
@@ -755,17 +756,17 @@ def _suspects(manifest, phases):
                 entry["acs"] = sorted(set(entry["acs"]) | set(info["acs"]))
             own_lines(manifest, suspects, ph["name"], scan, by_criteria)
             if not quality:
-                zone_lines(qa_suspects, ph["name"], scan, qa_entity(manifest)["files"])
-                zone_lines(at_suspects, ph["name"], scan, at_entity(manifest)["files"])
+                zone_lines(qa_suspects, ph["name"], scan, qa_entity(manifest)["files"], owned)
+                zone_lines(at_suspects, ph["name"], scan, at_entity(manifest)["files"], owned)
     return suspects, zone_suspects, qa_suspects, at_suspects
 
 
-def zone_lines(found, phase, scan, zone):
+def zone_lines(found, phase, scan, zone, owned=()):
     """Adds to `found` the failing lines of a phase that name a file of `zone`, QA's (design 0062, issue 220) or the
     acceptance tests' (design 0064, issue 226): {"phases", "files", "lines"}, each "<phase>: <line>", at most
     SUSPECT_MAX_LINES lines."""
     for line in failure_lines(scan, phase):
-        text = line.replace("\\", "/").replace(ROOT.as_posix() + "/", "")
+        text = path_forms.whole(line, owned)
         files = sorted({m.group(0) for m in FINDING_PATH_RE.finditer(text) if any(owns(z, m.group(0)) for z in zone)})
         if not files:
             continue
@@ -775,6 +776,6 @@ def zone_lines(found, phase, scan, zone):
         if phase not in found["phases"]:
             found["phases"].append(phase)
         found["files"] = sorted(set(found["files"]) | set(files))
-        entry = f"{phase}: {line}"
+        entry = f"{phase}: {text}"  # with the file's whole path, as side_findings looks for it (design 0105)
         if entry not in found["lines"] and len(found["lines"]) < SUSPECT_MAX_LINES:
             found["lines"].append(entry)

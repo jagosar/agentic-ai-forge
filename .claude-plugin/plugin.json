@@ -1,7 +1,7 @@
 {
   "name": "agentic-flow",
   "displayName": "Agentic Flow",
-  "version": "2.45.1",
+  "version": "2.46.0",
   "license": "MIT",
   "description": "Adds to your repo a Claude Code flow that takes an idea to verified code: Opus plans, a separate agent writes the acceptance tests first, Sonnet builds in parallel with each package limited to its own files, and the result is checked against a baseline, reviewed, tested and documented. It runs your project's own build and test commands. You approve the plan and the commit.",
   "author": {

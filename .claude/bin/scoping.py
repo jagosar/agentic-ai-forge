@@ -7,6 +7,7 @@ depends on the fixed ones.
 import json
 
 import compat
+import path_forms
 from core import FILES_TOKEN, ROOT, STATE, TEST_PATH_RE, at_entity, owns, qa_entity, source_files, wps
 
 
@@ -59,7 +60,7 @@ def scoped_selection(manifest, wps_ids, previous=None):
                  {})
     zones = at_entity(manifest)["files"] + qa_entity(manifest)["files"]
     for line in phase.get("new_failures") or phase.get("failing_lines") or []:
-        text = str(line).replace("\\", "/").replace(ROOT.as_posix() + "/", "")
+        text = path_forms.whole(str(line), path_forms.owned(manifest))
         tests |= {m.group(0) for m in FINDING_PATH_RE.finditer(text) if TEST_PATH_RE.search(m.group(0))
                   and (ROOT / m.group(0)).is_file() and not any(owns(z, m.group(0)) for z in zones)}
     acceptance = []

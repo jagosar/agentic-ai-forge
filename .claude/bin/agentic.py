@@ -369,7 +369,9 @@ def cmd_verify(args):
 
 
 def cmd_baseline(args):
-    baseline(require_valid())
+    manifest = require_valid()
+    sibling("run_base").record()  # the commit this run begins from (design 0105)
+    baseline(manifest)
 
 
 SAVE_RESULT_USAGE = "Uso: save-result [FILE | --from TASK_OUTPUT] [--run RUN_ID]"
