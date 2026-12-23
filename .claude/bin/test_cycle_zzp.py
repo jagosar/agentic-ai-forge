@@ -288,6 +288,28 @@ class ReviewDiffTests(unittest.TestCase):
         self.assertNotEqual(other, self.head())
         self.assertNotIn("WP-01", self.opened())
 
+    def test_ac_004_a_merge_after_the_base_is_not_shown_as_the_packages_work(self):
+        self.repo.run("baseline")
+        main = subprocess.run(["git", "symbolic-ref", "--short", "HEAD"], cwd=self.repo.dir, capture_output=True,
+                              text=True, check=True).stdout.strip()
+        subprocess.run(["git", "checkout", "-q", "-b", "other"], cwd=self.repo.dir, check=True)
+        self.repo.write("src/a.py", "a = 3  # another feature's change\n")
+        self.commit("another feature")
+        subprocess.run(["git", "checkout", "-q", main], cwd=self.repo.dir, check=True)
+        subprocess.run(GIT + ["merge", "-q", "--no-ff", "-m", "merge other", "other"], cwd=self.repo.dir, check=True)
+        self.repo.write("src/c.py", "c = 2  # not committed\n")
+        diffs = self.opened()
+        self.assertEqual(sorted(diffs), ["WP-03"], "the merged change is nobody's work of this run")
+        self.assertEqual(json.loads(self.repo.run("open-stage", "review").stdout)["diffs_base"], "HEAD")
+
+    def test_ac_001_an_unmerged_file_counts_once(self):
+        path_forms.repo_files.cache_clear()
+        listed = b"web/src/a.ts\0web/src/a.ts\0web/src/a.ts\0web/b.ts\0"
+        done = mock.Mock(stdout=listed)
+        with mock.patch.object(path_forms.subprocess, "run", side_effect=[mock.Mock(stdout=b""), done]):
+            self.assertEqual(path_forms.repo_files(), ("web/src/a.ts", "web/b.ts"))
+        path_forms.repo_files.cache_clear()
+
     def test_ac_004_a_new_baseline_moves_the_base(self):
         self.repo.run("baseline")
         self.repo.write("src/a.py", "a = 2  # committed work\n")

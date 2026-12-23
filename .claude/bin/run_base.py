@@ -36,7 +36,7 @@ def record():
 
 def commit():
     """The commit to diff from, or None: BASE's when its title is the plan's first line now and the commit is an
-    ancestor of HEAD."""
+    ancestor of HEAD with no merge commit after it."""
     try:
         data = json.loads(BASE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -44,4 +44,7 @@ def commit():
     found = data.get("commit") if isinstance(data, dict) else None
     if not isinstance(found, str) or not found.isalnum() or data.get("title") != plan_title():
         return None
-    return found if _git("merge-base", "--is-ancestor", found, "HEAD") is not None else None
+    if _git("merge-base", "--is-ancestor", found, "HEAD") is None:
+        return None
+    # A merge since the base brought other people's commits: a diff from the base would show them as the packages'.
+    return found if _git("rev-list", "--merges", "-n", "1", f"{found}..HEAD") == "" else None

@@ -27,7 +27,8 @@ def repo_files():
         return [p for p in out.decode("utf-8", errors="replace").split("\0") if p]
     try:
         gone = set(listed("--deleted"))
-        return tuple(p for p in listed("-co", "--exclude-standard") if p not in gone)
+        # each path once: git lists an unmerged one once per stage, and a path listed twice would be two candidates
+        return tuple(dict.fromkeys(p for p in listed("-co", "--exclude-standard") if p not in gone))
     except (subprocess.CalledProcessError, OSError):
         return tuple(source_files())
 
