@@ -27,6 +27,15 @@ import repo_scan  # noqa: E402
 # and a guard that raised at import time would stop every test in this file from loading there.
 FLOW_REPO_ONLY = unittest.skipUnless(agentic.is_flow_repo(ROOT), "the flow's own repo")
 
+
+def shared_texts():
+    """The script of the judges' shared sections, loaded by its path: it is outside .claude/bin and not installed."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("shared_texts", CLAUDE / "shared" / "shared_texts.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
 # Every agent run-pipeline starts with --json-schema lists StructuredOutput: with a `tools:` list that leaves it out,
 # `claude -p --agent` (seen with CLI 2.1.316) returns no structured_output and the run stops with NO REPORT.
 WRITE_TOOLS = {"Read", "Write", "Edit", "Glob", "Grep", "Bash", "StructuredOutput"}
@@ -138,13 +147,22 @@ class AgentDefinitionTests(unittest.TestCase):
         body = (AGENTS_DIR / "verifier.md").read_text(encoding="utf-8")
         self.assertIn("Uncertainty never downgrades a blocker", body)
 
+    @FLOW_REPO_ONLY  # the source of the shared sections is the flow's own (design 0107)
     def test_judges_share_severity_anchors_and_needs_validation(self):
-        for name in ("reviewer", "qa"):
-            body = (AGENTS_DIR / f"{name}.md").read_text(encoding="utf-8")
-            for phrase in ("# Severity anchors", "fully defeat an explicit control", "the severity is lower than it feels",
-                           "# Needs validation", "unchanged_code", "never blocks"):
-                with self.subTest(agent=name, phrase=phrase):
-                    self.assertIn(phrase, body)
+        shared = shared_texts()
+        self.assertEqual(shared.differences(), [], "an agent differs from .claude/shared/judges.md")
+        found = {s["heading"]: s for s in shared.sections(shared.SOURCE.read_text(encoding="utf-8"))}
+        for heading, phrases in {
+                "# Severity anchors": ("fully defeat an explicit control", "the severity is lower than it feels"),
+                "# Needs validation": ("unchanged_code", "never blocks"),
+                "# Re-review": ("ADDRESSED", "NOT_ADDRESSED", "`new_findings`", "`fingerprint`")}.items():
+            for agent in found[heading]["agents"]:
+                text = shared.rendered(found[heading], agent)
+                for phrase in phrases:
+                    with self.subTest(heading=heading, agent=agent, phrase=phrase):
+                        self.assertIn(phrase, text)
+        self.assertEqual(sorted(found["# Severity anchors"]["agents"]), ["qa", "reviewer"])
+        self.assertEqual(sorted(found["# Re-review"]["agents"]), ["reviewer", "standards-reviewer"])
 
     def test_judges_use_one_scale_and_say_where_facts_come_from(self):
         for name in ("reviewer", "standards-reviewer"):
@@ -613,13 +631,12 @@ class ReviewDefinitionTests(unittest.TestCase):
 
     def test_the_reviewers_carry_tiers_rules_and_the_re_review(self):
         reviewer = self.read("agents/reviewer.md")
-        for phrase in ("# Tiers", "`tier`", "`provenance`", "the Standards axis", "# Re-review", "ADDRESSED",
-                       "NOT_ADDRESSED", "`new_findings`", "`fingerprint`"):
+        for phrase in ("# Tiers", "`tier`", "`provenance`", "the Standards axis", "# Re-review"):
             self.assertIn(phrase, reviewer)
         self.assertNotIn("breaches of section 7", reviewer)
         standards = self.read("agents/standards-reviewer.md")
         for phrase in ("# Tiers", "reflex", "`rule`", "the rule's opening words", "Never report a floor",
-                       "No concrete case, no finding", "# Re-review", "ADDRESSED", "`new_findings`"):
+                       "No concrete case, no finding", "# Re-review"):
             self.assertIn(phrase, standards)
         head = standards.split("---")[1]
         self.assertIn("model: sonnet", head)

@@ -111,6 +111,8 @@ class ReaderTests(unittest.TestCase):
         own = stage.own_failure(WEB, "WP-06", lines)
         self.assertEqual(own, [f"{NAV}:12:3 Error"])
         self.assertEqual(stage.own_failure(WEB, "WP-04", lines), [])
+        kept = f"{NAV}: expected 'lib/dup.ts' at http://localhost:8080/api, got 'src/routes/+page.svelte'"
+        self.assertEqual(stage.own_failure(WEB, "WP-06", [kept]), [kept], "a line with the whole path is not rewritten")
 
     def test_ac_003_a_zone_gets_its_file(self):
         found = {}

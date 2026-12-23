@@ -622,9 +622,11 @@ def own_failure(manifest, owner_id, lines):
     alone = [a for a in found["acs"] if a not in others]
     if not found["files"] and not alone:
         return []
-    text = path_forms.whole("\n".join(lines), path_forms.owned(manifest))
-    markers = found["files"] + alone
-    own = [line for line in text.splitlines() if any(m in line for m in markers)]
+    markers, owned = found["files"] + alone, path_forms.owned(manifest)
+    pairs = [(raw, path_forms.whole(raw, owned)) for raw in "\n".join(lines).splitlines()]
+    # The tool's own line, unless it names the file in another form: then the line with its whole path (design 0105).
+    own = [raw if any(m in raw.replace("\\", "/") for m in markers) else plain
+           for raw, plain in pairs if any(m in plain for m in markers)]
     return own or lines[-3:]
 
 def unchanged_since_stage(manifest, owner_id):
