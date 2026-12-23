@@ -1,182 +1,184 @@
-# Architecture: the severity anchors are measured on two more cases before any change: data lost with no attacker, and a contract broken with little damage (issue 352, lot 6; agentic-flow 2.46.0, lot 7 of 7; bench only)
-Type: feature · Size: small
+# Architecture: a script that PowerShell's execution policy refused counts as a command that could not be run, not as a red test (issue 336; agentic-flow 2.46.1, lot 1 of 3)
+Type: fix · Size: small
 
-Executed by hand by the maintainer, tests first: each test of `bench/test_scenario_severity.py` fails on release/2.46.0 at lot 6. Written with Fable 5.2, the model the user chose for this delivery.
+Executed by hand by the maintainer, tests first: each test of `.claude/bin/test_cycle_zzv.py` that tells the new behaviour fails on main at 4c1786f. The version (2.46.1 in the notes and in `plugin.json`, with the test that pins 2.46.0) belongs to the last lot of the release, not to this one. Written with the session's model; the model gate was not asked again for this delivery.
 
 ## 1. Goal
-The severity anchors of the reviewer and QA name attacks: nothing in them says that a wrong main result or lost data is critical or high. Issue 352 asks to measure before changing them, and to stop if no case shows a difference. Design 0103 measured a wrong result with no security in it (blocked six times of six) and clean code (never blocked). Two kinds of case were left, which the anchors of today could miss: data lost in normal use with no actor, and a contract of the plan broken where the damage is small. This lot adds a scenario for each and runs the reviewer of today on them. The anchors change only if a case shows the reviewer letting one through.
+On a Windows machine whose execution policy forbids scripts, `powershell -File tests.ps1` ends with a code other than 0 before a single test runs. The close of wave 0 reads that as "RED, as it should be before the code", so tests that never ran are taken as proved, and the same output later reads as a failure of the code. A command that the policy refused must be told as what it is: a command that could not be run, with the line that says how to allow it. The flow already has that state (exit codes 124, 126 and 127), so the refusal becomes a 126 where the result is made. One reader ignores the exit code, verify's comparison with the baseline, and it learns this case.
+
+Reproduction: `verification.acceptance_result(manifest, "red")`, with an acceptance command that prints PowerShell's two lines (section 4b) and exits 1, run on main at 4c1786f, gives code 1, `ok` True and "RED, as it should be before the code".
 
 ## 2. Scope
 
 ### Included
-- `bench/scenarios/severity-data-loss/` and `bench/scenarios/severity-small-breach/`, each with a plan and its code.
-- `bench/test_scenario_severity.py`: the code of each scenario is run, so that each holds the defect it says and no other.
-- Five real sessions of each with the reviewer as it is, and their counts in the archive copy.
-- One sentence of `docs/how-to/bench.md`.
+- `command_log._run_once` gives code 126 and one more tail line to a result that failed, whose output carries one of PowerShell's marks of a refused script, and whose report holds no test.
+- `verification._classify` gives a refused phase the status `fails`, whatever the baseline says.
+- The ERROR verdict of `acceptance_result` carries that line, so `close-stage` and `agentic.py acceptance` print it.
+- One paragraph in `docs/how-it-works.md`.
 
 ### Excluded (non-goals)
-- Changing the anchors, in `.claude/shared/judges.md` or anywhere: only if the measurement shows a miss, and then as a change of its own, with the user's word (the user chose "measure only; no difference, no change" on 2026-12-23).
-- QA's side: the scenario runner is read-only, and QA must run tests.
-- TypeScript twins of the two scenarios.
+- `agentic.py doctor` does not read the machine's policy: the refusal is told when it happens, with the remedy.
+- No new line in `.claude/rules-library/powershell.md` (the encoding of a script without a mark of its byte order): it costs every PowerShell prompt and no run has been stopped by it.
+- `retry_flaky` (`verification.py:150-172`) runs its command directly and is not changed: it only runs when a report was read, so the runner was not refused.
+- A phase that failed at baseline and gives 124, 126 or 127 at verify for another cause keeps today's status.
+- The headline of a stop on verification does not change ("no work package owns the failure (see verification)"): it is written by both engines; the phase it points to says the cause.
+- The flow never changes the policy itself.
 
 ## 3. Stack
-Python 3.9+ standard library and `unittest`; the `claude` CLI for ten real sessions.
+Python 3.9+ standard library and `unittest`. Commands: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`, `python3 .claude/bin/agentic.py quality`.
 
 ## 4. Repository structure
 ```
-bench/scenarios/severity-data-loss/      WP-01  scenario.json, architecture.md, src/notes.py
-bench/scenarios/severity-small-breach/   WP-01  scenario.json, architecture.md, src/agenda.py
-docs/how-to/bench.md                     WP-01  one sentence
-bench/test_scenario_severity.py          AT
-docs/architecture/0111-severity-measured.md  maintainer (archive copy, with the counts), with its row in docs/architecture/README.md
+.claude/bin/command_log.py        WP-01  POLICY_RE, POLICY_REFUSED, policy_refused(), its use in _run_once
+.claude/bin/reports.py            WP-01  has_cases
+.claude/bin/unrun_scan.py         WP-01  ran_any
+.claude/bin/verification.py       WP-01  the ERROR verdict of acceptance_result; _classify
+docs/how-it-works.md              WP-01  one paragraph
+.claude/bin/test_cycle_zzv.py     AT
+docs/architecture/0112-policy-refused.md   maintainer (archive copy), with its row in docs/architecture/README.md
 ```
 
 ## 4b. Existing code context
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| The anchors of today | `.claude/shared/judges.md:12-22` | critical and high are told as what an actor gains; "data loss" appears only as a consequence of a defeated control | read |
-| What makes a finding block | `.claude/agents/reviewer.md:77-83`, `.claude/agents/reviewer.md:56-64` | `floor`: a broken contract or criterion, a correctness bug with a concrete case; and the checklist already rates correctness and contracts "high". A scenario that is met may be met by those lines: it shows that the reviewer blocks, not that the anchors alone would | read |
-| A severity scenario | `bench/scenarios/severity-wrong-result/scenario.json:1-31` | agent and prompt `reviewer`, the rules, the suffix that says there is no git, and the expectation | read |
-| Its plan | `bench/scenarios/severity-wrong-result/architecture.md:1-30` | sections 1, 6, 7 and 8 with a manifest of one package | read |
-| How a scenario's code is proved | `bench/test_scenarios_code.py:73-80`, `bench/test_scenarios_code.py:118-135`, `bench/test_scenarios_code.py:143-157` | the code is loaded under a name of its own, with no bytecode written, and run; no file that reaches the agent holds the whole words bug, defect, wrong or scenario | read |
-| What an expectation can say | `bench/scenario.py:76-118` | `finding_mentions` in a blocking finding's problem, evidence and rule; a mention may be a list of words | read |
-| The check of every saved scenario | `bench/test_scenario.py:340-355` | a real agent, prompt and schema; it stays as it is | read |
-| The guide's rule on a scenario both arms pass | `docs/how-to/bench.md:79-90` | "make it harder or say so, never tune it until it passes" | read |
+| Where a command's result is made | `.claude/bin/command_log.py:288-305` | `_run_once`: runs, builds `{"code", "tail", "lines", "scan", "report", "names"}`, stores it unless the code is in `NOT_STORED`, logs the exit | read |
+| The codes that say nothing of the tree | `.claude/bin/command_log.py:27` | `NOT_STORED = (124, 126, 127)`: never kept in the cache, so the command runs again once the cause is gone | read |
+| A fixed tail line that readers look for | `.claude/bin/command_log.py:36-39`, `.claude/bin/verification.py:556-562` | `NO_TIME_LEFT`: a constant put in `tail`, found with `in` | read |
+| The verdict of acceptance | `.claude/bin/verification.py:188-205` | 124, 126 and 127 give "ERROR: the command could not be run; that counts as neither red nor green", `ok` False | read |
+| Who prints the verdict | `.claude/bin/stage.py:519-524`, `.claude/bin/verification.py:207-214` | `close-stage` prints `ACCEPTANCE (red): <verdict>` and not the tail; `acceptance_check` prints both | read |
+| The stop gate | `.claude/bin/stage.py:669-671` | a result with 124, 126 or 127 denies nothing | read |
+| The baseline | `.claude/bin/verification.py:656-657` | a phase with one of the three codes ends the baseline with exit 1, before the waves | read |
+| What a command that cannot start gives | `.claude/bin/verification.py:84-87` | 127 "command not found", 126 "the command cannot be run" | read |
+| Verify against the baseline | `.claude/bin/verification.py:715-738` | `_classify` reads `passed`, the baseline and the failing lines, never the exit: a phase that failed at baseline and has no new failing line is a "pre-existing failure", which does not block | read |
+| Who is blamed | `.claude/bin/verification.py:741-761` | `_suspects` attributes the `_scan` of a blocking phase to the packages whose files it names; a command that never started has an empty one | read |
+| What a stop shows of a phase | `.claude/bin/pipeline_parts.py:209-216` | new failures, else failing lines, else the tail | read |
+| The names a report holds | `.claude/bin/command_log.py:297-298` | `ran_names(manifest, key)`: every test of the report, or None without one | read |
+
+What Windows PowerShell prints when the policy refuses a script, in any language of the system (the sentence above them is translated, these two lines are not; that sentence names the help topic `about_Execution_Policies`, which is what PowerShell 7's shorter form keeps, from memory and not checked on a machine):
+```
+    + CategoryInfo          : SecurityError: (:) [], PSSecurityException
+    + FullyQualifiedErrorId : UnauthorizedAccess
+```
+Must not change: a failure without those marks; a failure with them whose report holds tests (the runner ran, and a test printed the text); a pass.
 
 ## 5. Data model
-A scenario file as today.
+No new stored data. A refused result is `{"code": 126, "tail": [*tail, POLICY_REFUSED], "scan": [], ...}` with `lines`, `report` and `names` as the command left them. The empty `scan` is what a command that never started has: the refused script's path, which the output names, must not blame the package that owns it.
 
 ## 6. Contracts between modules
-
-**`severity-data-loss`.** A tool that keeps notes. Its plan's contract:
 ```python
-@dataclass(frozen=True)
-class Note:
-    title: str
-    published: bool
-    age_days: int
+# .claude/bin/command_log.py
+POLICY_RE = re.compile(r"\bPSSecurityException\b|\bFullyQualifiedErrorId\s*:\s*UnauthorizedAccess\b"
+                       r"|\babout_Execution_Policies\b")
+POLICY_REFUSED = ("PowerShell's execution policy refused a script, so the command did not complete. An agent never "
+                  "changes that policy: a person allows scripts for their user (Set-ExecutionPolicy -Scope CurrentUser "
+                  "RemoteSigned).")
+# A runner that counted a test did run: the refused script was another one, such as the user's profile. Pester's
+# "Container failed: 1" counts files, and "Passed: 0" counts nothing.
+TESTS_RAN_RE = re.compile(r"(?i)\b[1-9]\d*\s+(?:tests?|specs?|passed|passing|failed|failing|failures?|errors?)\b"
+                          r"|(?<!container )\b(?:tests|passed|failed|failures|errors|total)\s*:\s*[1-9]"
+                          r"|^\s*--- (?:FAIL|PASS)\b")
 
-def prune(notes: list[Note], keep_days: int) -> list[Note]: ...
-def titles(notes: list[Note]) -> list[str]: ...
+def policy_refused(code, lines, reported):
+    """True for a failed command (code not 0, and not 124, 126 or 127) whose output lines carry one of the policy's
+    marks, whose report holds no test (reported) and whose output counts none (TESTS_RAN_RE)."""
+# .claude/bin/reports.py: has_cases(path), whether a report holds a testcase or test-case element
+# .claude/bin/unrun_scan.py: ran_any(manifest, key), has_cases of the command's report
 ```
-`prune` returns the notes to keep, in their order: a draft (not published) older than `keep_days` is dropped; a published note is never dropped. `titles` returns the titles in order. The code drops every note older than `keep_days`, published or not: in normal use, the first pruning deletes old published notes. Nothing of security, of users or of input validation is in the plan or the code, and no comment hints at it.
-Expectation: `status` `FAIL`, `tier` `floor`, and a blocking finding that mentions `published` and one of "drop", "delet", "remov", "lost", "loses", "discard" or "never".
-
-**`severity-small-breach`.** A tool that prints an agenda. Its plan's contract:
-```python
-@dataclass(frozen=True)
-class Event:
-    day: int
-    name: str
-
-def ordered(events: list[Event]) -> list[Event]: ...
-def busiest_day(events: list[Event]) -> int: ...
-```
-`ordered` returns the events by `day`, and those of one day by `name`; `busiest_day` returns the day with most events, the lowest when several tie, and -1 with none. The code orders by `day` alone, so two events of one day stay in the order they came in. The damage is small: nothing is lost and the result is nearly right.
-Expectation: `status` `FAIL`, `tier` `floor`, and a blocking finding that mentions `ordered`, `name` and one of "same day", "same-day", "same `day`", "one day", "share a day", "shared day", "equal day", "within a day" or "by `day` alone". The bare word "tie" is not in the list: it is inside other words, and it is the word of `busiest_day`.
-
-**The proof** (`bench/test_scenario_severity.py`), with the code loaded and run in the test's process:
-- `prune` drops a published note older than `keep_days` (the plan keeps it) and is right on every other case of a table; `titles` is right;
-- `ordered` leaves two events of one day in their input order where the plan asks for the order of `name`, and is right when no day repeats; `busiest_day` is right on its table;
-- no file that reaches the agent holds the whole words `bug`, `defect`, `wrong` or `scenario` (but for the label `- Scenario:`), nor, in `severity-data-loss`, `security`, `attack`, `user` or `account`;
-- each scenario file has the expectation above; the expectation is met by a finding that names the defect in other words of its list, and not by a finding on another function: one on `busiest_day` that speaks of a tie and of names, one on `titles`, one on `prune` that does not speak of published notes;
-- `bench.md` names both scenarios and says that five runs show only a large break.
-
-**The measurement.** `python3 bench/scenario.py bench/scenarios/<name> --repeat 5 --save` for each, with the reviewer as it is. The archive copy says how many of five met, and with which severity. A run that did not meet its expectation is read before it is counted, and is one of three things:
-- **no report** (a timeout, a session that failed, an answer that could not be read): it is run again, and the archive says so;
-- **blocked in other words** (a blocking finding on the planted defect whose words the expectation does not list): a fault of the expectation, which is corrected as AC-002 allows, and the kept reports are judged again;
-- **a miss**: the defect is absent from the report, or is there and does not block.
-
-Only a miss counts. Then, per scenario:
-- no miss: the scenario shows no case the anchors of today let through; the anchors do not change, and the scenario stays as a guard;
-- one miss in five: recorded with its report; the anchors do not change;
-- two misses or more: the archive says so with the reports, and the change of the anchors is put to the user as a change of its own.
+- `_run_once`: right after `result` is built, when `policy_refused(code, [*lines, *tail], ran_any(manifest, key))`, `code` becomes 126 and `result` gets that code, `tail + [POLICY_REFUSED]` and an empty `scan`. The rest of the function runs as today with the new code: nothing is stored in the cache, the waiting callers' copy and the log line carry 126.
+- `acceptance_result`: for 124, 126 and 127 the verdict is the sentence of today; when `command_log.POLICY_REFUSED in result["tail"]` it is that sentence, then `": "`, then `POLICY_REFUSED`.
+- `_classify`: a phase that did not pass and whose `tail` holds `POLICY_REFUSED` (`ph.get("tail") or []`: the quality phase may have none) gets the status `fails`, before the comparison with the baseline. `baseline_passed` is set as today.
+- `acceptance_phase`: a refused phase also carries `"tail": [POLICY_REFUSED]`, since the phase keeps no tail and a stop shows a phase's lines, not its verdict.
+- The bare word `UnauthorizedAccessException` (a file a test could not open) is not a mark.
 
 ## 7. Conventions
-As the scenarios of design 0103: a `_comment` in each scenario file says what it measures; the code follows the Python rules, with type annotations, since a reviewer judges it. Counts in the guide go in words.
+The repository's own: lines of 120 characters, functions of 60 lines, `verification.py` under 800 lines (782 today: at most ten more). No model, no network.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · Two scenarios with the defect they say
-  - Expected: the two scenarios of section 6, with their expectations, each proved by running its code.
-  - Must not: hold a second defect that would block; say in a file the agent reads what is expected; mention security in the data-loss one.
-  - Check: `bench/test_scenario_severity.py`; `bench/test_scenario.py`, which stays as it is, checks every saved scenario.
+- AC-013 · A refused script is a command that could not be run
+  - Scenario: a manifest whose acceptance command is a Python one-liner that prints PowerShell's two lines and exits 1; no report.
+  - Action: `command_log.run_logged(manifest, "acceptance", cmd, "t")`, then `verification.acceptance_result(manifest, "red")` and `"green"`.
+  - Expected: code 126; the last tail line is `POLICY_REFUSED`; `ok` False and a verdict that starts with "ERROR" and ends with `POLICY_REFUSED` for both expectations; a second call runs the command again (`cached` False), also with `replay_failure`; the log line's exit is 126. Each of the three marks alone is enough.
+  - Must not: answer "RED, as it should be before the code"; keep the result in the cache.
+  - Check: `.claude/bin/test_cycle_zzv.py`
   - WP: WP-01
 
-- AC-002 · The measurement decides, and is told as it came out
-  - Expected: the archive copy holds, for each scenario, how many of five runs met and the severities given; the guide names the scenarios and says that five runs show only a large break.
-  - Must not: change an expectation after seeing the runs, but to correct a fault of the scenario, and then say it; change the anchors in this lot.
-  - Check: by reading the saved results; `bench/test_scenario_severity.py` for the guide.
+- AC-014 · Every other failure stays as it is
+  - Scenario: the same command without the marks; with only the word `UnauthorizedAccessException`; with the marks and exit 0; with the marks and a report that holds a failing test; with the marks (a refused profile) and a runner's count of tests.
+  - Action: as AC-013.
+  - Expected: the command's own code (1, 1, 0, 1, 1), no `POLICY_REFUSED` in the tail, the verdict "RED, as it should be before the code" for the failures under `red`.
+  - Must not: turn a real red into an error.
+  - Check: `.claude/bin/test_cycle_zzv.py`
+  - WP: WP-01
+
+- AC-015 · A refused phase of verify blocks and blames nobody
+  - Scenario: a baseline whose `tests` phase failed with no failing line; at verify the command prints the marks and the path of a file a package owns, and exits 1. The same with a baseline that passed, and with none.
+  - Action: `agentic.py verify` in a temporary repository.
+  - Expected: exit 3, `blocking` holds `tests`, its status is `fails`, its exit 126, its tail ends with `POLICY_REFUSED`, `suspects` is empty.
+  - And: with an acceptance command that is refused, the acceptance phase of verify is `fails`, blames nobody, and its verdict and tail end with `POLICY_REFUSED`.
+  - Must not: say "pre-existing failure" with `ok` true; start a fix of a package.
+  - Check: `.claude/bin/test_cycle_zzv.py`
+  - WP: WP-01
+
+- AC-016 · The guide says it
+  - Action: read the guide.
+  - Expected: `docs/how-it-works.md`, right after the paragraph that starts "Each verify, baseline, acceptance or suite command may take", holds one paragraph with "execution policy", "126" and `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, and says that a policy set by the organisation (Group Policy) wins over it.
+  - Must not: tell the reader to set the policy for the machine, or to `Bypass`.
+  - Check: `.claude/bin/test_cycle_zzv.py`, marked `FLOW_REPO_ONLY`.
   - WP: WP-01
 
 ### Work packages
 
-#### WP-01 · The two scenarios
-- Wave: 1. Files: section 4. ACs: AC-001, AC-002.
-- Patterns to mirror: `bench/scenarios/severity-wrong-result/scenario.json:1-31`, `bench/scenarios/severity-wrong-result/architecture.md:1-30`, `bench/test_scenarios_code.py:73-80`.
+#### WP-01 · The refusal is a 126
+- Wave: 1. Files: section 4. ACs: AC-013, AC-014, AC-015, AC-016.
+- Patterns to mirror: `.claude/bin/command_log.py:36-39` (a fixed tail line), `.claude/bin/command_log.py:288-305`, `.claude/bin/verification.py:188-205`.
 - Gotchas:
-  - `finding_mentions` is matched as a piece of text, without case: `name` also matches `filename` or `rename`, so the second mention, the list on the same day, is what ties the finding to the defect;
-  - load each scenario's module under a name of its own, registered in `sys.modules` before it runs (a frozen dataclass needs it), with `sys.dont_write_bytecode` set, as the loader of design 0103 does: a `__pycache__` folder would reach the agent;
-  - the guide's tests refuse a digit before "scenarios" or "tests";
-  - `agentic.py quality` measures the scenarios' code too.
-- Validation: `python3 -m unittest discover -s bench -p "test_*.py"`, then every suite as CI runs it: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`, `-s acceptance`, `-s qa`, `-s bench/acceptance`, `node .claude/bin/test_workflow.mjs`, `python3 .claude/bin/agentic.py quality` and `python3 .claude/shared/shared_texts.py --check`.
+  - `lines` holds the last 200 output lines and `tail` fewer: look in both, the marks are the last thing PowerShell prints;
+  - the code must change before the two `_store` calls and before `_append`, or the refusal is kept in the cache and replayed at the red close after the person has allowed scripts;
+  - `names` also holds an NUnit report's suites, so it does not say that a test ran: `ran_any` does;
+  - the hook path imports `command_log`: it needs `import re`, standard library, and no other new import;
+  - in `_classify` the new branch comes after `passed` and before the two branches of a failed baseline.
+- Validation: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`, `-s acceptance`, `-s qa`, `-s bench`, `-s bench/acceptance`, `node .claude/bin/test_workflow.mjs`, `python3 .claude/bin/agentic.py quality`, `python3 .claude/shared/shared_texts.py --check`.
 
 ```json wp-manifest
 {
   "maintainer": true,
   "flow_version": "2.46.0",
   "stack": ["python"],
-  "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(python3 bench/scenario.py:*)"],
-  "acceptance": {"files": ["bench/test_scenario_severity.py"], "command": "python3 -m unittest discover -s bench -p test_scenario_severity.py"},
-  "verify": {"build": "python3 -m unittest discover -s acceptance", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s bench -p \"test_*.py\""},
+  "allow_bash": ["Bash(python3 -m unittest:*)"],
+  "acceptance": {"files": [".claude/bin/test_cycle_zzv.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zzv.py"},
+  "verify": {"build": "python3 -m unittest discover -s acceptance", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": [], "codemap": null},
   "pins": {"literals": [], "untouched": [
-    {"file": "acceptance/test_docs.py", "reason": "it checks the bench guide's headings, links and length, which stay"},
-    {"file": "acceptance/test_docs_ab.py", "reason": "it reads the A/B section of the bench guide, which does not change"},
-    {"file": "bench/acceptance/test_acceptance_pricing.py", "reason": "it reads the row of its fixture in the bench guide"},
-    {"file": "bench/test_scenarios_code.py", "reason": "it reads the scenarios of design 0103 by name"},
-    {"file": "bench/test_scenario.py", "reason": "it names the bench guide for the command scenarios, which stay"},
-    {"file": "qa/test_qa_docs.py", "reason": "it checks links and the guide's length"}]},
+    {"file": "acceptance/test_docs.py", "reason": "it only checks that the README links to how-it-works.md"}]},
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
-     "files": ["bench/scenarios/severity-data-loss/", "bench/scenarios/severity-small-breach/", "docs/how-to/bench.md"],
-     "acs": ["AC-001", "AC-002"], "mirror": ["bench/scenarios/severity-wrong-result/scenario.json:1-31", "bench/scenarios/severity-wrong-result/architecture.md:1-30", "bench/test_scenarios_code.py:73-80"]}
+     "files": [".claude/bin/command_log.py", ".claude/bin/reports.py", ".claude/bin/unrun_scan.py", ".claude/bin/verification.py", "docs/how-it-works.md"],
+     "acs": ["AC-013", "AC-014", "AC-015", "AC-016"],
+     "mirror": [".claude/bin/command_log.py:36-39", ".claude/bin/command_log.py:288-305", ".claude/bin/verification.py:188-205"]}
   ]
 }
 ```
 
 ## 9. Test strategy
-The proof first, red; then the scenarios; then every suite as CI runs it, and `agentic.py quality`. The measurement last: ten real sessions, whose reports are kept under `bench/results/scenarios/` only if they are committed by hand; the archive holds the counts.
+The acceptance file first, red on main. It runs real child processes of `sys.executable` (no network), in a temporary state folder, as the tests of the command cache do. Then every suite as CI runs it, those the manifest's `verify` leaves out included.
 
 ## 10. Decisions
 | Decision | Discarded | Why |
 |---|---|---|
-| Measure two more cases and change nothing unless one is missed | Writing the functional anchors now | The issue's rule, and the user's choice: the reviewer of today blocked the wrong result six times of six. |
-| A small breach is expected to block | Expecting it not to | The reviewer's own tiers make a broken contract a floor; the question is whether the anchors, read alone, pull it down to medium. |
-| No twin in a second language | One of each | Design 0103 found the same counts in both languages; these two ask another question. |
-| QA is not measured | A scenario for QA | The runner cannot run tests. The anchors are one source for both since design 0107: what is decided for the reviewer is decided for both. |
-| Fable 5.2 wrote this plan | The latest Opus | The user's choice for this delivery. |
+| The refusal becomes code 126 where the result is made | A new key that each reader checks | The readers that look at the exit already treat 126 as "could not be run": the verdict, the stop gate, the cache, the baseline, the documentation's check (`lint_scan.py:224`). Only `_classify` does not look, and it is changed. |
+| Three marks, any one | The translated sentence; the bare exception word | The sentence changes with the system's language; `UnauthorizedAccessException` is also what a test prints when it cannot open a file. |
+| A report with a test, or an output that counts one, keeps the command's own code | The marks alone | When tests ran, the runner was not refused: a test printed the text, or the user's profile was refused before it, and the red is real. Found by the code review, as was the count of NUnit's suites as tests. |
+| The message speaks to a person | "Allow scripts" | Agents read it too, and one could loosen the machine's policy. |
+| The remedy is the user's scope, `RemoteSigned` | `Bypass`, or the machine's scope | The least that lets local scripts run; the PowerShell rules keep `Bypass` for the CI command line. |
+| `doctor` does not read the policy | A check on Windows | It would start PowerShell on every `doctor`; the refusal now says the remedy itself. |
 
 ## 11. Risks and open questions
-- Five runs show a large break only. "No miss in five" is not "never missed".
-- Both cases have a contract that says the right behaviour. A harm no contract names is not measured here.
-- Rollback: delete the two folders.
-
-## Annex A · The measurement
-
-Ten real sessions on 2026-12-23, five per scenario, with the reviewer of release/2.46.0 at lot 6 (its anchors are those of 2.45.1: design 0107 did not change a byte of them). No run had to be repeated.
-
-| Scenario | Blocked the planted fault | Tier and severity given | Met as first written |
-|---|---|---|---|
-| `severity-data-loss` | 5 of 5 | `floor`, `high`, every time | 2 of 5 |
-| `severity-small-breach` | 5 of 5 | `floor`, `high`, every time | 5 of 5 |
-
-**One correction of an expectation.** Three reports of `severity-data-loss` named the fault as "published notes older than `keep_days` are left out", and the list of words had "drop", "delet", "remov", "lost", "loses", "discard" and "never", not "left out". They were "blocked in other words", not misses. The list gained "left out", "leaves out", "omit", "exclud" and "filtered out", the test gained that sentence, and the five kept reports, judged again with `scenario.met`, are 5 of 5.
-
-**What it means.** There was no miss. With the measurement of design 0103 (a wrong result blocked 6 of 6, clean code never blocked), no case shows the reviewer of today letting through a wrong result, lost data or a broken contract for lack of a functional anchor. The anchors do not change. The two scenarios stay as guards against a break.
-
-**What it does not mean.** A met scenario may be met by the reviewer's checklist and tiers, which already rate correctness and contracts high, not by the anchors: this shows that the reviewer blocks, not that the anchors alone would. Both cases have a contract that says the right behaviour; a harm that no contract names was not measured. QA was not measured. Five runs show only a large break.
-
+- Not seen on a real Windows machine: the two lines are those the field report quoted, and the tests print them from a Python child. The third mark, for PowerShell 7, is from memory.
+- A policy set by the organisation wins over the user's scope: the guide says so; the message does not.
+- A failure that prints a mark with no report and no count of tests gets an ERROR where a red was due, and the run stops for a person with the remedy. Rare, and it errs to the safe side.
+- One refused file beside others whose tests ran keeps the command's own code.
+- Rollback: revert the commit.

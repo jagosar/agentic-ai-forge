@@ -8,7 +8,7 @@ import re
 import subprocess
 
 from core import ROOT, TEST_PATH_RE, at_entity, ignored, source_files
-from reports import all_names, report_path
+from reports import all_names, has_cases, report_path
 
 EACH = r"(?:\.each\s*(?:\((?:[^()]|\([^()]*\))*\)|`[^`]*`))?"  # it.each([...])('name')
 JS_RE = re.compile(r"""(?<![\w$.])(?:it|test|specify)(?:\.(?!each\b)\w+)*""" + EACH
@@ -75,6 +75,12 @@ def ran_names(manifest, key):
     """The names in the report a command just wrote; None with no readable report."""
     rel = report_path(manifest, key)
     return all_names(ROOT / rel) if rel else None
+
+
+def ran_any(manifest, key):
+    """Whether the report a command just wrote holds a test."""
+    rel = report_path(manifest, key)
+    return bool(rel) and has_cases(ROOT / rel)
 
 
 def _reported(manifest, phases):

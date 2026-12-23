@@ -5,6 +5,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -17,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compat  # noqa: E402
 from core import GATE_TIMEOUT_S, ROOT, RUN_ID, STATE, at_entity, die, load_config  # noqa: E402
 from reports import clear_report  # noqa: E402
-from unrun_scan import ran_names  # noqa: E402
+from unrun_scan import ran_any, ran_names  # noqa: E402
 
 COMMAND_LOG = STATE / "commands.jsonl"
 CACHE_DIR = STATE / "cache"
@@ -37,6 +38,17 @@ NO_TIME_LEFT = "timed out after 0 s: no time left in this Bash call"
 SHARED_BY = "agent"  # who waits for a run already going (design 0098): a stop gate must keep its whole time
 VERIFIED_BY = ("verify", "baseline")
 WAITED_OUT = "timed out waiting for the same command, already running on this tree"
+# What PowerShell prints when the execution policy refuses a script; its sentence is translated, these are not (0112).
+POLICY_RE = re.compile(r"\bPSSecurityException\b|\bFullyQualifiedErrorId\s*:\s*UnauthorizedAccess\b"
+                       r"|\babout_Execution_Policies\b")
+POLICY_REFUSED = ("PowerShell's execution policy refused a script, so the command did not complete. An agent never "
+                  "changes that policy: a person allows scripts for their user (Set-ExecutionPolicy -Scope CurrentUser "
+                  "RemoteSigned).")
+# A runner that counted a test did run: the refused script was another one, such as the user's profile. Pester's
+# "Container failed: 1" counts files, and "Passed: 0" counts nothing.
+TESTS_RAN_RE = re.compile(r"(?i)\b[1-9]\d*\s+(?:tests?|specs?|passed|passing|failed|failing|failures?|errors?)\b"
+                          r"|(?<!container )\b(?:tests|passed|failed|failures|errors|total)\s*:\s*[1-9]"
+                          r"|^\s*--- (?:FAIL|PASS)\b")
 RERUN_COST_S = 600  # the seconds of whole acceptance runs, by agents and gates, that validate warns at; not measured
 NEAR_TIMEOUT_SHARE = 0.8  # the share of its limit a command may take before validate warns; not measured
 
@@ -285,6 +297,13 @@ def _shared(entry, asked, replay_failure):
     return _replayable(entry, replay_failure)
 
 
+def policy_refused(code, lines, reported):
+    """Design 0112 (issue 336): the command failed because PowerShell would not run a script. Not when its report holds
+    a test (`reported`) or its output counts one: the runner ran, and the text came from a test or a profile."""
+    return code not in (0, *NOT_STORED) and not reported and any(map(POLICY_RE.search, lines)) \
+        and not any(map(TESTS_RAN_RE.search, lines))
+
+
 def _run_once(manifest, key, cmd, timeout, entry, last, line):
     """Runs the command, keeps its result (in `last` for the callers that wait, whatever the tree did meanwhile; in the
     cache when the tree stood still) and logs it."""
@@ -296,6 +315,9 @@ def _run_once(manifest, key, cmd, timeout, entry, last, line):
     scan, report = verification.scan_lines(manifest, key, lines)
     result = {"code": code, "tail": tail, "lines": lines, "scan": scan, "report": report,
               "names": ran_names(manifest, key)}
+    if policy_refused(code, [*lines, *tail], ran_any(manifest, key)):  # it blames nobody, as one that never started
+        code = 126
+        result.update(code=code, tail=[*tail, POLICY_REFUSED], scan=[])
     if last and code != 124:  # cut at its own limit, which may be shorter than a waiting caller's
         _store(last, dict(result, ended=ended))
     if entry and code not in NOT_STORED and tree_key() == line["tree"]:  # the tree it started on

@@ -195,6 +195,8 @@ def acceptance_result(manifest, expect, argv=None, by="acceptance", timeout=None
     code = result["code"]
     if code in (124, 126, 127):
         ok, verdict = False, "ERROR: the command could not be run; that counts as neither red nor green"
+        if command_log.POLICY_REFUSED in result["tail"]:
+            verdict += ": " + command_log.POLICY_REFUSED
     elif expect == "red":
         ok = code != 0
         verdict = "RED, as it should be before the code" if ok else "ALREADY PASS WITHOUT CODE: the tests prove nothing"
@@ -476,6 +478,8 @@ def acceptance_phase(manifest, started, argv=None):
              "verdict": r["verdict"], "status": "ok" if r["ok"] else "fails", "_scan": r["scan"],
              "_names": r.get("names"), "seconds": r["seconds"], "cached": r["cached"]}
     phase = timed(phase, r["code"], timeout)
+    if command_log.POLICY_REFUSED in r["tail"]:  # a stop shows a phase's lines, not its verdict
+        phase["tail"] = [command_log.POLICY_REFUSED]
     return dict(phase, report=r["report"]) if r["report"] else phase
 
 def attribute(manifest, lines, by_criteria=True):
@@ -727,6 +731,8 @@ def _classify(ph, base):
     new = [f for f in found if f not in set(known)] if known is not None else []
     if ph["passed"]:
         ph["status"] = "ok"
+    elif command_log.POLICY_REFUSED in (ph.get("tail") or []):  # design 0112: it did not run, whatever failed before
+        ph["status"] = "fails"
     elif was is False and not new:
         ph["status"] = "pre-existing failure"
     elif was is False:
