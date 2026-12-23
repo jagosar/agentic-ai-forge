@@ -1,6 +1,6 @@
 # Guide: repos hosted on GitLab
 
-> Reviewed on 2026-10-27. The installer only needs a local git repo, so it behaves exactly as in [onboarding.md](onboarding.md), whose outputs are real. What is specific to GitLab (the CI job and merge requests) has **not** been run on GitLab yet.
+> Reviewed on 2026-10-27. The installer only needs a local git repo, so it behaves exactly as in [onboarding.md](onboarding.md), which shows what to expect. What is specific to GitLab (the CI job and merge requests) has **not** been run on GitLab yet.
 
 The flow lives in your repo (`.claude/`), so where the repo is hosted does not matter to it. Two things change on GitLab:
 - **There is no "Use this template" across hosts.** Start from your own project and install the flow into it.
@@ -19,7 +19,7 @@ Install, either way:
 - With the plugin: open a Claude Code session in the repo and run `/agentic-flow:init`.
 - From a clone of agentic-flow: `python3 ~/agentic-flow/.claude/bin/agentic.py install . --dry-run`, then without `--dry-run`.
 
-The output is the same as islet's in [onboarding.md › A](onboarding.md#a-a-repo-without-the-flow-islet): the new files under `.claude/`, the merged `settings.json`, two lines in `.gitignore`, and your languages' rules.
+The output is the same as in [onboarding.md › A](onboarding.md#a-a-repo-without-the-flow): the new files under `.claude/`, the merged `settings.json`, two lines in `.gitignore`, and your languages' rules.
 
 Then commit, push and open a merge request:
 
@@ -45,7 +45,7 @@ python3 ~/agentic-flow/.claude/bin/agentic.py install . --dry-run
 python3 ~/agentic-flow/.claude/bin/agentic.py install .
 ```
 
-Or `claude plugin update agentic-flow@agentic-flow`, restart, and `/agentic-flow:init`. What to expect is in [onboarding.md › B](onboarding.md#b-a-repo-with-an-older-flow-finanzas-familiares):
+Or `claude plugin update agentic-flow@agentic-flow`, restart, and `/agentic-flow:init`. What to expect is the same as in [onboarding.md › B](onboarding.md#b-a-repo-with-an-older-flow):
 - intact flow files are updated even without a record;
 - the files you edited are kept, with the new version in `.claude/state/upgrade/`;
 - the upgrade notes say what may affect you.

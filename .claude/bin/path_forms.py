@@ -13,7 +13,8 @@ from core import ROOT, at_entity, owns, qa_entity, source_files, wps
 # The path may not start with another ./ or ../: the prefix takes them all, or a long run of them is read again
 # and again.
 PATH_RE = re.compile(r"(?<![\w./+@-])((?:\.\.?/)*)(?!\.\.?/)([\w.+@-]+(?:/[\w.+@-]+)*\.[A-Za-z]\w*)(?![\w-])")
-SLASHES_RE = re.compile(r"/{2,}")
+BACKSLASHES_RE = re.compile(r"\\+")
+PATH_CHARS = re.compile(r"[\w./+@-]")
 
 
 @functools.lru_cache(maxsize=1)
@@ -51,7 +52,8 @@ def owned(manifest):
 
 
 def _plain(text):
-    return SLASHES_RE.sub("/", text.replace("\\", "/"))
+    """Every run of backslashes as one "/": a quoted path doubles them. A "//" the tool wrote itself stays."""
+    return BACKSLASHES_RE.sub("/", text)
 
 
 def _index(files):
@@ -68,8 +70,17 @@ def _is_tail(match, named, owned):
     """Whether the match is the end of a whole path already written before it: a folder with a blank or another
     character a path of PATH_RE cannot hold (`src/My Component/index.tsx`) cuts the path in two."""
     line = match.string[match.string.rfind("\n", 0, match.start()) + 1:match.end()]
-    return any(line.endswith(f) for f in named) or any(
-        (p in line) if p.endswith("/") else line.endswith(p) for p in owned)
+    path = match.group(2)
+
+    def starts(at):  # a whole path begins there: before the match, and after something that is no part of a path
+        return 0 <= at < len(line) - len(path) and not (at and PATH_CHARS.match(line[at - 1]))
+
+    files = [f for f in (*named, *(p for p in owned if not p.endswith("/"))) if line.endswith(f)]
+    if any(starts(len(line) - len(f)) for f in files):
+        return True
+    begins = len(line) - len(path)  # an owned folder counts when it holds the place where the match begins
+    return any(starts(m.start()) and m.end() >= begins
+               for p in owned if p.endswith("/") for m in re.finditer(re.escape(p), line))
 
 
 def whole(text, owned=(), files=None):

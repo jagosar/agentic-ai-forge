@@ -47,16 +47,14 @@ The architect's interview suits a phone well: short questions with options. Desi
 
 When it finishes you get the same report as in the [terminal guide](terminal.md#3-build):
 
-- The report lists each package with one of four statuses: `DONE`, `DONE_WITH_CONCERNS`, `NEEDS_CONTEXT` or `BLOCKED`.
-- It also lists the stop gate denials (`gate_denials`), the review and QA results, and the pending items: design questions, needs validation, concerns and fix limits. Each package can also report what it did not check (`not_checked`).
-- Nothing is committed until you approve the proposed commits. The steps are in [the working cycle](README.md#the-working-cycle).
+- Nothing is committed until you approve the proposed commits. What the report lists, and what each status means, is in [the working cycle](README.md#the-working-cycle).
 
 A run that passed `hooks-check` had its hook running; a stage `check` with `GUARDRAIL HOOK SAW NO FLOW AGENT` did not. Either way, check the diff yourself before you approve.
 
 ## 4. Review and deliver
 
 - Create the pull request from the session once you approve.
-- If a package ends `BLOCKED`, or `NEEDS_CONTEXT` a second time, the stage stops. Fix the cause (usually a gap in `architecture.md`, revisited with `/architect`) and resume from that wave with `/implement <wave>`, for example `/implement 2`.
+- If a stage stops, fix the cause and resume from that wave with `/implement <wave>`: see [the working cycle](README.md#the-working-cycle).
 - To run everything on your machine and follow it from your phone, start the session on Desktop or in the terminal and turn on **Remote Control**.
 
 ## Troubleshooting

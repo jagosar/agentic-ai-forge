@@ -14,7 +14,7 @@
 | JetBrains | [jetbrains.md](jetbrains.md) | IntelliJ, PyCharm, WebStorm… | Not tested |
 | Web and iOS (cloud) | [web-ios.md](web-ios.md) | Starting or following work away from your machine | Not tested |
 | GitHub Actions | [ci-github-actions.md](ci-github-actions.md) | Automatic QA on every pull request | Not tested |
-| Onboarding | [onboarding.md](onboarding.md) | Bringing a repo into the flow, or an older flow up to date, with two real examples | **Tested** on copies of both example repos |
+| Onboarding | [onboarding.md](onboarding.md) | Bringing a repo into the flow, or an older flow up to date | **Tested** on a new repo and on one with an older flow |
 | GitLab | [gitlab.md](gitlab.md) | The same, for repos hosted on GitLab, and the flow's tests in GitLab CI | Install and upgrade as in onboarding; the GitLab CI job and merge requests, not yet |
 | Plugin | [plugin.md](plugin.md) | Installing or updating the flow in an existing repo | **Tested** in a real session with `--plugin-dir`; from the marketplace, not yet |
 | Measurement bench | [Measurement bench](bench.md) | Comparing flow versions with real runs | **Tested** with a real `claude` on five fixtures, three sessions each; the results are in `bench/RESULTS.md` |
@@ -108,7 +108,7 @@ In a project without a design yet, the expected answer is `.../architecture.md d
    - `gate_denials` counts, per package, how many times the stop gate refused a report because its acceptance tests failed. Denials followed by a green report are a good sign; two denials deserve a look at that package's tests.
 6. **Commit and push.** Do it yourself or ask the main session. The flow's agents cannot: the hook blocks them.
 
-If a stage stops (a blocked package, a broken acceptance test), fix the cause and resume from that wave with `/implement <wave>`.
+If a stage stops (a package that ends `BLOCKED`, or `NEEDS_CONTEXT` a second time; a broken acceptance test), fix the cause (usually a gap in `architecture.md`, revisited with `/architect`) and resume from that wave with `/implement <wave>`, for example `/implement 2`.
 
 ### Two ways to run
 

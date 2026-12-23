@@ -64,9 +64,7 @@ git add architecture.md && git commit -m "Architecture: gRPC payments"
 
 <p align="center"><img src="../assets/screens/report.png" width="760" alt="A real /implement report: result OK, both packages DONE, verification and acceptance green, QA PASS, one fix cycle, documentation updated, proposed commits."></p>
 
-- The report lists each package with one of four statuses: `DONE`, `DONE_WITH_CONCERNS`, `NEEDS_CONTEXT` or `BLOCKED`.
-- It also lists the stop gate denials (`gate_denials`), the review and QA results, and the pending items: design questions, needs validation, concerns and fix limits. Each package can also report what it did not check (`not_checked`).
-- Nothing is committed until you approve the proposed commits. The steps are in [the working cycle](README.md#the-working-cycle).
+- Nothing is committed until you approve the proposed commits. What the report lists, and what each status means, is in [the working cycle](README.md#the-working-cycle).
 
 While it runs, from the session or another terminal:
 
@@ -82,7 +80,7 @@ python3 .claude/bin/agentic.py stop
 
 - Review the changes with `git diff` or your editor. `git status` shows only the packages' files, the acceptance tests, the QA tests and the documentation zone.
 - Commit when you approve the proposed commits. The flow's agents cannot commit or push; the main session only does it when you ask.
-- If a package ends `BLOCKED`, or `NEEDS_CONTEXT` a second time, the stage stops. Fix the cause (usually a gap in `architecture.md`, revisited with `/architect`) and resume from that wave with `/implement <wave>`, for example `/implement 2`.
+- If a stage stops, fix the cause and resume from that wave with `/implement <wave>`: see [the working cycle](README.md#the-working-cycle).
 - Run the project's own test suite yourself, with the command from section 3 of `architecture.md`.
 
 ## 5. Without the launcher: stage by stage

@@ -133,18 +133,24 @@ class Structure(unittest.TestCase):
                 self.assertIn("README.md#troubleshooting", sec)
 
     def test_env_guides_cover_commit_gate_and_resume(self):
+        # Design 0109: the hub tells how a stopped stage is resumed, once; each guide links it.
+        cyc = read(HOW / "README.md").split("## The working cycle")[1].split("### Two ways to run")[0]
+        for term in ("BLOCKED", "NEEDS_CONTEXT", "/implement <wave>"):
+            self.assertIn(term, cyc)
         for n in ENV:
             sec = read(HOW / (n + ".md")).split("## 4. Review and deliver")[1]
             with self.subTest(n):
-                for term in ("BLOCKED", "NEEDS_CONTEXT", "/implement"):
+                for term in ("/implement", "README.md#the-working-cycle"):
                     self.assertIn(term, sec)
 
     def test_env_guides_build_step_names_report_items(self):
         for n in ENV:
             sec = read(HOW / (n + ".md")).split("## 3. Build")[1].split("## 4.")[0]
-            with self.subTest(n):
-                for term in ("DONE_WITH_CONCERNS", "not_checked"):
-                    self.assertIn(term, sec)
+            with self.subTest(n):  # design 0109: the hub's cycle names the report's items, once (the test below)
+                self.assertIn("README.md#the-working-cycle", sec)
+        cyc = read(HOW / "README.md").split("## The working cycle")[1].split("## Good practice")[0]
+        for term in ("DONE_WITH_CONCERNS", "not_checked"):
+            self.assertIn(term, cyc)
 
     def test_hub_cycle_has_six_steps_and_report_terms(self):
         cyc = read(HOW / "README.md").split("## The working cycle")[1].split("## Good practice")[0]

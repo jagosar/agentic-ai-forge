@@ -60,6 +60,21 @@ class WholeTests(unittest.TestCase):
         self.assertEqual(whole(line, owned=["src/My Component/"], files=["lib/Component/index.tsx"]), line)
         self.assertEqual(whole("in Component/index.tsx", files=files), "in lib/Component/index.tsx")
 
+    def test_ac_001_another_file_or_folder_of_that_name_does_not_stop_the_resolution(self):
+        files = ["conftest.py", "backend/tests/conftest.py", "services/app/src/handlers/x.py", "web/src/a.ts",
+                 "web/test/a.test.ts"]
+        self.assertEqual(whole("ERROR tests/conftest.py:12: boom", files=files),
+                         "ERROR backend/tests/conftest.py:12: boom", "the root's conftest.py is another file")
+        self.assertEqual(whole("app/src/handlers/x.py:10: error", owned=["src/"], files=files),
+                         "services/app/src/handlers/x.py:10: error", "src/ is owned, and is not where this path starts")
+        self.assertEqual(whole("in web/src/a.ts: FAIL test/a.test.ts", owned=["web/src/"], files=files),
+                         "in web/src/a.ts: FAIL web/test/a.test.ts")
+
+    def test_ac_002_what_is_no_path_is_left_as_the_tool_wrote_it(self):
+        line = "src/ui/SideNav.svelte:12:3 Error: expected 7 // 2 == 4, see https://example.invalid/doc"
+        self.assertEqual(whole(line), "next/web/" + line)
+        self.assertEqual(whole("C:\\\\repo\\\\x"), "C:/repo/x")
+
     def test_ac_002_a_long_run_of_dots_stays_fast(self):
         started = time.monotonic()
         for text in ("../" * 20000 + "zz", "a/" * 20000 + "zz", "./" * 20000 + "x.ts", "x." * 20000):

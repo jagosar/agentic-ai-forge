@@ -41,15 +41,13 @@ Before you start, meet the [requirements](README.md#requirements) and [install t
 
 When it finishes you get the same report as in the [terminal guide](terminal.md#3-build):
 
-- The report lists each package with one of four statuses: `DONE`, `DONE_WITH_CONCERNS`, `NEEDS_CONTEXT` or `BLOCKED`.
-- It also lists the stop gate denials (`gate_denials`), the review and QA results, and the pending items: design questions, needs validation, concerns and fix limits. Each package can also report what it did not check (`not_checked`).
-- Nothing is committed until you approve the proposed commits. The steps are in [the working cycle](README.md#the-working-cycle).
+- Nothing is committed until you approve the proposed commits. What the report lists, and what each status means, is in [the working cycle](README.md#the-working-cycle).
 
 ## 4. Review and deliver
 
 - **Source Control** lists every file touched: code, the acceptance tests (wave 0), the QA tests and the documentation. The QA report is in the `/implement` summary and in `.claude/state/runs/workflow-result.json`.
 - Commit and push from Source Control, or ask the session. The flow's agents cannot commit or push.
-- If a package ends `BLOCKED`, or `NEEDS_CONTEXT` a second time, the stage stops. Fix the cause (usually a gap in `architecture.md`, revisited with `/architect`) and resume from that wave with `/implement <wave>`, for example `/implement 2`.
+- If a stage stops, fix the cause and resume from that wave with `/implement <wave>`: see [the working cycle](README.md#the-working-cycle).
 - You can also open the integrated terminal (`` Ctrl+` ``) and follow [terminal.md](terminal.md). When started from there, `claude` connects to the editor to show diffs.
 
 ## Troubleshooting
