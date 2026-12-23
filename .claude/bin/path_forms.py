@@ -10,7 +10,9 @@ import subprocess
 
 from core import ROOT, at_entity, owns, qa_entity, source_files, wps
 
-PATH_RE = re.compile(r"(?<![\w./+@-])((?:\.\.?/)*)([\w.+@-]+(?:/[\w.+@-]+)*\.[A-Za-z]\w*)(?![\w-])")
+# The path may not start with another ./ or ../: the prefix takes them all, or a long run of them is read again
+# and again.
+PATH_RE = re.compile(r"(?<![\w./+@-])((?:\.\.?/)*)(?!\.\.?/)([\w.+@-]+(?:/[\w.+@-]+)*\.[A-Za-z]\w*)(?![\w-])")
 SLASHES_RE = re.compile(r"/{2,}")
 
 
@@ -62,6 +64,14 @@ def _index(files):
         return {}
 
 
+def _is_tail(match, named, owned):
+    """Whether the match is the end of a whole path already written before it: a folder with a blank or another
+    character a path of PATH_RE cannot hold (`src/My Component/index.tsx`) cuts the path in two."""
+    line = match.string[match.string.rfind("\n", 0, match.start()) + 1:match.end()]
+    return any(line.endswith(f) for f in named) or any(
+        (p in line) if p.endswith("/") else line.endswith(p) for p in owned)
+
+
 def whole(text, owned=(), files=None):
     """The text with "\\" as "/", the root removed and each path that names one file of the repository written whole. A
     path is known when it is a file of the list or somebody owns it; a known path with nothing before it stays, a bare
@@ -74,7 +84,7 @@ def whole(text, owned=(), files=None):
         prefix, path = match.groups()
         named = index.get(path.rsplit("/", 1)[-1], ())
         is_known = path in named or any(owns(pattern, path) for pattern in owned)
-        if not prefix and (is_known or "/" not in path):
+        if not prefix and (is_known or "/" not in path or _is_tail(match, named, owned)):
             return match.group(0)
         end = "/" + path
         candidates = [f for f in named if f.endswith(end)] + ([path] if is_known else [])

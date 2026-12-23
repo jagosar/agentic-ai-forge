@@ -53,6 +53,19 @@ class WholeTests(unittest.TestCase):
         self.assertEqual(whole("see ../api/src/x.ts(4)"), "see api/src/x.ts(4)")
         self.assertEqual(whole("src/routes/+page.svelte:1"), "next/web/src/routes/+page.svelte:1")
 
+    def test_ac_001_a_whole_path_with_a_blank_in_a_folder_is_left_alone(self):
+        files = ["src/My Component/index.tsx", "lib/Component/index.tsx"]
+        line = "src/My Component/index.tsx(3,1): error TS2322"
+        self.assertEqual(whole(line, files=files), line)
+        self.assertEqual(whole(line, owned=["src/My Component/"], files=["lib/Component/index.tsx"]), line)
+        self.assertEqual(whole("in Component/index.tsx", files=files), "in lib/Component/index.tsx")
+
+    def test_ac_002_a_long_run_of_dots_stays_fast(self):
+        started = time.monotonic()
+        for text in ("../" * 20000 + "zz", "a/" * 20000 + "zz", "./" * 20000 + "x.ts", "x." * 20000):
+            path_forms.whole(text, (), FILES)
+        self.assertLess(time.monotonic() - started, 5)
+
     def test_ac_001_what_names_nobody_stays_as_it_was(self):
         for text in ("lib/dup.ts:3 error",  # two files end with it
                      "at ./index.ts:3",  # index.ts and next/web/index.ts

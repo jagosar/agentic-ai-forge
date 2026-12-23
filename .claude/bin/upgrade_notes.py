@@ -5,6 +5,9 @@ from upgrade_notes_old import OLD
 NOTES = {
     **OLD,
     "2.46.0": [
+        "feat: /retro proposes five changes at most, each with a cost the run recorded and a cause that is still "
+        "there, and takes the first remedy that works of remove, check, link and instruct; what it leaves out is "
+        "listed with its reason. A customised retro.md keeps the old report: compare it with the new one.",
         "feat: every release carries its known problems (.claude/workflows/known-problems.json): `agentic.py "
         "feedback` and the offer say when a cause of a stop is known or fixed, `feedback --check` gives a maintainer "
         "the same, and an upgrade lists, under `fixed for you:`, what it fixes among the stops this repository had.",
