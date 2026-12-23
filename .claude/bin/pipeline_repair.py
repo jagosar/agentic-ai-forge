@@ -12,11 +12,11 @@ from findings import (
 )
 from pipeline_parts import (
     CALLERS_PROMPT, CALLERS_TRUNCATED, callers_of, close_refused, concern_ids, concern_verdicts, concerns_prompt,
-    diffs_read,     failure_path_item, group_suffix, merge_reviews, review_calls, review_groups, side_findings,
+    diffs_read, failure_path_item, group_suffix, merge_reviews, review_calls, review_groups, side_findings,
     AXES, AXIS_NAMES, LOST, RE_REVIEW_SCHEMA, REVIEW_SOURCES, WAVE_TAIL, VERIFY_HEAD, VERIFY_TAIL, acceptance_blocked,
     brief, compact,
     lines_json, pending_key, render, qa_texts, NOT_VERIFIED_WHOLE,
-    DONE_STATUSES, handed_over
+    DONE_STATUSES, handed_over, repaired_item, tests_blocked,
 )
 
 AT_DIFF = ".claude/state/runs/AT.fix-1.diff"  # the test-author's changes, written by close-stage acceptance --fix
@@ -175,20 +175,9 @@ class RepairMixin:
             return None
         self.repaired_waves.add(wave)
         where = f"wave {wave}"
-        open_ = self.step(self.seq_retry(["open-stage acceptance"], "open-stage acceptance"), 0)
-        if not self.ok(open_):
-            return {"stopped": self.stop(where, "the acceptance stage could not be reopened to repair the tests")}
-        blockers = [{"wp": wp, "missing": self.run["work_packages"][wp]["blocker"].get("missing")} for wp in blocked]
-        prompt = render(self.prompts["test_author_repair"], brief=brief("AT"), wave=wave, blockers=compact(blockers))
-        at = self.call("test-author", "test-author (repair)", prompt, "AT")
-        status = at.get("status") if at else None
-        state = "done" if status == "DONE" else "blocker"
-        close = self.step(self.close_seq([f"close-stage acceptance AT={state}"], "close-stage acceptance"), 0)
-        self.run["stages"].append({"stage": f"acceptance repair (wave {wave})", "ok": self.ok(close),
-                                   "check": close and close["output"]})
-        self.run["acceptance_repairs"].append({"wave": wave, "wps": blocked, "test_author": status})
-        if status != "DONE" or not self.ok(close):
-            return {"stopped": self.stop(where, "the test-author could not repair the acceptance tests")}
+        stopped = self.repair_tests(wave, blocked, where)
+        if stopped:
+            return stopped
         reopen = f"open-stage {wave} --only {','.join(blocked)}"  # design 0084: the close then names only these
         if not self.ok(self.step(self.seq_retry([reopen], f"open-stage {wave}"), 0)):
             return {"stopped": self.stop(where, "the stage could not be opened")}
@@ -202,6 +191,48 @@ class RepairMixin:
             return {"stopped": self.stop(
                 where, "the wave ended with blockers, missing reports or writes outside ownership")}
         return {"ok": True}
+
+    def repair_tests(self, wave, wps, where, **extra):
+        """The test-author repairs the acceptance tests that block these packages, in a stage of its own; `extra` goes
+        in the record. {"stopped"} when any of it fails, else None."""
+        open_ = self.step(self.seq_retry(["open-stage acceptance"], "open-stage acceptance"), 0)
+        if not self.ok(open_):
+            return {"stopped": self.stop(where, "the acceptance stage could not be reopened to repair the tests")}
+        blockers = [{"wp": wp, "missing": self.run["work_packages"][wp]["blocker"].get("missing")} for wp in wps]
+        prompt = render(self.prompts["test_author_repair"], brief=brief("AT"), wave=wave, blockers=compact(blockers))
+        at = self.call("test-author", "test-author (repair)", prompt, "AT")
+        status = at.get("status") if at else None
+        state = "done" if status == "DONE" else "blocker"
+        close = self.step(self.close_seq([f"close-stage acceptance AT={state}"], "close-stage acceptance"), 0)
+        self.run["stages"].append({"stage": f"acceptance repair (wave {wave})", "ok": self.ok(close),
+                                   "check": close and close["output"]})
+        self.run["acceptance_repairs"].append({"wave": wave, "wps": wps, "test_author": status, **extra})
+        if status != "DONE" or not self.ok(close):
+            return {"stopped": self.stop(where, "the test-author could not repair the acceptance tests")}
+        return None
+
+    def await_tests(self, wp_ids, reports):
+        """The packages of this fix wave blocked by the acceptance tests (design 0104): repaired after the cycle's last
+        wave, so their wave closes."""
+        waiting = tests_blocked(wp_ids, reports)
+        self.awaiting_tests += waiting
+        return waiting
+
+    def repair_after_fixes(self, wave, defects_by_wp):
+        """The repair of the tests that block packages of this fix cycle, once, before its verification (design 0104,
+        issue 338). None when nothing waits or it went well. No package runs again: the verification and the re-review
+        say what is left."""
+        wps, self.awaiting_tests = sorted(self.awaiting_tests), []
+        if not wps:
+            return None
+        where, most = f"fix wave {wave}", self.plan.get("max_agent_calls")
+        after = self.cycle_cost([d for defects in defects_by_wp.values() for d in defects]) - len(defects_by_wp)
+        if most is not None and 1 + after > most - self.run["agent_calls"]:
+            return {"stopped": self.stop(where, "the fix ended with blockers or writes outside ownership")}
+        stopped = self.repair_tests(wave, wps, where, fix_cycle=self.run["fix_cycles"])
+        if not stopped and self.reviewed:  # later judges read the packages' diffs, not this one
+            self.new_pending += [repaired_item(wp) for wp in wps]
+        return stopped
 
     def fits_repair(self, wave, blocked):
         """Whether the budget pays for the repair and the rest of the run, counted as budget_at_start counts it."""

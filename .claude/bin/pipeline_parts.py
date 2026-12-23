@@ -447,13 +447,25 @@ def rules_of(plan):
     return "", "none"
 
 
+def tests_blocked(wp_ids, reports):
+    """The packages that are BLOCKED by the acceptance tests (blocker.in "acceptance"), sorted."""
+    return sorted(wp for wp, rep in zip(wp_ids, reports) if rep and rep.get("status") == "BLOCKED"
+                  and isinstance(rep.get("blocker"), dict) and rep["blocker"].get("in") == "acceptance")
+
+
+def repaired_item(wp):
+    """The pending item of an acceptance test repaired after the review, which no judge reads (design 0104)."""
+    return {"type": "needs validation", "source": "test-author", "wp": wp, "file": None, "kind": "repaired test",
+            "claim": "the repaired test may check less than its criterion asks",
+            "fact": "the test-author changed acceptance tests after the review, and no judge read that change",
+            "how_to_check": "read its diff against the criterion"}
+
+
 def acceptance_blocked(wp_ids, reports):
     """The packages that are BLOCKED only by the acceptance tests (blocker.in "acceptance"), sorted; [] unless every
     other report of the wave is DONE or DONE_WITH_CONCERNS. A missing report counts as not done (design 0032)."""
-    pairs = list(zip(wp_ids, reports))
-    blocked = [wp for wp, rep in pairs if rep and rep.get("status") == "BLOCKED"
-               and isinstance(rep.get("blocker"), dict) and rep["blocker"].get("in") == "acceptance"]
-    others = [rep for wp, rep in pairs if wp not in blocked]
+    blocked = tests_blocked(wp_ids, reports)
+    others = [rep for wp, rep in zip(wp_ids, reports) if wp not in blocked]
     if not blocked or any(not rep or rep.get("status") not in ("DONE", "DONE_WITH_CONCERNS") for rep in others):
         return []
-    return sorted(blocked)
+    return blocked

@@ -105,6 +105,14 @@ def _approval(pending):
     return [{"type": p.get("type"), "what": p.get("problem") or p.get("test")} for p in pending if _needs_approval(p)]
 
 
+def _verifications(result):
+    """How many verifications answered, as the engines count them (issue 339); a record with no count gives its failed
+    ones plus the one that passed after them."""
+    counts = [n for n in (_dict(result.get("verifications")).get(kind) for kind in ("full", "scoped"))
+              if isinstance(n, int)]
+    return sum(counts) if counts else len(_list(result.get("verification_failures"))) + 1
+
+
 def _metrics(result):
     reports = _dict(result.get("work_packages")).values()
     accepted = sum(1 for r in reports if isinstance(r, dict) and r.get("status") in DONE_STATUSES)
@@ -116,7 +124,7 @@ def _metrics(result):
     return {"agent_calls": result.get("agent_calls"), "fix_cycles": result.get("fix_cycles"),
             "verifier_model": result.get("verifier_model"),
             "cache_read": total.get("cache_read"), "cache_write": total.get("cache_write"),
-            "verifications": len(_list(result.get("verification_failures"))) + 1, "accepted_packages": accepted,
+            "verifications": _verifications(result), "accepted_packages": accepted,
             "verification_mode": result.get("verifications"),
             "review_groups": len(groups) if cost else None,
             "review_group_lines": [g.get("lines") for g in groups if isinstance(g, dict)] if cost else None,

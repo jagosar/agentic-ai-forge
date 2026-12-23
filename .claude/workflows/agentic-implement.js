@@ -579,9 +579,9 @@ const closeSeq = async (cmds, label) => {
 }
 // What a NEEDS_CONTEXT report asked for, as text, or null when the report is malformed (then it is a blocker).
 const missingContext = rep => {
-  const mc = rep.missing_context
-  if (!mc || typeof mc !== 'object' || typeof mc.what !== 'string') return null
-  return mc.what + (typeof mc.section === 'string' && mc.section ? ` (section ${mc.section})` : '')
+  const mc = rep.missing_context || {}
+  const where = typeof mc.section === 'string' && mc.section ? ` (section ${mc.section})` : ''
+  return typeof mc.what === 'string' ? mc.what + where : null
 }
 // pipeline_parts.gate_timeout_note: the same text.
 const gateTimeoutNote = labels => (labels.length
@@ -738,6 +738,7 @@ async function launchWave(wave, wpIds, defectsByWp) {
     }
   })
   const handed = defectsByWp ? handOver(defectsByWp, wpIds, withContext) : {}
+  if (defectsByWp) for (const wp of testsBlocked(wpIds, withContext)) awaitingTests.push(wp), handed[wp] = []
   return { reports: withContext, closeCmd: `close-stage ${wave} ${waveStates(wpIds, withContext, defectsByWp ? fixCount : null, handed).join(' ')}${defectsByWp ? ' --fix' : ''}` }
 }
 
@@ -791,10 +792,8 @@ const verifyTail = async () => {  // scoped_until_final (0097): after every fix,
 }
 async function runWaves(waves, byWave, defectsByWp, opened) {
   const fixing = !!defectsByWp
-  if (!waves.length) {
-    const t = await verifyTail()
-    return { post: (t && t.steps) || [] }
-  }
+  const verifyPost = async () => ({ post: ((await verifyTail()) || {}).steps || [] })
+  if (!waves.length) return verifyPost()
   for (let i = 0; i < waves.length; i += 1) {
     const wave = waves[i]
     if (!opened) {
@@ -815,46 +814,35 @@ async function runWaves(waves, byWave, defectsByWp, opened) {
       again = good = !!out
     }
     if (!good) {
-      return { stopped: stop(fixing ? `fix wave ${wave}` : `wave ${wave}`, fixing
-        ? 'the fix ended with blockers or writes outside ownership'
-        : 'the wave ended with blockers, missing reports or writes outside ownership') }
+      return { stopped: fixing ? stop(`fix wave ${wave}`, FIX_STOPPED) : stop(`wave ${wave}`, WAVE_STOPPED) }
     }
-    if (last) {
-      const t = await verifyTail()
-      return { post: (t && t.steps) || [] }
-    }
+    if (last) return (fixing && await repairAfterFixes(wave, defectsByWp)) || verifyPost()
     if (again) { opened = false; continue }  // the failed close carried the next open-stage: it did not run
     if (!ok(step(res, 1))) return { stopped: stop(`wave ${waves[i + 1]}`, 'the stage could not be opened') }
     opened = true
   }
 }
 
-// The packages BLOCKED only by the acceptance tests, sorted; [] unless every other report is done.
+// pipeline_parts.tests_blocked, sorted; acceptance_blocked: [] unless every other report of the wave is done.
+const testsBlocked = (wpIds, reports) => wpIds.filter((wp, i) => (reports[i] || {}).status === 'BLOCKED' &&
+  reports[i].blocker && typeof reports[i].blocker === 'object' && reports[i].blocker.in === 'acceptance').sort()
 const acceptanceBlocked = (wpIds, reports) => {
-  const blocked = wpIds.filter((wp, i) => reports[i] && reports[i].status === 'BLOCKED' && reports[i].blocker &&
-    typeof reports[i].blocker === 'object' && reports[i].blocker.in === 'acceptance')
-  const done = wpIds.every((wp, i) => blocked.includes(wp) || (reports[i] && DONE_STATUSES.has(reports[i].status)))
-  return blocked.length && done ? [...blocked].sort() : []
+  const blocked = testsBlocked(wpIds, reports)
+  return wpIds.every((wp, i) => blocked.includes(wp) || DONE_STATUSES.has((reports[i] || {}).status)) ? blocked : []
 }
 // Whether the budget pays for the repair and the rest of the run, counted as budgetAtStart counts it.
+const affords = calls => plan.max_agent_calls == null || calls <= plan.max_agent_calls - run.agent_calls
 const fitsRepair = (wave, blocked) => {
-  const most = plan.max_agent_calls, later = Object.entries(plan.work_packages).filter(([w]) => Number(w) > Number(wave))
-    .reduce((n, [, ids]) => n + ids.length, 0)
-  const after = reviewCalls(Object.keys(plan.wave_of).length) + 1 + (plan.docs ? 1 : 0)
-  return most === null || most === undefined || 1 + blocked.length + later + after <= most - run.agent_calls
+  const later = Object.entries(plan.work_packages).filter(([w]) => Number(w) > Number(wave)).flatMap(([, ids]) => ids)
+  return affords(2 + blocked.length + later.length + reviewCalls(Object.keys(plan.wave_of).length) + (plan.docs ? 1 : 0))
 }
-const NOT_REPAIRED = 'the test-author could not repair the acceptance tests'
+const FIX_STOPPED = 'the fix ended with blockers or writes outside ownership'
 const WAVE_STOPPED = 'the wave ended with blockers, missing reports or writes outside ownership'
-// A wave blocked only by the acceptance tests, once per wave (design 0082): the test-author repairs them, then the
-// blocked packages run again. null when it does not apply; { stopped } or { ok } otherwise.
-async function repairAcceptance(wave, wpIds, output) {
-  const blocked = acceptanceBlocked(wpIds, wpIds.map(wp => run.work_packages[wp]))
-  const strays = String(output || '').includes('OUTSIDE OWNERSHIP')
-  if (repairedWaves.has(wave) || !blocked.length || strays || !fitsRepair(wave, blocked)) return null
-  repairedWaves.add(wave)
-  const where = `wave ${wave}`, open = step(await seqRetry(['open-stage acceptance'], 'open-stage acceptance'), 0)
+// The test-author repairs the acceptance tests that block these packages: { stopped } when any of it fails, else null.
+async function repairTests(wave, wps, where, extra) {
+  const open = step(await seqRetry(['open-stage acceptance'], 'open-stage acceptance'), 0)
   if (!ok(open)) return { stopped: stop(where, 'the acceptance stage could not be reopened to repair the tests') }
-  const blockers = blocked.map(wp => ({ wp, missing: run.work_packages[wp].blocker.missing ?? null }))
+  const blockers = wps.map(wp => ({ wp, missing: run.work_packages[wp].blocker.missing ?? null }))
   const at = await report(`Repair the acceptance tests (your brief is ${brief('AT')}). The code of wave ${wave} is ` +
     'written, and these packages could not finish because the acceptance tests themselves fail, as JSON:\n' +
     `${JSON.stringify(blockers)}\nFix only the tests these blockers name, or their doubles, so that they test ` +
@@ -864,12 +852,36 @@ async function repairAcceptance(wave, wpIds, output) {
   const status = at ? at.status : null, cmd = `close-stage acceptance AT=${status === 'DONE' ? 'done' : 'blocker'}`
   const close = step(await closeSeq([cmd], 'close-stage acceptance'), 0)
   run.stages.push({ stage: `acceptance repair (wave ${wave})`, ok: ok(close), check: close && close.output })
-  run.acceptance_repairs.push({ wave, wps: blocked, test_author: status })
-  if (status !== 'DONE' || !ok(close)) return { stopped: stop(where, NOT_REPAIRED) }
+  run.acceptance_repairs.push({ wave, wps, test_author: status, ...extra })
+  return status === 'DONE' && ok(close) ? null
+    : { stopped: stop(where, 'the test-author could not repair the acceptance tests') }
+}
+// The repair of a fix cycle (design 0104, #338), once, after its last wave: no package runs again, and the verification
+// and the re-review say what is left. The packages that wait closed as done.
+const awaitingTests = []
+const repairAfterFixes = async (wave, byWp) => {
+  const wps = awaitingTests.splice(0).sort(), where = `fix wave ${wave}`
+  if (!wps.length) return null
+  const stopped = !affords(1 + cycleCost(Object.values(byWp).flat()) - Object.keys(byWp).length)
+    ? { stopped: stop(where, FIX_STOPPED) } : await repairTests(wave, wps, where, { fix_cycle: run.fix_cycles })
+  if (!stopped && reviewed) newPending.push(...wps.map(repairedItem))
+  return stopped
+}
+const repairedItem = wp => ({ type: 'needs validation', source: 'test-author', wp, file: null, kind: 'repaired test',
+  claim: 'the repaired test may check less than its criterion asks', how_to_check: 'read its diff against the criterion',
+  fact: 'the test-author changed acceptance tests after the review, and no judge read that change' })
+// A wave blocked only by the acceptance tests, once per wave (design 0082): the test-author repairs them, then the
+// blocked packages run again. null when it does not apply; { stopped } or { ok } otherwise.
+async function repairAcceptance(wave, wpIds, output) {
+  const blocked = acceptanceBlocked(wpIds, wpIds.map(wp => run.work_packages[wp]))
+  if (repairedWaves.has(wave) || !blocked.length || String(output || '').includes('OUTSIDE OWNERSHIP') ||
+    !fitsRepair(wave, blocked)) return null
+  repairedWaves.add(wave)
+  const where = `wave ${wave}`, stopped = await repairTests(wave, blocked, where)
+  if (stopped) return stopped
   const reopen = step(await seqRetry([`open-stage ${wave} --only ${blocked.join(',')}`], `open-stage ${wave}`), 0)
   if (!ok(reopen)) return { stopped: stop(where, 'the stage could not be opened') }
-  const { closeCmd } = await launchWave(wave, blocked, null)
-  const again = step(await seq([closeCmd], `close-stage ${wave}`), 0)
+  const again = step(await seq([(await launchWave(wave, blocked, null)).closeCmd], `close-stage ${wave}`), 0)
   if (!again) return { stopped: stop(where, lost()) }
   run.stages.push({ stage: `wave ${wave} (after repair)`, ok: ok(again), check: again.output })
   addGateDenials(again.output)
@@ -886,10 +898,7 @@ const testFileFindings = confirmed => {
   if (!atFiles.length || !loose.length) return []
   return loose.filter(f => pathsOf(f.file, str(plan.root)).map(p => ownerOf(p, { AT: atFiles })).find(Boolean) === 'AT')
 }
-const fitsTestFiles = mine => {
-  const most = plan.max_agent_calls, needed = 2 + new Set(mine.map(f => f.axis)).size + (plan.docs ? 1 : 0)
-  return most === null || most === undefined || needed <= most - run.agent_calls
-}
+const fitsTestFiles = mine => affords(2 + new Set(mine.map(f => f.axis)).size + (plan.docs ? 1 : 0))
 const forgetAddressed = addressed => {
   const rest = list => list.filter(f => !addressed.includes(f)), rv = run.review
   for (const axis of AXES) lastConfirmed[axis] = rest(lastConfirmed[axis])
@@ -931,8 +940,7 @@ async function repairTestFiles(confirmed) {
     `(your brief is ${brief('AT')}), as JSON:\n${JSON.stringify(mine)}\nFix only what each finding names, in your zone. Do not weaken what a ` +
     'criterion checks and do not touch production code. Run the acceptance command before you report: it must pass.',
   { agentType: 'test-author', label: 'test-author (findings)', schema: AT_SCHEMA })
-  const status = at ? at.status : null
-  const cmd = status === 'DONE' ? 'close-stage acceptance AT=done@1 --expect green --fix'
+  const status = at ? at.status : null, cmd = status === 'DONE' ? 'close-stage acceptance AT=done@1 --expect green --fix'
     : 'close-stage acceptance AT=blocker', close = step(await closeSeq([cmd], 'close-stage acceptance'), 0)
   run.stages.push({ stage: 'acceptance findings', ok: ok(close), check: close && close.output })
   if (status === 'DONE' && !ok(close)) return { stopped: stop('review', FIX_FAILED_CLOSE) }
@@ -975,7 +983,7 @@ async function fixCycle(defects, opened) {
   const short = budgetForCycle(defects)
   if (short) return { stopped: short }
   run.fix_cycles += 1
-  notDone = new Set()
+  notDone = new Set(), awaitingTests.length = 0
   phase('Fixes')
   const by = groupByWp(defects)
   for (const wp of Object.keys(by)) fixHistory[wp] = [...(fixHistory[wp] || []), by[wp]]
@@ -983,9 +991,10 @@ async function fixCycle(defects, opened) {
   for (const w of waves) byWave[w] = Object.keys(by).filter(wp => plan.wave_of[wp] === w).sort()
   if (plan.scoped_until_final) scopeNext = Object.keys(by).sort()  // design 0097: every fix, not only this one's
   const out = await runWaves(waves, byWave, by, opened)
-  for (const wp of Object.keys(by)) fixCount[wp] = (fixCount[wp] || 0) + 1
-  for (const wp of Object.keys(by)) if (isFlaky(run.work_packages[wp])) recordFlaky(wp, run.work_packages[wp].blocker)
-  for (const wp of Object.keys(by)) { fixedSinceReview.add(wp); fixedSinceQa.add(wp) }
+  for (const wp of Object.keys(by)) {
+    fixCount[wp] = (fixCount[wp] || 0) + 1, fixedSinceReview.add(wp), fixedSinceQa.add(wp)
+    if (isFlaky(run.work_packages[wp])) recordFlaky(wp, run.work_packages[wp].blocker)
+  }
   for (const d of defects) sourcesSinceQa.add(d.source)
   return out
 }
@@ -994,12 +1003,11 @@ async function fixCycle(defects, opened) {
 // A stop when the budget cannot pay for wave 0, every package once, both reviewers, QA and the docs.
 const budgetAtStart = () => {
   const most = plan.max_agent_calls
-  if (most === null || most === undefined) return null
   const wave0 = (startWave === null || amended.length) && plan.acceptance && plan.type !== 'refactor' ? 2 : 0
   const packages = Object.entries(firstWaveOnly(plan.work_packages))
     .filter(([w]) => startWave === null || Number(w) >= startWave).reduce((n, [, wps]) => n + wps.length, 0)
   const minimum = wave0 + packages + reviewCalls(Object.keys(plan.wave_of).length) + 1 + (plan.docs ? 1 : 0)
-  if (minimum <= most) return null
+  if (most == null || minimum <= most) return null
   return stop('budget', `the budget of ${most} agent calls cannot fund the run: it needs at least ${minimum}`)
 }
 // The agent calls a fix cycle of these defects takes, with the review, QA and docs after it.
@@ -1011,10 +1019,8 @@ const cycleCost = defects => {
 }
 // A stop, with the cycle's defects in pending, when the cycle and the review and QA after it do not fit.
 const budgetForCycle = defects => {
-  const most = plan.max_agent_calls
-  if (most === null || most === undefined) return null
-  const needed = cycleCost(defects), left = most - run.agent_calls
-  if (needed <= left) return null
+  const most = plan.max_agent_calls, needed = cycleCost(defects), left = most - run.agent_calls
+  if (affords(needed)) return null
   run.pending = [...run.pending, ...defects.map(d => ({ type: 'over budget', ...d }))]
   return stop('budget', `the budget of ${most} agent calls cannot fund another fix cycle and the review and QA ` +
     `after it: ${needed} needed, ${left} left`)
@@ -1325,10 +1331,9 @@ const QA_REPAIR = failing => 'Repair the tests of your zone that fail at verific
   `architecture.md. The failing files and lines, as JSON:\n${failing}\nIf a test is wrong (a limit too tight, a ` +
   'wrong expectation), fix it. If it shows a real defect in the code, leave it red, list it in red_tests and report ' +
   `the defect. Run only these tests${suiteAgain(plan.scoped_until_final)}; do not repeat the rest of your pass.`
-const fitsQaRepair = (most = plan.max_agent_calls) => most == null || 2 + (plan.docs ? 1 : 0) <= most - run.agent_calls
+const fitsQaRepair = () => affords(2 + (plan.docs ? 1 : 0))
 const repairQaTests = async v => {
-  const found = v && typeof v === 'object' ? v.qa_suspects : null
-  const files = found && Array.isArray(found.files) ? found.files : []
+  const found = (v && v.qa_suspects) || {}, files = Array.isArray(found.files) ? found.files : []
   if (qaTestsRepaired || !files.length || !fitsQaRepair()) return null
   qaTestsRepaired = true
   const opened = step(await seq(['open-stage qa'], 'open-stage qa'), 0)
@@ -1338,26 +1343,23 @@ const repairQaTests = async v => {
     { agentType: 'qa', label: 'qa (test repair)', schema: QA_SCHEMA })
   const status = r ? r.status : null, verdict = status === 'PASS' ? 'pass' : 'fail'
   const closed = await closeSeq([`close-stage qa QA=${verdict}`], 'close-stage qa')
-  const wrote = 'files changed during the QA test repair outside its zone'
-  if (!ok(step(closed, 0))) return { end: stop('verification', wrote) }
+  if (!ok(step(closed, 0))) return { end: stop('verification', 'files changed during the QA test repair outside its zone') }
   const defects = r && Array.isArray(r.defects) ? r.defects : []
   run.qa_test_repairs.push({ files, status, defects })
-  const impl = defects.filter(d => d && d.kind === 'implementation' && blocks(d) && isWp(d.wp))
-    .map(d => ({ source: 'qa', ...d }))
-  const eligible = impl.length ? splitByLimit(impl) : []
+  const eligible = splitByLimit(defects.filter(d => d && d.kind === 'implementation' && blocks(d) && isWp(d.wp))
+    .map(d => ({ source: 'qa', ...d })))
   const fixed = eligible.length ? await fixCycle(eligible, false) : null
   if (fixed) return fixed.stopped ? { end: fixed.stopped } : { again: true, post: fixed.post }
-  const tail = await fullVerify()
-  return { again: true, post: tail ? tail.steps : [] }
+  return { again: true, post: ((await fullVerify()) || {}).steps || [] }
 }
 let atTestsRepaired = false // pipeline_repair.repair_at_tests: an old acceptance test no package owns (0064)
 const AT_REPAIR = failing => 'Some acceptance tests of your zone that no package of this run owns fail at ' +
   `verification (your brief is ${brief('AT')}), as JSON:\n${failing}\n` +
   'A lint or security line names a finding in a test: fix it without changing what the test checks. ' +
-  'Change a test only where architecture.md ' +
-  'changed the behaviour it reads, and name that section in the test or its docstring. If the test still describes ' +
-  'what the plan wants, do not change it: report BLOCKER with the behaviour it shows. Do not touch production code. ' +
-  'Run the acceptance command on these tests before you report: they must pass.'
+  'Change a test only where architecture.md changed the behaviour it reads, and name that section in the test or ' +
+  'its docstring. If the test still describes what the plan wants, do not change it: report BLOCKER with the ' +
+  'behaviour it shows. Do not touch production code. Run the acceptance command on these tests before you report: ' +
+  'they must pass.'
 const repairAtTests = async v => {
   const found = (v && v.at_suspects) || {}, files = Array.isArray(found.files) ? found.files : []
   if (atTestsRepaired || !files.length || !fitsQaRepair()) return null
@@ -1373,8 +1375,7 @@ const repairAtTests = async v => {
   if (status !== 'DONE') return null
   const failed = "the test-author's repair of old tests did not pass the close of the acceptance stage"
   if (!closed) return { end: stop('verification', failed) }
-  const tail = await fullVerify()
-  return { again: true, post: tail ? tail.steps : [] }
+  return { again: true, post: ((await fullVerify()) || {}).steps || [] }
 }
 // pipeline_parts.side_findings and RepairMixin.side_repairs (design 0095, #315): the lint and security findings in the
 // tests of QA and of the acceptance zone, beside a package fix cycle. lint_scan.MISSING_SYMBOL_RE: the code owes those.

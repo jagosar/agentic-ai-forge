@@ -358,7 +358,9 @@ class Pipeline(RepairMixin):
             for item in untested_items(wp, rep):
                 if not any(pending_key(p) == pending_key(item) for p in self.concern_pending):
                     self.concern_pending.append(item)
-        handed = self.hand_over(defects_by_wp, wp_ids, reports) if defects_by_wp else {}
+        handed = ()
+        if defects_by_wp:
+            handed = [*self.hand_over(defects_by_wp, wp_ids, reports), *self.await_tests(wp_ids, reports)]
         marks = wave_states(wp_ids, reports, self.fix_count if defects_by_wp else None, handed)
         return f"close-stage {wave} {' '.join(marks)}{' --fix' if defects_by_wp else ''}"
 
@@ -423,6 +425,9 @@ class Pipeline(RepairMixin):
             if not fixing:
                 self.wave_done(wave)
             if last:
+                stopped = self.repair_after_fixes(wave, defects_by_wp) if fixing else None
+                if stopped:
+                    return stopped
                 tail = self.verify_tail()
                 return {"post": (tail and tail["steps"]) or []}
             if repaired:  # the close that failed carried the next open-stage, which did not run
@@ -441,7 +446,7 @@ class Pipeline(RepairMixin):
         by = self.group_by_wp(defects)
         for wp in by:
             self.fix_history[wp] = self.fix_history.get(wp, []) + [by[wp]]
-        self.not_done = set()
+        self.not_done, self.awaiting_tests = set(), []
         waves = self.waves_of(by)
         by_wave = {w: sorted(wp for wp in by if self.plan["wave_of"][wp] == w) for w in waves}
         if self.plan.get("scoped_until_final"):  # design 0097: every fix is verified in scope, not only this one's
