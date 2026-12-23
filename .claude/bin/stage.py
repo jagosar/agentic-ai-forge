@@ -103,7 +103,7 @@ def note_owners(label):
         return
     if (manifest.get("acceptance") or {}).get("build"):
         import build_output  # here, not above: the hook loads this module
-        build_output.stage_opened([o["id"] for o in stage_owners(manifest, label)])
+        build_output.stage_opened(manifest, label, [o["id"] for o in stage_owners(manifest, label)])
 
 def snapshot(label):
     STATE.mkdir(parents=True, exist_ok=True)

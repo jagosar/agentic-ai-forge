@@ -172,6 +172,18 @@ class FixWaveTests(BuildCase):
         self.assertIn("STALE BUILD", self.acceptance(3))
         self.assertEqual(self.builds(), 0)
 
+    def test_ac_013_a_relaunch_from_the_builders_wave_or_before_waits_again(self):
+        self.fix_wave()
+        for first, over in (("1", None), ("2", None), ("3", "# A")):
+            with self.subTest(first=first):
+                self.repo.write(".claude/state/build.json", json.dumps(dict(self.record(), over="# A")))
+                self.py("import command_log\ncommand_log.reset()")
+                self.py(f"import stage\nstage.note_owners({first!r})")
+                self.assertEqual(self.record()["over"], over)
+                self.repo.write(".claude/state/build.json", json.dumps(dict(self.record(), over="# A")))
+                self.py("import stage\nstage.note_owners('1')")  # its fix wave
+                self.assertEqual(self.record()["over"], "# A")
+
     def test_ac_013_a_new_wave_0_waits_again(self):
         self.fix_wave()
         self.mode("red", "acc-mode")
@@ -256,10 +268,26 @@ class PutBackTests(BuildCase):
         r = self.repo.run("close-stage", "acceptance", "AT=done")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_ac_014_what_a_stopped_build_left_is_put_back_by_the_next(self):
+        self.fix_wave()
+        before = self.look()
+        self.mode("gen")
+        code = ("import build_output as b, core, os\nfrom unittest import mock\nm = core.load_manifest()\n"
+                "with mock.patch.object(type(b.ROOT), 'unlink', side_effect=PermissionError):\n    r = b.build(m, 60)\n"
+                "print(r['code'], r['tail'][-1])")
+        self.assertIn("1 the files of the package that builds the output could not be put back", self.py(code).stdout)
+        after = self.look()
+        self.assertEqual((after["gen/api.py"], after["gen/old.py"]), (before["gen/api.py"], before["gen/old.py"]),
+                         "one file that cannot go does not stop the others")
+        self.assertIsNotNone(after["gen/new.py"])
+        self.acceptance(0)
+        self.assertEqual(self.look(), before)
+
     def test_ac_014_a_builder_that_started_meanwhile_keeps_its_work(self):
         self.fix_wave()
         code = ("import build_output as b, core, pathlib\nm = core.load_manifest()\nbefore = b._builders_files(m)\n"
-                "b.stage_opened(['WP-03'])\npathlib.Path('src/c.py').write_text('mine')\nb._put_back(m, before)\n"
+                "b.stage_opened(m, '2', ['WP-03'])\n"
+                "pathlib.Path('src/c.py').write_text('mine')\nb._put_back(m, before)\n"
                 "print(sorted(before), pathlib.Path('src/c.py').read_text())")
         self.assertEqual(self.py(code).stdout.strip(), "['gen/api.py', 'gen/old.py', 'src/c.py'] mine")
 
@@ -271,8 +299,9 @@ class PutBackTests(BuildCase):
 
     def test_ac_014_a_record_that_cannot_be_written_goes(self):
         self.fix_wave()
-        code = ("import build_output as b\nfrom unittest import mock\n"
-                "with mock.patch.object(b, 'locked_json', side_effect=OSError):\n    b.stage_opened(['WP-03'])\n"
+        code = ("import build_output as b, core\nfrom unittest import mock\nm = core.load_manifest()\n"
+                "with mock.patch.object(b, 'locked_json', side_effect=OSError):\n"
+                "    b.stage_opened(m, '2', ['WP-03'])\n"
                 "print(b.RECORD.exists())")
         self.assertEqual(self.py(code).stdout.strip(), "False")
 
@@ -389,6 +418,15 @@ class TogetherTests(BuildCase):
         self.assertEqual(self.report("WP-01").returncode, 0)
         self.mode("red", "acc-mode")
         self.assertEqual(self.report("WP-01").returncode, 2)
+
+    def test_ac_016_a_build_that_ends_while_somebody_looks_ran(self):
+        self.fix_wave()
+        code = ("import build_output as b, contextlib, json\nfrom unittest import mock\n"
+                "b._write(last={'ok': False, 'started': 1.0, 'ended': None})\n"
+                "@contextlib.contextmanager\ndef turn(seconds):\n"
+                "    b._write(last={'ok': True, 'started': 1.0, 'ended': 9e9})\n    yield True\n"
+                "with mock.patch.object(b, 'turn', turn):\n    print(b.ran_since(5.0))")
+        self.assertEqual(self.py(code).stdout.strip(), "True")
 
     def test_ac_016_a_killed_build_does_not_disable_the_gate(self):
         killed = {"last": {"ok": False, "started": 1.0, "ended": None}}

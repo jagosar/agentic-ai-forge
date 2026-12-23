@@ -2,8 +2,10 @@
 closed, `agentic.py acceptance` builds a stale output itself: one package at a time, and the builder's files go back to
 what they were, since no other package may change them. Imported inside functions: the hook loads stage and command_log.
 """
+import base64
 import contextlib
 import hashlib
+import json
 import os
 import time
 
@@ -12,6 +14,7 @@ from core import ROOT, STATE, at_entity, locked_json, owns, qa_entity, wps
 
 RECORD = STATE / "build.json"
 LOCK = STATE / "build.lock"
+ORIGINALS = STATE / "build-originals.json"  # the builder's files before a build that has not put them back yet
 PROBE_S = 0.5  # two callers that only look whether a build runs hold the lock for an instant each
 NO_OUTPUT = "the build passed and left no output in"
 NOT_PUT_BACK = "the files of the package that builds the output could not be put back as they were"
@@ -76,8 +79,16 @@ def _write(**fields):
         RECORD.unlink(missing_ok=True)
 
 
-def stage_opened(owners):
-    _write(open=sorted(owners))
+def stage_opened(manifest, label, owners):
+    """Who may write now. The first wave a run opens says where it starts: at the builder's wave or before it, a
+    relaunch of the same plan too, the output waits for the builder again. A fix wave is never the first."""
+    import command_log
+    fields, run = {"open": sorted(owners)}, command_log.run_id()
+    if label.isdigit() and _record().get("run", "") != run:
+        first = int(label) <= ((_builder(manifest) or {}).get("wave") or 0)
+        fields.update(run=run, **({"over": None} if first else {}))
+    ORIGINALS.unlink(missing_ok=True)  # what the builder's files were in an earlier stage is no longer so
+    _write(**fields)
 
 
 def wave_closed(manifest, label):
@@ -105,12 +116,13 @@ def _last(data):
 
 
 def building():
-    """Whether a build of the flow is running: it has not ended and somebody holds the turn. A killed one does not."""
+    """Whether a build of the flow is running, or ended while this looked: it had not ended and somebody holds the turn.
+    A killed one holds nothing."""
     last = _last(_record())
     if last is None or last.get("ended") is not None:
         return False
     with turn(PROBE_S) as mine:
-        return mine is False
+        return mine is False or (bool(mine) and (_last(_record()) or last).get("ended") is not None)
 
 
 def ran_since(start):
@@ -206,26 +218,50 @@ def _builders_files(manifest):
 
 
 def _put_back(manifest, before):
-    """Leaves those files as `before` says, with their times: a new time would make them newer than the output."""
+    """Leaves those files as `before` says, with their times: a new time would make them newer than the output. Tries
+    every one and raises the last OSError: the originals are kept then, for the next build."""
     now = _builders_files(manifest)
     if now is None:  # its stage opened while this built, for an agent that was already stopped
         return
-    for rel in now.keys() - before.keys():
-        (ROOT / rel).unlink()
-    for rel, (content, mtime) in before.items():
+    failed = None
+    for rel in sorted(now.keys() | before.keys()):
         path = ROOT / rel
-        if rel not in now or now[rel][0] != content:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(content)
-        if rel not in now or now[rel] != (content, mtime):
-            os.utime(path, ns=(mtime, mtime))
+        try:
+            if rel not in before:
+                path.unlink()
+            elif now.get(rel) != before[rel]:
+                content, mtime = before[rel]
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(content)
+                os.utime(path, ns=(mtime, mtime))
+        except OSError as e:
+            failed = e
+    if failed:
+        raise failed
+    ORIGINALS.unlink(missing_ok=True)
+
+
+def _originals(manifest):
+    """What to put back after a build: what an earlier one of this stage, killed or stopped by a locked file, left to
+    put back; else the files as they are, saved for the same case. None when the builder may be writing them."""
+    now = _builders_files(manifest)
+    if now is None:
+        return None
+    try:
+        kept = json.loads(ORIGINALS.read_text(encoding="utf-8"))
+        return {rel: (base64.b64decode(content), mtime) for rel, (content, mtime) in kept.items()}
+    except (OSError, ValueError, TypeError, AttributeError):
+        saved = {rel: (base64.b64encode(content).decode("ascii"), mtime) for rel, (content, mtime) in now.items()}
+        with contextlib.suppress(OSError):
+            ORIGINALS.write_text(json.dumps(saved), encoding="utf-8")
+        return now
 
 
 def build(manifest, seconds):
     """Runs verify.build for real, inside the caller's `turn`, and puts the builder's files back. Returns run_logged's
     result; code 1 when they could not be put back or there is no output after it."""
     import command_log
-    before = _builders_files(manifest)
+    before = _originals(manifest)
     started = time.time()
     _write(last={"ok": False, "started": started, "ended": None})
     result = command_log.run_fresh(manifest, "build", manifest["verify"]["build"], "agent", seconds)

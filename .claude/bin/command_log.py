@@ -48,8 +48,9 @@ PROFILE = "profile.ps1"  # refused at every start of PowerShell, and the command
 SCRIPT_RE = re.compile(r"[^\\/\"':]+\.ps1")
 POLICY_BLOCK_LINES = 8  # what one error takes, the script's path wrapped included
 # A runner that counted a test did run: the text came from a test. Pester's "Container failed: 1" counts files, and
-# "Passed: 0" counts nothing; a count of errors is a compiler's too.
-TESTS_RAN_RE = re.compile(r"(?i)\b[1-9]\d*\s+(?:tests?|specs?|passed|passing|failed|failing|failures?)\b"
+# "Passed: 0" counts nothing; a count of errors is a compiler's too,
+# and npm's "> app@1.2.3 test" counts none.
+TESTS_RAN_RE = re.compile(r"(?i)(?<![\w.@-])[1-9]\d*\s+(?:tests?|specs?|passed|passing|failed|failing|failures?)\b"
                           r"|(?<!container )\b(?:tests|passed|failed|failures|total)\s*:\s*[1-9]"
                           r"|^\W*(?:tests|pass|fail)\s+[1-9]|^\s*(?:not )?ok\s+\d|^\s*--- (?:FAIL|PASS)\b")
 RERUN_COST_S = 600  # the seconds of whole acceptance runs, by agents and gates, that validate warns at; not measured

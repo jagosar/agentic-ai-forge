@@ -125,7 +125,7 @@ class OtherFailureTests(Case):
 
     def test_ac_014_a_runner_that_counted_nothing_was_refused(self):
         for count in ("Tests Passed: 0, Failed: 0, Skipped: 0 NotRun: 0", "Container failed: 1", "Found 0 tests",
-                      "    1 Error(s)"):
+                      "    1 Error(s)", "> myapp@1.2.3 test"):
             with self.subTest(count=count):
                 self.assertEqual(self.result([CATEGORY, ERROR_ID, count])["code"], 126)
 

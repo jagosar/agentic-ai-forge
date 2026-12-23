@@ -261,10 +261,15 @@ The commands the manifest's `verify` leaves out are run by hand, all of them, be
 | The output's content goes with each stored result | Its time | A build that writes the same bytes keeps the results valid. |
 
 ## 11. Risks and open questions
-- A build killed by the system, not by its time limit, may leave the builder's files changed: the close of the wave then reports them as outside ownership, with their paths.
+Added after two code reviews, and not in the contracts above:
+- `snapshot`, not `open_stage`, records who may write, so `run-wave` does too. The first wave a run opens clears `over` when it is the builder's or an earlier one: a relaunch of the same plan waits for the builder again.
+- The builder's files are saved in `.claude/state/build-originals.json` before a build and deleted once put back: a build that was killed, or one file that could not be written, is put right by the next build of the same stage. Every file is tried.
+- A build that passes and leaves no output counts as failed. A build that ends while somebody looks at it counts as having run. The record is read under its lock. A repeated red that is again another caller's run over a build is run for real.
+- Left as a risk, below: the builder's own edits during another package's build. Building once more whenever the builder's files changed would close it, at the cost of one more build for almost every fix of the builder.
+- A build killed by the system, not by its time limit, leaves the builder's files changed until the next build of the stage: with none, the close of the wave reports them as outside ownership, with their paths.
 - A test that reads a generated source, not the output, sees the old one until the next verification.
 - In the builder's own fix wave, a source it edits while another package's build runs counts as written by the build, and the next acceptance may read the output without it. The verification builds again.
-- A refactor has no red wave 0: rerun under the same title from its start, as a relaunch from the builder's wave or an earlier one, the flow may build before the builder's wave of that second run closes. The build then reads the sources as they are, and a failure is told as today.
+- A refactor has no red wave 0: rerun under the same title from its start the flow may build before the builder's wave of that second run closes. The build then reads the sources as they are, and a failure is told as today.
 - A generated file with no owner in a repository whose plan does not give it one stops the run as today, in the builder's own wave.
 - Not proved on a real run: the field's case is simulated. Issue 333 stays open until a fix wave of a project with `acceptance.build` confirms it.
 - Rollback: revert the commit; `build.json` is then read by nobody.
