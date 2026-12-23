@@ -4,7 +4,6 @@ what they were, since no other package may change them. Imported inside function
 """
 import contextlib
 import hashlib
-import json
 import os
 import time
 
@@ -14,6 +13,7 @@ from core import ROOT, STATE, at_entity, locked_json, owns, qa_entity, wps
 RECORD = STATE / "build.json"
 LOCK = STATE / "build.lock"
 PROBE_S = 0.5  # two callers that only look whether a build runs hold the lock for an instant each
+NO_OUTPUT = "the build passed and left no output in"
 NOT_PUT_BACK = "the files of the package that builds the output could not be put back as they were"
 
 
@@ -59,8 +59,9 @@ def signature(manifest):
 # ---------- the record ----------
 
 def _record():
+    """The record, read under its lock: a write empties the file first."""
     try:
-        data = json.loads(RECORD.read_text(encoding="utf-8"))
+        data = locked_json(RECORD, lambda d: None) if RECORD.exists() else {}
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
@@ -222,12 +223,15 @@ def _put_back(manifest, before):
 
 def build(manifest, seconds):
     """Runs verify.build for real, inside the caller's `turn`, and puts the builder's files back. Returns run_logged's
-    result; code 1 when they could not be put back."""
+    result; code 1 when they could not be put back or there is no output after it."""
     import command_log
     before = _builders_files(manifest)
     started = time.time()
     _write(last={"ok": False, "started": started, "ended": None})
     result = command_log.run_fresh(manifest, "build", manifest["verify"]["build"], "agent", seconds)
+    outputs = _declared(manifest)["outputs"]
+    if result["code"] == 0 and not _files(outputs):
+        result = dict(result, code=1, tail=[*result["tail"], f"{NO_OUTPUT} {', '.join(outputs)}"], scan=[])
     try:
         if before is not None:
             _put_back(manifest, before)
@@ -270,4 +274,6 @@ def judged_again(manifest, cmd, start):
         if not mine or _build_if_stale(manifest, start) or _left(start) <= 0:
             return None
         result = command_log.run_logged(manifest, "acceptance", cmd, "agent", _left(start))
+        if result.get("rebuilt"):  # another caller's run, which had begun before the build ended
+            result = command_log.run_fresh(manifest, "acceptance", cmd, "agent", _left(start))
         return None if result["code"] == 124 else result

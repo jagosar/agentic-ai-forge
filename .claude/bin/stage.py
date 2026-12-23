@@ -95,8 +95,19 @@ def git_tree():
     except (subprocess.CalledProcessError, FileNotFoundError, OSError):
         return None
 
+def note_owners(label):
+    """Who may write in the stage that opens, for the builds of the flow (design 0114): `run-wave` opens one too."""
+    try:
+        manifest = load_manifest()
+    except ManifestError:
+        return
+    if (manifest.get("acceptance") or {}).get("build"):
+        import build_output  # here, not above: the hook loads this module
+        build_output.stage_opened([o["id"] for o in stage_owners(manifest, label)])
+
 def snapshot(label):
     STATE.mkdir(parents=True, exist_ok=True)
+    note_owners(label)
     (STATE / f"snapshot-{label}.json").write_text(json.dumps(digest()), encoding="utf-8")
     tree = git_tree()
     if tree:  # what a fix attempt changed is later diffed against this
@@ -516,9 +527,6 @@ def open_stage(manifest, label, only=None):
         marker.unlink(missing_ok=True)
     owners = sorted(o["id"] for o in stage_owners(manifest, label))
     if owners:
-        if (manifest.get("acceptance") or {}).get("build"):
-            import build_output  # here, not above: the hook loads this module
-            build_output.stage_opened(owners)
         gate_reset(owners)
         if label == "acceptance":
             write_run_files(*(run_record() or ([], [])))

@@ -23,7 +23,8 @@ from test_agentic import MANIFEST, PY, SCRIPT  # noqa: E402
 from test_faster_runs import Case  # noqa: E402
 
 FLOW_REPO_ONLY = unittest.skipUnless(core.is_flow_repo(ROOT), "the flow's own repo")
-# What the build does besides its bundle is a word of .claude/state/mode.txt: keep, gen, fail, late, slow or hang.
+# What the build does besides its bundle is a word of .claude/state/mode.txt: keep, gen, fail, late, slow, hang or
+# none.
 BUILD = '''import pathlib, sys, time
 state = pathlib.Path(".claude/state")
 mode = (state / "mode.txt").read_text().split() if (state / "mode.txt").exists() else []
@@ -45,7 +46,9 @@ if "gen" in mode:
     pathlib.Path("gen/old.py").unlink(missing_ok=True)
 out = pathlib.Path("out/app.js")
 out.parent.mkdir(exist_ok=True)
-if "keep" not in mode or not out.exists():
+if "none" in mode:
+    out.unlink(missing_ok=True)
+elif "keep" not in mode or not out.exists():
     out.write_text(text)
 print("the build ran")
 sys.exit("fail" in mode)
@@ -260,6 +263,12 @@ class PutBackTests(BuildCase):
                 "print(sorted(before), pathlib.Path('src/c.py').read_text())")
         self.assertEqual(self.py(code).stdout.strip(), "['gen/api.py', 'gen/old.py', 'src/c.py'] mine")
 
+    def test_ac_014_every_way_to_open_a_stage_says_who_may_write(self):
+        self.fix_wave()
+        self.assertEqual(self.record()["open"], ["WP-01", "WP-02"])
+        self.py("import stage\nstage.snapshot('2')")  # what run-wave calls
+        self.assertEqual(self.record()["open"], ["WP-03"])
+
     def test_ac_014_a_record_that_cannot_be_written_goes(self):
         self.fix_wave()
         code = ("import build_output as b\nfrom unittest import mock\n"
@@ -318,6 +327,14 @@ class BadBuildTests(BuildCase):
         self.acceptance(0)
         self.assertEqual(self.builds(), 2)
 
+    def test_ac_015_a_build_that_leaves_no_output_failed(self):
+        self.fix_wave()
+        self.mode("none")
+        out = self.acceptance(3)
+        self.assertIn("the build passed and left no output in out/", out)
+        self.assertIn("STALE BUILD: no build output in out/", out)
+        self.assertEqual(self.calls("acc"), [])
+
     def test_ac_015_someone_elses_later_build_counts(self):
         self.fix_wave()
         self.mode("fail")
@@ -354,6 +371,16 @@ class TogetherTests(BuildCase):
         self.mode("red", "acc-mode")
         self.acceptance(1)
         self.assertEqual(len(self.calls("acc")), ran + 3)
+
+    def test_ac_016_the_second_run_is_not_another_red_under_a_build(self):
+        self.fix_wave()
+        code = ("import build_output as b, command_log, core\nfrom unittest import mock\nm = core.load_manifest()\n"
+                "red = {'code': 1, 'rebuilt': True}\nreal = {'code': 0}\n"
+                "with mock.patch.object(command_log, 'run_logged', return_value=red), \\\n"
+                "     mock.patch.object(command_log, 'run_fresh', return_value=real), \\\n"
+                "     mock.patch.object(b, '_build_if_stale', return_value=0):\n"
+                "    print(b.judged_again(m, 'x', __import__('time').monotonic()) is real)")
+        self.assertEqual(self.py(code).stdout.strip(), "True")
 
     def test_ac_016_the_gate_does_not_judge_it(self):
         self.fix_wave()

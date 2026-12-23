@@ -45,11 +45,12 @@ POLICY_REFUSED = ("PowerShell's execution policy refused a script, so the comman
                   "changes that policy: a person allows scripts for their user (Set-ExecutionPolicy -Scope CurrentUser "
                   "RemoteSigned).")
 PROFILE = "profile.ps1"  # refused at every start of PowerShell, and the command runs all the same
+SCRIPT_RE = re.compile(r"[^\\/\"':]+\.ps1")
 POLICY_BLOCK_LINES = 8  # what one error takes, the script's path wrapped included
 # A runner that counted a test did run: the text came from a test. Pester's "Container failed: 1" counts files, and
-# "Passed: 0" counts nothing.
-TESTS_RAN_RE = re.compile(r"(?i)\b[1-9]\d*\s+(?:tests?|specs?|passed|passing|failed|failing|failures?|errors?)\b"
-                          r"|(?<!container )\b(?:tests|passed|failed|failures|errors|total)\s*:\s*[1-9]"
+# "Passed: 0" counts nothing; a count of errors is a compiler's too.
+TESTS_RAN_RE = re.compile(r"(?i)\b[1-9]\d*\s+(?:tests?|specs?|passed|passing|failed|failing|failures?)\b"
+                          r"|(?<!container )\b(?:tests|passed|failed|failures|total)\s*:\s*[1-9]"
                           r"|^\W*(?:tests|pass|fail)\s+[1-9]|^\s*(?:not )?ok\s+\d|^\s*--- (?:FAIL|PASS)\b")
 RERUN_COST_S = 600  # the seconds of whole acceptance runs, by agents and gates, that validate warns at; not measured
 NEAR_TIMEOUT_SHARE = 0.8  # the share of its limit a command may take before validate warns; not measured
@@ -314,7 +315,8 @@ def _refusals(lines):
     for i, line in enumerate(lines):
         if POLICY_RE.search(line):
             block = "".join(lines[max(start, i + 1 - POLICY_BLOCK_LINES):i + 1])
-            found += PROFILE not in re.sub(r"\s+", "", block).lower()
+            named = SCRIPT_RE.findall(re.sub(r"\s+", "", block).lower())  # the last one: PowerShell 7 ends no error
+            found += not (named and named[-1].endswith(PROFILE))
         if "FullyQualifiedErrorId" in line:  # the last line of an error
             start = i + 1
     return found
@@ -338,7 +340,7 @@ def _run_once(manifest, key, cmd, timeout, entry, last, line):
     scan, report = verification.scan_lines(manifest, key, lines)
     result = {"code": code, "tail": tail, "lines": lines, "scan": scan, "report": report,
               "names": ran_names(manifest, key)}
-    if policy_refused(code, [*lines, *tail], ran_any(manifest, key)):  # it blames nobody, as one that never started
+    if policy_refused(code, lines, ran_any(manifest, key)):  # it blames nobody, as one that never started
         code = 126
         result.update(code=code, tail=[*tail, POLICY_REFUSED], scan=[])
     result.update(_build_marks(manifest, key, start))

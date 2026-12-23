@@ -115,11 +115,17 @@ class OtherFailureTests(Case):
                    "loaded because running scripts is disabled. See about_Execution_Policies.", CATEGORY, ERROR_ID]
         r = self.result([*profile, "src/a.ts(3,5): error TS2322: Type x"])
         self.assertEqual((r["code"], r["ok"], r["verdict"]), (1, True, RED))
+        r = self.result([*profile, *["error TS2322"] * 6])  # the last lines are the profile's error without its name
+        self.assertEqual((r["code"], r["ok"]), (1, True))
+        short = "{} cannot be loaded. See about_Execution_Policies."  # PowerShell 7: one line for each error
+        r = self.result([short.format("C:\\d\\Microsoft.PowerShell_profile.ps1"), short.format("C:\\p\\tests.ps1")])
+        self.assertEqual(r["code"], 126)
         r = self.result([*profile, "File C:\\p\\tests.ps1 cannot be loaded.", CATEGORY, ERROR_ID])
         self.assertEqual(r["code"], 126)
 
     def test_ac_014_a_runner_that_counted_nothing_was_refused(self):
-        for count in ("Tests Passed: 0, Failed: 0, Skipped: 0 NotRun: 0", "Container failed: 1", "Found 0 tests"):
+        for count in ("Tests Passed: 0, Failed: 0, Skipped: 0 NotRun: 0", "Container failed: 1", "Found 0 tests",
+                      "    1 Error(s)"):
             with self.subTest(count=count):
                 self.assertEqual(self.result([CATEGORY, ERROR_ID, count])["code"], 126)
 
