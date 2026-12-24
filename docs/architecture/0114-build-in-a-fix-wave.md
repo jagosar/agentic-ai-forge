@@ -146,9 +146,9 @@ After the tests, when the result is not 0 and carries `rebuilt`, another package
 
 **`stage.gate_check`**: a stale output while `building` lets the report through; a red result with `rebuilt` lets the report through, as a command that could not be run.
 
-**`stage.check_stage`** does not report a path outside ownership when `written` has it and its hash is the one there. **`stage.snapshot`** calls `stage_opened`, only when the manifest declares `acceptance.build`, as the calls at the close; **`stage.close_stage`** calls `wave_closed` when a wave closes with `ok`, and `run_started` at a close with `--expect red` and not `--amended`.
+**`stage.check_stage`** does not report a path outside ownership when `written` has it and its hash is the one there: it prints those paths on a line of their own. **`stage.snapshot`** calls `stage_opened`, only when the manifest declares `acceptance.build`, as the calls at the close; **`stage.close_stage`** calls `wave_closed` when a wave closes with `ok`, and `run_started` at a close with `--expect red` and not `--amended`.
 
-**The guard's text**: "... builds the acceptance output (acceptance.build.by) in a later or the same wave; once that wave closed, `agentic.py acceptance` builds it: <cmd>". And the refusal of a stale report (`report_gate`) says "Run the build, then `...acceptance`" as today, or only "Run `...acceptance`" when the stale line says that the command builds it.
+**The guard** also refuses the build typed by any package, the builder included, when `may_build`: it would write the output beside the flow's own build, without the turn or a record. **Its text**: "... builds the acceptance output (acceptance.build.by) in a later or the same wave; once that wave closed, `agentic.py acceptance` builds it: <cmd>". And the refusal of a stale report (`report_gate`) says "Run the build, then `...acceptance`" as today, or only "Run `...acceptance`" when the stale line says that the command builds it.
 
 ## 7. Conventions
 The repository's own: lines of 120 characters, functions of 60 lines, files of 800. The hook path loads `stage` and `command_log`: `build_output` is imported inside functions, and only when the manifest declares `acceptance.build`. No model, no network.
@@ -267,6 +267,8 @@ The commands the manifest's `verify` leaves out are run by hand, all of them, be
 ## 11. Risks and open questions
 - The first wave a run opens clears `over` when it is the builder's or an earlier one: a relaunch of the same plan waits for the builder again. A fix wave can be the first of a relaunch from the verification: a verification of the same run in the log tells them apart.
 - In the builder's own fix wave, a source it edits while another package's build runs counts as written by the build, and the next acceptance may read the output without it. The verification builds again.
+- What another agent writes in the builder's files during a build, past the hook, is taken for the build's: the close lists those paths.
+- A pass read while another package built is not run again: every pass beside a build would wait for its turn, and the verification follows.
 - A source of another package that is changed and changed back while a build runs is not seen: contents are compared, since a build may write such a file again alike.
 - A build whose `agentic.py` was killed may go on by itself, as any command of the flow, and write while the next one builds.
 - A build killed by the system, not by its time limit, leaves no record of what it wrote: the close of the wave reports it as outside ownership, with the paths.

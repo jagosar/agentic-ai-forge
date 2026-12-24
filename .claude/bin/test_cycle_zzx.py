@@ -257,7 +257,7 @@ class WrittenTests(BuildCase):
                 self.acceptance(code)
                 self.assertIn(word, (self.repo.dir / "gen/api.py").read_text(encoding="utf-8"))
                 self.assertFalse((self.repo.dir / "gen/old.py").exists())
-                self.close()
+                self.assertIn("Written by the build that acceptance ran: gen/api.py", self.close())
         self.assertEqual(self.builds(), 2)
 
     def test_ac_014_a_build_out_of_time_too(self):
@@ -508,6 +508,7 @@ class GuardTests(BuildCase):
         r = self.bash(f"{PY} build.py", "WP-01")
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn("`agentic.py acceptance` builds it", r.stderr)
+        self.assertEqual(self.bash(f"{PY} build.py", "WP-03").returncode, 2, "the builder too: two builds would mix")
 
 
 class LaterWaveTests(BuildCase):

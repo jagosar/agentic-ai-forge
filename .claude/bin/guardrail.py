@@ -25,7 +25,7 @@ import gate_guard  # noqa: E402
 from reports import report_paths  # noqa: E402
 from inline_code import inline_refusal  # noqa: E402
 from shell_writes import write_targets, writes_here  # noqa: E402
-from stage import DEFAULT_IGNORE, FLOW_BUILDS, build_waits, gate_check, gate_denials, zone_gate_check  # noqa: E402
+from stage import DEFAULT_IGNORE, FLOW_BUILDS, build_refused, gate_check, gate_denials, zone_gate_check  # noqa: E402
 
 NOBODY_WRITES = ("is not written by any agent of the flow (plan, configuration, decision archive or generated map). "
                  "If it has to change, return the blocked status your schema allows (BLOCKED for an implementer, "
@@ -400,7 +400,7 @@ def whole_suite_rule(owner_id, cmd):
         except ValueError:
             return False
     writer = owner_id == "AT" or bool(WP_ID_RE.fullmatch(owner_id))
-    if build_waits(manifest, owner_id) and whole(verify.get("build")):  # before the builder's output exists
+    if whole(verify.get("build")) and build_refused(manifest, owner_id):
         block(f"{owner_id}: command blocked, {at_entity(manifest)['build']['by']} builds the acceptance output "
               f"(acceptance.build.by) in a later or the same wave; once it closed, {FLOW_BUILDS}: {cmd}")
     if writer and whole(verify.get("tests")):  # design 0044: never the whole suite in a wave

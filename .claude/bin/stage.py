@@ -243,7 +243,7 @@ def check_stage(manifest, label):
     report = {o["id"]: [] for o in owners}
     violations, owned = [], []
     nobodys = ("architecture.md", codemap_path(manifest))
-    built = built_files()
+    built, by_build = built_files(), []
     for path in changed:
         owner = next((o for o in owners if any(owns(f, path) for f in o["files"])), None)
         # Nobody writes the plan, the flow, the decision archive or the code map, even inside a zone that covers them.
@@ -252,11 +252,15 @@ def check_stage(manifest, label):
         if owner:
             report[owner["id"]].append(path)
             owned.append((path, owner))
-        elif path not in built or built[path] != after.get(path):
+        elif path in built and built[path] == after.get(path):
+            by_build.append(path)
+        else:
             violations.append(path)
     remember_tests([path for path, _ in owned])
     for oid, files in report.items():
         print(f"{oid}: {len(files)} file(s) changed" + (": " + ", ".join(files) if files else ""))
+    if by_build:
+        print(f"Written by the build that acceptance ran: {', '.join(by_build)}")
     ok = True
     if violations:
         print("OUTSIDE OWNERSHIP (no owner of this stage owns these files):")
@@ -460,6 +464,12 @@ def build_waits(manifest, owner_id):
         return False
     waves = [w.get("wave") for w in (owner, builder)]
     return all(isinstance(w, int) and not isinstance(w, bool) for w in waves) and waves[0] <= waves[1]
+
+def build_refused(manifest, owner_id):
+    """Whether the hook refuses a package or the test-author the build it types: it waits for the builder, or the flow
+    builds the output now and two builds would mix (design 0114)."""
+    writer = owner_id == "AT" or owner_id in wps(manifest)
+    return build_waits(manifest, owner_id) or (writer and last_build(manifest)[1])
 
 def agent_acceptance(manifest, whole=False):
     """`acceptance` without --expect: the run's acceptance tests (the whole command with --all, or when the manifest
