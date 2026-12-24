@@ -7,9 +7,11 @@ Run: python3 -m unittest discover -s .claude/bin -p test_cycle_zx.py
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 BIN = Path(__file__).resolve().parent
 sys.path.insert(0, str(BIN))
+import security_scan  # noqa: E402
 import verification  # noqa: E402
 from test_agentic import MANIFEST  # noqa: E402
 
@@ -19,7 +21,9 @@ PLAN = dict(MANIFEST, acceptance={"files": ["acceptance/"], "command": "x"}, wor
 
 
 def suspects(name, lines):
-    found, _, _, at = verification._suspects(PLAN, [{"name": name, "status": "fails", "_scan": list(lines)}])
+    known = (set(), set(), ["src/a.py", "src/c.py", "acceptance/"], [])  # what the plan on disk would give (0118)
+    with mock.patch.object(security_scan, "_known_files", lambda: known):
+        found, _, _, at = verification._suspects(PLAN, [{"name": name, "status": "fails", "_scan": list(lines)}])
     return found, at
 
 

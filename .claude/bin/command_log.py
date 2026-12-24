@@ -342,6 +342,7 @@ def policy_refused(code, lines, reported):
 def _run_once(manifest, key, cmd, timeout, entry, last, line):
     """Runs the command, keeps its result (in `last` for the callers that wait, whatever the tree did meanwhile; in the
     cache when the tree stood still) and logs it."""
+    import security_scan
     import verification
     clear_report(manifest, key)
     lines, start = [], time.time()
@@ -353,6 +354,11 @@ def _run_once(manifest, key, cmd, timeout, entry, last, line):
     if policy_refused(code, lines, ran_any(manifest, key)):  # it blames nobody, as one that never started
         code = 126
         result.update(code=code, tail=[*tail, POLICY_REFUSED], scan=[])
+    if key == "security":  # its text may print the secret: only what it names is kept (design 0118)
+        kept = {k: security_scan.facts(result[k]) for k in ("lines", "scan")}
+        said = map(security_scan.environment, [*result["tail"], *result["scan"]])
+        why = [x for x in said if x]
+        result.update(kept, tail=[x for x in result["tail"] if x == POLICY_REFUSED] or [*kept["scan"][-7:], *why[:1]])
     result.update(_build_marks(manifest, key, start))
     if last and code != 124:  # cut at its own limit, which may be shorter than a waiting caller's
         _store(last, dict(result, ended=ended))

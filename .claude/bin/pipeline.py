@@ -28,7 +28,7 @@ from pipeline_parts import (  # noqa: F401 - re-exported: launch.py and the test
     OUTSIDE_ZONE_PROBLEM, outside_zone_files, only_outside_zone, NO_OWNER, open_defects_note, verification_stop_detail,
     gate_timeout_note, BASELINE_ERROR, FLAKY_PROBLEM, RETRIED_PROBLEM, is_flaky, guides_sentence, RELAUNCH,
     RELAUNCH_AMENDED, wave0_texts, concerns_prompt, concern_verdicts, review_calls,
-    qa_texts, unrun_item)
+    qa_texts, unrun_item, SECURITY_FIX, defect_parts)
 
 
 def without_cleared(v, cleared):
@@ -59,6 +59,8 @@ class Pipeline(RepairMixin):
         self.plan = None
         self.rules = ""
         self.fix_count, self.fix_history, self.limit_pending, self.flaky_pending = {}, {}, [], []
+        self.security_pending, self.security_why = [], {}  # design 0118: the last finding; {wp: (why not, its ids)}
+        self.security_left = set()  # what the run went on with
         self.stuck, self.stuck_pending = {}, []  # packages that cannot fix what they got, and those findings (0115)
         self.qa_pending = []  # the last QA's design and no-WP items: they stay listed whatever comes after
         self.outside_zone_pending = []  # files QA left outside its zone: kept across QA rounds (design 0041)
@@ -182,7 +184,8 @@ class Pipeline(RepairMixin):
         return [*self.qa_pending, *self.outside_zone_pending, *self.limit_pending, *self.stuck_pending,
                 *self.flaky_pending,
                 *self.conflict_pending, *concern_verdicts(self.concern_pending, []), *self.new_pending,
-                *self.audit_pending, *self.unread_pending, *self.unrun_pending]
+                *self.audit_pending, *self.unread_pending, *self.unrun_pending,
+                *self.security_pending]
 
     def split_by_limit(self, defects, keep=False):
         eligible = []
@@ -219,11 +222,14 @@ class Pipeline(RepairMixin):
         for wp, info in suspects.items():
             if wp not in self.plan["wave_of"]:
                 continue
-            acs = info.get("acs") or []
-            out.append({"source": "verification", "severity": "high", "wp": wp, "file": (info.get("files") or [""])[0],
-                        "problem": f"verification fails ({', '.join(info.get('phases') or [])})"
-                                   + (f" on {', '.join(acs)}" if acs else ""),
-                        "evidence": verification_evidence(v, wp, self.plan["wave_of"])})
+            for part in defect_parts(info.get("phases") or []):
+                own, said = part == ["security"], {**v, "suspects": {**suspects, wp: {**info, "phases": part}}}
+                acs = [] if own else info.get("acs") or []
+                out.append({"source": "verification", "severity": "high", "wp": wp,
+                            "file": (info.get("files") or [""])[0], **({"fix": SECURITY_FIX} if own else {}),
+                            "problem": f"verification fails ({', '.join(part)})"
+                                       + (f" on {', '.join(acs)}" if acs else ""),
+                            "evidence": verification_evidence(said, wp, self.plan["wave_of"])})
         return out
 
     # ---------- the pipeline ----------
@@ -638,24 +644,23 @@ class Pipeline(RepairMixin):
         for k in triage["known"]:
             if not any(x["phase"] == k["phase"] and x["line"] == k["line"] for x in run["qa_known_failures"]):
                 run["qa_known_failures"].append({"fix_cycle": run["fix_cycles"], **k})
-        if triage["all_cleared"] and str(v.get("cmd")).startswith("verify --scope"):  # design 0063: confirm it
-            if not self.plan.get("scoped_until_final"):
-                return "again", (self.full_verify() or {}).get("steps") or []
-            self.owes_full = True  # design 0097: the full one runs at the end
+        self.note_security()
         if triage["all_cleared"]:
-            res = self.seq(["open-stage review", "callers"], "open-stage review")
-            if not self.ok(self.step(res, 0)):
-                return "end", self.stop("verification", "the review stage could not be opened")
-            return "post", [v] + res["steps"]
-        defects = self.verification_defects(without_cleared(run["verification"], triage["cleared"]))
+            return self.cleared(v)
+        defects = self.verification_defects(self.without_left(without_cleared(run["verification"], triage["cleared"])))
         owned = {d["wp"] for d in defects}
         defects += [d for d in triage["defects"] if d["wp"] in self.plan["wave_of"] and d["wp"] not in owned]
         if not defects:
-            repaired = self.repair_qa_tests(run["verification"]) or self.repair_at_tests(run["verification"])
+            repaired = self.leave_security(v, triage) if self.left_before(triage) else None
+            repaired = repaired or self.repair_qa_tests(run["verification"]) or self.repair_at_tests(run["verification"])
+            repaired = repaired or self.leave_security(v, triage)
             return repaired or ("end", self.stop("verification", verification_stop_detail(
                 run["verification"], triage["open"], self.run_rest())))
         eligible = self.split_by_limit(defects)
         run["pending"] = self.pending_now()
+        left = None if eligible else self.leave_security(v, triage)
+        if left:
+            return left
         if not eligible:
             run["detail"] = self.run_rest()[2:] or run.get("detail")
             if self.plan.get("docs"):
@@ -686,8 +691,9 @@ class Pipeline(RepairMixin):
                 post = value
                 if kind == "again":
                     continue
-
-            self.forget_verified()
+            else:
+                self.security_pending = []
+            self.forget_verified(v)
             reviewed = self.review_stage(post)
             if "stopped" in reviewed:
                 return reviewed["stopped"]

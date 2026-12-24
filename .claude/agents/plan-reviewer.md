@@ -31,7 +31,8 @@ You have not seen the conversation in which `architecture.md` was designed, and 
 13. **Stack and rules:** does the manifest's `stack` cover the languages the WPs will write? Compare it with the source files in the repo. Does section 7 contradict any rule in `.claude/rules-library/` without saying so?
 14. **Briefs:** does every WP have a `#### WP-NN · <goal>` heading and every AC a `- AC-NNN · <title>` line? `agentic.py briefs` cuts at those lines; without them every agent reads the whole document.
 15. **Tests that pin what changes:** `validate` already refuses (`pins:` errors) a test that names a non-code file a package changes, or an old value in `pins.literals`, unless a package owns it or `pins.untouched` declares it. Check that `pins.literals` holds the old values the plan changes (labels, counts, ids, markers), and that each `pins.untouched` reason holds. For code files and what the scan does not cover, grep `acceptance/`, `qa/` and the test folders. A test that pins the old value and is not listed in 4b as a test to update, with its owner, is critical: it fails the cycle.
-16. **Documentation:** if there is a `docs` section, does its zone avoid overlapping any WP's and cover what the user will read (README, CHANGELOG)?
+16. **Quoted outputs:** open the line each quote of existing code names (a message, a format, a value). A quote that differs from what the code prints, or one of existing code with no `file:line`, is critical: the test-author's double would copy it, and every test would pass against a text nobody prints.
+17. **Documentation:** if there is a `docs` section, does its zone avoid overlapping any WP's and cover what the user will read (README, CHANGELOG)?
 
 # Report (final answer, under 400 words)
 

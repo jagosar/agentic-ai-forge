@@ -204,6 +204,7 @@ def summarize(result, state):
             "blocked_fixes": [[p["wp"], p.get("file"), p["blocker"]] for p in result.get("pending", [])
                               if p.get("type") == "blocked fix"],  # design 0115
             "verification_rest": result.get("verification_rest"),  # design 0117
+            "security": [p for p in result.get("pending", []) if p.get("type") == "security finding"],  # design 0118
             "changed_tests": [[p["file"], p["source"], p["problem"]] for p in result.get("pending", [])
                               if p.get("type") == "changed test"],
             "mechanical_closed": [p.get("type") for p in result.get("mechanical_closed") or []],
@@ -274,7 +275,7 @@ class ConformanceTests(unittest.TestCase):
                         "test_file_repairs", "flaky_claims", "relaunch", "verifier_model",
                         "qa_test_repairs", "mechanical_closed", "at_test_repairs", "review_diffs_read",
                         "docs_skipped", "verifications", "handed_over", "review_cost", "blocked_fixes",
-                        "verification_rest", "changed_tests")
+                        "verification_rest", "changed_tests", "security")
                 for key in keys:
                     self.assertEqual(mine[key], theirs[key], key)
                 self.assertEqual(mine["prompts"], theirs["prompts"], "the agents must receive the same prompts")

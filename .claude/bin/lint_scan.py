@@ -10,6 +10,7 @@ import subprocess
 
 import compat
 from core import ROOT, TEST_PATH_RE, at_entity, docs_entity, owns, qa_entity, source_files
+from security_scan import blind
 
 # Design 0090: at wave 0 the code does not exist yet, so a linter's missing-symbol errors in the acceptance tests are
 # the expected red, not something the test-author can fix.
@@ -83,8 +84,10 @@ def secret_warnings(manifest, files=None):
     for scanner in SCANNERS:
         hit = None if any(scanner in str(cmd) for cmd in verify.values()) else _ci_line(files, scanner)
         if hit:
+            said = blind(hit[0])
+            advice = f", but not with that command: it {said[0]}; use one such as `{said[1]}`" if said else ""
             return [f"CI runs the secret scanner {scanner} (`{hit[0]}`, {hit[1]}) but verify has no 'security' phase: "
-                    "a secret reaches CI after a green run; add verify.security"]
+                    "a secret reaches CI after a green run; add verify.security" + advice]
     return []
 
 

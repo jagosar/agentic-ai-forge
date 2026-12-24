@@ -14,7 +14,7 @@ from pipeline_parts import (
     CALLERS_PROMPT, CALLERS_TRUNCATED, callers_of, close_refused, concern_ids, concern_verdicts, concerns_prompt,
     diffs_read, failure_path_item, group_suffix, merge_reviews, review_calls, review_groups, side_findings,
     AXES, AXIS_NAMES, LOST, RE_REVIEW_SCHEMA, REVIEW_SOURCES, WAVE_TAIL, VERIFY_HEAD, VERIFY_TAIL, repairable,
-    brief, compact, changed_tests, old_tests_note, NO_REST,
+    brief, compact, changed_tests, old_tests_note, NO_REST, SECURITY_FIX, about_security,
     lines_json, pending_key, render, qa_texts, NOT_VERIFIED_WHOLE,
     DONE_STATUSES, handed_over, repaired_item, still_open, stuck_fixes, tests_blocked,
 )
@@ -374,10 +374,12 @@ class RepairMixin:
             if not any(pending_key(p) == pending_key(d) for p in self.limit_pending + self.stuck_pending):
                 bucket.append({"type": "blocked fix", **d, "blocker": self.stuck[d["wp"]]})
 
-    def forget_verified(self):
+    def forget_verified(self, v):
         """A verification passed: what an earlier one said of a stuck package is no longer so, and a package with
-        nothing else blocked can take a fix again."""
+        nothing else blocked can take a fix again. A scoped one says nothing of a package at its fix limit."""
         self.stuck_pending = [p for p in self.stuck_pending if p.get("source") != "verification"]
+        if not str(v.get("cmd")).startswith("verify --scope"):
+            self.limit_pending = [p for p in self.limit_pending if p.get("source") != "verification"]
         still = {p["wp"] for p in self.limit_pending + self.stuck_pending if p["type"] == "blocked fix"}
         self.stuck = {wp: why for wp, why in self.stuck.items() if wp in still}
         self.run["pending"] = self.pending_now()
@@ -386,10 +388,16 @@ class RepairMixin:
         """Design 0115 (issue 355): the packages of this fix wave that cannot fix what they got. They are not launched
         again, a person gets their findings with the reason, and the run goes on. Returns their ids."""
         stuck = stuck_fixes(wp_ids, reports, closed)
-        self.stuck.update(stuck)
-        self.list_stuck([d for wp in stuck for d in by_wp[wp]])
+        by = ((self.run["verification"] or {}).get("security") or {}).get("by") or {}
+        for wp, why in stuck.items():  # design 0118: one that is only on the security finding leaves the rest open
+            security = about_security(by_wp[wp], why)
+            if security:
+                self.security_why[wp] = (why, set(by.get(wp) or []))
+            if not security or all(d.get("fix") == SECURITY_FIX for d in by_wp[wp]):
+                self.stuck[wp] = why
+        self.list_stuck([d for wp in stuck if wp in self.stuck for d in by_wp[wp]])
         if stuck:
-            self.run["pending"] = self.pending_now()
+            self.note_security()
         return list(stuck)
 
     def outcome(self, impl, qa):
@@ -515,12 +523,60 @@ class RepairMixin:
         seen = self.changed_by((close or {}).get("output"), "AT")
         self.new_pending += changed_tests(old if status == "DONE" or seen else [], seen)
         self.run["pending"] = self.pending_now()
-        if status != "DONE":
+        if status != "DONE" and close and not close_refused(close["output"]):
             return None
         if not closed:
             return "end", self.stop("verification", AT_REPAIR_FAILED)
         tail = self.full_verify()
         return "again", (tail or {}).get("steps") or []
+
+    def note_security(self):
+        """Design 0118 (issue 365): the security finding of this verification is pending, with what each package said of
+        its own part of it."""
+        v = self.run["verification"] if isinstance(self.run["verification"], dict) else {}
+        found = v.get("security") or {}
+        ids = set(found.get("ids") or [])
+        why = "; ".join(f"{wp}: {said}" for wp, (said, its) in sorted(self.security_why.items()) if ids & its)
+        self.security_pending = [{**found["item"], **({"blocker": why} if why else {})}] if found else []
+        self.run["pending"] = self.pending_now()
+
+    def without_left(self, v):
+        """The verification without the security phase of each suspect whose findings the run already went on with:
+        nobody gets one twice."""
+        by = ((v or {}).get("security") or {}).get("by") or {}
+        left = {wp for wp, ids in by.items() if set(ids) <= self.security_left}
+        kept = {wp: {**s, "phases": [p for p in s.get("phases") or [] if p != "security" or wp not in left]}
+                for wp, s in ((v or {}).get("suspects") or {}).items()} if left else {}
+        return {**v, "suspects": {wp: s for wp, s in kept.items() if s["phases"]}} if left else v
+
+    def left_before(self, triage):
+        """Whether the run already went on with every finding, and QA and the test-author have nothing to repair."""
+        v = self.run["verification"] if isinstance(self.run["verification"], dict) else {}
+        theirs = [p for k in ("qa_suspects", "at_suspects") for p in (v.get(k) or {}).get("phases") or []]
+        return set((v.get("security") or {}).get("ids") or []) <= self.security_left \
+            and all(p in triage["cleared"] for p in theirs)
+
+    def leave_security(self, v, triage):
+        """With only the security phase red and nobody left to fix it, the run goes on to the review and QA: its item
+        keeps the result from OK. None when something else is red too."""
+        last = self.run["verification"] if isinstance(self.run["verification"], dict) else {}
+        red = [b for b in last.get("blocking") or [] if b not in triage["cleared"]]
+        if red != ["security"] or not last.get("security"):
+            return None
+        self.security_left |= set(last["security"]["ids"])
+        return self.cleared(v)
+
+    def cleared(self, v):
+        """A failed verification that holds no reason to stop: a scoped one is confirmed by a full one, or owes it
+        (designs 0063, 0097); then the review opens."""
+        if str(v.get("cmd")).startswith("verify --scope"):
+            if not self.plan.get("scoped_until_final"):
+                return "again", (self.full_verify() or {}).get("steps") or []
+            self.owes_full = True  # the full one runs at the end
+        res = self.seq(["open-stage review", "callers"], "open-stage review")
+        if not self.ok(self.step(res, 0)):
+            return "end", self.stop("verification", "the review stage could not be opened")
+        return "post", [v] + res["steps"]
 
     def run_rest(self):
         """Design 0117 (issue 362): the run ends at this verification, so what it left out runs once and the result

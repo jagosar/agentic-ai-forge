@@ -743,6 +743,7 @@ const summarize = ({ result, calls, gates, gateCalls }) => {
     handed_over: result.handed_over || null, review_cost: result.review_cost || null,  // design 0099
     blocked_fixes: (result.pending || []).filter(p => p.type === 'blocked fix').map(p => [p.wp, p.file || null, p.blocker]),
     verification_rest: result.verification_rest ?? null,  // design 0117
+    security: (result.pending || []).filter(p => p.type === 'security finding'),  // design 0118
     changed_tests: (result.pending || []).filter(p => p.type === 'changed test').map(p => [p.file, p.source, p.problem]),
     mechanical_closed: (result.mechanical_closed || []).map(p => p.type),
     qa_known_failures: result.qa_known_failures || [],

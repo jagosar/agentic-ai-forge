@@ -9369,6 +9369,2251 @@
           "output": "AT: 1 file(s) changed: pages/pages_test.py\nRESULT: REVIEW"
         }
       ]
+    },
+    {
+      "name": "a security finding nobody owns does not stop the run",
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {},
+            "phases": [
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            ],
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "RuleID: generic-api-key",
+                  "Fingerprint: src/a.py:generic-api-key:12"
+                ]
+              },
+              "ids": [
+                "src/a.py:generic-api-key"
+              ],
+              "by": {}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a security finding its package cannot fix does not stop the run",
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "security"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "security: src/a.py:generic-api-key"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            ],
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "RuleID: generic-api-key",
+                  "Fingerprint: src/a.py:generic-api-key:12"
+                ]
+              },
+              "ids": [
+                "src/a.py:generic-api-key"
+              ],
+              "by": {
+                "WP-01": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "reports": {
+        "implementer": {
+          "WP-01": [
+            {},
+            {
+              "status": "BLOCKED",
+              "blocker": {
+                "missing": "generic-api-key, src/a.py:12: a header's name",
+                "section": "6",
+                "options": [],
+                "in": "design"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "a security finding the run left behind is given to nobody again",
+      "plan": {
+        "owners": {
+          "WP-01": [
+            "src/a.py"
+          ],
+          "WP-02": [
+            "src/b/"
+          ],
+          "WP-03": [
+            "src/c.py"
+          ]
+        },
+        "root": "/repo"
+      },
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "not_checked": [],
+          "findings": [
+            {
+              "severity": "high",
+              "wp": "WP-03",
+              "file": "src/c.py",
+              "line": 7,
+              "problem": "FIRST",
+              "evidence": "src/c.py:9",
+              "fix": "rename it",
+              "if_skipped": "drift",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers"
+            }
+          ]
+        },
+        {
+          "status": "PASS",
+          "axis": "standards",
+          "findings": [],
+          "not_checked": []
+        }
+      ],
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "security"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "security: src/a.py:generic-api-key"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            ],
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "RuleID: generic-api-key",
+                  "Fingerprint: src/a.py:generic-api-key:12"
+                ]
+              },
+              "ids": [
+                "src/a.py:generic-api-key"
+              ],
+              "by": {
+                "WP-01": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "reports": {
+        "implementer": {
+          "WP-01": [
+            {},
+            {
+              "status": "BLOCKED",
+              "blocker": {
+                "missing": "generic-api-key, src/a.py:12: a header's name",
+                "section": "6",
+                "options": [],
+                "in": "design"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "a security finding that a later fix removes is not pending",
+      "plan": {
+        "owners": {
+          "WP-01": [
+            "src/a.py"
+          ],
+          "WP-02": [
+            "src/b/"
+          ],
+          "WP-03": [
+            "src/c.py"
+          ]
+        },
+        "root": "/repo"
+      },
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "not_checked": [],
+          "findings": [
+            {
+              "severity": "high",
+              "wp": "WP-03",
+              "file": "src/c.py",
+              "line": 7,
+              "problem": "FIRST",
+              "evidence": "src/c.py:9",
+              "fix": "rename it",
+              "if_skipped": "drift",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers"
+            }
+          ]
+        },
+        {
+          "status": "PASS",
+          "axis": "standards",
+          "findings": [],
+          "not_checked": []
+        }
+      ],
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {},
+            "phases": [
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            ],
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "RuleID: generic-api-key",
+                  "Fingerprint: src/a.py:generic-api-key:12"
+                ]
+              },
+              "ids": [
+                "src/a.py:generic-api-key"
+              ],
+              "by": {}
+            }
+          }
+        },
+        null
+      ]
+    },
+    {
+      "name": "a new security finding goes to its package though another was left behind",
+      "plan": {
+        "owners": {
+          "WP-01": [
+            "src/a.py"
+          ],
+          "WP-02": [
+            "src/b/"
+          ],
+          "WP-03": [
+            "src/c.py"
+          ]
+        },
+        "root": "/repo"
+      },
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "not_checked": [],
+          "findings": [
+            {
+              "severity": "high",
+              "wp": "WP-03",
+              "file": "src/c.py",
+              "line": 7,
+              "problem": "FIRST",
+              "evidence": "src/c.py:9",
+              "fix": "rename it",
+              "if_skipped": "drift",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers"
+            }
+          ]
+        },
+        {
+          "status": "PASS",
+          "axis": "standards",
+          "findings": [],
+          "not_checked": []
+        }
+      ],
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {},
+            "phases": [
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            ],
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "RuleID: generic-api-key",
+                  "Fingerprint: src/a.py:generic-api-key:12"
+                ]
+              },
+              "ids": [
+                "src/a.py:generic-api-key"
+              ],
+              "by": {}
+            }
+          }
+        },
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "security"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "security: src/a.py:generic-api-key"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key",
+                  "src/a.py:generic-api-key #2"
+                ]
+              }
+            ],
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "RuleID: generic-api-key",
+                  "Fingerprint: src/a.py:generic-api-key:12"
+                ]
+              },
+              "ids": [
+                "src/a.py:generic-api-key",
+                "src/a.py:generic-api-key #2"
+              ],
+              "by": {
+                "WP-01": [
+                  "src/a.py:generic-api-key",
+                  "src/a.py:generic-api-key #2"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {},
+            "phases": [
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            ],
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "RuleID: generic-api-key",
+                  "Fingerprint: src/a.py:generic-api-key:12"
+                ]
+              },
+              "ids": [
+                "src/a.py:generic-api-key"
+              ],
+              "by": {}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a security command that names nothing does not stop the run",
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {},
+            "phases": [
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": []
+              }
+            ],
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "RuleID: generic-api-key",
+                  "Fingerprint: src/a.py:generic-api-key:12"
+                ]
+              },
+              "ids": [],
+              "by": {}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a security finding beside another red phase stops the run",
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "lint",
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {},
+            "phases": [
+              {
+                "name": "lint",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "FAILED x"
+                ]
+              },
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            ],
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "RuleID: generic-api-key",
+                  "Fingerprint: src/a.py:generic-api-key:12"
+                ]
+              },
+              "ids": [
+                "src/a.py:generic-api-key"
+              ],
+              "by": {}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a security phase that gave no answer stops the run",
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {},
+            "phases": [
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a security finding in a scoped verification is confirmed by a full one",
+      "plan": {
+        "verify_scoped": true
+      },
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "security"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "security: src/a.py:generic-api-key"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            ],
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "RuleID: generic-api-key",
+                  "Fingerprint: src/a.py:generic-api-key:12"
+                ]
+              },
+              "ids": [
+                "src/a.py:generic-api-key"
+              ],
+              "by": {
+                "WP-01": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "reports": {
+        "implementer": {
+          "WP-01": [
+            {},
+            {
+              "status": "BLOCKED",
+              "blocker": {
+                "missing": "generic-api-key, src/a.py:12: a header's name",
+                "section": "6",
+                "options": [],
+                "in": "design"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "a reason given for a security finding is not said of another one",
+      "plan": {
+        "owners": {
+          "WP-01": [
+            "src/a.py"
+          ],
+          "WP-02": [
+            "src/b/"
+          ],
+          "WP-03": [
+            "src/c.py"
+          ]
+        },
+        "root": "/repo"
+      },
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "not_checked": [],
+          "findings": [
+            {
+              "severity": "high",
+              "wp": "WP-03",
+              "file": "src/c.py",
+              "line": 7,
+              "problem": "FIRST",
+              "evidence": "src/c.py:9",
+              "fix": "rename it",
+              "if_skipped": "drift",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers"
+            }
+          ]
+        },
+        {
+          "status": "PASS",
+          "axis": "standards",
+          "findings": [],
+          "not_checked": []
+        }
+      ],
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "security"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "security: src/a.py:generic-api-key"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            ],
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "RuleID: generic-api-key",
+                  "Fingerprint: src/a.py:generic-api-key:12"
+                ]
+              },
+              "ids": [
+                "src/a.py:generic-api-key"
+              ],
+              "by": {
+                "WP-01": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "security"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "security: src/a.py:generic-api-key"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            ],
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "RuleID: generic-api-key",
+                  "Fingerprint: src/a.py:generic-api-key:12"
+                ]
+              },
+              "ids": [
+                "src/a.py:generic-api-key"
+              ],
+              "by": {
+                "WP-01": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {},
+            "phases": [
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            ],
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "RuleID: generic-api-key",
+                  "Fingerprint: src/a.py:generic-api-key:12"
+                ]
+              },
+              "ids": [
+                "lib/z.py:other-rule"
+              ],
+              "by": {}
+            }
+          }
+        }
+      ],
+      "reports": {
+        "implementer": {
+          "WP-01": [
+            {},
+            {
+              "status": "BLOCKED",
+              "blocker": {
+                "missing": "generic-api-key, src/a.py:12: a header's name",
+                "section": "6",
+                "options": [],
+                "in": "design"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "a reason a package gave for its tests is not said of a security finding",
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests",
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "tests"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": []
+              }
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "FAILED src/a.py x"
+                ]
+              },
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            ],
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "RuleID: generic-api-key",
+                  "Fingerprint: src/a.py:generic-api-key:12"
+                ]
+              },
+              "ids": [
+                "src/a.py:generic-api-key"
+              ],
+              "by": {}
+            }
+          }
+        }
+      ],
+      "reports": {
+        "implementer": {
+          "WP-01": [
+            {},
+            {
+              "status": "BLOCKED",
+              "blocker": {
+                "missing": "generic-api-key, src/a.py:12: a header's name",
+                "section": "6",
+                "options": [],
+                "in": "design"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "a new security finding of another package does not send the first one again",
+      "plan": {
+        "owners": {
+          "WP-01": [
+            "src/a.py"
+          ],
+          "WP-02": [
+            "src/b/"
+          ],
+          "WP-03": [
+            "src/c.py"
+          ]
+        },
+        "root": "/repo"
+      },
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "not_checked": [],
+          "findings": [
+            {
+              "severity": "high",
+              "wp": "WP-03",
+              "file": "src/c.py",
+              "line": 7,
+              "problem": "FIRST",
+              "evidence": "src/c.py:9",
+              "fix": "rename it",
+              "if_skipped": "drift",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers"
+            }
+          ]
+        },
+        {
+          "status": "PASS",
+          "axis": "standards",
+          "findings": [],
+          "not_checked": []
+        }
+      ],
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "security"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "security: src/a.py:generic-api-key"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            ],
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "RuleID: generic-api-key",
+                  "Fingerprint: src/a.py:generic-api-key:12"
+                ]
+              },
+              "ids": [
+                "src/a.py:generic-api-key"
+              ],
+              "by": {
+                "WP-01": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "security"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "security: src/a.py:generic-api-key"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            ],
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "RuleID: generic-api-key",
+                  "Fingerprint: src/a.py:generic-api-key:12"
+                ]
+              },
+              "ids": [
+                "src/a.py:generic-api-key"
+              ],
+              "by": {
+                "WP-01": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "security"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "security: src/a.py:generic-api-key"
+                ]
+              },
+              "WP-02": {
+                "phases": [
+                  "security"
+                ],
+                "files": [
+                  "src/b/x.py"
+                ],
+                "acs": []
+              }
+            },
+            "phases": [
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            ],
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "RuleID: generic-api-key",
+                  "Fingerprint: src/a.py:generic-api-key:12"
+                ]
+              },
+              "ids": [
+                "src/a.py:generic-api-key",
+                "src/b/x.py:key"
+              ],
+              "by": {
+                "WP-01": [
+                  "src/a.py:generic-api-key"
+                ],
+                "WP-02": [
+                  "src/b/x.py:key"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "security"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "security: src/a.py:generic-api-key"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            ],
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "RuleID: generic-api-key",
+                  "Fingerprint: src/a.py:generic-api-key:12"
+                ]
+              },
+              "ids": [
+                "src/a.py:generic-api-key"
+              ],
+              "by": {
+                "WP-01": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "reports": {
+        "implementer": {
+          "WP-01": [
+            {},
+            {
+              "status": "BLOCKED",
+              "blocker": {
+                "missing": "generic-api-key, src/a.py:12: a header's name",
+                "section": "6",
+                "options": [],
+                "in": "design"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "a package that cannot settle a security finding still gets its tests fixed",
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests",
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "tests",
+                  "security"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "security: src/a.py:generic-api-key"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "FAILED src/a.py x"
+                ]
+              },
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            ],
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "RuleID: generic-api-key",
+                  "Fingerprint: src/a.py:generic-api-key:12"
+                ]
+              },
+              "ids": [
+                "src/a.py:generic-api-key"
+              ],
+              "by": {
+                "WP-01": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests",
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "tests",
+                  "security"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "security: src/a.py:generic-api-key"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "FAILED src/a.py x"
+                ]
+              },
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            ],
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "RuleID: generic-api-key",
+                  "Fingerprint: src/a.py:generic-api-key:12"
+                ]
+              },
+              "ids": [
+                "src/a.py:generic-api-key"
+              ],
+              "by": {
+                "WP-01": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "security"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "security: src/a.py:generic-api-key"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            ],
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "RuleID: generic-api-key",
+                  "Fingerprint: src/a.py:generic-api-key:12"
+                ]
+              },
+              "ids": [
+                "src/a.py:generic-api-key"
+              ],
+              "by": {
+                "WP-01": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "reports": {
+        "implementer": {
+          "WP-01": [
+            {},
+            {
+              "status": "BLOCKED",
+              "blocker": {
+                "missing": "security: generic-api-key, src/a.py:12: a header's name",
+                "section": "6",
+                "options": [],
+                "in": "design"
+              }
+            },
+            {}
+          ]
+        }
+      }
+    },
+    {
+      "name": "a package blocked by a security phase that gave no answer stops the run",
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "security"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "security: src/a.py:generic-api-key"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "reports": {
+        "implementer": {
+          "WP-01": [
+            {},
+            {
+              "status": "BLOCKED",
+              "blocker": {
+                "missing": "generic-api-key, src/a.py:12: a header's name",
+                "section": "6",
+                "options": [],
+                "in": "design"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "a reason about the tests, beside a security finding, blocks the package as before",
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests",
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "tests",
+                  "security"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "security: src/a.py:generic-api-key"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "FAILED src/a.py x"
+                ]
+              },
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            ],
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "RuleID: generic-api-key",
+                  "Fingerprint: src/a.py:generic-api-key:12"
+                ]
+              },
+              "ids": [
+                "src/a.py:generic-api-key"
+              ],
+              "by": {
+                "WP-01": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests",
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "tests",
+                  "security"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "security: src/a.py:generic-api-key"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "FAILED src/a.py x"
+                ]
+              },
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            ],
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "RuleID: generic-api-key",
+                  "Fingerprint: src/a.py:generic-api-key:12"
+                ]
+              },
+              "ids": [
+                "src/a.py:generic-api-key"
+              ],
+              "by": {
+                "WP-01": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "security"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "security: src/a.py:generic-api-key"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            ],
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "RuleID: generic-api-key",
+                  "Fingerprint: src/a.py:generic-api-key:12"
+                ]
+              },
+              "ids": [
+                "src/a.py:generic-api-key"
+              ],
+              "by": {
+                "WP-01": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "reports": {
+        "implementer": {
+          "WP-01": [
+            {},
+            {
+              "status": "BLOCKED",
+              "blocker": {
+                "missing": "generic-api-key, src/a.py:12: a header's name",
+                "section": "6",
+                "options": [],
+                "in": "design"
+              }
+            },
+            {}
+          ]
+        }
+      }
+    },
+    {
+      "name": "a security finding left behind beside a test QA left red opens the review",
+      "plan": {
+        "owners": {
+          "WP-01": [
+            "src/a.py"
+          ],
+          "WP-02": [
+            "src/b/"
+          ],
+          "WP-03": [
+            "src/c.py"
+          ]
+        },
+        "root": "/repo"
+      },
+      "standards": [
+        {
+          "status": "PASS",
+          "axis": "standards",
+          "findings": [],
+          "not_checked": []
+        }
+      ],
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "security"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "security: src/a.py:generic-api-key"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            ],
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "RuleID: generic-api-key",
+                  "Fingerprint: src/a.py:generic-api-key:12"
+                ]
+              },
+              "ids": [
+                "src/a.py:generic-api-key"
+              ],
+              "by": {
+                "WP-01": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "security"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "security: src/a.py:generic-api-key"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            ],
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "RuleID: generic-api-key",
+                  "Fingerprint: src/a.py:generic-api-key:12"
+                ]
+              },
+              "ids": [
+                "src/a.py:generic-api-key"
+              ],
+              "by": {
+                "WP-01": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests",
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "security"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "security: src/a.py:generic-api-key"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "FAILED qa/test_d1.py::test_d1"
+                ]
+              },
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            ],
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "RuleID: generic-api-key",
+                  "Fingerprint: src/a.py:generic-api-key:12"
+                ]
+              },
+              "ids": [
+                "src/a.py:generic-api-key"
+              ],
+              "by": {
+                "WP-01": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            },
+            "qa_suspects": {
+              "phases": [
+                "tests"
+              ],
+              "files": [
+                "qa/test_d1.py"
+              ],
+              "lines": [
+                "tests: FAILED qa/test_d1.py::test_d1"
+              ]
+            }
+          }
+        }
+      ],
+      "reports": {
+        "implementer": {
+          "WP-01": [
+            {},
+            {
+              "status": "BLOCKED",
+              "blocker": {
+                "missing": "generic-api-key, src/a.py:12: a header's name",
+                "section": "6",
+                "options": [],
+                "in": "design"
+              }
+            },
+            {}
+          ]
+        }
+      },
+      "qa": [
+        {
+          "status": "PASS",
+          "plan": [
+            "contracts"
+          ],
+          "defects": [
+            {
+              "id": "D1",
+              "kind": "implementation",
+              "severity": "low",
+              "wp": "WP-02",
+              "file": "src/b/x.py",
+              "repro": "r",
+              "expected": "e",
+              "actual": "a"
+            }
+          ],
+          "gaps": [],
+          "red_tests": [
+            {
+              "test": "qa/test_d1.py::test_d1",
+              "defect": "D1"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a test-author that keeps the test and writes outside its zone stops the run",
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {},
+            "phases": [
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "pages/pages_test.py"
+                ]
+              }
+            ],
+            "at_suspects": {
+              "phases": [
+                "security"
+              ],
+              "files": [
+                "pages/pages_test.py"
+              ],
+              "lines": [
+                "security: pages/pages_test.py:3 rule=key"
+              ],
+              "old": [
+                "pages/pages_test.py"
+              ]
+            },
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "pages/pages_test.py:3 rule=key"
+                ]
+              },
+              "ids": [
+                "a1"
+              ],
+              "by": {}
+            }
+          }
+        }
+      ],
+      "test_author": [
+        {
+          "status": "DONE",
+          "coverage": [
+            {
+              "ac": "AC-001",
+              "tests": [
+                "test_ac_001"
+              ]
+            }
+          ],
+          "blocker": null
+        },
+        {
+          "status": "BLOCKER",
+          "coverage": [],
+          "blocker": "the key is an example"
+        }
+      ],
+      "gate_fail": [
+        {
+          "prefix": "close-stage acceptance AT=blocker",
+          "exit_code": 3,
+          "output": "OUTSIDE OWNERSHIP (no owner of this stage owns these files):\n  src/a.py\nRESULT: REVIEW"
+        }
+      ]
+    },
+    {
+      "name": "a fix limit of a verification is not pending once one passes",
+      "plan": {
+        "max_fix_cycles": 1
+      },
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "tests"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": []
+              }
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "FAILED src/a.py"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "tests"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": []
+              },
+              "WP-02": {
+                "phases": [
+                  "tests"
+                ],
+                "files": [
+                  "src/b/x.py"
+                ],
+                "acs": []
+              }
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "FAILED src/a.py",
+                  "FAILED src/b/x.py"
+                ]
+              }
+            ]
+          }
+        },
+        null
+      ]
+    },
+    {
+      "name": "scoped until final: a fix limit stays pending when a scoped verification passes",
+      "plan": {
+        "max_fix_cycles": 1,
+        "scoped_until_final": true,
+        "verify_scoped": true
+      },
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "tests"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": []
+              }
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "FAILED src/a.py"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "tests"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": []
+              },
+              "WP-02": {
+                "phases": [
+                  "tests"
+                ],
+                "files": [
+                  "src/b/x.py"
+                ],
+                "acs": []
+              }
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "FAILED src/a.py",
+                  "FAILED src/b/x.py"
+                ]
+              }
+            ]
+          }
+        },
+        null
+      ],
+      "qa": [
+        {
+          "status": "FAIL",
+          "plan": [],
+          "defects": [
+            {
+              "id": "D2",
+              "severity": "high",
+              "wp": null,
+              "kind": "design",
+              "section": "6",
+              "repro": "y"
+            }
+          ],
+          "gaps": []
+        }
+      ]
     }
   ]
 }

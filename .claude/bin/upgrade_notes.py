@@ -4,6 +4,11 @@ from upgrade_notes_old import OLD
 
 NOTES = {
     **OLD,
+    "2.46.4": [
+        "fix: a security finding nobody settles, alone, no longer stops the run: it goes on and ends REVIEW with a "
+        "pending `security finding`. `validate` warns of a secret scanner that would pass whatever the run writes (#365).",
+        "fix: a text the plan quotes from existing code names its line, and test doubles take it there (#364).",
+    ],
     "2.46.3": [
         "fix: a test of an earlier cycle that no package or zone of the plan owns, and that fails at verification, goes "
         "once to the test-author, who may change that file only where the plan changed what it reads. Each change is "

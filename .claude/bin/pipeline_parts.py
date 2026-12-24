@@ -220,6 +220,8 @@ OUTSIDE_ZONE_PROBLEM = "QA wrote files outside its zone: move or delete them, th
 
 
 CHANGED_TEST = "a test of an earlier cycle was changed to match this plan: check what it still tests"
+SECURITY_FIX = ("remove the finding from your files; if it is a false positive, change nothing to silence the scanner: "
+                "answer BLOCKED, with `missing` beginning by `security:`, then the rule, the file and the line")
 NO_REST = "; the phases after the first red one could not be run"
 NO_OWNER = "a verification phase fails and no work package owns the failure (see verification)"
 TIMED_OUT_HINT = ("raise command_timeout_s in .claude/agentic.json, and BASH_MAX_TIMEOUT_MS in .claude/settings.json "
@@ -241,6 +243,19 @@ def open_defects_note(open_):
         return ""
     return "; QA's open defects: " + ", ".join(
         "{} ({})".format(d["id"], d["wp"] if isinstance(d["wp"], str) else "no WP") for d in open_)
+
+
+def about_security(defects, why):
+    """Whether a package's reason is about its security defect: the only one it had, or the answer says so."""
+    asked = [d.get("fix") == SECURITY_FIX for d in defects]
+    return any(asked) and (all(asked) or re.match(r"\W*security\s*:", why, re.I) is not None)
+
+
+def defect_parts(phases):
+    """The phases of a suspect as its defects take them (design 0118): security goes on its own, since a package may fix
+    the rest and be unable to settle that one."""
+    rest = [p for p in phases if p != "security"]
+    return ([rest] if rest or not phases else []) + ([["security"]] if "security" in phases else [])
 
 
 def old_tests_note(v):

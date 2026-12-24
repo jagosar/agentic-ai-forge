@@ -14,6 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import command_log  # noqa: E402
 import old_tests  # noqa: E402
+import security_scan  # noqa: E402
 import path_forms  # noqa: E402
 import compat  # noqa: E402  - the operating-system layer, next to this file
 from reports import (  # noqa: E402
@@ -61,7 +62,6 @@ MAX_TAIL_LINE = 300  # a failure line can be thousands of characters long; the J
 ORPHAN_GRACE_S = 5  # how long the output may stay open after the command ended (and after each attempt to end it)
 ORPHAN_NOTE = "the command ended, but a process it started kept its output open; "
 last_seconds = 0.0  # how long the last run_command took
-
 
 def run_command(cmd, timeout=None, scan=None):
     """Runs a manifest command (a string, or a list of arguments) without a shell. Returns (code, last lines of
@@ -147,7 +147,6 @@ def _end_leftovers(proc, readers):
 
 TESTS_TOKEN = "{tests}"
 
-
 def retry_flaky(manifest, phase, started):
     """The phase after one retry of its failing tests (design 0051, issue 168), or unchanged: only when the manifest
     declares `retry`, the phase failed, its report was read and every failing test's name matches retry["pattern"].
@@ -168,10 +167,10 @@ def retry_flaky(manifest, phase, started):
     for token in template:
         argv += names if token == TESTS_TOKEN else [token]
     code, tail = run_command(argv, timeout=command_log.timeout_for(time.monotonic() - started))
+    tail = security_scan.facts(tail) if phase["name"] == SECURITY_PHASE else tail
     phase = dict(phase, retry={"tests": names, "exit": code, "tail": tail})
     passed = dict(phase, passed=True, flaky=names, status="ok")
     return (dict(passed, verdict="GREEN") if "verdict" in phase else passed) if code == 0 else phase
-
 
 def unowned(manifest, rel, phase):
     """Design 0076 (issue 241): no package owns any failing test: its name, file and message in the report, and the
@@ -179,7 +178,6 @@ def unowned(manifest, rel, phase):
     tests = failed_tests(ROOT / rel) or []
     lines = [str(t.get(k) or "") for t in tests for k in ("name", "file", "message")] + list(phase.get("_scan") or [])
     return not attribute(manifest, lines)
-
 
 def acceptance_argv(manifest, files):
     """The scoped acceptance command for those files, or None: no files_command in the manifest, or no files."""
@@ -354,17 +352,16 @@ PATH_ONLY_PHASES = ("quality", "lint", "security")  # design 0087: their finding
 NO_CUT_PHASES = ("lint", SECURITY_PHASE)  # design 0093: no precondition of the phases after them
 FINDING_PATH_RE = re.compile(r"[\w.-]+(?:/[\w.-]+)*\.[A-Za-z]\w*")
 POSITION_RE = re.compile(r"(\.[A-Za-z]\w*):\d+(?::\d+)?")
-ADVISORY_RE = re.compile(r"\b(?:CVE-\d{4}-\d+|GHSA(?:-\w{4}){3}|RUSTSEC-\d{4}-\d+|GO-\d{4}-\d+|PYSEC-\d{4}-\d+)\b")
 
 def failure_lines(lines, phase=None):
     """The lines of an output that name a failure, normalised, without repeats. Security: the lines that name a file
     or an advisory id, position removed (a moved finding is the same one; design 0055). Lint: a file at a position,
     position removed, or a failure word: a linter's finding has no failure word (design 0093, issue 277)."""
+    if phase == SECURITY_PHASE:
+        return security_scan.failing(lines)
     if phase in NO_CUT_PHASES:
-        named, other = (FINDING_PATH_RE, ADVISORY_RE) if phase == SECURITY_PHASE else (POSITION_RE, FAILURE_LINE_RE)
-        found = {normal_failure(POSITION_RE.sub(r"\1", line)) for line in lines
-                 if named.search(line) or other.search(line)}
-        return sorted(found - {""})
+        return sorted({normal_failure(POSITION_RE.sub(r"\1", line)) for line in lines
+                       if POSITION_RE.search(line) or FAILURE_LINE_RE.search(line)} - {""})
     words = (line for line in lines if FAILURE_LINE_RE.search(line) and not AT_ONLY_RE.match(line))  # 0094: a path
     return sorted({normal_failure(line) for line in words} - {""})
 
@@ -383,6 +380,8 @@ def new_failure_scan(scan, new, phase):
 
 def _is_new(line, new, phase):
     """Whether an output line is one of a phase's new failures, read as failure_lines reads it."""
+    if phase == SECURITY_PHASE:
+        return security_scan.is_new(line, new)
     found = failure_lines([line], phase) if phase in NO_CUT_PHASES else [normal_failure(line)]
     return bool(found) and found[0] in new
 
@@ -516,8 +515,8 @@ def own_lines(manifest, suspects, phase, scan, by_criteria):
                 continue
             mine = entry.setdefault("lines", [])
             text = f"{phase}: {line}"
-            if text not in mine and len(mine) < SUSPECT_MAX_LINES:
-                mine.append(text)
+            if text not in mine and (phase == SECURITY_PHASE or len(mine) < SUSPECT_MAX_LINES):  # first: never cut
+                mine.insert(0 if phase == SECURITY_PHASE else len(mine), text)
 
 # A failure the environment caused, not the code (design 0045): a busy or locked file, no permission.
 ENVIRONMENT_RE = re.compile(r"\b(EBUSY|EACCES|EPERM)\b|being used by another process|resource busy", re.I)
@@ -590,7 +589,6 @@ TRIMMED_TAIL = 3
 TRIMMED_SUSPECT_LINES = 5
 TRIMMED_STRING = 120
 
-
 def _trim_strings(value):
     if isinstance(value, str):
         return value[:TRIMMED_STRING]
@@ -599,7 +597,6 @@ def _trim_strings(value):
     if isinstance(value, dict):
         return {k: _trim_strings(v) for k, v in value.items()}
     return value
-
 
 def _trim_steps(data):
     """The ways to shorten a verify or baseline JSON, mildest first. failing_lines and new_failures are never
@@ -649,7 +646,7 @@ def baseline(manifest):
     for ph in phases:
         scan, _ = ph.pop("_scan", None), ph.pop("_names", None)
         failures = failure_lines(scan, ph.get("name")) if ph.get("passed") is False else None
-        mark = {"lint_form": 2} if ph.get("name") == "lint" else {}  # design 0093: lint lines read by position
+        mark = {"lint_form": 2} if ph.get("name") in NO_CUT_PHASES else {}  # designs 0093, 0118: how lines read
         if failures is not None and ph.get("report") == "read":  # design 0097: every failure a case holds is known
             known = failure_lines(known_lines(ROOT / report_path(manifest, ph["name"])), ph["name"])
             failures, mark = sorted({*failures, *known}), dict(mark, message_form=MESSAGE_FORM)
@@ -713,7 +710,8 @@ def _print_verify(manifest, phases, scoped, tests, acceptance, head=False):
     at_suspects = old_tests.added(manifest, phases, scans, at_suspects, guess)  # design 0117
     preexisting = [p["name"] for p in phases if p.get("status") == "pre-existing failure"]
     ok = not blocking
-    unrun = {"unrun_tests": unrun_tests(manifest, phases)} if ok and not head and not scoped else {}
+    asked = blocking in ([], [SECURITY_PHASE]) and not head and not scoped  # the run may go on (0097, 0118)
+    unrun = {"unrun_tests": unrun_tests(manifest, phases)} if asked else {}
     for p in phases:
         p.pop("_names", None)
     mark = " (scoped)" if scoped else ""
@@ -724,7 +722,8 @@ def _print_verify(manifest, phases, scoped, tests, acceptance, head=False):
                    "zone_suspects": zone_suspects, "qa_suspects": qa_suspects, "at_suspects": at_suspects,
                    "timed_out": [p["name"] for p in phases if p.get("timed_out")],
                    "flaky": [{"phase": p["name"], "tests": p["flaky"]} for p in phases if p.get("flaky")],
-                   "phases": phases, **({"acceptance": "next"} if head else {}), **unrun}, "verify.json")
+                   "phases": phases, **({"acceptance": "next"} if head else {}), **unrun,
+                   **security_scan.found(manifest, phases, scans)}, "verify.json")
     sys.exit(0 if ok else 3)
 
 
@@ -740,6 +739,7 @@ def _classify(ph, base):
     if ph.get("report") == "read" and base.get(ph["name"], {}).get("message_form") != MESSAGE_FORM:
         known = None  # a baseline from before design 0097 kept each case's first line, not its informative one
     found = failure_lines(ph["_scan"], ph["name"])
+    known = security_scan.known(ph["name"], known, base.get(ph["name"], {}).get("lint_form") == 2, found)
     new = [f for f in found if f not in set(known)] if known is not None else []
     if ph["passed"]:
         ph["status"] = "ok"
