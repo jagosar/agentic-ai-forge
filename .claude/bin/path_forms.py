@@ -5,8 +5,11 @@ to the folder it ran in. The readers of a failure look for the whole path a pack
 `whole` first. Deterministic; no model.
 """
 import functools
+import os
 import re
 import subprocess
+
+from pathlib import Path
 
 from core import ROOT, at_entity, owns, qa_entity, source_files, wps
 
@@ -132,3 +135,18 @@ def whole(text, owned=(), files=None):
         return candidates[0] if len(candidates) == 1 else match.group(0)
 
     return PATH_RE.sub(resolve, text)
+
+
+def files_under(entry):
+    """The files under an entry of acceptance.build (a folder ends in /), without .git's. os.walk skips a folder that
+    vanishes meanwhile, as one a build empties."""
+    if not isinstance(entry, str):
+        return []
+    path = ROOT / entry
+    if not entry.endswith("/"):
+        return [path] if path.is_file() else []
+    found = []
+    for folder, names, files in os.walk(path):
+        names[:] = [n for n in names if n != ".git"]
+        found += [Path(folder) / f for f in files if f != ".git"]
+    return found

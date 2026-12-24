@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -94,8 +95,19 @@ def git_tree():
     except (subprocess.CalledProcessError, FileNotFoundError, OSError):
         return None
 
+def note_opening(label):
+    """Tells the builds of the flow that a stage opens (design 0114): `run-wave` opens one too."""
+    try:
+        manifest = load_manifest()
+    except ManifestError:
+        return
+    if (manifest.get("acceptance") or {}).get("build"):
+        import build_output  # here, not above: the hook loads this module
+        build_output.stage_opened(manifest, label)
+
 def snapshot(label):
     STATE.mkdir(parents=True, exist_ok=True)
+    note_opening(label)
     (STATE / f"snapshot-{label}.json").write_text(json.dumps(digest()), encoding="utf-8")
     tree = git_tree()
     if tree:  # what a fix attempt changed is later diffed against this
@@ -209,6 +221,19 @@ def is_build_output(rel):
     except OSError:
         return False
 
+def without_built(changed, after, owners):
+    """`changed` without what a build of the flow left in the files of the package that owns the build, which it lists
+    (design 0114). A file of the stage's own owners stays: it is theirs, whoever wrote it."""
+    if not (STATE / "build.json").exists():
+        return changed
+    import build_output
+    left = build_output.written()
+    built = [p for p in changed if p in left and left[p] == after.get(p)
+             and not any(owns(f, p) for o in owners for f in o["files"])]
+    if built:
+        print(f"Written by the build that acceptance ran: {', '.join(built)}")
+    return [p for p in changed if p not in built]
+
 def check_stage(manifest, label):
     snap_file = STATE / f"snapshot-{label}.json"
     if not snap_file.exists():
@@ -221,6 +246,7 @@ def check_stage(manifest, label):
                      if before.get(p) != after.get(p)
                      and (p in tracked or not (ignored(p, patterns) or is_build_output(p))))
     owners = stage_owners(manifest, label)
+    changed = without_built(changed, after, owners)
     report = {o["id"]: [] for o in owners}
     violations, owned = [], []
     nobodys = ("architecture.md", codemap_path(manifest))
@@ -293,20 +319,30 @@ def plan_hash():
     except OSError:
         return None
 
-def stored_run_files():
-    """The files recorded for this run, or None: nothing recorded, unreadable, or another run's. The same run id
-    keeps them across a revised plan (design 0068); without one, the plan's hash decides."""
+def run_record():
+    """(files, carried) recorded for this run, or None: nothing recorded, unreadable, or another plan's. Kept with the
+    same run id (design 0068), the same hash of the plan, or the same title: a relaunch after an amendment has a new id
+    and a new hash (design 0113, issue 349). `carried`: those an earlier run wrote and this one has not touched."""
     try:
         data = json.loads(RUN_FILES.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(data, dict) or not isinstance(data.get("files"), list):
         return None
+    files, carried = ([f for f in data.get(key) or [] if isinstance(f, str)] for key in ("files", "carried"))
     current = command_log.run_id()
     same_run = current is not None and data.get("run") == current
     if not same_run and data.get("plan") != plan_hash():
-        return None
-    return [f for f in data["files"] if isinstance(f, str)]
+        from pins_scan import plan_title  # here, not above: the hook loads this module, not that one
+        if not data.get("title") or data["title"] != plan_title():
+            return None
+        return files, files
+    return files, carried
+
+def stored_run_files():
+    """The files of run_record, or None."""
+    record = run_record()
+    return record and record[0]
 
 def live_run_files(manifest):
     """The files of the acceptance zone that differ from the snapshot its stage opened with."""
@@ -320,16 +356,20 @@ def live_run_files(manifest):
 
 def run_files(manifest, stored=None):
     """The acceptance files this run created or changed that still exist: the recorded ones and those written since
-    the acceptance stage opened. [] for another plan, so its caller runs the whole command."""
+    the acceptance stage opened, inside the zone the plan has now. [] for another plan, so its caller runs the whole
+    command."""
     stored = stored_run_files() if stored is None else stored
     if stored is None:
         return []
-    return sorted(p for p in set(stored) | set(live_run_files(manifest)) if (ROOT / p).is_file())
+    zone = at_entity(manifest)["files"]
+    kept = {p for p in stored if any(owns(f, p) for f in zone)}
+    return sorted(p for p in kept | set(live_run_files(manifest)) if (ROOT / p).is_file())
 
-def write_run_files(files):
+def write_run_files(files, carried=()):
+    from pins_scan import plan_title
     STATE.mkdir(parents=True, exist_ok=True)
-    RUN_FILES.write_text(json.dumps({"plan": plan_hash(), "run": command_log.run_id(), "files": files}),
-                         encoding="utf-8")
+    RUN_FILES.write_text(json.dumps({"plan": plan_hash(), "title": plan_title(), "run": command_log.run_id(),
+                                     "files": files, "carried": sorted(carried)}), encoding="utf-8")
     remember_tests(files)
 
 def remember_tests(files):
@@ -343,8 +383,9 @@ def remember_tests(files):
 
 def record_run_files(manifest):
     """At the close of the acceptance stage (a repair's close too): the run's files, kept for the gate."""
-    files = run_files(manifest, stored_run_files() or [])
-    write_run_files(files)
+    stored, carried = run_record() or ([], [])
+    files = run_files(manifest, stored)
+    write_run_files(files, set(carried) & set(files) - set(live_run_files(manifest)))
     return files
 
 def show_run(shown, result):
@@ -357,24 +398,38 @@ def show_run(shown, result):
     for line in failing or result["tail"]:
         print("  " + line)
 
+FLOW_BUILDS = "`agentic.py acceptance` builds it"  # design 0114: the end of a stale line, when it does
+
 def newest_file(entries):
     """(mtime, relative path) of the newest file under those entries (a folder ends in /), or None."""
     found = []
-    for entry in (e for e in entries if isinstance(e, str)):
-        path = ROOT / entry
-        files = [f for f in path.rglob("*") if ".git" not in f.relative_to(path).parts] if entry.endswith("/") \
-            else [path]
-        for f in files:
-            try:
-                if f.is_file():
-                    found.append((f.stat().st_mtime, f.relative_to(ROOT).as_posix()))
-            except OSError:
-                continue
+    for f in (f for entry in entries for f in path_forms.files_under(entry)):
+        try:
+            if f.is_file():
+                found.append((f.stat().st_mtime, f.relative_to(ROOT).as_posix()))
+        except OSError:
+            continue
     return max(found) if found else None
+
+def last_build(manifest):
+    """(what the flow's last build says of the output, whether the flow may build it): (None, False) with no record
+    (design 0114, issue 333)."""
+    if not (STATE / "build.json").exists():
+        return None, False
+    import build_output  # here, not above: the hook loads this module
+    return build_output.verdict(manifest), build_output.may_build(manifest)
+
+def being_built():
+    """Whether another package's `acceptance` is building the output now (design 0114)."""
+    if not (STATE / "build.json").exists():
+        return False
+    import build_output
+    return build_output.building()
 
 def stale_build(manifest):
     """Design 0065 (issue 230): the line saying the build output acceptance reads is older than its sources, or
-    None: no acceptance.build (or not a dict of lists), no source file, or an output at least as new."""
+    None: no acceptance.build (or not a dict of lists), no source file, or an output at least as new. A build of the
+    flow counts before the files' times (design 0114)."""
     build = at_entity(manifest).get("build")
     if not isinstance(build, dict) or not all(isinstance(build.get(k), list) for k in ("outputs", "sources")):
         return None
@@ -387,6 +442,14 @@ def stale_build(manifest):
     how = f"run the build ({command}) before acceptance." if not builder else (
         f"{builder['id']} builds it in wave {builder.get('wave')}: packages before that wave need not run acceptance; "
         f"after it, run the build ({command}) before acceptance.")
+    said, mine = last_build(manifest)
+    how = f"{FLOW_BUILDS} and runs." if mine else how
+    if said in ("failed", "old"):
+        why = "the last build of {} by the flow did not end well" if said == "failed" else \
+            "a source changed after the last build of {}"
+        return f"STALE BUILD: {why.format(', '.join(build['outputs']))}; {how}"
+    if said == "current":
+        return None
     if output is None:
         return f"STALE BUILD: no build output in {', '.join(build['outputs'])}; {how}"
     if source[0] > output[0]:
@@ -404,19 +467,37 @@ def build_waits(manifest, owner_id):
     waves = [w.get("wave") for w in (owner, builder)]
     return all(isinstance(w, int) and not isinstance(w, bool) for w in waves) and waves[0] <= waves[1]
 
+def build_refused(manifest, owner_id):
+    """Whether the hook refuses a package or the test-author the build it types: it waits for the builder, or the flow
+    builds the output now and two builds would mix (design 0114)."""
+    writer = owner_id == "AT" or owner_id in wps(manifest)
+    return build_waits(manifest, owner_id) or (writer and last_build(manifest)[1])
+
 def agent_acceptance(manifest, whole=False):
     """`acceptance` without --expect: the run's acceptance tests (the whole command with --all, or when the manifest
     cannot scope it), reused on an unchanged tree. Returns the command's exit code; no ledger line."""
     cmd = at_entity(manifest)["command"]
     if not cmd:
         die("The manifest has no 'acceptance' section.")
+    start = time.monotonic()
     stale = stale_build(manifest)
+    if stale and last_build(manifest)[1]:
+        import build_output
+        code = build_output.refresh(manifest, start)
+        if code == 124:
+            print("BUILD: timed out waiting for another package's build; run it again")
+            return code
+        stale = code and (stale_build(manifest) or stale)
     if stale:
         print(stale)
         return 3
     files = [] if whole else run_files(manifest)
     argv = acceptance_argv(manifest, files)
-    result = command_log.run_logged(manifest, "acceptance", argv or cmd, "agent")
+    result = command_log.run_logged(manifest, "acceptance", argv or cmd, "agent",
+                                    command_log.timeout_for(time.monotonic() - start))
+    if result["code"] and result.get("rebuilt"):
+        import build_output
+        result = build_output.judged_again(manifest, argv or cmd, start) or result
     show_run(command_log.display(argv) if argv else cmd, result)
     if argv:
         print(f"Scope: {len(files)} acceptance file(s) of this run; the whole suite runs at verification.")
@@ -464,7 +545,7 @@ def open_stage(manifest, label, only=None):
     if owners:
         gate_reset(owners)
         if label == "acceptance":
-            write_run_files(stored_run_files() or [])
+            write_run_files(*(run_record() or ([], [])))
         # the snapshot must not pollute the JSON output
         with open(os.devnull, "w", encoding="utf-8") as quiet, contextlib.redirect_stdout(quiet):
             snapshot(label)
@@ -472,6 +553,21 @@ def open_stage(manifest, label, only=None):
     said = {"diffs": diffs, "diffs_base": diff_base()} if owners and diffs else {}  # 0090; 0105: from which commit
     print(json.dumps({"stage": label, "owners": owners, **said}))
     sys.exit(0 if owners else 3)
+
+def judged_files(files):
+    """Those of a red close: an earlier run's file that still fails would hide a new test that already passes."""
+    carried = (run_record() or ([], []))[1]
+    return [f for f in files if f not in carried]
+
+def note_build(manifest, label, ok, new_run):
+    """Design 0114: at the good close of the builder's wave the flow may build its output; at a new run's, not yet."""
+    if not (manifest.get("acceptance") or {}).get("build"):
+        return
+    import build_output
+    if ok and label.isdigit():
+        build_output.wave_closed(manifest, label)
+    elif new_run:
+        build_output.run_started()
 
 def close_stage(manifest, label, items):
     """close-stage L ID=state[@N]... [--expect red|green] [--fix] [--amended]: ownership, states, acceptance and fix
@@ -517,11 +613,13 @@ def close_stage(manifest, label, items):
     files = record_run_files(manifest) if label == "acceptance" else []
     if expect:
         # wave 0 and the test-file repair (--fix, design 0064) run only this run's files; a plain green close, all
+        files = judged_files(files) if expect == "red" else files
         argv = acceptance_argv(manifest, files) if expect == "red" or fix else None
         result = acceptance_result(manifest, expect, argv)
         scope = f" ({len(files)} acceptance file(s) of this run)" if argv else ""
         print(f"ACCEPTANCE ({expect}): {result['verdict']}{scope}")
         ok = ok and result["ok"]
+    note_build(manifest, label, ok, new_run=expect == "red" and not amended)
     if amended:  # design 0091: the rewritten files were judged; the gate goes back to the whole acceptance command
         RUN_FILES.unlink(missing_ok=True)
     gate = gate_line(marks)
@@ -659,16 +757,16 @@ def gate_check(owner_id, status):
         if unchanged_since_stage(manifest, owner_id):  # design 0068: nothing of the package changed since its stage
             return None
         stale = stale_build(manifest)
-        if stale and build_waits(manifest, owner_id):  # design 0074: the builder's wave is not over yet
+        if stale and (build_waits(manifest, owner_id) or being_built()):  # 0074: not the builder's turn yet; 0114
             return None
-        if stale:  # design 0065: the tests would read an old build output
+        if stale and stale_build(manifest):  # 0065: the tests would read an old output; twice: a build ended just now
             gate_denials(lambda d: {**d, owner_id: {"denials": d.get(owner_id, {}).get("denials", 0) + 1,
                                                     "last": [stale]}})
             return [stale]
         argv = acceptance_argv(manifest, run_files(manifest))  # the run's tests; the whole suite is verify's
         result = command_log.run_logged(manifest, "acceptance", argv or cmd, f"gate:{owner_id}", GATE_TIMEOUT_S)
-        if result["code"] == 0 or result["code"] in (124, 126, 127):
-            return None
+        if result["code"] == 0 or result["code"] in (124, 126, 127) or result.get("rebuilt"):
+            return None  # rebuilt: the flow built the output under it (design 0114)
         own = own_failure(manifest, owner_id, result["scan"])
         if not own:
             return None

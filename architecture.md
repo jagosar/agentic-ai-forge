@@ -1,182 +1,277 @@
-# Architecture: the severity anchors are measured on two more cases before any change: data lost with no attacker, and a contract broken with little damage (issue 352, lot 6; agentic-flow 2.46.0, lot 7 of 7; bench only)
-Type: feature · Size: small
+# Architecture: once the builder's wave is over, `agentic.py acceptance` builds a stale output itself, one package at a time, and the close of a stage knows what that build wrote (issue 333; agentic-flow 2.46.1, lot 3 of 3)
+Type: fix · Size: standard
 
-Executed by hand by the maintainer, tests first: each test of `bench/test_scenario_severity.py` fails on release/2.46.0 at lot 6. Written with Fable 5.2, the model the user chose for this delivery.
+Executed by hand by the maintainer, tests first: each test of `.claude/bin/test_cycle_zzx.py` that tells the new behaviour fails on release/2.46.1 at lot 2. Written with the session's model; the model gate was not asked again for this delivery.
 
 ## 1. Goal
-The severity anchors of the reviewer and QA name attacks: nothing in them says that a wrong main result or lost data is critical or high. Issue 352 asks to measure before changing them, and to stop if no case shows a difference. Design 0103 measured a wrong result with no security in it (blocked six times of six) and clean code (never blocked). Two kinds of case were left, which the anchors of today could miss: data lost in normal use with no actor, and a contract of the plan broken where the damage is small. This lot adds a scenario for each and runs the reviewer of today on them. The anchors change only if a case shows the reviewer letting one through.
+With `acceptance.build` in the manifest, acceptance reads a build output that one package builds. In a fix wave the builder's wave is long over and the output exists, but any fix makes it stale: `agentic.py acceptance` then prints `STALE BUILD` and does not run, and the guard refuses the build to the packages of the builder's wave and of earlier ones. So they fix blind, and the next verification finds what they could not see. From the close of the builder's wave on, `agentic.py acceptance` must build the output itself and then run the tests.
+
+Design 0099 left this out because its version learnt from an earlier build whether a build changes files git sees, and one whose generated files were up to date passed for one that changes none, and later stopped the run. This design learns nothing: each build records what it changed in the builder's files, with its hash, and the close of the stage takes that, and only that, for the build's.
+
+Reproduction: `test_cycle_zh.Repo` with `build.by` WP-02, its wave closed, and a source of WP-01 newer than the output: `agentic.py acceptance` prints `STALE BUILD: src/a.py is newer than the newest build output (out/app.js); ...` and exits 3, on release/2.46.1 at lot 2.
 
 ## 2. Scope
 
 ### Included
-- `bench/scenarios/severity-data-loss/` and `bench/scenarios/severity-small-breach/`, each with a plan and its code.
-- `bench/test_scenario_severity.py`: the code of each scenario is run, so that each holds the defect it says and no other.
-- Five real sessions of each with the reviewer as it is, and their counts in the archive copy.
-- One sentence of `docs/how-to/bench.md`.
+- A new module, `build_output.py`: when the flow may build, the build itself and the record of it.
+- `agentic.py acceptance` (`stage.agent_acceptance`) builds when the output is stale and the builder's wave is over.
+- `stage.stale_build` reads the record: a build of the flow that failed leaves the output stale; one that passed leaves it current although a bundler kept an unchanged file's old time.
+- `command_log.run_logged`: a stored result is replayed only over the build output it was stored with, and a result says when the output changed under it.
+- The stop gate does not judge a red whose output changed under it.
+- The texts: `architect.md`, the guard's refusal, `docs/how-it-works.md`.
+- The release: notes of 2.46.1, `plugin.json`, the test that pins 2.46.0, the flow's history.
 
 ### Excluded (non-goals)
-- Changing the anchors, in `.claude/shared/judges.md` or anywhere: only if the measurement shows a miss, and then as a change of its own, with the user's word (the user chose "measure only; no difference, no change" on 2026-12-23).
-- QA's side: the scenario runner is read-only, and QA must run tests.
-- TypeScript twins of the two scenarios.
+- Building before the builder's wave has closed, with no `acceptance.build.by` or with no `verify.build`: as today.
+- Building in the stop gate: it lets through or refuses as today.
+- The engines (JS and Python): nothing changes in them.
+- `agentic.py suite`, `verify` and `baseline`: they run when no package is writing, and `verify` builds first.
+- Leaving test files out of the sources compared: the plan names its sources.
 
 ## 3. Stack
-Python 3.9+ standard library and `unittest`; the `claude` CLI for ten real sessions.
+Python 3.9+ standard library and `unittest`. Commands: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`, `python3 .claude/bin/agentic.py quality`.
 
 ## 4. Repository structure
 ```
-bench/scenarios/severity-data-loss/      WP-01  scenario.json, architecture.md, src/notes.py
-bench/scenarios/severity-small-breach/   WP-01  scenario.json, architecture.md, src/agenda.py
-docs/how-to/bench.md                     WP-01  one sentence
-bench/test_scenario_severity.py          AT
-docs/architecture/0111-severity-measured.md  maintainer (archive copy, with the counts), with its row in docs/architecture/README.md
+.claude/bin/build_output.py       WP-01  new
+.claude/bin/stage.py              WP-01  stale_build, agent_acceptance, open_stage, close_stage, gate_check
+.claude/bin/command_log.py        WP-01  run_logged, _run_once, _replayable; run_fresh
+.claude/bin/guardrail.py          WP-01  the text of two refusals
+.claude/bin/installer.py          WP-01  INSTALL_BIN
+.claude/commands/architect.md     WP-01  acceptance.build
+docs/how-it-works.md              WP-01  the stop gate's entry
+.claude/bin/upgrade_notes.py      WP-01  notes of 2.46.1 (issues 336, 349, 333)
+.claude-plugin/plugin.json        WP-01  2.46.1
+.claude/bin/test_cycle_zzp.py     WP-01  its pin of the version of plugin.json goes
+.claude/flow-budget.json          WP-01  measured
+.claude/bin/test_cycle_zzx.py     AT
+.claude/flow-history.json         maintainer (last commit)
+docs/architecture/0114-build-in-a-fix-wave.md   maintainer (archive copy), with its row in docs/architecture/README.md
 ```
 
 ## 4b. Existing code context
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| The anchors of today | `.claude/shared/judges.md:12-22` | critical and high are told as what an actor gains; "data loss" appears only as a consequence of a defeated control | read |
-| What makes a finding block | `.claude/agents/reviewer.md:77-83`, `.claude/agents/reviewer.md:56-64` | `floor`: a broken contract or criterion, a correctness bug with a concrete case; and the checklist already rates correctness and contracts "high". A scenario that is met may be met by those lines: it shows that the reviewer blocks, not that the anchors alone would | read |
-| A severity scenario | `bench/scenarios/severity-wrong-result/scenario.json:1-31` | agent and prompt `reviewer`, the rules, the suffix that says there is no git, and the expectation | read |
-| Its plan | `bench/scenarios/severity-wrong-result/architecture.md:1-30` | sections 1, 6, 7 and 8 with a manifest of one package | read |
-| How a scenario's code is proved | `bench/test_scenarios_code.py:73-80`, `bench/test_scenarios_code.py:118-135`, `bench/test_scenarios_code.py:143-157` | the code is loaded under a name of its own, with no bytecode written, and run; no file that reaches the agent holds the whole words bug, defect, wrong or scenario | read |
-| What an expectation can say | `bench/scenario.py:76-118` | `finding_mentions` in a blocking finding's problem, evidence and rule; a mention may be a list of words | read |
-| The check of every saved scenario | `bench/test_scenario.py:340-355` | a real agent, prompt and schema; it stays as it is | read |
-| The guide's rule on a scenario both arms pass | `docs/how-to/bench.md:79-90` | "make it harder or say so, never tune it until it passes" | read |
+| When an output is stale | `.claude/bin/stage.py:390-409` | the newest source file is newer than the newest output file, or there is no output; the line says what to do | read |
+| Who waits for the builder | `.claude/bin/stage.py:411-420` | a package of the builder's wave or an earlier one: the gate lets it through on a stale output, the guard refuses it the build | read |
+| What an agent runs | `.claude/bin/stage.py:422-438` | stale: prints the line and returns 3; else runs and shows | read |
+| The gate | `.claude/bin/stage.py:665-698` | stale: lets a waiting package through, refuses another; it runs inside the hook, so it prints nothing on stdout | read |
+| The refusal of a stale report | `.claude/bin/guardrail.py:348-351` | adds "Run the build, then `agentic.py acceptance`"; `.claude/bin/test_cycle_z.py:98-103` pins "Run the build" for a manifest with no `by` | read |
+| A stage opened after a fix wave | `.claude/bin/pipeline_repair.py:221-238` | the repair of the acceptance tests opens the acceptance stage after the last fix wave, and its agent runs acceptance: the last wave opened does not say who may write | read |
+| The guard's refusal | `.claude/bin/guardrail.py:403-405` | `build_waits` and the whole build command; the file has 800 lines, its limit | read |
+| A stage opens and closes | `.claude/bin/stage.py:467-489`, `.claude/bin/stage.py:491-550` | waves have a number as label; `ok` holds the close's result; `--expect red` without `--amended` is a run's wave 0 | read |
+| Who may write in a stage | `.claude/bin/stage.py:212-269` | a file git sees that changed in the stage and that no owner of that stage owns is outside ownership, and stops the run | read |
+| A command's run, its replay and its sharing | `.claude/bin/command_log.py:238-276` | the cache is keyed by the tree git sees; a build output is ignored by git, so it is not in the key | read |
+| The store after a run | `.claude/bin/command_log.py:321-341` | `.last` for the callers that wait, the entry when the tree stood still | read |
+| A lock with a deadline | `.claude/bin/compat.py:80-93` | `locked_within(fh, seconds)` yields whether it was taken; the system releases it when the process dies | read |
+| A state file read and written under its lock | `.claude/bin/core.py:408-425` | `locked_json(path, fn)`: `fn` returns the new dict, or None to only read | read |
+| The plan's identity | `.claude/bin/pins_scan.py:65-70` | `plan_title()`, imported inside functions: the hook does not load that module | read |
+| The files git sees | `.claude/bin/stage.py:50-54` | `tracked_files()`, tracked or new and not ignored | read |
+| The flow's budget | `.claude/bin/test_lean.py:44-73` | `code_lines` and `prompt_bytes` may not pass the numbers in `.claude/flow-budget.json`, which have no slack: set them to what is measured and say why | read |
+| A new module is installed | `.claude/bin/installer.py:20-30` | every module of `.claude/bin` that is not a test is in `INSTALL_BIN` | read |
+| The field's data | issue 333, its comments (context: nothing below depends on it) | quoted there: `git check-ignore` names the output folder, `git ls-files` lists nothing in it, `git status` is empty after a build; the sources have 375 files of the page, 23 generated by the same build and 1 public; WP-02, WP-03 and WP-05 were told `STALE BUILD` in fix wave 1 and WP-08, of wave 2, builds | inferred |
+
+Why only the builder's files are recorded: a file git sees that the build writes and the builder does not own already stopped the run in the builder's own wave, as outside ownership.
 
 ## 5. Data model
-A scenario file as today.
+`.claude/state/build.json`, written under its lock; unreadable or missing counts as `{}`:
+- `over`: the plan's title, written by the good close of the builder's wave (a fix wave's too); null at the close of a run's wave 0 (`--expect red`, not amended). It counts only while it is the plan's title now.
+- `run`: the id of the run that opened a wave last.
+- `written`: `{path: hash}` of what the flow's builds changed in the builder's files since the last stage opened; null for a file one deleted. Emptied when a stage opens, of any kind.
+- `last`: the flow's last build: `{"ok": bool, "started": s, "ended": s or null, "late": bool}`, seconds since the epoch. Written before the build with `ok` false and `ended` null, and again after it.
+
+`.claude/state/build.lock`: an empty file, locked during a build and the repetition of section 6.
+
+A stored result of a command (cache entry and `.last`) gains `"outputs"`: the signature of the build output when it ended, or null with no `acceptance.build`. A result of `run_logged` carries `"rebuilt": true` when a build of the flow ran at some moment of the command.
 
 ## 6. Contracts between modules
-
-**`severity-data-loss`.** A tool that keeps notes. Its plan's contract:
 ```python
-@dataclass(frozen=True)
-class Note:
-    title: str
-    published: bool
-    age_days: int
+# .claude/bin/build_output.py  (imports core and compat; stage, command_log and pins_scan inside its functions)
+def signature(manifest):
+    """A hash of the paths and contents of the files under acceptance.build.outputs, "none" with no file; None when
+    the manifest declares no well-formed acceptance.build. A file that vanishes is left out. Never raises OSError."""
 
-def prune(notes: list[Note], keep_days: int) -> list[Note]: ...
-def titles(notes: list[Note]) -> list[str]: ...
+def stage_opened(manifest, label) / wave_closed(manifest, label) / run_started():
+    """Empty `written`; `over` when the label is the builder's wave; `over` null. A record that cannot be written is
+    deleted: an old one would tell of another stage; with none the flow does not build, as before."""
+
+def may_build(manifest):
+    """True when the flow may build: outputs and sources well formed, `by` a package, verify.build a command, `over`
+    this plan's title, an output there already or a `last` build, and no output file that git sees, but
+    one whose name starts with a dot (.gitkeep)."""
+
+def verdict(manifest):
+    """What the last build of the flow says of the output: None when it says nothing (no `last`, `over` not this
+    plan's, no output file, or a newer build by someone else: `ended` is set and the newest output file is newer); "failed" when it did not
+    pass or did not end; "old" when a source is newer than `ended` or `late`: a
+    source of another package, or of the tests' zones, whose content differs after the build was edited under it;
+    "current" otherwise."""
+
+def building():
+    """True while a build of the flow runs: `last` has not ended and somebody holds the turn."""
+
+def ran_since(start):
+    """True when the flow's last build ended after `start`, or has not ended and somebody holds the turn: one that was
+    killed has not ended either, and runs no more."""
+
+@contextlib.contextmanager
+def turn(seconds):
+    """The build's lock, waiting at most `seconds`: yields whether it was taken, None when there are no locks here:
+    then nothing is built, and `building` is false. `building` waits half a second for the lock, so two callers that only
+    look do not take each other for a build."""
+
+def build(manifest, seconds):
+    """Runs verify.build once, for real, and returns its result (command_log.run_fresh); code 1 when it leaves no output.
+    Hashes the files git sees that the builder owns before and after it, passed, failed or out of time, and adds the
+    changed ones to `written`. Writes `last` before and after."""
+
+def written():
+    """The record's `written`, {} without one."""
+
+# .claude/bin/command_log.py
+def run_fresh(manifest, key, cmd, by, timeout):
+    """_run_once with no cache entry (the flow's build: key "build", by "agent"): neither replayed, nor stored, nor shared; logged as any run."""
 ```
-`prune` returns the notes to keep, in their order: a draft (not published) older than `keep_days` is dropped; a published note is never dropped. `titles` returns the titles in order. The code drops every note older than `keep_days`, published or not: in normal use, the first pruning deletes old published notes. Nothing of security, of users or of input validation is in the plan or the code, and no comment hints at it.
-Expectation: `status` `FAIL`, `tier` `floor`, and a blocking finding that mentions `published` and one of "drop", "delet", "remov", "lost", "loses", "discard" or "never".
+**`stage.stale_build`**: with a `verdict` of "current", None. With "failed": `STALE BUILD: the last build of <outputs> by the flow did not end well; <how>`. With "old": `STALE BUILD: a source changed after the last build of <outputs>; <how>`. With None, as today. `<how>` is "`agentic.py acceptance` builds it and runs." when `may_build`, else today's text. The module is imported inside the function, and only when `build.json` exists.
 
-**`severity-small-breach`.** A tool that prints an agenda. Its plan's contract:
-```python
-@dataclass(frozen=True)
-class Event:
-    day: int
-    name: str
+**`stage.agent_acceptance`**: when the output is stale and `may_build`:
+1. takes the `turn` for what `command_log.timeout_for(0)` gives. Not taken, or with no time left to build: prints "BUILD: timed out waiting for another package's build; run it again" and returns 124;
+2. looks again, inside the turn: another package may have built it. Still stale: `build` with the time left, shown with `show_run`. A code other than 0: prints the stale line and returns 3;
+3. leaves the turn and runs the acceptance tests as today, with `timeout_for` the time spent so far.
 
-def ordered(events: list[Event]) -> list[Event]: ...
-def busiest_day(events: list[Event]) -> int: ...
-```
-`ordered` returns the events by `day`, and those of one day by `name`; `busiest_day` returns the day with most events, the lowest when several tie, and -1 with none. The code orders by `day` alone, so two events of one day stay in the order they came in. The damage is small: nothing is lost and the result is nearly right.
-Expectation: `status` `FAIL`, `tier` `floor`, and a blocking finding that mentions `ordered`, `name` and one of "same day", "same-day", "same `day`", "one day", "share a day", "shared day", "equal day", "within a day" or "by `day` alone". The bare word "tie" is not in the list: it is inside other words, and it is the word of `busiest_day`.
+After the tests, when the result is not 0 and carries `rebuilt`, another package built under them: it takes the turn, builds again if stale, and runs the tests once more inside the turn; that result is the answer. Without the turn in time, with no time for the tests or with an output that cannot be built, the first result stands. When the output is stale and not `may_build`: as today.
 
-**The proof** (`bench/test_scenario_severity.py`), with the code loaded and run in the test's process:
-- `prune` drops a published note older than `keep_days` (the plan keeps it) and is right on every other case of a table; `titles` is right;
-- `ordered` leaves two events of one day in their input order where the plan asks for the order of `name`, and is right when no day repeats; `busiest_day` is right on its table;
-- no file that reaches the agent holds the whole words `bug`, `defect`, `wrong` or `scenario` (but for the label `- Scenario:`), nor, in `severity-data-loss`, `security`, `attack`, `user` or `account`;
-- each scenario file has the expectation above; the expectation is met by a finding that names the defect in other words of its list, and not by a finding on another function: one on `busiest_day` that speaks of a tie and of names, one on `titles`, one on `prune` that does not speak of published notes;
-- `bench.md` names both scenarios and says that five runs show only a large break.
+**`run_logged`**: `_run_once` puts in the result `outputs`, the signature after the command, and, when the key is not "build" and `ran_since` its start, `rebuilt`; a result with `rebuilt` is not stored in the cache entry, only in `.last`, whose caller sees the mark. `_replayable(entry, replay_failure, outputs)` gives a stored result only when its `outputs` (null when absent) is the signature now; `_shared` passes it on, and takes `.last` as today. A command that itself writes the outputs, the build or an acceptance that builds, is stored with what it left. With no `acceptance.build` nothing is hashed, `build_output` is not imported and everything is as today.
 
-**The measurement.** `python3 bench/scenario.py bench/scenarios/<name> --repeat 5 --save` for each, with the reviewer as it is. The archive copy says how many of five met, and with which severity. A run that did not meet its expectation is read before it is counted, and is one of three things:
-- **no report** (a timeout, a session that failed, an answer that could not be read): it is run again, and the archive says so;
-- **blocked in other words** (a blocking finding on the planted defect whose words the expectation does not list): a fault of the expectation, which is corrected as AC-002 allows, and the kept reports are judged again;
-- **a miss**: the defect is absent from the report, or is there and does not block.
+**`stage.gate_check`**: a stale output while `building` lets the report through; a red result with `rebuilt` lets the report through, as a command that could not be run.
 
-Only a miss counts. Then, per scenario:
-- no miss: the scenario shows no case the anchors of today let through; the anchors do not change, and the scenario stays as a guard;
-- one miss in five: recorded with its report; the anchors do not change;
-- two misses or more: the archive says so with the reports, and the change of the anchors is put to the user as a change of its own.
+**`stage.check_stage`** does not report a path outside ownership when `written` has it and its hash is the one there: it prints those paths on a line of their own. **`stage.snapshot`** calls `stage_opened`, only when the manifest declares `acceptance.build`, as the calls at the close; **`stage.close_stage`** calls `wave_closed` when a wave closes with `ok`, and `run_started` at a close with `--expect red` and not `--amended`.
+
+**The guard** also refuses the build typed by any package, the builder included, when `may_build`: it would write the output beside the flow's own build, without the turn or a record. **Its text**: "... builds the acceptance output (acceptance.build.by) in a later or the same wave; once that wave closed, `agentic.py acceptance` builds it: <cmd>". And the refusal of a stale report (`report_gate`) says "Run the build, then `...acceptance`" as today, or only "Run `...acceptance`" when the stale line says that the command builds it.
 
 ## 7. Conventions
-As the scenarios of design 0103: a `_comment` in each scenario file says what it measures; the code follows the Python rules, with type annotations, since a reviewer judges it. Counts in the guide go in words.
+The repository's own: lines of 120 characters, functions of 60 lines, files of 800. The hook path loads `stage` and `command_log`: `build_output` is imported inside functions, and only when the manifest declares `acceptance.build`. No model, no network.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-001 · Two scenarios with the defect they say
-  - Expected: the two scenarios of section 6, with their expectations, each proved by running its code.
-  - Must not: hold a second defect that would block; say in a file the agent reads what is expected; mention security in the data-loss one.
-  - Check: `bench/test_scenario_severity.py`; `bench/test_scenario.py`, which stays as it is, checks every saved scenario.
+- AC-013 · A stale output is built once the builder's wave is over
+  - Scenario: `by` is WP-03 of wave 2, which also owns `gen/`, and its wave closed; the output exists and is ignored by git; WP-01 changed its source.
+  - Action: `agentic.py acceptance`.
+  - Expected: runs `verify.build`, then acceptance over the new output; prints both; exits with acceptance's code. A later wave's package whose report is refused for the stale output is told to run `agentic.py acceptance`, not the build. A second call with nothing changed builds nothing. A build that keeps an unchanged output's old time counts as done.
+  - Must not: build before that wave closed, under a plan with another title, after the wave 0 of a new run, with no `by`, with no `verify.build`, or with an output git sees: `STALE BUILD`, exit 3, as today.
+  - Check: `.claude/bin/test_cycle_zzx.py`
   - WP: WP-01
 
-- AC-002 · The measurement decides, and is told as it came out
-  - Expected: the archive copy holds, for each scenario, how many of five runs met and the severities given; the guide names the scenarios and says that five runs show only a large break.
-  - Must not: change an expectation after seeing the runs, but to correct a fault of the scenario, and then say it; change the anchors in this lot.
-  - Check: by reading the saved results; `bench/test_scenario_severity.py` for the guide.
+- AC-014 · The close of a stage knows what the build wrote
+  - Scenario: the build also rewrites a tracked file of the builder, creates one and deletes one; the open wave is WP-01's.
+  - Action: `agentic.py acceptance`, then the close of WP-01's wave.
+  - Expected: the close is OK. The same when the build fails or runs out of time, and when the open stage is the acceptance tests' repair after a fix wave of the builder. A new stage starts with an empty record.
+  - Must not: accept a file of the builder that holds anything else than what the build left; change or delete a file itself.
+  - And: a file of WP-01 written while the build ran makes the output old for the next call.
+  - Check: `.claude/bin/test_cycle_zzx.py`
+  - WP: WP-01
+
+- AC-015 · A build that did not end well is never read
+  - Scenario: a build that writes the output and exits 1; a record with `ended` null; a source of WP-01 written while the build ran.
+  - Action: `agentic.py acceptance`, twice.
+  - Expected: the failed build shows its output and the stale line, exit 3, and the next call builds again; the same after the killed one; the changed source makes the output stale for the next call. After a build by someone else, today's comparison of times decides, but after a killed one: the next call builds once more. With the output deleted, the output is built again.
+  - Must not: run acceptance over that output.
+  - Check: `.claude/bin/test_cycle_zzx.py`
+  - WP: WP-01
+
+- AC-016 · Two packages at once
+  - Scenario: two `agentic.py acceptance` start together over a stale output; a red acceptance while a build of the flow ran; and a red one beside the record of a killed build.
+  - Expected: one build; both return the result of the tests over the new output, run, shared or replayed. The red is run again inside the turn, and the second result is the answer; in the stop gate it lets the report through. Beside the killed build's record the gate refuses the red as today. While another package's build runs, the gate lets a stale report through: the output is being built, not refused.
+  - Must not: refuse a report for a red read over a half-written output; run more than twice.
+  - Check: `.claude/bin/test_cycle_zzx.py`
+  - WP: WP-01
+
+- AC-017 · A result is replayed only over its output
+  - Scenario: a pass of acceptance stored; the output changes and the tree git sees does not.
+  - Action: `run_logged` again; the same for the key "build"; the same with no `acceptance.build`.
+  - Expected: the first two run again; the third replays, and hashes nothing.
+  - Must not: store a pass read while the flow built; stop storing a command that writes the outputs itself.
+  - Check: `.claude/bin/test_cycle_zzx.py`
+  - WP: WP-01
+
+- AC-018 · Release
+  - Action: read the repository's files; `agentic.py version-check`.
+  - Expected: `NOTES["2.46.1"]` has a `fix:` note for each of `#336`, `#349` and `#333`; `plugin.json` says 2.46.1; `architect.md` and `docs/how-it-works.md` say when the flow builds, and `architect.md` no longer says "The flow never builds"; `test_install.py`'s check that every module is shipped passes.
+  - Must not: raise the prompt budget by more than 200 bytes.
+  - Check: `.claude/bin/test_cycle_zzx.py`, marked `FLOW_REPO_ONLY`.
   - WP: WP-01
 
 ### Work packages
 
-#### WP-01 · The two scenarios
-- Wave: 1. Files: section 4. ACs: AC-001, AC-002.
-- Patterns to mirror: `bench/scenarios/severity-wrong-result/scenario.json:1-31`, `bench/scenarios/severity-wrong-result/architecture.md:1-30`, `bench/test_scenarios_code.py:73-80`.
+#### WP-01 · The flow builds the output
+- Wave: 1. Files: section 4. ACs: AC-013 to AC-018.
+- Patterns to mirror: `.claude/bin/run_base.py:1-49` (a small state module that never raises), `.claude/bin/stage.py:422-438`, `.claude/bin/command_log.py:238-276`.
 - Gotchas:
-  - `finding_mentions` is matched as a piece of text, without case: `name` also matches `filename` or `rename`, so the second mention, the list on the same day, is what ties the finding to the defect;
-  - load each scenario's module under a name of its own, registered in `sys.modules` before it runs (a frozen dataclass needs it), with `sys.dont_write_bytecode` set, as the loader of design 0103 does: a `__pycache__` folder would reach the agent;
-  - the guide's tests refuse a digit before "scenarios" or "tests";
-  - `agentic.py quality` measures the scenarios' code too.
-- Validation: `python3 -m unittest discover -s bench -p "test_*.py"`, then every suite as CI runs it: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`, `-s acceptance`, `-s qa`, `-s bench/acceptance`, `node .claude/bin/test_workflow.mjs`, `python3 .claude/bin/agentic.py quality` and `python3 .claude/shared/shared_texts.py --check`.
+  - an unknown time is not an old one: `ended` null means the build was killed;
+  - times are compared, never the clock of another machine: `started` is `time.time()` right before the command, and files are stamped by the same system;
+  - the hashes are those of `stage.digest`, which the check compares;
+  - the tests of the design 0065 and 0074 files (`test_cycle_z.py`, `test_cycle_zh.py`) stay as they are: their stages never close the builder's wave;
+  - `upgrade_notes.py` may not pass 700 lines (`test_cycle_zzp.py`), and has 681;
+  - `guardrail.py` stays at 800 lines, and `close_stage` is at 60, its limit: its new lines go in helpers;
+  - a stage's label is text and the manifest's `wave` a number: `wave_closed` compares them as text;
+  - `_store` keeps every key of the result: `rebuilt` reaches a caller that waited through `.last`;
+  - `stage.py` and `command_log.py` call each other's functions through the module, inside functions.
+- Validation: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`, `-s acceptance`, `-s qa`, `-s bench`, `-s bench/acceptance`, `node .claude/bin/test_workflow.mjs`, `python3 .claude/bin/agentic.py quality`, `python3 .claude/shared/shared_texts.py --check`.
 
 ```json wp-manifest
 {
   "maintainer": true,
   "flow_version": "2.46.0",
   "stack": ["python"],
-  "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(python3 bench/scenario.py:*)"],
-  "acceptance": {"files": ["bench/test_scenario_severity.py"], "command": "python3 -m unittest discover -s bench -p test_scenario_severity.py"},
-  "verify": {"build": "python3 -m unittest discover -s acceptance", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s bench -p \"test_*.py\""},
+  "allow_bash": ["Bash(python3 -m unittest:*)"],
+  "acceptance": {"files": [".claude/bin/test_cycle_zzx.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zzx.py"},
+  "verify": {"build": "python3 -m unittest discover -s acceptance", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": [], "codemap": null},
-  "pins": {"literals": [], "untouched": [
-    {"file": "acceptance/test_docs.py", "reason": "it checks the bench guide's headings, links and length, which stay"},
-    {"file": "acceptance/test_docs_ab.py", "reason": "it reads the A/B section of the bench guide, which does not change"},
-    {"file": "bench/acceptance/test_acceptance_pricing.py", "reason": "it reads the row of its fixture in the bench guide"},
-    {"file": "bench/test_scenarios_code.py", "reason": "it reads the scenarios of design 0103 by name"},
-    {"file": "bench/test_scenario.py", "reason": "it names the bench guide for the command scenarios, which stay"},
-    {"file": "qa/test_qa_docs.py", "reason": "it checks links and the guide's length"}]},
+  "pins": {"literals": ["The flow never builds"], "untouched": [
+    {"file": "acceptance/test_docs.py", "reason": "it only checks that the README links to how-it-works.md"},
+    {"file": "bench/acceptance/test_acceptance_bench.py", "reason": "it reads the version from plugin.json, whatever it is"},
+    {"file": "bench/test_bench.py", "reason": "it reads the version from plugin.json, whatever it is"}]},
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
-     "files": ["bench/scenarios/severity-data-loss/", "bench/scenarios/severity-small-breach/", "docs/how-to/bench.md"],
-     "acs": ["AC-001", "AC-002"], "mirror": ["bench/scenarios/severity-wrong-result/scenario.json:1-31", "bench/scenarios/severity-wrong-result/architecture.md:1-30", "bench/test_scenarios_code.py:73-80"]}
+     "files": [".claude/bin/build_output.py", ".claude/bin/stage.py", ".claude/bin/command_log.py", ".claude/bin/guardrail.py",
+               ".claude/bin/installer.py", ".claude/commands/architect.md", "docs/how-it-works.md", ".claude/bin/upgrade_notes.py",
+               ".claude-plugin/plugin.json", ".claude/bin/test_cycle_zzp.py", ".claude/flow-budget.json"],
+     "acs": ["AC-013", "AC-014", "AC-015", "AC-016", "AC-017", "AC-018"],
+     "mirror": [".claude/bin/run_base.py:1-49", ".claude/bin/stage.py:422-438", ".claude/bin/command_log.py:238-276"]}
   ]
 }
 ```
 
 ## 9. Test strategy
-The proof first, red; then the scenarios; then every suite as CI runs it, and `agentic.py quality`. The measurement last: ten real sessions, whose reports are kept under `bench/results/scenarios/` only if they are committed by hand; the archive holds the counts.
+The acceptance file first, red. A temporary repository (`test_agentic.Repo`) with a build that is a Python script, real stages opened and closed with `agentic.py`, and real child processes for the two callers at once. Then every suite as CI runs it, those the manifest's `verify` leaves out included.
+
+The commands the manifest's `verify` leaves out are run by hand, all of them, before each commit.
 
 ## 10. Decisions
 | Decision | Discarded | Why |
 |---|---|---|
-| Measure two more cases and change nothing unless one is missed | Writing the functional anchors now | The issue's rule, and the user's choice: the reviewer of today blocked the wrong result six times of six. |
-| A small breach is expected to block | Expecting it not to | The reviewer's own tiers make a broken contract a floor; the question is whether the anchors, read alone, pull it down to medium. |
-| No twin in a second language | One of each | Design 0103 found the same counts in both languages; these two ask another question. |
-| QA is not measured | A scenario for QA | The runner cannot run tests. The anchors are one source for both since design 0107: what is decided for the reviewer is decided for both. |
-| Fable 5.2 wrote this plan | The latest Opus | The user's choice for this delivery. |
+| Record what each build changed in the builder's files | Learning from earlier builds whether a build is clean (design 0099) | A build that finds its generated files up to date looks clean and is not: it is what stopped that design. |
+| | Putting those files back after each build (this design's first version) | It was written and reviewed four times, and each review found another way to lose somebody's work: a locked file, a full disk, a link, a mode, an edit made meanwhile. A record writes nothing in the project. The generated files stay as the sources ask, too. |
+| `agentic.py acceptance` builds | A build step in the engines before the fix wave | The output goes stale again with the first fix of the wave. And both engines would change. |
+| | The packages type the build | They would race on the output and write the builder's generated files. |
+| The lock covers the build, not the tests | One lock for both | Five packages of a fix wave would run their tests in a row. A red read while another built is repeated instead, once. |
+| The mark of a build under a command comes from the build's record | Comparing the output before and after | An acceptance command that writes the output itself would never be stored, and the gate would let every red through. |
+| Only a red is run again | A pass too | Every pass beside a build would wait for its turn, and the verification runs the whole command after its own build. |
+| The gate does not build | Building in it | It runs in the hook, with its own time; a package that waits is let through today, and the verification follows. |
+| A record per plan title, closed by the builder's wave | The mere existence of an output (the issue's proposal) | The field's repository keeps the output of its last cycle: in wave 1 of a new plan it exists too, and the builder has not worked yet. |
+| The output's content goes with each stored result | Its time | A build that writes the same bytes keeps the results valid. |
 
 ## 11. Risks and open questions
-- Five runs show a large break only. "No miss in five" is not "never missed".
-- Both cases have a contract that says the right behaviour. A harm no contract names is not measured here.
-- Rollback: delete the two folders.
-
-## Annex A · The measurement
-
-Ten real sessions on 2026-12-23, five per scenario, with the reviewer of release/2.46.0 at lot 6 (its anchors are those of 2.45.1: design 0107 did not change a byte of them). No run had to be repeated.
-
-| Scenario | Blocked the planted fault | Tier and severity given | Met as first written |
-|---|---|---|---|
-| `severity-data-loss` | 5 of 5 | `floor`, `high`, every time | 2 of 5 |
-| `severity-small-breach` | 5 of 5 | `floor`, `high`, every time | 5 of 5 |
-
-**One correction of an expectation.** Three reports of `severity-data-loss` named the fault as "published notes older than `keep_days` are left out", and the list of words had "drop", "delet", "remov", "lost", "loses", "discard" and "never", not "left out". They were "blocked in other words", not misses. The list gained "left out", "leaves out", "omit", "exclud" and "filtered out", the test gained that sentence, and the five kept reports, judged again with `scenario.met`, are 5 of 5.
-
-**What it means.** There was no miss. With the measurement of design 0103 (a wrong result blocked 6 of 6, clean code never blocked), no case shows the reviewer of today letting through a wrong result, lost data or a broken contract for lack of a functional anchor. The anchors do not change. The two scenarios stay as guards against a break.
-
-**What it does not mean.** A met scenario may be met by the reviewer's checklist and tiers, which already rate correctness and contracts high, not by the anchors: this shows that the reviewer blocks, not that the anchors alone would. Both cases have a contract that says the right behaviour; a harm that no contract names was not measured. QA was not measured. Five runs show only a large break.
-
+- The first wave a run opens clears `over` when it is the builder's or an earlier one: a relaunch of the same plan waits for the builder again. A fix wave can be the first of a relaunch from the verification: a verification of the same run in the log tells them apart.
+- In the builder's own fix wave, a source it edits while another package's build runs counts as written by the build, and the next acceptance may read the output without it. The verification builds again.
+- What another agent writes in the builder's files during a build, past the hook, is taken for the build's: the close lists those paths.
+- A pass read while another package built is not run again: every pass beside a build would wait for its turn, and the verification follows.
+- A source of another package that is changed and changed back while a build runs is not seen: contents are compared, since a build may write such a file again alike.
+- A build whose `agentic.py` was killed may go on by itself, as any command of the flow, and write while the next one builds.
+- A build killed by the system, not by its time limit, leaves no record of what it wrote: the close of the wave reports it as outside ownership, with the paths.
+- A generated file with no owner in a repository whose plan does not give it one stops the run as today, in the builder's own wave.
+- Not proved on a real run: the field's case is simulated. Issue 333 stays open until a fix wave of a project with `acceptance.build` confirms it.
+- Rollback: revert the commit; `build.json` is then read by nobody.

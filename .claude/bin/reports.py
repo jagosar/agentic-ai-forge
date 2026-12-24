@@ -167,6 +167,15 @@ def all_names(path):
     return [x.get("name") or "" for x in root.iter() if x.tag in ("test-suite", "test-case")]
 
 
+def has_cases(path):
+    """Whether a report holds a test case, passed or not: Pester writes one with suites only when no file loaded. None
+    when there is one that cannot be read; False with no report."""
+    root = _root(path)
+    if root is None:
+        return None if Path(path).is_file() else False
+    return any(x.tag in ("testcase", "test-case") for x in root.iter())
+
+
 def failed_tests(path):
     """The failing tests of a JUnit or NUnit 2/3 report: [{"name", "file", "message"}], [] when it parsed and nothing
     failed. None when the file is missing, larger than MAX_REPORT_BYTES, unreadable, not XML, or neither format."""

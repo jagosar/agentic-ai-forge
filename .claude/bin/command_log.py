@@ -5,6 +5,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -17,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compat  # noqa: E402
 from core import GATE_TIMEOUT_S, ROOT, RUN_ID, STATE, at_entity, die, load_config  # noqa: E402
 from reports import clear_report  # noqa: E402
-from unrun_scan import ran_names  # noqa: E402
+from unrun_scan import ran_any, ran_names  # noqa: E402
 
 COMMAND_LOG = STATE / "commands.jsonl"
 CACHE_DIR = STATE / "cache"
@@ -37,6 +38,23 @@ NO_TIME_LEFT = "timed out after 0 s: no time left in this Bash call"
 SHARED_BY = "agent"  # who waits for a run already going (design 0098): a stop gate must keep its whole time
 VERIFIED_BY = ("verify", "baseline")
 WAITED_OUT = "timed out waiting for the same command, already running on this tree"
+# What PowerShell prints when the execution policy refuses a script; its sentence is translated, these are not (0112).
+POLICY_RE = re.compile(r"\bPSSecurityException\b|\bFullyQualifiedErrorId\s*:\s*UnauthorizedAccess\b"
+                       r"|\babout_Execution_Policies\b")
+POLICY_REFUSED = ("PowerShell's execution policy refused a script, so the command did not complete. An agent never "
+                  "changes that policy: a person allows scripts for their user (Set-ExecutionPolicy -Scope CurrentUser "
+                  "RemoteSigned).")
+# The user's profile is refused at every start of PowerShell, and the command runs all the same.
+SCRIPT_RE = re.compile(r"[^\\/\"':]+\.ps[md]?1")
+PROFILE_RE = re.compile(r"(?:microsoft\.\w+_)?profile\.ps1")
+COLOUR_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+POLICY_BLOCK_LINES = 12  # what one error takes, its wrapped lines included
+# A runner that counted a test did run: the text came from a test. Pester's "Container failed: 1" counts files, "Passed:
+# 0" counts nothing, and a count of errors, files or a bare total may be any tool's.
+TESTS_RAN_RE = re.compile(r"(?i)(?<![\w.@-])[1-9]\d*\s+(?:passed|passing|failed|failing|failures?)\b"
+                          r"|\bran\s+[1-9]\d*\s+tests?\b"
+                          r"|(?<!container )\b(?:tests|tests run|passed|failed|failures)\s*:\s*[1-9]"
+                          r"|^\W*(?:tests|pass|fail)\s+[1-9]|^\s*(?:not )?ok\s+\d|^\s*--- (?:FAIL|PASS)\b")
 RERUN_COST_S = 600  # the seconds of whole acceptance runs, by agents and gates, that validate warns at; not measured
 NEAR_TIMEOUT_SHARE = 0.8  # the share of its limit a command may take before validate warns; not measured
 
@@ -191,11 +209,20 @@ def _append(line):
         pass
 
 
-def _replayable(entry, replay_failure):
+def _outputs_now(manifest):
+    """The signature of acceptance's build output, which git ignores and the tree's key misses; None with none declared
+    (design 0114)."""
+    if not (manifest.get("acceptance") or {}).get("build"):
+        return None
+    import build_output
+    return build_output.signature(manifest)
+
+
+def _replayable(entry, replay_failure, outputs):
     """The stored result this caller may be given, or None. A failure may come from load, the environment or a change
-    the key misses: it is run again, unless the caller asks for it (design 0069)."""
+    the key misses: it is run again, unless the caller asks for it (design 0069). Only over the build output it left."""
     hit = _stored(entry)
-    return hit if hit is not None and (hit["code"] == 0 or replay_failure) else None
+    return hit if hit is not None and (hit["code"] == 0 or replay_failure) and hit.get("outputs") == outputs else None
 
 
 @contextlib.contextmanager
@@ -236,7 +263,7 @@ def run_logged(manifest, key, cmd, by, timeout=None, replay_failure=False):
     cached = argv is not None and tree is not None and os.environ.get("AGENTIC_NO_CACHE") != "1"
     entry = _entry(key, argv, tree) if cached else None
     line = {"command": display(argv) if argv is not None else str(cmd), "tree": tree, "by": by}
-    hit = _replayable(entry, replay_failure) if entry else None
+    hit = _replayable(entry, replay_failure, _outputs_now(manifest)) if entry else None
     if hit is not None:
         _append({**line, "seconds": 0.0, "exit": hit["code"], "cached": True})
         return dict(hit, seconds=0.0, cached=True)
@@ -252,7 +279,7 @@ def run_logged(manifest, key, cmd, by, timeout=None, replay_failure=False):
             return run(timeout, entry.with_suffix(".last") if mine else None)
     with _turn(entry, _patience(line["command"], timeout)) as mine:
         waited = time.monotonic() - start
-        shared = _shared(entry, asked, replay_failure) if mine else None
+        shared = _shared(manifest, entry, asked, replay_failure) if mine else None
         left = round(timeout - waited)
         if shared is None and left >= 1:
             return run(left, entry.with_suffix(".last") if mine else None)
@@ -276,13 +303,40 @@ def _cut(why):
             "cached": False}
 
 
-def _shared(entry, asked, replay_failure):
+def _shared(manifest, entry, asked, replay_failure):
     """What an agent that waited takes: the run that ended after it asked, a failure too, or a pass stored meanwhile."""
     last = _stored(entry.with_suffix(".last"))
     ended = last.pop("ended", None) if last else None
     if isinstance(ended, (int, float)) and ended >= asked:
         return last
-    return _replayable(entry, replay_failure)
+    return _replayable(entry, replay_failure, _outputs_now(manifest))
+
+
+def _refusals(lines):
+    """How many of the policy's marks speak of something other than the user's profile, or what the profile loads."""
+    start, found = 0, 0
+    for i, line in enumerate(lines):
+        if "FullyQualifiedErrorId" in line:  # Windows PowerShell's error, whole: its position names who loaded it
+            block = lines[max(start, i + 1 - POLICY_BLOCK_LINES):i + 1]
+            found += any(map(POLICY_RE.search, block)) and not any(map(PROFILE_RE.fullmatch, _scripts(block)))
+            start = i + 1
+    for i in (i for i in range(start, len(lines)) if POLICY_RE.search(lines[i])):  # PowerShell 7: one line each
+        named = _scripts(lines[max(start, i + 1 - POLICY_BLOCK_LINES):i + 1])
+        found += not (named and PROFILE_RE.fullmatch(named[-1]))
+    return found
+
+
+def _scripts(lines):
+    """The scripts and modules those lines name, in order; a path may be wrapped."""
+    return SCRIPT_RE.findall(re.sub(r"\s+", "", "".join(lines)).lower())
+
+
+def policy_refused(code, lines, reported):
+    """Design 0112 (issue 336): the command failed because PowerShell would not run a script. Not when its report holds
+    a test (`reported`) or its output counts one: the runner ran."""
+    lines = [COLOUR_RE.sub("", str(line)) for line in lines]
+    return code not in (0, *NOT_STORED) and not reported and _refusals(lines) > 0 \
+        and not any(map(TESTS_RAN_RE.search, lines))
 
 
 def _run_once(manifest, key, cmd, timeout, entry, last, line):
@@ -290,19 +344,40 @@ def _run_once(manifest, key, cmd, timeout, entry, last, line):
     cache when the tree stood still) and logs it."""
     import verification
     clear_report(manifest, key)
-    lines = []
+    lines, start = [], time.time()
     code, tail = verification.run_command(cmd, timeout=timeout, scan=lines)
     ended, seconds = time.time(), round(verification.last_seconds, 2)
     scan, report = verification.scan_lines(manifest, key, lines)
     result = {"code": code, "tail": tail, "lines": lines, "scan": scan, "report": report,
               "names": ran_names(manifest, key)}
+    if policy_refused(code, lines, ran_any(manifest, key)):  # it blames nobody, as one that never started
+        code = 126
+        result.update(code=code, tail=[*tail, POLICY_REFUSED], scan=[])
+    result.update(_build_marks(manifest, key, start))
     if last and code != 124:  # cut at its own limit, which may be shorter than a waiting caller's
         _store(last, dict(result, ended=ended))
-    if entry and code not in NOT_STORED and tree_key() == line["tree"]:  # the tree it started on
+    if entry and code not in NOT_STORED and "rebuilt" not in result and tree_key() == line["tree"]:  # its own tree
         _store(entry, result)
     before = {"passed_before": True} if line["by"] in VERIFIED_BY and _passed_key(line) in _passed_before() else {}
     _append({**line, "seconds": seconds, "exit": code, "cached": False, **before})
     return dict(result, seconds=seconds, cached=False)
+
+
+def _build_marks(manifest, key, start):
+    """What a result says of acceptance's build output (design 0114): the one it ended with and, when the flow built it
+    while the command ran, `rebuilt`: it may have read half of one. {} with none declared."""
+    outputs = _outputs_now(manifest)
+    if outputs is None:
+        return {}
+    import build_output
+    return {"outputs": outputs, **({"rebuilt": True} if key != "build" and build_output.ran_since(start) else {})}
+
+
+def run_fresh(manifest, key, cmd, by, timeout):
+    """Runs a manifest command for real: neither replayed, nor stored, nor shared; logged as any run."""
+    argv = _argv(cmd)
+    line = {"command": display(argv) if argv is not None else str(cmd), "tree": tree_key(), "by": by}
+    return _run_once(manifest, key, cmd, timeout, None, None, line) if timeout > 0 else _cut(NO_TIME_LEFT)
 
 
 # ---------- what an earlier run had already verified (design 0098, issue 250): measured, never reused ----------
@@ -433,13 +508,18 @@ def _lines():
     return found
 
 
+def verified():
+    """Whether this run has verified already: its log, which each run starts again, has a command of a verification."""
+    return any(line.get("by") == "verify" for line in _lines())
+
+
 def _by_seconds(rows):
     return sorted(rows, key=lambda r: -r["seconds"])
 
 
 def timings():
-    """The run result's "timings": seconds per step and per command, replays, and `repeats`, the executions beyond
-    the first that a command had on one tree."""
+    """The run result's "timings": seconds per step and per command, replays, `repeats`, the executions beyond
+    the first that a command had on one tree, and `callers`, how many executions each caller started."""
     steps, commands, trees = {}, {}, {}
     lines = _lines()
     for line in lines:
@@ -449,8 +529,11 @@ def timings():
             row["runs"] += 1
         elif isinstance(line.get("command"), str):
             row = commands.setdefault(line["command"], {"command": line["command"], "runs": 0, "cached": 0,
-                                                         "seconds": 0.0, "repeats": 0})
+                                                         "seconds": 0.0, "repeats": 0, "callers": {}})
             row["cached" if line.get("cached") else "runs"] += 1
+            if not line.get("cached"):
+                by = str(line.get("by") or "unknown")
+                row["callers"][by] = row["callers"].get(by, 0) + 1
             if not line.get("cached") and line.get("tree"):
                 seen = trees.setdefault((line["command"], line["tree"]), 0)
                 row["repeats"] += 1 if seen else 0

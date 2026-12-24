@@ -30,7 +30,8 @@ class TimingsTests(unittest.TestCase):
     def test_repeats_count_executions_beyond_the_first_on_one_tree(self):
         out = self.timings([line("t", "a"), line("t", "a", cached=True, seconds=0.0), line("t", "a"), line("t", "b"),
                             line("t", None), line("t", None), dict(line("t", "a"), seconds=None, by="raw:QA")])
-        self.assertEqual(out["commands"], [{"command": "t", "runs": 6, "cached": 1, "seconds": 5.0, "repeats": 2}])
+        self.assertEqual(out["commands"], [{"command": "t", "runs": 6, "cached": 1, "seconds": 5.0, "repeats": 2,
+                                            "callers": {"verify": 5, "raw:QA": 1}}])
 
     def test_steps_and_commands_are_sorted_by_seconds_and_bad_lines_are_skipped(self):
         out = self.timings([{"step": "verify", "seconds": 2.5}, "not json", "[1]", {"step": "baseline", "seconds": 4},

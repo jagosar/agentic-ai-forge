@@ -4,6 +4,17 @@ from upgrade_notes_old import OLD
 
 NOTES = {
     **OLD,
+    "2.46.1": [
+        "fix: with acceptance.build.by in the manifest, `agentic.py acceptance` builds a stale output itself once the "
+        "builder's wave has closed, one package at a time: the packages of a fix wave no longer fix without "
+        "running the tests. The close of a stage knows what that build wrote in the builder's files. Not tried yet in "
+        "a real fix wave (#333).",
+        "fix: a relaunch after the plan was amended keeps the acceptance files its run wrote while the plan's title "
+        "is the same, so agents and the stop gate no longer run the whole acceptance command. The result's timings say "
+        "in `callers` who ran each command (#349).",
+        "fix: a script that PowerShell's execution policy refused counts as a command that could not be run (exit "
+        "126), not as a red test, and the result says how a person allows scripts (#336).",
+    ],
     "2.46.0": [
         "feat: /architect labels its example manifest as an example and names no runner in the manifest's fields: "
         "the form of a tests-on-files command, a report or a retry comes from your language's rules file. /implement "
