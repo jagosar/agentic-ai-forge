@@ -40,7 +40,7 @@ def _candidates(state_dir):
 
 def quiet_agents(state_dir, now):
     """The candidates whose last recorded tool call is IDLE_AFTER_S old or more, oldest first. One that gave its report
-    has ended: its claim stays until the next stage opens."""
+    has ended: its claim stays until the next stage opens. In the fallback (key = zone) it may be the attempt before."""
     agents = _read(state_dir / "hook-seen.json").get("agents")
     if not isinstance(agents, dict):
         return []
@@ -48,7 +48,9 @@ def quiet_agents(state_dir, now):
     for key, zone in _candidates(state_dir).items():
         last = agents.get(key)
         ts = last.get("ts") if isinstance(last, dict) else None
-        if not isinstance(ts, (int, float)) or now - ts < IDLE_AFTER_S or last.get("tool") == REPORT_TOOL:
+        if not isinstance(ts, (int, float)) or now - ts < IDLE_AFTER_S:
+            continue
+        if key != zone and last.get("tool") == REPORT_TOOL:
             continue
         items.append({"id": zone, "agent": key, "idle_s": int(now - ts), "tool": str(last.get("tool") or ""),
                       "command": str(last.get("command") or "")})

@@ -7,20 +7,21 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from inline_code import LINE_CONTINUATION, SHELL_KEYWORDS, _program, _segment_words, _unwrapped  # noqa: E402
+from inline_code import LINE_CONTINUATION, _program, _segment_words, _unwrapped  # noqa: E402
 
 READERS = {"cat", "tac", "nl", "rev", "head", "tail", "wc", "sort", "uniq"}  # they read stdin when no file is named
 DASH_IS_STDIN = {"cat", "tac", "nl"}  # beside other files too; to `sort -t -` it may be a value
 ALWAYS = {"tee", "tr"}  # they read it whatever they are given
-OPENERS = {"do", "then", "case", "{"}
-CLOSERS = {"done", "fi", "esac", "}"}
+GROUPS = {"if", "while", "until", "for", "select", "case", "function"}  # and any word that ends with {
+SYSTEM_PATHS = ("", "/bin/", "/usr/bin/")  # another path is a program of the project
 SEPARATORS = {"&&", "||", "|&", ";", "|", "\n"}
 PIPES = {"|", "|&"}
 STDIN_NAMES = {"-", "/dev/stdin"}
 HAS_ITS_INPUT = ("--help", "--version", "--files0-from")
-HEREDOC_RE = re.compile(r"<<-?\s*(?:'([^'\n]+)'|\"([^\"\n]+)\"|\\?([\w.-]+))")
-TOKEN_RE = re.compile(r"\\.|'[^']*'?|\"(?:\\.|[^\"\\])*\"?|(?<!\S)#[^\n]*|&&|\|\||\|&|[;|\n()`]|<<<|"
-                      r"[^\\'\"#&|;\n()`<]+|.", re.S)
+HEREDOC_RE = re.compile(r"<<-?\s*(?:'([^'\n]+)'|\"([^\"\n]+)\"|\\?([^\s'\"`;&|<>()]+))")
+TOKEN_RE = re.compile(r"\\.|\$'(?:\\.|[^'\\])*'?|'[^']*'?|\"(?:\\.|[^\"\\])*\"?|(?<!\S)#[^\n]*|"
+                      r"&&|\|\||\|&|[;|\n()`]|<<<|"
+                      r"[^\\'\"#&|;\n()`<$]+|.", re.S)
 REFUSAL = ("{owner}: command blocked, `{program}` has no file and nothing is piped or redirected into it, so it would "
            "wait for input until the command's time limit, and the calls after it too. A heredoc needs no command "
            "after it, and `>` empties the file first: take it out, or give it its input.")
@@ -41,18 +42,13 @@ def waiting_program(command):
 
 
 def _first_waiting(command):
-    depth = 0
     for piece, piped, nested in _pieces(command):
         words = piece.split()
-        first = words[0] if words else ""
-        if first == "exec" and "<" in piece:
-            return None  # from here on the shell's stdin is that file
-        opened = first in OPENERS or words[-1:] == ["{"]  # the last one: a function
-        if not (depth or nested or opened or piped or first in SHELL_KEYWORDS or "<" in piece):
-            program = _waits(_segment_words(piece))
-            if program:
-                return program
-        depth = max(0, depth + opened - (first in CLOSERS))
+        if any(w in GROUPS or w.endswith("{") for w in words) or words[0] == "exec" and "<" in piece:
+            return None  # from here on, the input may come from outside: a group's, or the file that exec opens
+        program = None if piped or nested or "<" in piece else _waits(_segment_words(piece))
+        if program:
+            return program
     return None
 
 
@@ -65,7 +61,7 @@ def _pieces(command):
         token = heredoc.group(0) if heredoc else TOKEN_RE.match(command, at).group(0)
         at += len(token)
         if heredoc:
-            ends.append(next(g for g in heredoc.groups() if g))
+            ends.append((next(g for g in heredoc.groups() if g), token.startswith("<<-")))
             text.append(" < ")
         elif token in SEPARATORS:
             if token == "\n":
@@ -75,6 +71,8 @@ def _pieces(command):
                 piped = False
             piped = token in PIPES or piped and token == "\n"  # a new line after `|` goes on with it
             text, nested = [], bool(parens or ticks)
+        elif token[0] == '"' and ("$(" in token or "`" in token):
+            return  # a command inside the string may have quotes of its own: where it ends is not known
         elif not token.startswith("#"):
             parens = max(0, parens + (token == "(") - (token == ")"))
             ticks ^= token == "`"
@@ -85,13 +83,14 @@ def _pieces(command):
 
 
 def _past_bodies(command, at, ends):
-    """The position after the bodies of the heredocs that end with those words, one after another."""
-    for end in ends:
+    """The position after the bodies of the heredocs that end with those words, one after another. Only `<<-` lets
+    tabs come before the word."""
+    for end, tabs in ends:
         while at < len(command):
             stop = command.find("\n", at)
             stop = len(command) if stop < 0 else stop
             line, at = command[at:stop], stop + 1
-            if line.strip() == end:
+            if (line.lstrip("\t") if tabs else line).rstrip("\r") == end:
                 break
     return at
 
@@ -101,8 +100,12 @@ def _waits(words):
     if any(_program(w) == "xargs" for w in words) or any(w.startswith(HAS_ITS_INPUT) for w in words):
         return None
     tokens = _unwrapped(words)
-    name = _program(tokens[0]) if tokens else ""
-    files = [w for w in tokens[1:] if w == "-" or not w.startswith("-")]
+    folder, slash, _ = tokens[0].rpartition("/") if tokens else ("", "", "")
+    if not tokens or folder + slash not in SYSTEM_PATHS:
+        return None
+    name, args = _program(tokens[0]), tokens[1:]
+    ends = args.index("--") if "--" in args else len(args)  # after it, every word is a file
+    files = [w for w in args[:ends] if w == "-" or not w.startswith("-")] + args[ends + 1:]
     if name in ALWAYS or name in READERS and set(files) <= STDIN_NAMES or \
             name in DASH_IS_STDIN and set(files) & STDIN_NAMES:
         return name

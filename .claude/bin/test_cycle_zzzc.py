@@ -8,6 +8,7 @@ import sys
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 BIN = Path(__file__).resolve().parent
 sys.path.insert(0, str(BIN))
@@ -55,7 +56,7 @@ class HookTests(unittest.TestCase):
     def test_ac_013_what_waits(self):
         for command in (FILLER, "cat", "cat -", "cat a.txt -", "timeout 9 cat", "A=1 cat", "true && cat > src/a.py",
                         "cat /dev/stdin", "false || cat", "ls | wc -l; cat", "/bin/cat -n", "tr a b", "sort -u",
-                        "cat > a 2>&1", "for f in a; do echo $f; done\ncat", "echo '|'; cat", "wc -l\ntrue"):
+                        "cat > a 2>&1", "cat > a <<!\nx\n!\ncat", "echo '|'; cat", "wc -l\ntrue"):
             with self.subTest(command=command):
                 self.assertIsNotNone(open_stdin.waiting_program(command))
 
@@ -72,6 +73,12 @@ class InputTests(unittest.TestCase):
                 "xargs -a list cat", "ls | xargs cat",
                 "git commit -m \"$(cat <<'EOF'\nfix: x\n\ncat\nEOF\n)\"", "x=$(ls | cat; true)", "x=`ls; cat`",
                 "echo 'open", "", "tail -f log", "cat $FILES", "grep x a | tee b", "cat <(ls)", "mycat", "echo cat",
+                "f() { read h; sort; }\nls | f", "foo() { a; sort -u; }; foo < x", "f(){ a; cat; }; f < x",
+                "while read l; do case $l in a) echo;; esac; cat; done < f", "for x in a; do { echo; }; cat; done < f",
+                "if read a; cat; then x; fi < f", "while read a; sort; do x; done < f",
+                "cat > x.md <<'EOF'\n  cat <<EOF\n  EOF\nsort\nEOF\n", "./tools/sort", "scripts/tail", "cat -- -n.txt",
+                "python3 a.py \"$(cat <<'EOF'\nsay \"a\nsort\nb\"\nEOF\n)\"", 'echo "$(echo "a\nsort\n")"',
+                "cat > a.txt <<!\nsort\n!\n", "cat > a <<@@\ncat\n@@\n", "echo $'it\\'s\ncat\n'", "cat a\r\n",
                 "# cat\nls", "ls # it's\ncat a", "cat <<-EOF > a\n\tcat\n\tEOF\n", "cat > a << \"E-1\"\ncat\nE-1\n"):
             with self.subTest(command=command):
                 self.assertIsNone(open_stdin.waiting_program(command))
@@ -124,6 +131,14 @@ class StatusTests(unittest.TestCase):
         line, text = self.status(20)
         self.assertNotIn("quiet for", line)
         self.assertNotIn("## Quiet agents", text)
+
+    def test_ac_015_the_fallback_s_record_may_be_of_the_attempt_before(self):
+        old = {"ts": 0, "tool": "StructuredOutput", "command": ""}
+        for claims, listed in (({"a1": "WP-01"}, False), ({}, True)):
+            files = {"claims.json": claims, "ledger.json": {"WP-01": {"state": "running"}},
+                     "hook-seen.json": {"agents": {"a1": old, "WP-01": old} if not claims else {"a1": old}}}
+            with mock.patch.object(idle, "_read", lambda path, files=files: files[path.name]):
+                self.assertEqual(bool(idle.quiet_agents(Path("state"), 5000)), listed)
 
     def test_ac_015_the_mark_is_short(self):
         said = idle.mark({"id": "WP-01", "agent": "a", "idle_s": 1200, "tool": "Bash", "command": "x" * 300})

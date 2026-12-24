@@ -57,7 +57,7 @@ docs/architecture/0119-open-stdin.md    maintainer (archive copy), with its row 
 | A refusal read from the command's text | `.claude/bin/inline_code.py:112-119` | the module is imported by name in the hook | read |
 | Splitting a command | `.claude/bin/shell_writes.py:60-73`, `.claude/bin/shell_writes.py:76-94` | the heredoc's operator and body go, and a segment does not say whether a `|` came before: neither is enough here | read |
 | A segment's words, without redirections, wrappers and assignments | `.claude/bin/inline_code.py:138-148`, `.claude/bin/inline_code.py:151-172`, `.claude/bin/inline_code.py:188-190` | reused as they are | read |
-| Who is quiet | `.claude/bin/idle.py:32-38`, `.claude/bin/idle.py:41-55` | the claims last until the next stage opens, so an agent that ended is still a candidate | read |
+| Who is quiet | `.claude/bin/idle.py:32-38`, `.claude/bin/idle.py:41-57` | the claims last until the next stage opens, so an agent that ended is still a candidate | read |
 | The agent's last call | `.claude/bin/guardrail.py:516-538` | its tool and command, `StructuredOutput` included: the report is the last call | read |
 | The ledger's text | `.claude/bin/core.py:570-616` | a broken `idle.py` only hides its part | read |
 | Tests that pin what changes | `.claude/bin/test_idle.py:23-60`, `.claude/bin/test_cycle_c.py:70-100`, `.claude/bin/test_agentic.py:1657` | the section and its line stay as they are | read |
@@ -83,7 +83,8 @@ def mark(item):
 `waiting_program` joins each `\` and new line first (`LINE_CONTINUATION` of `inline_code.py`). Then it reads the command piece by piece, split at `&&`, `||`, `;`, `|` and new lines outside quotes, with the body of each heredoc and the comments left out. A piece is refused when all of this holds:
 - its program, after assignments and wrappers (`timeout 5 cat`), is one of: `cat`, `tac`, `nl`, `rev`, `head`, `tail`, `wc`, `sort`, `uniq`, with no file among its arguments, or with `-` or `/dev/stdin` as the only one; for `cat`, `tac` and `nl`, also beside other files (to `sort -t -` a `-` is a value); or `tee` or `tr`, which always read stdin;
 - no `|` comes right before it (new lines, blanks and comments between them do not count), and it has no `<` (a file, a heredoc or a here-string);
-- it is outside any group: a loop, an `if` (their conditions included), a `case`, a function, braces, parentheses, `$(...)` or backquotes can take their input from the outside, and what is inside them is not judged;
+- no group comes before it: from the first loop, `if`, `case`, function or brace on, nothing is judged, since where each one ends is not always clear and it can take its input from the outside; nor what is inside parentheses, `$(...)` or backquotes, nor what follows a string in double quotes with one of those two inside;
+- its path, if it has one, is `/bin/` or `/usr/bin/`: any other is a program of the project;
 - no `exec` with a `<` comes before it;
 - it does not ask for `--help` or `--version`, nor names its files with `--files0-from`, nor runs under `xargs`, which `_unwrapped` takes for a wrapper.
 
@@ -91,7 +92,7 @@ An argument that does not begin with `-` counts as a file, an option's value too
 
 The refusal names the program, says that it would wait until the command's time limit, that a heredoc needs nothing after it and that `>` empties the file, and does not repeat the command.
 
-`quiet_agents` leaves out an agent whose last call is `StructuredOutput`: it gave its report. `ledger_render` adds ` — ` and `mark(item)` to the line of each running agent that `quiet_agents` lists by that id; with several, the one quiet for longest.
+`quiet_agents` leaves out a workflow agent whose last call is `StructuredOutput`: it gave its report. The fallback's record goes by package and may be of the attempt before, so it is not left out. `ledger_render` adds ` — ` and `mark(item)` to the line of each running agent that `quiet_agents` lists by that id; with several, the one quiet for longest.
 
 `implement.md:40` ends today with "`python3 .claude/bin/agentic.py status` (the ledger) or point to `/workflows`."; it becomes "`python3 .claude/bin/agentic.py status`: it names quiet agents; or `/workflows`.", 2 bytes more.
 
@@ -138,7 +139,7 @@ The repository's own.
 
 #### WP-01 · The open stdin and the mark
 - Wave: 1. Files: section 4. ACs: AC-013 to AC-016.
-- Patterns to mirror: `.claude/bin/inline_code.py:112-119`, `.claude/bin/idle.py:63-68`.
+- Patterns to mirror: `.claude/bin/inline_code.py:112-119`, `.claude/bin/idle.py:65-70`.
 - Gotchas:
   - `guardrail.py` has no free line: the call is `inline_refusal(...) or stdin_refusal(...)` on the line that exists, and the import takes the place of the comment of `COMMAND_END_RE`, cut from two lines to one;
   - `.claude/rules/agentic/common.md` is installed from the library and git-ignored: run `agentic.py rules-sync` after the edit (`test_short_outputs.py:228-230` compares them);
@@ -167,13 +168,13 @@ The repository's own.
                "docs/how-it-works.md", ".claude/bin/upgrade_notes.py", ".claude/bin/upgrade_notes_old.py",
                ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
      "acs": ["AC-013", "AC-014", "AC-015", "AC-016"],
-     "mirror": [".claude/bin/inline_code.py:112-119", ".claude/bin/idle.py:63-68"]}
+     "mirror": [".claude/bin/inline_code.py:112-119", ".claude/bin/idle.py:65-70"]}
   ]
 }
 ```
 
 ## 9. Test strategy
-The acceptance file first, red: the hook in a temporary repository (`test_agentic.Repo`), and `waiting_program` with a table of commands. Then every suite as CI runs it.
+The acceptance file first, red: the hook in a temporary repository (`test_agentic.Repo`), and `waiting_program` with a table of commands. Then every suite as CI runs it. Beside the table, `waiting_program` was run by hand over the 3730 Bash commands of a maintainer's session: it names one, a real filler `cat > file 2>/dev/null || true`.
 
 ## 10. Decisions
 | Decision | Discarded | Why |
@@ -181,11 +182,11 @@ The acceptance file first, red: the hook in a temporary repository (`test_agenti
 | The hook refuses, and a common rule tells it | One of the two | The user's choice. The rule saves the attempt; the hook does not depend on the agent. |
 | `status` marks the agent's own line | Leaving it as it is | The user's choice. The section was there and `[running]` beside it said the contrary. |
 | Only programs that copy or count their input | Every program that can read stdin | The measured cases are `cat`. A wrong refusal costs an agent a turn on a good command. |
-| Nothing inside a group is judged | Following the input through groups | `while read x; do cat; done < file` is right, and a shell parser is not worth it. |
+| Nothing is judged from a group on | Following the input through groups | `while read x; do cat; done < file` is right, and a shell parser is not worth it. |
 | An agent that gave its report is not quiet | As today | In a wave with one slow package, the others would be marked as stuck after 15 minutes. |
 
 ## 11. Risks and open questions
-- A filler inside a group, or a `grep` without a file, still waits: `status` marks it after 15 minutes.
+- A filler inside a group or after one, or a `grep` without a file, still waits: `status` marks it after 15 minutes.
 - Nobody is warned without running `status`.
 - The hook keeps the first 300 characters of a command and the mark 80: after a long heredoc the filler is not visible in `status`.
 - An agent whose report was refused and that then hangs is not listed as quiet either.
