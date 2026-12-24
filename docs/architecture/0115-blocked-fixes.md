@@ -77,7 +77,7 @@ docs/architecture/0115-blocked-fixes.md maintainer (archive copy), with its row 
 ## 6. Contracts between modules
 ```python
 # .claude/bin/findings.py
-def split_by_owner(findings, owners, root, callers=()):  # callers: the items `agentic.py callers` gave the reviewer,
+def split_by_owner(findings, owners, root, callers=(), cut=False):  # callers: the items `agentic.py callers` gave the reviewer,
 #   {symbol, defined_in, file, line, text}; `file` is compared ASCII case folded
     """As today when a path of `file` has an owner, when `file` holds no path, when there are no owners, when a path is
     a file of `callers` (design 0011: the package whose change may break it keeps it working), or when the
@@ -105,7 +105,7 @@ def repairable(wp_ids, reports):  # replaces acceptance_blocked, which goes
     """(blocked, others): the packages BLOCKED by the acceptance tests, sorted, and the other packages that did not
     finish, sorted. ([], []) with no blocked one, or when one of the others has no report."""
 ```
-**A fix wave.** `launch_wave` asks `stuck_fixes` after `hand_over` and `await_tests`; those packages close as done, as the handed ones, and the engine keeps `self.stuck[wp] = missing` for the run. Each defect they were given goes at once to `self.stuck_pending` as a `blocked fix`, once per `pending_key`; `pending_now` includes that list and `run["pending"]` is refreshed. `split_by_limit`: a defect of a package in `stuck` is not eligible, whatever its count, and goes to the same list. Only the defects QA reports while it repairs its tests (`repair_qa_tests`) go to `limit_pending`, also as `blocked fix`: no later report holds them, so emptying the list would lose them. So the run goes on with the later waves, the verification, the re-review and QA; When a verification passes, `judge` drops from `stuck_pending` what an earlier verification said (`source` "verification") and refreshes `run["pending"]`. It empties the list once QA has answered, before it sorts what is left: what the re-review calls ADDRESSED is gone, and the rest comes back through `split_by_limit`. `close_mechanical` prunes the list with the others.
+**A fix wave.** `launch_wave` asks `stuck_fixes` after `hand_over` and `await_tests`; those packages close as done, as the handed ones, and the engine keeps `self.stuck[wp] = missing` until a verification passes with nothing else of the package listed as `blocked fix`. Each defect they were given goes at once to `self.stuck_pending` as a `blocked fix`, once per `pending_key`; `pending_now` includes that list and `run["pending"]` is refreshed. `split_by_limit`: a defect of a package in `stuck` is not eligible, whatever its count, and goes to the same list. Only the defects QA reports while it repairs its tests (`repair_qa_tests`) go to `limit_pending`, also as `blocked fix`, whether the package was stuck before or answers `BLOCKED` in the cycle that repair starts: no later report holds them, so emptying the list would lose them. So the run goes on with the later waves, the verification, the re-review and QA; When a verification passes, `judge` drops from `stuck_pending` what an earlier verification said (`source` "verification") takes out of `stuck` the packages with no `blocked fix` left, and refreshes `run["pending"]`. It empties the list once QA has answered, before it sorts what is left: what the re-review calls ADDRESSED is gone, and the rest comes back through `split_by_limit`. `close_mechanical` prunes the list with the others.
 
 When the verification after the block fails only on stuck packages, the run ends there, as at the limit of fixes today: its pending items are the verification's defect and the findings the package was given, both as `blocked fix`. When it also names another package, that one is fixed and the run goes on. The package's count of attempts goes up by one, as for any package that was launched.
 
@@ -215,7 +215,7 @@ The scenarios of `conformance.json` first: both engines run each one and must ag
 |---|---|---|
 | A blocked fix goes to a person and the run goes on | Stopping with a better sentence | The user's choice: the fixes of the later waves are made and judged, and the person gets one list. It costs the verification, the re-review and QA of that cycle. |
 | This replaces a rule of design 0099: a finding given to one package stops the run when it is `BLOCKED` | Keeping it | It was the cheapest thing then; the field lost a wave of fixes to it. |
-| The package is not launched again in the run | Another attempt | It said that its files cannot settle it; nothing in the run changes the plan. |
+| The package is not launched again while something it was given is open | Another attempt; never again in the run | It said that its files cannot settle it. When all it had was a failure that another package fixed, its reason is over, and a later finding of its own is new work. |
 | No owner only when nothing names a package's file | Also when the fix names the unowned file | Design 0011 gives a package the caller its change broke, and its fix names that caller. The field's finding on a shared component probably named the packages' files too: it is covered by `blocked fix`, not by this. |
 | An ambiguous path stays with the reviewer's package | A person | A bare file name or a `:12` is a way of writing, not a missing owner. |
 | The package with the other blocker is not relaunched after the repair | Relaunching it | It costs a call to hear the same: its blocker was the plan or another package's code. |
@@ -224,8 +224,8 @@ The scenarios of `conformance.json` first: both engines run each one and must ag
 ## 11. Risks and open questions
 - A package that answers `BLOCKED` by mistake now costs a whole cycle of judges instead of a stop. The pending item says its reason.
 - A blocked package may leave its files half changed. The verification that follows judges them; its defects are not sent back to that package.
-- A caller the list left out (it is cut at a size) whose finding names nothing of the package goes to a person.
+- When the list of callers was cut (`cut`), no finding goes to a person for lack of an owner: the file may be a caller the list left out, and a package that cannot fix it says so (`blocked fix`).
 - The field's findings are not known word by word: the scenarios follow the issue's description of the two shapes.
 - The JS engine has no line left: what this adds is paid by one helper for the five places that list a pending item once, and by joining short statements; no behaviour of theirs changes, and the scenarios compare it.
-- The plan was reviewed seven times, the most the user allows for a design. The last review's critical item (what an earlier verification said, listed by a later stop) is fixed here and has its scenario, and no eighth review read it.
+- The plan was reviewed seven times, the most the user allows for a design. The last review's critical item (what an earlier verification said, listed by a later stop) is fixed here and has its scenario, and no eighth review read it. The code review of the branch then changed three things, each with its scenario: the lasting list for a package blocked first in the cycle of QA's repair, the end of a block, and the cut list of callers.
 - Rollback: revert the commit.

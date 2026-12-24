@@ -124,6 +124,21 @@ class StuckTests(unittest.TestCase):
         s = run("a defect QA repeats after it repaired its tests is listed once")
         self.assertEqual((s["result"], s["pending"]), ("REVIEW", ["blocked fix"]))
 
+    def test_ac_015_a_defect_of_that_repair_is_kept_when_it_blocks_its_package_first(self):
+        s = run("a defect QA finds while it repairs its tests is kept when its package is blocked for the first time")
+        self.assertEqual((s["result"], s["pending"], len(s["qa_test_repairs"])), ("REVIEW", ["blocked fix"], 1))
+        self.assertEqual(s["blocked_fixes"], [["WP-01", "src/a.py", REASON]])
+
+    def test_ac_015_a_block_that_a_passed_verification_settled_is_over(self):
+        s = run("a package blocked only by a verification that passed since takes a later fix")
+        self.assertEqual((s["result"], s["pending"], s["blocked_fixes"]), ("OK", [], []))
+        self.assertEqual(s["agents"].count("implementer:WP-01 (fix)"), 2)
+
+    def test_ac_015_a_cut_list_of_callers_leaves_the_finding_with_its_package(self):
+        s = run("a finding on a file outside a cut list of callers stays with its package")
+        self.assertEqual((s["result"], s["pending"]), ("OK", []))
+        self.assertIn("implementer:WP-01 (fix)", s["agents"])
+
     def test_ac_015_a_verification_that_fails_on_it_ends_the_run_with_everything_listed(self):
         s = run("a verification that fails on a blocked package ends the run with its findings")
         self.assertEqual((s["result"], s["pending"]), ("REVIEW", ["blocked fix"] * 2))

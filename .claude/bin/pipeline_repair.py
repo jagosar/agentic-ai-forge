@@ -103,7 +103,7 @@ class RepairMixin:
         for axis, items in axes.items():
             mine = [f for f in graves if f["axis"] == axis]
             confirmed = split_by_owner([f for f in mine if f not in refuted], self.plan.get("owners"),
-                                       self.plan.get("root"), found)
+                                       self.plan.get("root"), found, truncated)
             record[axis] = {"confirmed": confirmed, "refuted": own([f for f in mine if f in refuted]),
                             "advisory": own([f for f in items if f not in graves and not waiver_for(f, waivers)])}
         record["standards"]["waived"] = waived
@@ -375,8 +375,11 @@ class RepairMixin:
                 bucket.append({"type": "blocked fix", **d, "blocker": self.stuck[d["wp"]]})
 
     def forget_verified(self):
-        """A verification passed: what an earlier one said of a stuck package is no longer so."""
+        """A verification passed: what an earlier one said of a stuck package is no longer so, and a package with
+        nothing else blocked can take a fix again."""
         self.stuck_pending = [p for p in self.stuck_pending if p.get("source") != "verification"]
+        still = {p["wp"] for p in self.limit_pending + self.stuck_pending if p["type"] == "blocked fix"}
+        self.stuck = {wp: why for wp, why in self.stuck.items() if wp in still}
         self.run["pending"] = self.pending_now()
 
     def note_stuck(self, by_wp, wp_ids, reports, closed):
@@ -477,6 +480,9 @@ class RepairMixin:
         self.run["pending"] = self.pending_now()
         if eligible:
             fixed = self.fix_cycle(eligible, False)
+            mine = [p for p in self.stuck_pending if pending_key(p) in map(pending_key, eligible)]
+            self.limit_pending += mine  # blocked just now: no later report holds them either
+            self.stuck_pending = [p for p in self.stuck_pending if p not in mine]
             return ("end", fixed["stopped"]) if fixed.get("stopped") else ("again", fixed["post"])
         tail = self.full_verify()
         return "again", (tail or {}).get("steps") or []

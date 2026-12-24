@@ -269,7 +269,7 @@ const maybeOwned = (path, owners) => {
   return Object.values(owners).flat().filter(f => typeof f === 'string').map(lowAscii)
     .some(f => f.startsWith(bare + '/') || ends.some(e => f.endsWith(e)))
 }
-const withoutOwner = (f, wp, unowned, owners, root, callers) => {
+const withoutOwner = (f, wp, unowned, owners, root, callers, cut) => {
   const calling = p => callers.some(c => c && lowAscii(str(c.file)) === lowAscii(p)) || maybeOwned(p, owners)
   if (!Object.prototype.hasOwnProperty.call(owners, wp) || unowned.some(calling)) return [wp, false]
   const [fix, evidence] = [f.fix, f.evidence].map(x =>
@@ -278,11 +278,11 @@ const withoutOwner = (f, wp, unowned, owners, root, callers) => {
   const byFix = packages.filter(o => named(owners[o], fix).length)
   if (byFix.length) return [byFix.includes(wp) ? wp : byFix[0], false]
   const names = packages.flatMap(o => owners[o]).map(str).flatMap(x => [x, x.split('/').pop()])
-  return [wp, !named(names, fix + '\n' + evidence).length]
+  return [wp, !cut && !named(names, fix + '\n' + evidence).length]
 }
 // findings.py's split_by_owner: the finding goes to the owner of its file (wp_from keeps the reviewer's wp); each other
 // package owning a path of `file` or named in the fix (in the evidence, when the fix names none) gets a part, by id.
-const splitByOwner = (findings, callers) => {
+const splitByOwner = (findings, callers, cut) => {
   const owners = plan.owners && typeof plan.owners === 'object' && !Array.isArray(plan.owners) ? plan.owners : {}
   const root = str(plan.root), taken = new Set(findings.map(f => f && f.fingerprint))
   return findings.flatMap(f => {
@@ -290,7 +290,7 @@ const splitByOwner = (findings, callers) => {
     const wp = typeof f.wp === 'string' ? f.wp : null, paths = pathsOf(f.file, root), byOwner = {}, unowned = []
     for (const [p, o] of paths.map(p => [p, ownerOf(p, owners)])) (o ? byOwner[o] = byOwner[o] || [] : unowned).push(p)
     const ownedBy = Object.keys(byOwner)
-    const [newWp, nobody] = paths.length && !ownedBy.length ? withoutOwner(f, wp, unowned, owners, root, callers)
+    const [newWp, nobody] = paths.length && !ownedBy.length ? withoutOwner(f, wp, unowned, owners, root, callers, cut)
       : [ownedBy.length && !ownedBy.includes(wp) ? ownedBy[0] : wp, false]  // the owner of the first owned path
     if (nobody) return [{ ...f, wp: null, wp_from: wp }]
     const low = lowAscii(noRoot(str(f.evidence) + '\n' + str(f.fix), root))
@@ -663,11 +663,8 @@ const splitByLimit = (defects, keep) => {
   }
   return eligible
 }
-const groupByWp = defects => {
-  const by = Object.create(null)
-  for (const d of defects) (by[d.wp] = by[d.wp] || []).push(d)
-  return by
-}
+const groupByWp = defects =>
+  defects.reduce((by, d) => ((by[d.wp] = by[d.wp] || []).push(d), by), Object.create(null))
 const wavesOf = by => [...new Set(Object.keys(by).map(wp => plan.wave_of[wp]))].sort((a, b) => a - b)
 
 // A failing phase's lines for a fix: its new failures, else its failing lines, else the end of its output.
@@ -1161,8 +1158,7 @@ const firstReviews = async (post, callers) => {
 // Both reviewers in parallel, one verifier per finding that blocks, the record per axis (never reranked).
 const fullReview = async post => {
   phase('Review')
-  // What the `callers` step reported: the lines outside the diff that use a changed public symbol; [] when the step is
-  // missing, failed or is not its JSON.
+  // What the `callers` step reported, the lines outside the diff that use a changed public symbol; [] without its JSON.
   const foundCallers = post[2] ? lastJson(post[2].output) : null
   const callerItems = foundCallers && Array.isArray(foundCallers.callers) && foundCallers.callers.length ? foundCallers.callers : []
   const callers = callerItems.length
@@ -1186,7 +1182,7 @@ const fullReview = async post => {
   for (const axis of ['spec', 'standards']) {
     const mine = graves.filter(f => f.axis === axis)
     record[axis] = {
-      confirmed: splitByOwner(mine.filter(f => !refuted.includes(f)), callerItems),
+      confirmed: splitByOwner(mine.filter(f => !refuted.includes(f)), callerItems, callers && foundCallers.truncated),
       refuted: ownedBy(mine.filter(f => refuted.includes(f))),
       advisory: ownedBy(axes[axis].filter(f => !graves.includes(f) && !waiverFor(f, WAIVERS))) }
   }
@@ -1349,7 +1345,9 @@ const repairQaTests = async v => {
   const eligible = splitByLimit(defects.filter(d => d && d.kind === 'implementation' && blocks(d) && isWp(d.wp))
     .map(d => ({ source: 'qa', ...d })), true)
   run.pending = pendingNow()
-  const fixed = eligible.length ? await fixCycle(eligible, false) : null
+  const fixed = eligible.length ? await fixCycle(eligible, false) : null, keys = eligible.map(pendingKey)
+  limitPending.push(...stuckPending.filter(p => keys.includes(pendingKey(p))))  // no later report holds them either
+  stuckPending = stuckPending.filter(p => !keys.includes(pendingKey(p)))
   if (fixed) return fixed.stopped ? { end: fixed.stopped } : { again: true, post: fixed.post }
   return { again: true, post: ((await fullVerify()) || {}).steps || [] }
 }
@@ -1586,6 +1584,8 @@ while (true) {
     if (out.again) continue
   }
   stuckPending = stuckPending.filter(d => d.source !== 'verification'), run.pending = pendingNow()  // it passed since
+  for (const wp of Object.keys(stuck)) if (![...limitPending, ...stuckPending]
+    .some(p => p.type === 'blocked fix' && p.wp === wp)) delete stuck[wp]  // nothing else blocked: it can take a fix
   const reviewed = await reviewStage(post)
   if (reviewed.stopped) return reviewed.stopped
   const repairedFiles = await repairTestFiles(reviewed.confirmed)  // design 0046

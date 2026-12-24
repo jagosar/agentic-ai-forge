@@ -235,11 +235,11 @@ def _maybe_owned(path, owners):
                for f in named)
 
 
-def _without_owner(f, wp, unowned, owners, root, callers):
+def _without_owner(f, wp, unowned, owners, root, callers, cut):
     """Design 0115 (issue 355): (package, whether nobody owns it) of a package's finding on unowned paths: the first
     package the fix names, unless it names wp; nobody when neither the fix nor the evidence names a package's file, not
     even by its bare name; else wp, which may fix it from its own files. A path of `callers`, the ones the change may
-    break (design 0011), stays with wp."""
+    break (design 0011), stays with wp, and so does any path when that list was `cut`."""
     if wp not in owners or any(p.translate(ASCII_LOWER) in callers or _maybe_owned(p, owners) for p in unowned):
         return wp, False  # a wp that is no package: the repair of the test files may take the finding
     fix, evidence = (HERE_RE.sub("", _without_root(_text(f.get(k)), root)).translate(ASCII_LOWER)
@@ -249,7 +249,7 @@ def _without_owner(f, wp, unowned, owners, root, callers):
     if by_fix:
         return (wp if wp in by_fix else by_fix[0]), False
     names = [n for o in files for x in files[o] if isinstance(x, str) for n in (x, x.rsplit("/", 1)[-1]) if n]
-    return wp, not _named(names, fix + "\n" + evidence)
+    return wp, not cut and not _named(names, fix + "\n" + evidence)
 
 
 def _original(f, wp, new_wp, paths, by_owner, unowned, mine):
@@ -266,7 +266,7 @@ def _original(f, wp, new_wp, paths, by_owner, unowned, mine):
     return out
 
 
-def split_by_owner(findings, owners, root, callers=()):
+def split_by_owner(findings, owners, root, callers=(), cut=False):
     """One axis's confirmed findings, each with "fingerprint". Its `file` is read path by path. A finding whose wp
     owns none of its owned paths goes to the owner of the first one ("wp_from" keeps the reviewer's). Every other
     package that owns a path of `file`, or whose files the fix names, gets a part in ascending id order; a fix that
@@ -291,7 +291,7 @@ def split_by_owner(findings, owners, root, callers=()):
             (by_owner.setdefault(o, []) if o else unowned).append(path)
         new_wp = next(iter(by_owner)) if by_owner and wp not in by_owner else wp
         if paths and not by_owner:
-            new_wp, nobody = _without_owner(f, wp, unowned, owners, root, calling)
+            new_wp, nobody = _without_owner(f, wp, unowned, owners, root, calling, cut)
             if nobody:
                 out.append({**f, "wp": None, "wp_from": wp})
                 continue

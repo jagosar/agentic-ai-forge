@@ -454,14 +454,17 @@ def _earlier(entry):
     return isinstance(entry, dict) and bool(entry.get("earlier"))
 
 def _of_this_plan(data):
-    """What a write starts from: the ledger, or a new one when it is empty or another plan's. A new one remembers how
-    many lines of usage came before, and keeps the agents that still run, marked `earlier`, so that they can be seen
-    and stopped."""
+    """What a write starts from: the ledger, or, when it is empty or another plan's, a new one, which remembers how many
+    lines of usage came before. The other plan's is set aside in `_previous`, and is taken up again when its title
+    comes back; its agents that still run stay in sight, marked `earlier`, so that they can be stopped."""
     title = plan_title()
     if title and (not data or data.get("_plan", title) != title):
         running = {k: dict(v, earlier=True) for k, v in data.items()
                    if not k.startswith("_") and v.get("state") == "running"}
-        data = {"_usage": len(usage_records()), **running}
+        aside = {k: v for k, v in data.items() if k != "_previous" and k not in running and not _earlier(v)}
+        before = data.get("_previous") or {}
+        mine = before if before.get("_plan") == title else {"_usage": len(usage_records())}
+        data = {**mine, **running, **({"_previous": aside} if aside else {})}
     return {**data, "_plan": title} if title else data
 
 def ledger_update(jid, **fields):

@@ -118,6 +118,20 @@ class LedgerTests(unittest.TestCase):
         self.assertIn("WP-05: in 1", said)
         self.assertNotIn("WP-03: in 1", said, "a new ledger starts with nothing before it")
 
+    def test_ac_013_a_plan_that_comes_back_finds_its_entries(self):
+        self.cycle()
+        self.edit("# A\n", "# B\n")
+        self.repo.run("open-stage", "2")
+        self.repo.run("mark", "WP-02", "blocker")
+        self.edit("# B\n", "# A\n")
+        said = self.status()
+        for part in ("wave 1: OK", "WP-01: in 1"):
+            self.assertIn(part, said)
+        self.assertNotIn("wave 2", said)
+        self.assertEqual(self.repo.run("open-stage", "1", "--only", "WP-02").returncode, 0, "WP-01 is still done")
+        self.assertEqual(self.read()["_previous"]["_plan"], "# B")
+        self.assertNotIn("_previous", self.read()["_previous"], "one plan is set aside, not a chain")
+
     def test_ac_013_one_definition_of_the_title(self):
         self.assertIs(pins_scan.plan_title, core.plan_title)
 
