@@ -37,9 +37,12 @@ def _run(manifest, names):
     return out
 
 
-def _note(cut, red):
+def _note(cut, phases, red):
+    """What ran after the cut; "" when nothing did, so a phase nobody configured is no pass."""
     if not red:
-        return f"; the phases after {cut} pass"
+        old = [p["name"] for p in phases if p.get("status") == "pre-existing failure"]
+        but = f" but for what failed before the run ({', '.join(old)})" if old else ""
+        return f"; the phases after {cut} pass{but}" if phases else ""
     names = [p["name"] + (" (cut by time)" if p.get("timed_out") else "") for p in red]
     return f"; also failing after {cut}: {', '.join(names)}"
 
@@ -58,5 +61,5 @@ def rest(manifest):
     for p in red:
         p["failing_lines"] = failure_lines(p.get("_scan") or [], p["name"])[:LINES] or (p.get("tail") or [])[-LINES:]
     kept = [{k: p[k] for k in KEPT if k in p} for p in phases]
-    print_bounded({"ok": not red, "phases": kept, "note": _note(cut, red)}, "verify-rest.json")
+    print_bounded({"ok": not red, "phases": kept, "note": _note(cut, phases, red)}, "verify-rest.json")
     sys.exit(3 if red else 0)

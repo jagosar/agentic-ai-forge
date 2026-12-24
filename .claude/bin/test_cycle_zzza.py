@@ -9,6 +9,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 BIN = Path(__file__).resolve().parent
 sys.path.insert(0, str(BIN))
@@ -114,6 +115,43 @@ class NamedTests(World):
         self.assertEqual(self.named("\n".join(f"FAILED {f}::x" for f in files[:5]), files=files)["old"], files[:5])
         self.assertEqual(self.named("\n".join(f"FAILED {f}::x" for f in files), files=files), {})
 
+    def test_ac_013_every_failing_line_counts_not_the_first_ten(self):
+        files = [f"pages/p{i}_test.py" for i in range(8)]
+        text = "\n".join(f"FAILED {f}::x{n}" for f in files for n in range(4))
+        self.assertEqual(self.named(text, files=files), {})
+
+    def test_ac_013_a_python_trace_and_not_a_warning(self):
+        trace = 'FAIL: test_count (pages_test.T.test_count)\n  File "{}/pages/pages_test.py", line 12, in test_count'
+        repo = self.repo()
+        repo.run("baseline")
+        self.says(repo, tests=trace.format(repo.dir.resolve().as_posix()) + "\n" + "more\n" * 12)
+        self.assertEqual(self.verify(repo)["at_suspects"]["old"], [OLD])
+        self.assertEqual(self.named(f"{OLD}:12: DeprecationWarning: x\nFAILED something"), {})
+
+    def test_ac_013_a_report_whose_cases_give_only_a_position(self):
+        manifest = json.loads(json.dumps(MANIFEST))
+        manifest["acceptance"]["command"] = f"{PY} acc.py"
+        manifest["reports"] = {"acceptance": "acc.xml"}
+        repo = Repo(manifest)
+        self.addCleanup(repo.cleanup)
+        repo.write(OLD, "x = 1\n")
+        xml = ('<testsuite><testcase classname="pages.pages_test" name="test_count"><failure message="assert 21 == 20">'
+               f'{OLD}:12: AssertionError</failure></testcase></testsuite>')
+        repo.write("acc.py", f"import pathlib, sys\npathlib.Path('acc.xml').write_text({xml!r})\nsys.exit(1)\n")
+        commit(repo)
+        self.assertEqual(self.verify(repo)["at_suspects"].get("old"), [OLD])
+
+    def test_ac_013_an_old_guard_may_fail_because_of_a_file_of_this_run(self):
+        repo = self.repo()
+        repo.run("open-stage", "acceptance")
+        repo.as_agent("AT")
+        repo.write("acceptance/test_new.py")
+        self.says(repo, acceptance=f"FAILED {OLD}::test_rule")
+        repo.run("close-stage", "acceptance", "AT=done", "--expect", "red")
+        found = self.verify(repo)["at_suspects"]
+        self.assertEqual((found["old"], found["files"]), ([OLD], [OLD, "acceptance/test_new.py"]))
+        self.assertIn("are the ones this run wrote", found["lines"][-1])
+
     def test_ac_013_the_acceptance_phase_too(self):
         repo = self.repo()
         self.says(repo, acceptance=f"FAILED {OLD}::test_count")
@@ -147,6 +185,16 @@ class ZoneTests(World):
         self.assertNotEqual(self.write(repo, OLD), 0, "closed")
         self.assertNotIn(OLD, (repo.dir / ".claude/state/run-files.json").read_text(encoding="utf-8")
                          if (repo.dir / ".claude/state/run-files.json").exists() else "")
+
+    def test_ac_014_the_quality_limits_hold_for_it(self):
+        import verification
+        with mock.patch.object(verification, "quality_state", lambda: {"x": 1}), \
+                mock.patch.object(verification, "quality_files", lambda state: [OLD, "pages/other_test.py"]), \
+                mock.patch.object(verification, "quality_module") as q, \
+                mock.patch("old_tests.opened", lambda: [OLD]):
+            q.return_value.check.return_value = {"violations": [], "details": []}
+            verification.zone_quality_lines(MANIFEST, "AT")
+            self.assertEqual(q.return_value.measure.call_args[0][1], [OLD])
 
     def test_ac_014_another_opening_closes_it(self):
         for args in (["acceptance"], ["1"], ["qa"]):
@@ -245,6 +293,20 @@ class RestTests(World):
         repo = self.phases(types="lib/x.py:3: error: bad")
         r = repo.run("verify", "--rest")
         self.assertEqual((r.returncode, json.loads(r.stdout)["note"]), (0, "; the phases after types pass"))
+
+    def test_ac_016_what_did_not_run_is_no_pass(self):
+        repo = self.repo(acceptance=False)
+        repo.run("baseline")
+        self.says(repo, tests="FAILED x")
+        self.verify(repo)
+        self.assertEqual(json.loads(repo.run("verify", "--rest").stdout)["note"], "")
+        repo = self.repo(types=f"{PY} say.py types", tests=f"{PY} say.py tests")
+        self.says(repo, tests="FAILED before")
+        repo.run("baseline")
+        self.says(repo, types="error: bad", tests="FAILED before")
+        self.verify(repo)
+        said = json.loads(repo.run("verify", "--rest").stdout)
+        self.assertEqual(said["note"], "; the phases after types pass but for what failed before the run (tests)")
 
     def test_ac_016_nothing_after_a_build_or_when_nothing_was_cut(self):
         repo = self.phases(build="error: no", tests="FAILED x")

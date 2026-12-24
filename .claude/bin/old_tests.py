@@ -13,7 +13,8 @@ VERIFY_RESULT = STATE / "runs" / "verify.json"
 PHASES = ("tests", "acceptance")
 BLOCKING = ("regression", "fails")
 NAME_RE = re.compile(r"(?<![\w./+@-])[\w.+@-]+\.[A-Za-z]\w*(?![\w./-])")
-PLACE_RE = re.compile(r"(?<![\w./+@-])((?:[\w.+@-]+/)*[\w.+@-]+\.[A-Za-z]\w*)(?=:\d)")
+PLACE_RE = re.compile(r'(?<![\w./+@-])((?:[\w.+@-]+/)*[\w.+@-]+\.[A-Za-z]\w*)(?=:\d|", line \d)')  # or a Python trace
+WARNING_RE = re.compile(r"(?i)warning")  # a passing test's warning gives a position too
 WORD_RE = re.compile(r"[\w.+@/-]+")
 
 
@@ -37,11 +38,13 @@ def _by_name(name, packages):
     return files[0] if len(files) == 1 else None
 
 
-def _files_in(phase, among, owned):
-    """The old tests a phase's failing lines name; with none there, those its console's end gives a position of, only
-    over a baseline that passed (it also shows what failed before)."""
+def _files_in(phase, scan, among, owned):
+    """The old tests that a phase's failing lines name; with none there, those its other lines give a position of. The
+    positions need a baseline of the tests phase: without one they may be of what failed before."""
     import path_forms
-    lines = [path_forms.whole(str(x), owned) for x in phase.get("failing_lines") or []]
+    from verification import FAILURE_LINE_RE
+    whole = [path_forms.whole(str(x), owned) for x in scan]
+    lines = [x for x in whole if FAILURE_LINE_RE.search(x) and not x.startswith("at ")]
     packages = {"/" + w.strip("/.") for x in lines for w in WORD_RE.findall(x) if "/" in w}
 
     def found(paths):
@@ -49,21 +52,20 @@ def _files_in(phase, among, owned):
                 if f in among}
 
     named = found(m.group(0) for x in lines for rx in (path_forms.PATH_RE, NAME_RE) for m in rx.finditer(x))
-    if named or phase.get("baseline_passed") is not True:
+    if named or (phase["name"] == "tests" and phase.get("baseline_passed") is None):
         return named
-    tail = [path_forms.whole(str(x), owned) for x in phase.get("tail") or []]
-    return found(m.group(1) for x in tail for m in PLACE_RE.finditer(x))
+    return found(m.group(1) for x in whole if not WARNING_RE.search(x) for m in PLACE_RE.finditer(x))
 
 
-def named(manifest, phases):
+def named(manifest, phases, scans):
     """{"phases", "files", "lines"} of the old tests that the red tests and acceptance phases name; {} for none, or for
-    more than OLD_TESTS_MAX."""
+    more than OLD_TESTS_MAX. scans: every line read of each phase, by name: `failing_lines` keeps only the first."""
     red = [p for p in phases if p.get("name") in PHASES and p.get("status") in BLOCKING and not p.get("timed_out")]
     if not red:
         return {}
     import path_forms
     among, owned = _among(manifest), path_forms.owned(manifest)
-    by_phase = {p["name"]: (_files_in(p, among, owned), p) for p in red}
+    by_phase = {p["name"]: (_files_in(p, scans.get(p["name"]) or [], among, owned), p) for p in red}
     files = sorted({f for found, _ in by_phase.values() for f in found})
     if not files or len(files) > OLD_TESTS_MAX:
         return {}
@@ -72,13 +74,19 @@ def named(manifest, phases):
             "lines": [f"{name}: {x}" for name, p in said for x in p.get("failing_lines") or []]}
 
 
-def added(manifest, phases, at_suspects):
-    """verify's at_suspects with the old tests, and their list in `old`; unchanged when no failure names one."""
-    found = named(manifest, phases)
+def joined(*parts):
+    """Several {"phases", "files", "lines"} in one, in order and without repeats."""
+    return {k: list(dict.fromkeys(x for part in parts for x in part.get(k, []))) for k in ("phases", "files", "lines")}
+
+
+def added(manifest, phases, scans, at_suspects, guess):
+    """verify's at_suspects with the old tests, and their list in `old`. guess(): the files this run wrote when the
+    acceptance phase fails (design 0116), asked when at_suspects names nobody: the old test may be right, and a file
+    of this run break what it checks."""
+    found, more = named(manifest, phases, scans), {} if at_suspects else guess()
     if not found:
-        return at_suspects
-    joined = {k: list(dict.fromkeys([*at_suspects.get(k, []), *found[k]])) for k in ("phases", "files", "lines")}
-    return dict(joined, old=found["files"])
+        return at_suspects or more
+    return dict(joined(at_suspects, found, more), old=found["files"])
 
 
 def opened():

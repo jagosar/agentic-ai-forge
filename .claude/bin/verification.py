@@ -22,8 +22,8 @@ from reports import (  # noqa: E402
 from scoping import run_tests_suspected, scope_argv as _scope_argv, scope_of, scoped_selection  # noqa: E402, F401
 from unrun_scan import unrun_tests  # noqa: E402
 from core import (  # noqa: E402
-    BASELINE, ENTRY, FILES_TOKEN, QUALITY_BASELINE, ROOT, STATE, VERIFY_PHASES, at_entity, child_env, die, is_flow_repo,
-    TEST_PATH_RE, ledger_stage, load_config, owns, qa_entity, sibling, source_files, symbol_re, wps
+    BASELINE, ENTRY, FILES_TOKEN, QUALITY_BASELINE, ROOT, STATE, VERIFY_PHASES, at_entity, at_opened, child_env, die,
+    is_flow_repo, TEST_PATH_RE, ledger_stage, load_config, owns, qa_entity, sibling, source_files, symbol_re, wps
 )
 
 # A phase that already failed at baseline is compared failure by failure: the lines that name a failure, without the
@@ -540,7 +540,7 @@ def zone_quality_lines(manifest, owner_id):
     violation line followed by its detail, as quality_check prints them; [] when the zone is within the limits.
     Measures only the zone's files.
     [] without a quality baseline, with an unreadable one, or for any other owner."""
-    entity, state = dict(ZONES).get(owner_id), quality_state()
+    entity, state = dict(ZONES, AT=at_opened).get(owner_id), quality_state()
     package = wps(manifest).get(owner_id) if entity is None else None
     if (entity is None and package is None) or state is None or state.get("unreadable"):
         return []
@@ -706,10 +706,11 @@ def verify(manifest, scope=None, part=None):
 def _print_verify(manifest, phases, scoped, tests, acceptance, head=False):
     """Prints verify's JSON and exits: 0 when nothing blocks, else 3. A head that passed leaves the ledger alone."""
     blocking = [p["name"] for p in phases if p.get("status") in ("regression", "fails")]
+    scans = {p["name"]: p.get("_scan") or [] for p in phases}  # _suspects takes it from the phases
     suspects, zone_suspects, qa_suspects, at_suspects = _suspects(manifest, phases)
-    at_suspects = old_tests.added(manifest, phases, at_suspects)  # design 0117
-    if not (suspects or zone_suspects or qa_suspects or at_suspects or scoped):
-        at_suspects = run_tests_suspected(manifest, phases)
+    named = suspects or zone_suspects or qa_suspects or scoped
+    guess = lambda: {} if named else run_tests_suspected(manifest, phases)  # noqa: E731 - design 0116
+    at_suspects = old_tests.added(manifest, phases, scans, at_suspects, guess)  # design 0117
     preexisting = [p["name"] for p in phases if p.get("status") == "pre-existing failure"]
     ok = not blocking
     unrun = {"unrun_tests": unrun_tests(manifest, phases)} if ok and not head and not scoped else {}
