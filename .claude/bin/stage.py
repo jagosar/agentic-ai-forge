@@ -221,12 +221,18 @@ def is_build_output(rel):
     except OSError:
         return False
 
-def built_files():
-    """What the builds of the flow left in the files of the package that owns the build, by path (design 0114)."""
+def without_built(changed, after, owners):
+    """`changed` without what a build of the flow left in the files of the package that owns the build, which it lists
+    (design 0114). A file of the stage's own owners stays: it is theirs, whoever wrote it."""
     if not (STATE / "build.json").exists():
-        return {}
+        return changed
     import build_output
-    return build_output.written()
+    left = build_output.written()
+    built = [p for p in changed if p in left and left[p] == after.get(p)
+             and not any(owns(f, p) for o in owners for f in o["files"])]
+    if built:
+        print(f"Written by the build that acceptance ran: {', '.join(built)}")
+    return [p for p in changed if p not in built]
 
 def check_stage(manifest, label):
     snap_file = STATE / f"snapshot-{label}.json"
@@ -240,10 +246,10 @@ def check_stage(manifest, label):
                      if before.get(p) != after.get(p)
                      and (p in tracked or not (ignored(p, patterns) or is_build_output(p))))
     owners = stage_owners(manifest, label)
+    changed = without_built(changed, after, owners)
     report = {o["id"]: [] for o in owners}
     violations, owned = [], []
     nobodys = ("architecture.md", codemap_path(manifest))
-    built, by_build = built_files(), []
     for path in changed:
         owner = next((o for o in owners if any(owns(f, path) for f in o["files"])), None)
         # Nobody writes the plan, the flow, the decision archive or the code map, even inside a zone that covers them.
@@ -252,15 +258,11 @@ def check_stage(manifest, label):
         if owner:
             report[owner["id"]].append(path)
             owned.append((path, owner))
-        elif path in built and built[path] == after.get(path):
-            by_build.append(path)
         else:
             violations.append(path)
     remember_tests([path for path, _ in owned])
     for oid, files in report.items():
         print(f"{oid}: {len(files)} file(s) changed" + (": " + ", ".join(files) if files else ""))
-    if by_build:
-        print(f"Written by the build that acceptance ran: {', '.join(by_build)}")
     ok = True
     if violations:
         print("OUTSIDE OWNERSHIP (no owner of this stage owns these files):")
