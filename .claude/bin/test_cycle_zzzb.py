@@ -8,6 +8,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -81,7 +82,7 @@ class PhaseTests(unittest.TestCase):
 
     def bare(self, *lines):
         """The facts without the digest of their line."""
-        return [re.sub(r" ~[0-9a-f]{8}$", "", x) for x in self.facts(*lines)[0]]
+        return [re.sub(r" ~[0-9a-f]{4}$", "", x) for x in self.facts(*lines)[0]]
 
     def test_ac_013_only_what_a_line_names_is_kept(self):
         for line, kept in (
@@ -92,6 +93,8 @@ class PhaseTests(unittest.TestCase):
                 (">> Issue: [B105:hardcoded_password] Possible password: 'hunter2'", ["rule=B105"]),
                 ("   Location: src/a.py:12:4", ["src/a.py:12"]), ('src/a.py:3: if p == "hunter2":', ["src/a.py:3"]),
                 ("services\\Dockerfile:12: generic-api-key", ["services/Dockerfile:12"]),
+                ("url: src/a.py:Sup3rSecret:6379", ["src/a.py"]),
+                ("a1" * 20 + ":src/a.py:key:3", ["src/a.py:3 rule=key"]),
                 ("src/a.py:3: x-client-9f8a7b6c5d4e", ["src/a.py:3"]), ("src/a.py:3: AKIA-QWER-TYUI", ["src/a.py:3"]),
                 ("[src/a.py:12] - G404 (CWE-338): weak", ["src/a.py:12 rule=G404"]),
                 ("src/a.py:3 CKV_AWS_20 public", ["src/a.py:3 rule=CKV_AWS_20"]),
@@ -111,14 +114,22 @@ class PhaseTests(unittest.TestCase):
 
     def test_ac_013_a_file_nobody_knows_counts_and_says_nothing(self):
         kept, found = self.facts("pkg/gone.py:3: generic-api-key", "k = eyJhbGciOi.eyJzdWIi.dozjgN")
-        self.assertRegex(kept[0], r"^file\?[0-9a-f]{8}:3 ~[0-9a-f]{8}$")
-        self.assertRegex(kept[1], r"^file\?[0-9a-f]{8} ~[0-9a-f]{8}$")
+        self.assertRegex(kept[0], r"^file\?[0-9a-f]{8}:3 ~[0-9a-f]{4}$")
+        self.assertRegex(kept[1], r"^file\?[0-9a-f]{8} ~[0-9a-f]{4}$")
         self.assertEqual(len(found), 2)
         self.assertEqual(self.facts(*kept), (kept, found), "read twice, it is the same")
 
     def test_ac_013_two_findings_never_read_as_one(self):
         first = "src/a.py:3: weak hash"
         self.assertEqual(self.facts(first)[1], self.facts("src/a.py:9: weak hash")[1], "it only moved")
+        for one, other in (("12\t  self.password = x in src/a.py", "13\t  self.password = x in src/a.py"),
+                           ("[src/a.py:12-14] - G404", "[src/a.py:15-17] - G404"),
+                           ("[gosec] 2026/12/24 10:01:02 Checking file: src/a.py",
+                            "[gosec] 2026/12/25 11:07:09 Checking file: src/a.py"),
+                           ('{"line_number": 12, "filename": "src/a.py"}',
+                            '{"line_number": 9, "filename": "src/a.py"}'),
+                           ("Vulnerability #1: GO-2024-1234", "Vulnerability #2: GO-2024-1234")):
+            self.assertEqual(self.facts(one)[1], self.facts(other)[1], one)
         for other in ("src/a.py:3: weak cipher", "src/a.py:3: XX_weak hash"):
             self.assertNotEqual(self.facts(first)[1], self.facts(other)[1])
         one, two = ({"File": "src/a.py", "RuleID": "key", "StartLine": n} for n in (3, 40))
@@ -141,6 +152,9 @@ class PhaseTests(unittest.TestCase):
         phase = next(p for p in said["phases"] if p["name"] == "security")
         self.assertEqual(phase["tail"], ["EACCES"])
         self.assertTrue(verification.environment_failed(phase))
+        self.prints(repo, "src/a.py:12: B105\n14  if e.errno == errno.EACCES:")
+        phase = next(p for p in json.loads(repo.run("verify").stdout)["phases"] if p["name"] == "security")
+        self.assertFalse(verification.environment_failed(phase), "the word is the code's")
 
     def test_ac_013_a_hostile_line_costs_nothing(self):
         started = time.monotonic()
@@ -307,6 +321,9 @@ class RunTests(unittest.TestCase):
     def test_ac_014_the_fix_limit_of_a_verification_that_later_passes(self):
         s = run("a fix limit of a verification is not pending once one passes")
         self.assertEqual((s["result"], s["pending"]), ("OK", []))
+        s = run("a fix limit stays pending when the verification that passes is scoped")
+        self.assertEqual(s["result"], "REVIEW")
+        self.assertIn("fix limit reached", s["pending"])
 
     def test_ac_014_when_it_still_stops(self):
         for name, items in (("a security finding beside another red phase stops the run", 1),
@@ -349,6 +366,11 @@ class MarkTests(unittest.TestCase):
         old = "run(argv)  # nosec B603\n"
         self.assertEqual(core.shortcut_problems("src/a.py", old, "run(argv, cwd)  # nosec B603\n"), [], "edited")
         self.assertTrue(core.shortcut_problems("src/a.py", old, "PASSWORD = 'x'  # nosec\n"), "taken from another line")
+        for line, code in ((")  # nosec B603", True), ("run(x)  # nosec", True), ("# nosec", False), ("' nosec", False),
+                           ("{/* nosemgrep */}", False), ("{# nosec #}", False), ("(* nosec *)", False)):
+            self.assertEqual(bool(security_scan._code(line)), code, line)
+        self.assertEqual([core.config_refused(x, True) for x in ("ci/trivy.yaml", ".github/workflows/trivy.yml")],
+                         [True, False])
         self.assertEqual([core.config_refused("ruff.toml", x) for x in (True, False)], [True, False])
         repo = Repo()
         self.addCleanup(repo.cleanup)
@@ -368,12 +390,13 @@ class ValidateTests(unittest.TestCase):
     GIT = ("gitleaks git .", "gitleaks git -v --redact", "gitleaks detect", "gitleaks -v detect --source .",
            "gitleaks -c cfg.toml git .", "gitleaks protect --staged", "trufflehog git file://. --fail")
     WHOLE = ("gitleaks dir . -v --redact", "gitleaks dir ./", "gitleaks detect --no-git -s .",
-             "trufflehog filesystem . --fail", "trufflehog --json filesystem --fail .")
+             "gitleaks dir src config -v", "trufflehog filesystem . --fail", "trufflehog --json filesystem --fail .")
     SILENT = ("trufflehog filesystem .", "trufflehog --json filesystem .",
               "trufflehog filesystem src --fail-on-scan-errors", "detect-secrets scan",
               "detect-secrets scan --all-files")
     FINE = ("gitleaks dir src -v --redact", "gitleaks detect --no-git", "trufflehog filesystem src --fail", "npm audit",
-            "gitleaks dir ./src", "gitleaks dir .github",
+            "gitleaks dir ./src", "gitleaks dir .github", "gitleaks dir src -c cfg.toml",
+            "trufflehog filesystem . --fail --exclude-paths x.txt", "trufflehog filesystem src lib --fail",
             "bandit -r src", "gitleaks dir tools/git", "gitleaks dir git",
             "detect-secrets-hook a.py", "tools/scan.sh", None, 3)
 
@@ -397,6 +420,15 @@ class ValidateTests(unittest.TestCase):
         r = repo.run("validate")
         self.assertIn("Manifest valid", r.stdout, r.stderr)
         return [x for x in r.stdout.splitlines() if "gitleaks dir" in x]
+
+    def test_ac_016_a_configuration_that_leaves_the_record_out(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(core, "ROOT", Path(tmp)):
+            config = Path(tmp, ".gitleaks.toml")
+            config.write_text("[extend]\nuseDefault = true\n", encoding="utf-8")
+            self.assertTrue(security_scan.blind("gitleaks dir ."))
+            config.write_text("[[allowlists]]\npaths = ['^\\.claude/state/']\n", encoding="utf-8")
+            self.assertIsNone(security_scan.blind("gitleaks dir ."))
+            self.assertTrue(security_scan.blind("gitleaks git ."))
 
     def test_ac_016_validate_warns(self):
         found = self.warnings({"security": "gitleaks git ."})

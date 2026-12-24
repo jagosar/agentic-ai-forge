@@ -693,7 +693,7 @@ class Pipeline(RepairMixin):
                     continue
             else:
                 self.security_pending = []
-            self.forget_verified()
+            self.forget_verified(v)
             reviewed = self.review_stage(post)
             if "stopped" in reviewed:
                 return reviewed["stopped"]

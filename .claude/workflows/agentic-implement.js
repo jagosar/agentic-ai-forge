@@ -1586,9 +1586,9 @@ while (true) {
     post = out.post
     if (out.again) continue
   } else securityPending = []
-  const others = d => d.source !== 'verification'  // it passed since: what an earlier one said is no longer so
-  stuckPending = stuckPending.filter(others), limitPending.splice(0, Infinity, ...limitPending.filter(others))
-  run.pending = pendingNow()
+  const others = d => d.source !== 'verification', scoped = String(v.cmd).startsWith('verify --scope')  // it passed
+  limitPending.splice(0, Infinity, ...limitPending.filter(d => scoped || others(d)))
+  stuckPending = stuckPending.filter(others), run.pending = pendingNow()
   for (const wp of Object.keys(stuck)) if (![...limitPending, ...stuckPending]
     .some(p => p.type === 'blocked fix' && p.wp === wp)) delete stuck[wp]  // nothing else blocked: it can take a fix
   const reviewed = await reviewStage(post)

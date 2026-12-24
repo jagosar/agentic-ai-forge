@@ -65,16 +65,16 @@ docs/architecture/0118-security-and-quotes.md   maintainer (archive copy), with 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
 | The lines that name a failure | `.claude/bin/verification.py:356-366` | security: a line that names a file or an advisory id, `:line[:col]` removed after an extension; a fingerprint `path:rule:12` keeps its line | read |
-| A command's result is stored | `.claude/bin/command_log.py:342-368` | `tail`, `lines` and `scan` go to the cache and to whoever waits for it | read |
+| A command's result is stored | `.claude/bin/command_log.py:342-370` | `tail`, `lines` and `scan` go to the cache and to whoever waits for it | read |
 | Tests that pin what changes | `.claude/bin/test_cycle_zzm.py:439-448`, `.claude/bin/test_cycle_x.py:179-185`, `.claude/bin/test_cycle_p.py:76-80` | the JS writes each pending type as a literal; the scenarios that may use `--scope` are named; the security phase of design 0055 stays as it is | read |
 | A phase runs, and is compared | `.claude/bin/verification.py:436-443`, `.claude/bin/verification.py:730-756` | `tail` and `_scan` are kept; `failures` of the baseline are normalised lines | read |
 | What verify prints | `.claude/bin/verification.py:703-727`, `.claude/bin/verification.py:759-779` | `_scan` is kept aside in `scans` before `_suspects` takes it | read |
 | Security cuts nothing | `.claude/bin/verification.py:445-465` | tests and acceptance have run when only security is red | read |
 | QA's triage lets a red phase through to the review | `.claude/bin/pipeline.py:636-677`, `.claude/bin/findings.py:585-607` | `cleared`, `all_cleared`; a scoped verification is confirmed by a full one, or owed until the end | read |
-| The end of a run that owes a full verification | `.claude/bin/pipeline_repair.py:409-438`, `.claude/bin/findings.py:83-87` | it is asked only for `OK` or for the docs: a pending item of the floor tier avoids both | read |
-| A package that cannot fix | `.claude/bin/pipeline_repair.py:386-400`, `.claude/bin/pipeline_repair.py:377-384`, `.claude/bin/pipeline.py:190-198` | its verification items go when a verification passes, and `stuck` with them | read |
+| The end of a run that owes a full verification | `.claude/bin/pipeline_repair.py:410-439`, `.claude/bin/findings.py:83-87` | it is asked only for `OK` or for the docs: a pending item of the floor tier avoids both | read |
+| A package that cannot fix | `.claude/bin/pipeline_repair.py:387-401`, `.claude/bin/pipeline_repair.py:377-385`, `.claude/bin/pipeline.py:190-198` | its verification items go when a verification passes, and `stuck` with them | read |
 | What a package gets from a verification | `.claude/bin/pipeline.py:218-233` | one defect for each suspect | read |
-| What the hook refuses as a shortcut | `.claude/bin/core.py:199-210` | counts what a change adds; code files only | read |
+| What the hook refuses as a shortcut | `.claude/bin/core.py:200-211` | counts what a change adds; code files only | read |
 | The warning on CI's scanner | `.claude/bin/lint_scan.py:78-91`, `.claude/bin/test_cycle_zzi.py:213-231` | one warning, with CI's command; its test looks for parts of it, and takes `gitleaks git .` as a security phase: it goes on giving no CI warning | read |
 | Who checks the plan's citations | `.claude/agents/plan-reviewer.md:28`, `.claude/agents/test-author.md:19-26` | item 10 opens 4b's references; the test-author's rule 1 is "only architecture.md", rule 8 is on doubles | read |
 
@@ -113,14 +113,14 @@ def cleared(self, v):                 # what all_cleared does today
 
 **Only facts are kept.** A scanner's text may print the secret, and there is no telling every form of one. So nothing of the text is kept but what is recognised, rewritten by the flow:
 - a file, with its line: one of the repository (by its path, or by its bare name), or one that the plan owns. A word that only looks like a file (`pkg/gone.py`) is kept as `file?` and a digest of 8 characters: it counts as a finding and says nothing;
-- a rule, as `rule=<name>`: after a label (`RuleID`, `check_id`, `Detector Type`), in brackets (`[B105`), right after a file and its position when it has the form of a code (`B602`, `G404`, `CKV_AWS_20`), or in a fingerprint that ends the line (`path:generic-api-key:12`). A word in lower case right after a file is not kept: a token may look like that;
+- a rule, as `rule=<name>`: after a label (`RuleID`, `check_id`, `Detector Type`), in brackets (`[B105`), right after a file and its position when it has the form of a code (`B602`, `G404`, `CKV_AWS_20`), or in a line that is only the fingerprint of a known file (`path:generic-api-key:12`). A word in lower case right after a file is not kept: a token may look like that;
 - an advisory id;
 - `line=<n>`, of a line that holds only that;
-- of a line that names a file or an advisory, a digest of 8 characters of the whole line without its positions (`~1a2b3c4d`), so two findings that name the same are still two and nothing is shown.
+- of a line that names a file or an advisory, a digest of 4 characters of its words (`~1a2b`), leaving out every one with a figure (a position, a date, a count): two findings that name the same are still two, one that moved is the same, and 4 characters are too few to confirm a guess of the secret.
 
 A path with characters that no plain word has (`app/[slug]/my page.tsx`) is looked for first, whole.
 
-A line that begins with `Finding:`, `Secret:`, `Match:` or `Raw result:` gives nothing. `facts` read twice gives the same. `_run_once` applies it to the security command's `lines` and `scan`, and takes `tail` from them, with the words that say that the environment failed (`EACCES`, `resource busy`: `ENVIRONMENT_RE`), before the result is stored: no file of `.claude/state`, no prompt and no result has the tool's text. `retry_flaky` does it with its own `tail`.
+A line that begins with `Finding:`, `Secret:`, `Match:` or `Raw result:` gives nothing. `facts` read twice gives the same. `_run_once` applies it to the security command's `lines` and `scan`, and takes `tail` from them, with the words that say that the environment failed (`EACCES`, `resource busy`: `ENVIRONMENT_RE`) when the scan names no known file, whose code may have them, before the result is stored: no file of `.claude/state`, no prompt and no result has the tool's text. `retry_flaky` does it with its own `tail`.
 
 **Finding lines.** `failing` (`failure_lines` calls it for security) gives each line that names a file or an advisory, without positions, so a finding that only moved is the same. A line that repeats is counted (`x`, `x #2`): one more of the same kind in the same file is a new finding, not the old one. `is_new` then takes every repeat, since the count does not say which one is new. `_classify` reads the baseline's `failures` of this phase through `known`. One of this version is compared as it was written. One of an earlier version kept the tool's text and no repeats: it is reduced the same way and compared without the digest, so what names the same as a known one is known. The mark is `lint_form`, which the baseline now writes for both phases.
 
@@ -134,7 +134,7 @@ A line that begins with `Finding:`, `Secret:`, `Match:` or `Raw result:` gives n
 
 A defect's evidence never mixes security with the other phases: a suspect's security lines go first and are never cut, and without lines of its own the evidence is what security prints, or what the others do.
 
-A verification that passes also takes what an earlier one left at the fix limit out of pending. When the test-author answers `BLOCKER` in its repair and its close was refused or gave no answer, the run stops there: it does not go on over files nobody checked.
+A full verification that passes also takes what an earlier one left at the fix limit out of pending; a scoped one says nothing of it. When the test-author answers `BLOCKER` in its repair and its close was refused or gave no answer, the run stops there: it does not go on over files nobody checked.
 
 `unrun_tests` is computed too when only security blocks: the run goes on.
 
@@ -147,7 +147,7 @@ A verification that passes also takes what an earlier one left at the fix limit 
 | `gitleaks git`, `detect`, `protect`, but `detect --no-git` | reads git: a run's code is not committed, nor its new files added | `gitleaks dir src -v --redact` |
 | `trufflehog git`, `github`, `gitlab` | the same | `trufflehog filesystem src --fail` |
 | `trufflehog filesystem` without `--fail` | ends without an error when it finds a secret | the same with `--fail` |
-| either one on `.` | also reads `.claude/state`, where the flow keeps diffs with the lines that a fix removed: a secret already gone stays red | the same on the folders of the code |
+| either one on `.`, or `gitleaks dir` with two folders (it then reads the root), unless `.gitleaks.toml` names `.claude` or `--exclude-paths` is given | also reads `.claude/state`, where the flow keeps diffs with the lines that a fix removed: a secret already gone stays red | the same on the folders of the code |
 | `detect-secrets scan` | the same: it writes a baseline | a script that runs `detect-secrets-hook` on the files of the working tree |
 
 `src` stands for the folders of the code. It is a warning: a plan approved before keeps running. `secret_warnings` keeps CI's command and says when it would not do, and why.
@@ -212,7 +212,7 @@ The repository's own. Both engines give the same texts. `security_scan` imports 
 
 #### WP-01 · Security findings and quoted outputs
 - Wave: 1. Files: section 4. ACs: AC-013 to AC-018.
-- Patterns to mirror: `.claude/bin/pipeline_repair.py:386-400`, `.claude/bin/lint_scan.py:78-91`, `.claude/bin/old_tests.py:82-89`.
+- Patterns to mirror: `.claude/bin/pipeline_repair.py:387-401`, `.claude/bin/lint_scan.py:78-91`, `.claude/bin/old_tests.py:82-89`.
 - Gotchas:
   - `forget_verified` drops the package's `blocked fix` of a verification: the reason must be in the item before;
   - `verification.py` is at 800 lines and the JS at 1630: what goes in is paid for there;
@@ -242,7 +242,7 @@ The repository's own. Both engines give the same texts. `security_scan` imports 
                ".claude/commands/implement.md", "docs/how-it-works.md", ".claude/bin/upgrade_notes.py",
                ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
      "acs": ["AC-013", "AC-014", "AC-015", "AC-016", "AC-017", "AC-018"],
-     "mirror": [".claude/bin/pipeline_repair.py:386-400", ".claude/bin/lint_scan.py:78-91", ".claude/bin/old_tests.py:82-89"]}
+     "mirror": [".claude/bin/pipeline_repair.py:387-401", ".claude/bin/lint_scan.py:78-91", ".claude/bin/old_tests.py:82-89"]}
   ]
 }
 ```
@@ -271,7 +271,8 @@ The acceptance file first, red. A temporary repository (`test_agentic.Repo`) who
 - A scanner that could not run and ends with another code than 124, 126 or 127 (a bad configuration) reads as one that names nothing: the run goes on, and the item says to run it by hand.
 - An option whose value is the name of a subcommand (`gitleaks -c git dir .`) is misread.
 - With both kinds of defect, an answer about the finding that does not begin by `security:` blocks the package whole.
-- The digest is of the whole line: a tool that prints something that changes on each run (a time, a count) beside a file makes its old findings look new.
+- Two findings on one file whose lines differ only in a word with a figure, and whose rule is not recognised, read as repeats of one: they still count as two.
+- `gitleaks dir` takes one folder: code in several needs the root and a `.gitleaks.toml`, which a person writes, that leaves `.claude/state` out.
 - An approved line copied, and not moved, keeps its mark too.
 - The rule on quotes depends on the agents following it.
 - Rollback: revert the commit.

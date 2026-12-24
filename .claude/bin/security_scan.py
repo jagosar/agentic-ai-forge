@@ -14,9 +14,10 @@ WORD_RE = re.compile(UNKNOWN_RE.pattern + r"|(?<![\w./@+-])/?[\w.@+-]+(?:/[\w.@+
 FILE_RE = re.compile(r"/?[\w.@+-]+(?:/[\w.@+-]+)*\.[A-Za-z]\w*")
 POSITION_RE = re.compile(r":(\d+)(?::\d+)?(?!\w)|\((\d+)(?:,\d+)?\)|\", line (\d+)")
 CODE = r"[A-Z]{1,4}\d{2,5}|[A-Z]{2,5}(?:[-_][A-Z]{2,8}){0,2}[-_]\d{1,5}"  # B602, G404, CKV_AWS_20
-FINGERPRINT_RE = re.compile(r":([A-Za-z][\w.-]{1,60}):\d+\s*$")  # path:generic-api-key:12
-DIGEST_RE = re.compile(r" ~([0-9a-f]{8})$")  # what facts adds: the whole line's, so two findings never read as one
-MOVES_RE = re.compile(r"(?i):\d+(?::\d+)?(?!\w)|\(\d+(?:,\d+)?\)|\b\w*(?:line|column)\W{0,4}\d+")
+FINGERPRINT_RE = re.compile(r":([A-Za-z][\w.-]{1,60}):\d+\s*$")  # path:generic-api-key:12, and what may precede it
+BEFORE_RE = re.compile(r"\W*(?:fingerprint\W+)?(?:[0-9a-f]{40}:)?", re.I)
+DIGEST_RE = re.compile(r" ~([0-9a-f]{4})$")  # what facts adds, of the line's words: two findings never read as one
+CHANGES_RE = re.compile(r"\w*\d\w*|[^\w]+")  # a position, a date, a count: a finding that moved is the same
 SIMPLE_RE = re.compile(r"[\w./@+-]+")
 LABELLED_RE = re.compile(r"""\b(?:rule(?:[ _-]?id)?|check[ _-]?id|detector[ _-]?type)["']?\s*[:=]\s*["']?"""
                          r"""([A-Za-z][\w.-]{1,60})""", re.I)
@@ -26,6 +27,7 @@ LINE_RE = re.compile(r"^\W*(?:start)?line\W*[:=]\W*(\d+)\W*$", re.I)
 NO_ANSWER = (124, 126, 127)  # cut by time, or it could not run
 MAX_SHOWN = 20
 ID_CHARS = 8
+LINE_CHARS = 4  # enough to tell findings apart, and too few to confirm a guess of the secret
 SAME_CODE = 0.6  # how alike two lines are for one to be the other edited
 MARK_RE = re.compile(r"(?i)\bgitleaks:allow\b|\btrufflehog:ignore\b|\bpragma:\s*(?:allow|white)list\b|\bnosec\b|"
                      r"\bnosem(?:grep)?\b|\b(?:trivy|tfsec):ignore\b|\bcheckov:skip\b|\bNOSONAR\b|"
@@ -39,7 +41,8 @@ GIT = "scans what git holds, and a run's code is not committed, nor its new file
 SILENT = "ends without an error when it finds a secret"
 TREE = "gitleaks dir src -v --redact"
 FILES = "trufflehog filesystem src --fail"
-RECORD = "also reads .claude/state, where the flow keeps diffs with the lines that a fix removed"
+RECORD = ("reads the whole repository, .claude/state included, where the flow keeps diffs with the lines that a fix "
+          "removed, unless its configuration leaves that folder out")
 HOOK = "a script that runs detect-secrets-hook on the files of the working tree"
 
 
@@ -65,7 +68,8 @@ BLIND = (
      FILES),
     (_runs("detect-secrets", ("scan",), ("audit",)), None, SILENT, HOOK),
     (_whole_tree("gitleaks", "dir|directory|detect"), None, RECORD, TREE),
-    (_whole_tree("trufflehog", "filesystem"), None, RECORD, FILES),
+    (_whole_tree("trufflehog", "filesystem"), re.compile(r"\s(?:-x|--exclude-paths)(?=\s|=)"), RECORD, FILES),
+    (re.compile(r"(?<![\w-])gitleaks(?:\.exe)?\s(?:.*\s)?(?:dir|directory)(?:\s+[^-\s]\S*){2}"), None, RECORD, TREE),
 )
 
 
@@ -102,7 +106,7 @@ def _fact(line, known_files):
         return "", ""
     said = DIGEST_RE.search(line)
     line = path_forms.whole(DIGEST_RE.sub("", line))
-    digest = said.group(1) if said else _id(" ".join(MOVES_RE.sub("", line).split()))
+    digest = said.group(1) if said else _id(" ".join(CHANGES_RE.sub(" ", line).split()))[:LINE_CHARS]
     plain, placed = [], []
 
     def add(text, place=""):
@@ -110,23 +114,24 @@ def _fact(line, known_files):
             plain.append(text)
             placed.append(text + place)
 
-    def name_file(name, end):
+    def name_file(name, start, end):
         at = POSITION_RE.match(line, end)
         rule = AFTER_RE.match(line, at.end() if at else end)
-        mark = None if at else FINGERPRINT_RE.match(line, end)
+        whole = not at and not UNKNOWN_RE.fullmatch(name) and BEFORE_RE.fullmatch(line[:start])
+        mark = FINGERPRINT_RE.match(line, end) if whole else None
         place = next((g for g in at.groups() if g), "") if at else mark and line[mark.end(1) + 1:].strip()
         add(name, f":{place}" if place else "")
         for m in (rule, mark):
             if m:
                 add(f"rule={m.group(1)}")
     for path in (o for o in known_files[3] if o in line):
-        name_file(path, line.index(path) + len(path))
+        name_file(path, line.index(path), line.index(path) + len(path))
         line = line.replace(path, " " * len(path))
     for m in WORD_RE.finditer(line):
         word = m.group(0).rstrip(".")
         name = word if UNKNOWN_RE.fullmatch(word) else _name(word, known_files)
         if name is not None:
-            name_file(name, m.start() + len(word))
+            name_file(name, m.start(), m.start() + len(word))
     for m in (*LABELLED_RE.finditer(line), *BRACKETED_RE.finditer(line)):
         add(f"rule={m.group(1)}")
     for m in ADVISORY_RE.finditer(line):
@@ -207,9 +212,10 @@ def _in_head(line):
 
 
 def _code(line):
-    """What a marked line has before its mark: "" for a comment alone, whose mark is for the next line."""
+    """What a marked line has before its mark: "" for a comment alone, whose mark is for the next line. Code has a
+    word, or closes what an earlier line opened."""
     code = line[:MARK_RE.search(line).start()]
-    return "" if re.fullmatch(r"[\s#/*<!;%-]*", code) else code
+    return code if re.search(r"[\w)\]}]", code) else ""
 
 
 def silenced(path, old, new):
@@ -233,7 +239,17 @@ def silenced(path, old, new):
 def blind(command):
     """(why, what to use) for a secret scanner's command that would pass whatever the run writes, or None."""
     text = command if isinstance(command, str) else ""
-    return next(((why, use) for rx, but, why, use in BLIND if rx.search(text) and not (but and but.search(text))), None)
+    said = next(((why, use) for rx, but, why, use in BLIND if rx.search(text) and not (but and but.search(text))), None)
+    return None if said == (RECORD, TREE) and _left_out() else said
+
+
+def _left_out():
+    """Whether the repository's gitleaks configuration names the flow's folder: a person left it out of the scan."""
+    from core import ROOT
+    try:
+        return ".claude" in (ROOT / ".gitleaks.toml").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
 
 
 def blind_warnings(manifest):

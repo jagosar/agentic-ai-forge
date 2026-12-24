@@ -11514,6 +11514,106 @@
         },
         null
       ]
+    },
+    {
+      "name": "a fix limit stays pending when the verification that passes is scoped",
+      "plan": {
+        "max_fix_cycles": 1,
+        "scoped_until_final": true,
+        "verify_scoped": true
+      },
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "tests"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": []
+              }
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "FAILED src/a.py"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "tests"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": []
+              },
+              "WP-02": {
+                "phases": [
+                  "tests"
+                ],
+                "files": [
+                  "src/b/x.py"
+                ],
+                "acs": []
+              }
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "FAILED src/a.py",
+                  "FAILED src/b/x.py"
+                ]
+              }
+            ]
+          }
+        },
+        null
+      ],
+      "qa": [
+        {
+          "status": "FAIL",
+          "plan": [],
+          "defects": [
+            {
+              "id": "D2",
+              "severity": "high",
+              "wp": null,
+              "kind": "design",
+              "section": "6",
+              "repro": "y"
+            }
+          ],
+          "gaps": []
+        }
+      ]
     }
   ]
 }

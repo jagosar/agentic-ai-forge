@@ -374,11 +374,12 @@ class RepairMixin:
             if not any(pending_key(p) == pending_key(d) for p in self.limit_pending + self.stuck_pending):
                 bucket.append({"type": "blocked fix", **d, "blocker": self.stuck[d["wp"]]})
 
-    def forget_verified(self):
+    def forget_verified(self, v):
         """A verification passed: what an earlier one said of a stuck package is no longer so, and a package with
-        nothing else blocked can take a fix again."""
+        nothing else blocked can take a fix again. A scoped one says nothing of a package at its fix limit."""
         self.stuck_pending = [p for p in self.stuck_pending if p.get("source") != "verification"]
-        self.limit_pending = [p for p in self.limit_pending if p.get("source") != "verification"]
+        if not str(v.get("cmd")).startswith("verify --scope"):
+            self.limit_pending = [p for p in self.limit_pending if p.get("source") != "verification"]
         still = {p["wp"] for p in self.limit_pending + self.stuck_pending if p["type"] == "blocked fix"}
         self.stuck = {wp: why for wp, why in self.stuck.items() if wp in still}
         self.run["pending"] = self.pending_now()
