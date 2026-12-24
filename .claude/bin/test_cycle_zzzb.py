@@ -79,9 +79,12 @@ class PhaseTests(unittest.TestCase):
         jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.dozjgNryP4J3jVmN"
         cut = "x = '" + "ab" * 147
         cut += "c" * (verification.MAX_TAIL_LINE - len(cut))
-        for line in (f"src/a.py:3: t = {jwt}", f'src/a.py:3: t = "{jwt}"', cut):
+        early = f'{{"Name":"{"value " * 30}","Raw":"abab correct horse batt'
+        early += " " * (verification.MAX_TAIL_LINE - len(early))
+        for line in (f"src/a.py:3: t = {jwt}", f'src/a.py:3: t = "{jwt}"', cut, early):
             self.assertRegex(security_scan.masked([line])[0], r"\*\*\*")
             self.assertNotRegex(security_scan.masked([line])[0], "dozjgN|eyJ|abab")
+        self.assertEqual(security_scan.failing(["Location: a/b:x.py:rule:12:4"]), ["Location: a/b:x.py:rule"])
         plain = ["Location: src/deep/module2/some_long_file_name.py:12:4", "GHSA-ab12-cd34-ef56 high in lodash",
                  "Fingerprint: src/client.py:generic-api-key:12", 'File "/repo/src/a.py", line 3',
                  r"C:\repo\src\b2\a_long_file_name.py", "WRN leaks found: 1", "RUSTSEC-2024-0001"]
@@ -105,12 +108,17 @@ class PhaseTests(unittest.TestCase):
         path = repo.dir / ".claude/state/baseline.json"
         data = json.loads(path.read_text(encoding="utf-8"))
         data["phases"][0]["failures"] = ["File: src/client.py", "Fingerprint: src/client.py:generic-api-key:12"]
-        path.write_text(json.dumps(data), encoding="utf-8")
-        self.assertTrue(self.verify(repo, finding(12))["ok"])
         for phase in data["phases"]:
             phase.pop("lint_form", None)
         path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertTrue(self.verify(repo, finding(12))["ok"])
         self.assertTrue(self.verify(repo, finding(12) + finding(40))["ok"], "it counted no repeats")
+
+    def test_ac_013_a_long_line_is_the_same_finding_twice(self):
+        said = json.dumps({"File": "src/client.py", "Names": [f"value {n}" for n in range(60)], "Line": 3})
+        self.assertGreater(len(said), verification.MAX_TAIL_LINE)
+        repo = self.repo(said)
+        self.assertEqual(self.verify(repo, said + "\n")["preexisting_failures"], ["security"])
 
     def test_ac_013_nothing_without_an_answer(self):
         self.assertNotIn("security", self.verify(self.repo(), ""))

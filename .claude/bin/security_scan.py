@@ -10,7 +10,7 @@ OPEN_QUOTE_RE = re.compile(r"""["'`][^"'`]*$""")  # a value that a line's length
 TOKEN_RE = re.compile(r"[\w+/=.-]{20,}")  # a key, a line of a PEM block, a commit
 MASK = "***"
 LABEL_RE = re.compile(r"^\W*(?:rule ?id|rule|detector ?type|issue|severity|line)\W*:", re.I)
-LINE_END_RE = re.compile(r":\d+\s*$")  # a fingerprint: path:rule:12
+LINE_END_RE = re.compile(r"(?::\d+)+\s*$")  # a fingerprint: path:rule:12
 ADVISORY_RE = re.compile(r"\b(?:CVE-\d{4}-\d+|GHSA(?:-\w{4}){3}|RUSTSEC-\d{4}-\d+|GO-\d{4}-\d+|PYSEC-\d{4}-\d+)\b")
 NO_ANSWER = (124, 126, 127)  # cut by time, or it could not run
 MAX_SHOWN = 10
@@ -66,8 +66,8 @@ def masked(lines):
         text = m.group(0)
         return MASK if re.search(r"\d", text) and re.search(r"[A-Za-z]", text) and not _is_path(text) else text
     def clean(line):
-        line = TOKEN_RE.sub(token, QUOTED_RE.sub(quoted, line))
-        return line if len(line) < MAX_TAIL_LINE else OPEN_QUOTE_RE.sub(MASK, line)
+        said = TOKEN_RE.sub(token, QUOTED_RE.sub(quoted, line))
+        return said if len(line) < MAX_TAIL_LINE else OPEN_QUOTE_RE.sub(MASK, said)
     return [clean(x) for x in map(str, lines) if not SECRET_LINE_RE.match(x)]
 
 
@@ -96,12 +96,11 @@ def is_new(line, new):
 
 
 def known(name, failures, counted):
-    """A baseline's failures as they are read now. One of an earlier version kept a fingerprint's line and counted no
-    repeats: then every repeat of a known one is known."""
-    if name != "security" or failures is None:
+    """A baseline's failures as they are read now: as they are, but for the security phase of an earlier version, which
+    kept a fingerprint's line and counted no repeats (counted False): then every repeat of a known one is known."""
+    if name != "security" or failures is None or counted:
         return failures
-    found = failing(failures)
-    return found if counted else [y for x in found for y in (x, *(f"{x} #{n}" for n in range(2, MAX_REPEATS + 1)))]
+    return [y for x in failing(failures) for y in (x, *(f"{x} #{n}" for n in range(2, MAX_REPEATS + 1)))]
 
 
 def found(phases, scans):

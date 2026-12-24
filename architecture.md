@@ -33,7 +33,7 @@ Python 3.9+ standard library and `unittest`; the workflow script in JavaScript; 
 ```
 .claude/bin/security_scan.py            WP-01  new: masked, the finding lines, verify's "security", validate's warning
 .claude/bin/command_log.py              WP-01  _run_once masks the security command's result before it is stored
-.claude/bin/verification.py             WP-01  failure_lines, _is_new, _classify and _print_verify call it
+.claude/bin/verification.py             WP-01  failure_lines, _is_new, _classify, retry_flaky and _print_verify call it; baseline marks the form
 .claude/bin/lint_scan.py                WP-01  secret_warnings says when CI's command would not do
 .claude/bin/agentic.py                  WP-01  validate prints the warning
 .claude/bin/core.py                     WP-01  SHORTCUT_RES: marks that silence a scanner
@@ -90,7 +90,8 @@ def failing(lines):
 def is_new(line, new):
     """Whether a line is of one of the new findings: every repeat of it."""
 def known(name, failures, counted):
-    """A baseline's failures as they are read now. counted: it is of this version, which counts repeats."""
+    """A baseline's failures as they are read now. counted: it is of this version, and stays as it is; otherwise the
+    security phase's are read again, and every repeat of one is known. Another phase's never change."""
 def found(phases, scans):
     """{"security": {"item", "ids"}} for verify's output; {} when the phase does not block or gave no answer."""
 def blind(command):
@@ -105,9 +106,9 @@ def leave_security(self, v, triage):  # ("post" | "again" | "end", ...) when onl
 def cleared(self, v):                 # what all_cleared does today
 ```
 
-**Secrets.** `masked` drops a line that begins with `Finding:`, `Secret:`, `Match:` or `Raw result:` (any case, quoted as a JSON key too), and writes `***` for a quoted value and for a token of 20 characters or more that mixes letters and digits. A JSON key, a file's path (its extension has 10 characters at most, and it is no JSON web token) and an advisory id stay. A quote that the length limit of a line left open is masked to the end. A retry's `tail` is masked too. `_run_once` applies it to the security command's `tail`, `lines` and `scan` before the result is stored, so the secret reaches no file of `.claude/state`, no prompt and no result.
+**Secrets.** `masked` drops a line that begins with `Finding:`, `Secret:`, `Match:` or `Raw result:` (any case, quoted as a JSON key too), and writes `***` for a quoted value and for a token of 20 characters or more that mixes letters and digits. A JSON key, a file's path (its extension has 10 characters at most, and it is no JSON web token) and an advisory id stay. A quote that the length limit of a line (300 characters, before any mask) left open is masked to the end. `retry_flaky` masks its own `tail`. `_run_once` applies it to the security command's `tail`, `lines` and `scan` before the result is stored, so the secret reaches no file of `.claude/state`, no prompt and no result.
 
-**Finding lines.** `failing` is today's rule for security (`failure_lines` calls it) over the masked lines, and with `:<line>` removed at the end of a line too, so a fingerprint that only moved is the same finding. A line that repeats is counted (`x`, `x #2`): one more of the same kind in the same file is a new finding, not the old one. `is_new` then takes every repeat, since the count does not say which one is new. `_classify` reads the baseline's `failures` of this phase through `known`: one written by an earlier version kept the line of a fingerprint and no repeats, so every repeat of what it knew is known. The mark is `lint_form`, which the baseline now writes for both phases.
+**Finding lines.** `failing` is today's rule for security (`failure_lines` calls it) over the masked lines, and with `:<line>[:<column>]` removed at the end of a line too, so a fingerprint that only moved is the same finding. A line that repeats is counted (`x`, `x #2`): one more of the same kind in the same file is a new finding, not the old one. `is_new` then takes every repeat, since the count does not say which one is new. `_classify` reads the baseline's `failures` of this phase through `known`. One of this version is compared as it was written, never read twice: a line cut at its limit would not give itself back. One written by an earlier version kept the line of a fingerprint and no repeats, so every repeat of what it knew is known. The mark is `lint_form`, which the baseline now writes for both phases.
 
 **verify.** `found` gives nothing when the phase did not block, was cut by time or could not run (exit 124, 126, 127): those stop the run as today. `findings` has the lines that name a file or an advisory id, and, when the phase had passed before, those that begin with a label (`RuleID:`, `Rule:`, `Issue:`, `Severity:`, `Line:`), in the tool's order; over a baseline that failed only the new findings' own lines are left. `problem` says that nobody in the run settled it, that a person fixes it or adds it to the scanner's own ignore list, and, when there is no finding line, that the command names none and must print its details.
 
