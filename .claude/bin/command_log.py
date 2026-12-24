@@ -350,7 +350,7 @@ def _run_once(manifest, key, cmd, timeout, entry, last, line):
     ended, seconds = time.time(), round(verification.last_seconds, 2)
     scan, report = verification.scan_lines(manifest, key, lines)
     if key == "security":  # a scanner may print the secret: it is kept nowhere (design 0118)
-        tail, lines, scan = map(security_scan.masked, (tail, lines, scan))
+        tail, lines, scan = security_scan.masked(tail, cut=True), *map(security_scan.masked, (lines, scan))
     result = {"code": code, "tail": tail, "lines": lines, "scan": scan, "report": report,
               "names": ran_names(manifest, key)}
     if policy_refused(code, lines, ran_any(manifest, key)):  # it blames nobody, as one that never started

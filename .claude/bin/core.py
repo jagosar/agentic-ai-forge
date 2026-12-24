@@ -123,7 +123,7 @@ PROTECTED_CONFIG_RE = re.compile(
     r"prettier\.config\.[cm]?js|\.?biome\.jsonc?|\.?ruff\.toml|\.flake8|\.pylintrc|pylintrc|\.?mypy\.ini|"
     r"pytest\.ini|tox\.ini|setup\.cfg|\.coveragerc|pyproject\.toml|tsconfig(\.[\w-]+)?\.json|"
     r"(jest|vitest|playwright)\.config\.[cm]?[jt]s|\.stylelintrc(\.\w+)?|\.golangci\.ya?ml|\.?rustfmt\.toml|"
-    r"clippy\.toml|\.editorconfig|\.shellcheckrc|\.(eslint|prettier|stylelint)ignore)$", re.I)
+    r"clippy\.toml|\.gitleaks\.toml|\.bandit|\.editorconfig|\.shellcheckrc|\.(eslint|prettier|stylelint)ignore)$", re.I)
 # Unconditionally disabling tests to turn them green (conditional skipIf/skipUnless are allowed).
 SKIP_MARKER_RE = re.compile(
     r"@unittest\.skip\b(?!If|Unless)|\bunittest\.skip\(|@skip\(|\bexpectedFailure\b|"
@@ -153,9 +153,6 @@ SHORTCUT_RES = [
     (re.compile(r"\bassert\s+True\b|\bassertTrue\(\s*True\s*\)|"
                 r"expect\(\s*true\s*\)\.(toBe|toEqual)\(\s*true\s*\)"), "an assertion that is always true", True),
     (re.compile(r"\[DEBUG-"), "a [DEBUG-] log left behind", False),
-    # design 0118: whoever wrote the line is not the judge of its finding
-    (re.compile(r"(?i)\bgitleaks:allow\b|\btrufflehog:ignore\b|\bpragma:\s*allowlist\b|\bnosec\b|\bnosemgrep\b"),
-     "a mark that silences a security scanner", False),
     # design 0054 (issue 67): a shortcut marker must say its limit and when to upgrade it
     (re.compile(r"(?:#|//|/\*|--)[ \t]*shortcut:(?![^\n,]+,[^\n]*\S)[^\n]*"),
      "a shortcut marker without its limit and when to upgrade", False),
@@ -193,11 +190,13 @@ def assertless_tests(text):
 
 
 def shortcut_problems(path, old, new):
-    """What a change to a code file adds of SHORTCUT_RES, plus a Python test without an assertion; [] otherwise."""
+    """What a change to a code file adds of SHORTCUT_RES, plus a Python test without an assertion; and, in any file but
+    prose, what silences a security scanner (design 0118)."""
+    silent = sibling("security_scan").silenced(path, old, new)
     if not path.endswith(CODE_SUFFIXES):
-        return []
+        return silent
     is_test = bool(TEST_PATH_RE.search(path))
-    found = [what for rx, what, tests_only in SHORTCUT_RES
+    found = silent + [what for rx, what, tests_only in SHORTCUT_RES
              if (is_test or not tests_only) and len(rx.findall(new)) > len(rx.findall(old or ""))]
     if is_test and path.endswith(".py") and assertless_tests(new) > assertless_tests(old or ""):
         found.append("a test without an assertion")

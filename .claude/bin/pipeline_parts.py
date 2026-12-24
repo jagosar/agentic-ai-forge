@@ -245,6 +245,13 @@ def open_defects_note(open_):
         "{} ({})".format(d["id"], d["wp"] if isinstance(d["wp"], str) else "no WP") for d in open_)
 
 
+def defect_parts(phases):
+    """The phases of a suspect as its defects take them (design 0118): security goes on its own, since a package may fix
+    the rest and be unable to settle that one."""
+    rest = [p for p in phases if p != "security"]
+    return ([rest] if rest or not phases else []) + ([["security"]] if "security" in phases else [])
+
+
 def old_tests_note(v):
     """The old tests a failed verification names (design 0117, issue 361), for the stop's detail; "" for none."""
     old = ((v.get("at_suspects") if isinstance(v, dict) else None) or {}).get("old")

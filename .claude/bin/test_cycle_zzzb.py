@@ -5,6 +5,7 @@ Docs: docs/architecture/0118-security-and-quotes.md.
 Run: python3 -m unittest discover -s .claude/bin -p test_cycle_zzzb.py
 """
 import json
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -83,12 +84,19 @@ class PhaseTests(unittest.TestCase):
         early = f'{{"Name":"{"value " * 30}","Raw":"abab correct horse batt'
         early += " " * (verification.MAX_TAIL_LINE - len(early))
         for line in (f"src/a.py:3: t = {jwt}", f'src/a.py:3: t = "{jwt}"', cut, early):
-            self.assertRegex(security_scan.masked([line])[0], r"\*\*\*")
-            self.assertNotRegex(security_scan.masked([line])[0], "dozjgN|eyJ|abab")
+            for said in security_scan.masked([line], cut=True):
+                self.assertIn("***", said)
+                self.assertNotRegex(said, "dozjgN|eyJ|abab")
+        for line in (r'"code": "12 password = \"hunter2\"\n13 x"', "src/a.py:3: don't hardcode password 'hunter2'",
+                     "key wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLE2EY"):
+            self.assertNotRegex(security_scan.masked([line])[0], "hunter2|wJalr")
         self.assertEqual(security_scan.failing(["Location: a/b:x.py:rule:12:4"]), ["Location: a/b:x.py:rule"])
         plain = ["Location: src/deep/module2/some_long_file_name.py:12:4", "GHSA-ab12-cd34-ef56 high in lodash",
                  "Fingerprint: src/client.py:generic-api-key:12", 'File "/repo/src/a.py", line 3',
-                 r"C:\repo\src\b2\a_long_file_name.py", "WRN leaks found: 1", "RUSTSEC-2024-0001"]
+                 r"C:\repo\src\b2\a_long_file_name.py", "::error file=src/module2/client.py,line=12",
+                 "Module: github.com/golang-jwt/jwt/v4", 'at "src/deep/module2/some_client.py:12"',
+                 "It doesn't validate " + "the input " * 30 + "src/client.py:12",
+                 "WRN leaks found: 1", "RUSTSEC-2024-0001"]
         self.assertEqual(security_scan.masked(plain), plain)
 
     def test_ac_013_the_labels_of_a_first_failure(self):
@@ -115,6 +123,28 @@ class PhaseTests(unittest.TestCase):
         self.assertTrue(self.verify(repo, finding(12))["ok"])
         self.assertTrue(self.verify(repo, finding(12) + finding(40))["ok"], "it counted no repeats")
 
+    def test_ac_013_files_with_no_extension(self):
+        repo = self.repo(finding(path="old.py"))
+        for path in ("services/api-v2-long/Dockerfile", "config/.env"):
+            repo.write(path, "x")
+            with self.subTest(path=path):
+                said = self.verify(repo, finding(path="old.py") + finding(path=path))
+                self.assertFalse(said["ok"], "a new finding")
+                self.assertIn(path, " ".join(said["security"]["item"]["findings"]))
+
+    def test_ac_013_whose_each_finding_is(self):
+        said = self.verify(self.repo(), finding(path="src/a.py") + finding(path="src/b/x.py", rule="key"))["security"]
+        self.assertEqual(set(said["by"]), {"WP-01", "WP-02"})
+        self.assertFalse(set(said["by"]["WP-01"]) & set(said["by"]["WP-02"]))
+
+    def test_ac_013_the_tests_no_suite_runs_are_still_told(self):
+        phase = {"name": "security", "status": "fails", "exit": 1, "_scan": ["src/a.py:1"]}
+        with mock.patch.object(verification, "unrun_tests", lambda *a: ["tests/test_x.py"]), \
+                mock.patch.object(verification, "ledger_stage"), \
+                mock.patch.object(verification, "print_bounded") as printed, self.assertRaises(SystemExit):
+            verification._print_verify(MANIFEST, [phase], None, [], [])
+        self.assertEqual(printed.call_args[0][0]["unrun_tests"], ["tests/test_x.py"])
+
     def test_ac_013_a_long_line_is_the_same_finding_twice(self):
         said = json.dumps({"File": "src/client.py", "Names": [f"value {n}" for n in range(60)], "Line": 3})
         self.assertGreater(len(said), verification.MAX_TAIL_LINE)
@@ -124,8 +154,9 @@ class PhaseTests(unittest.TestCase):
     def test_ac_013_a_retry_is_masked_too(self):
         manifest = {"retry": {"pattern": "x", "command": "scan {tests}"}, "reports": {"security": "s.xml"}}
         phase = {"name": "security", "passed": False, "report": "read"}
+        printed = [f"Secret: {SECRET}", "File: a.py"]
         with mock.patch.object(verification, "failed_tests", lambda path: [{"name": "x"}]), \
-                mock.patch.object(verification, "run_command", lambda *a, **k: (1, [f"Secret: {SECRET}", "File: a.py"])):
+                mock.patch.object(verification, "run_command", lambda *a, **k: (1, printed)):
             said = verification.retry_flaky(manifest, phase, 0)
         self.assertEqual(said["retry"]["tail"], ["File: a.py"])
 
@@ -133,17 +164,23 @@ class PhaseTests(unittest.TestCase):
         self.assertNotIn("security", self.verify(self.repo(), ""))
         self.assertNotIn("security", self.verify(self.repo(code=127), finding()))
         phase = {"name": "security", "status": "fails", "exit": 1}
-        self.assertTrue(security_scan.found([phase], {"security": ["src/a.py:1"]}))
+        self.assertTrue(security_scan.found(MANIFEST, [phase], {"security": ["src/a.py:1"]}))
         for more in ({"exit": 124}, {"timed_out": True}, {"status": "ok"}, {"status": "pre-existing failure"}):
-            self.assertEqual(security_scan.found([dict(phase, **more)], {"security": ["src/a.py:1"]}), {}, more)
+            said = security_scan.found(MANIFEST, [dict(phase, **more)], {"security": ["src/a.py:1"]})
+            self.assertEqual(said, {}, more)
 
     def test_ac_013_a_quiet_scanner_and_many_findings(self):
         said = self.verify(self.repo(), "WRN leaks found: 1")["security"]
         self.assertEqual(said["ids"], [])
         self.assertIn("names no finding", said["item"]["problem"])
         scan = [f"src/f{i}.py:1: x" for i in range(60)]
-        said = security_scan.found([{"name": "security", "status": "fails", "exit": 1}], {"security": scan})["security"]
-        self.assertEqual((len(said["item"]["findings"]), len(set(said["ids"]))), (10, 60))
+        phase = {"name": "security", "status": "fails", "exit": 1}
+        said = security_scan.found(MANIFEST, [phase], {"security": scan})["security"]
+        self.assertEqual((len(said["item"]["findings"]), len(set(said["ids"]))), (20, 60))
+        self.assertIn("40 more lines are not shown", said["item"]["problem"])
+        long = security_scan.found(MANIFEST, [{"name": "security", "status": "fails"}],
+                                   {"security": ["src/a.py " + "word " * 4000]})
+        self.assertLess(len(json.dumps(long)), 1000)
 
 
 def run(name):
@@ -172,6 +209,16 @@ class RunTests(unittest.TestCase):
         s = run("a security finding the run left behind is given to nobody again")
         self.assertEqual(s["agents"].count("implementer:WP-01 (fix)"), 1)
         self.assertEqual(s["agents"].count("implementer:WP-03 (fix)"), 1)
+        self.went_on(s, 2)
+        self.assertIn("a header's name", s["security"][0]["blocker"])
+
+    def test_ac_014_a_new_one_of_another_package_does_not_send_it_again(self):
+        s = run("a new security finding of another package does not send the first one again")
+        self.assertEqual([s["agents"].count(f"implementer:WP-0{n} (fix)") for n in (1, 2)], [1, 1])
+
+    def test_ac_014_beside_failing_tests_the_answer_is_on_the_finding_only(self):
+        s = run("a package that cannot settle a security finding still gets its tests fixed")
+        self.assertEqual(s["agents"].count("implementer:WP-01 (fix)"), 2)
         self.went_on(s, 2)
         self.assertIn("a header's name", s["security"][0]["blocker"])
 
@@ -205,6 +252,9 @@ class RunTests(unittest.TestCase):
                 self.assertEqual((s["result"], s["failed_stage"], len(s["security"])),
                                  ("REVIEW", "verification", items))
                 self.assertTrue(s["detail"].startswith(NO_OWNER))
+        s = run("a package blocked by a security phase that gave no answer stops the run")
+        self.assertEqual((s["result"], s["security"], s["pending"]), ("REVIEW", [], ["blocked fix"]))
+        self.assertNotIn("qa:qa", s["agents"])
 
 
 class MarkTests(unittest.TestCase):
@@ -214,14 +264,26 @@ class MarkTests(unittest.TestCase):
 
     def test_ac_015_the_hook_refuses_a_mark(self):
         for mark in ("#gitleaks:allow", "# trufflehog:ignore", "# pragma: allowlist secret", "# nosec B105",
-                     "# nosemgrep: x"):
+                     "# nosemgrep: x", "# nosem", "# pragma: whitelist secret"):
             with self.subTest(mark=mark):
                 new = f"KEY = 'a'  {mark}\n"
                 self.assertEqual(core.shortcut_problems("src/a.py", "KEY = 'a'\n", new),
                                  ["a mark that silences a security scanner"])
                 self.assertEqual(core.shortcut_problems("src/a.py", new, new + "x = 1\n"), [])
+        for path in ("config/settings.yml", "Dockerfile", ".env"):
+            self.assertTrue(core.shortcut_problems(path, "", "k: v  # gitleaks:allow\n"), path)
+        self.assertEqual(core.shortcut_problems("docs/a.md", "", "use `# nosec`"), [])
+        self.assertTrue(core.shortcut_problems(".gitleaksignore", "", "src/a.py:key:3\n"))
+        self.assertEqual(core.shortcut_problems(".gitleaksignore", "a\nb\n", "a\n"), [])
+        for name in (".gitleaks.toml", ".bandit"):
+            self.assertRegex(name, core.PROTECTED_CONFIG_RE)
         repo = Repo()
         self.addCleanup(repo.cleanup)
+        repo.write("src/old.py", "run(argv)  # nosec B603\n")
+        for args in (["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c"]):
+            subprocess.run(["git", *args], cwd=repo.dir, check=True, capture_output=True)
+        moved = {"file_path": str(repo.dir / "src/a.py"), "content": "x = 1\n    run(argv)  # nosec B603\n"}
+        self.assertEqual(repo.hook({"tool_name": "Write", "tool_input": moved}, wp="WP-01"), 0, "code that moves")
         write = {"file_path": str(repo.dir / "src/a.py"), "content": "x = 1  # nosec\n"}
         payload = {"tool_name": "Write", "tool_input": write}
         self.assertNotEqual(repo.hook(payload, wp="WP-01"), 0)

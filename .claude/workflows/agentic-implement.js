@@ -152,8 +152,7 @@ const seqRetry = async (cmds, label, keepMissing = false) => {
   if (lostWhy === REFUSED_TWICE) return res  // gate() already asked twice (design 0093)
   const last = res && res.steps.length ? res.steps[res.steps.length - 1] : null
   if (last && last.exit_code === 124) {  // the command may have run: never twice (design 0043)
-    run.gate_timeouts.push(label)
-    log(`${label}: the gatekeeper timed out (exit 124), not retried`)
+    run.gate_timeouts.push(label), log(`${label}: the gatekeeper timed out (exit 124), not retried`)
     return res
   }
   const crashed = !!last && !ANSWERED.includes(last.exit_code) && !lastJson(last.output)
@@ -303,8 +302,7 @@ const splitByOwner = (findings, callers, cut) => {
     if (newWp !== wp) original.wp_from = wp
     return [original, ...others.map(([o, scope]) => {
       const part = { ...f, wp: o, file: scope[0], scope, split_from: f.fingerprint ?? null }
-      delete part.line
-      delete part.wp_from
+      delete part.line, delete part.wp_from
       const base = fingerprint(part)
       let fp = base
       for (let n = 2; taken.has(fp); n += 1) fp = `${base}-${n}`
@@ -544,8 +542,7 @@ const waveStates = (wpIds, reports, counts, handed) => wpIds.map((wp, i) => `${w
 const isDone = rep => DONE_STATUSES.has((rep || {}).status)
 let notDone = new Set()  // the packages of this fix cycle whose report was not DONE
 const handOver = (byWp, wpIds, reports) => {
-  const handed = {}
-  const can = wp => !notDone.has(wp) && (!wpIds.includes(wp) || isDone(reports[wpIds.indexOf(wp)]))
+  const handed = {}, can = wp => !notDone.has(wp) && (!wpIds.includes(wp) || isDone(reports[wpIds.indexOf(wp)]))
   const sibling = (wp, group) => group && Object.keys(byWp).sort().find(o => o !== wp && can(o) &&
     byWp[o].some(d => [d.split_from, d.fingerprint].includes(group)))
   wpIds.forEach((wp, i) => {
@@ -591,7 +588,6 @@ const missingContext = rep => {
   const where = typeof mc.section === 'string' && mc.section ? ` (section ${mc.section})` : ''
   return typeof mc.what === 'string' ? mc.what + where : null
 }
-// pipeline_parts.gate_timeout_note: the same text.
 const gateTimeoutNote = labels => (labels.length
   ? `; the gatekeeper's Bash call timed out (exit 124) at ${labels.join(', ')} and was not retried, ` +
     `since the command may have run: check \`agentic.py status\`, then ${RELAUNCH}`
@@ -605,11 +601,20 @@ const stuck = {}
 let stuckPending = []
 const listStuck = (ds, to = stuckPending) => to.push(...ds.filter(d => ![...limitPending, ...stuckPending]
   .some(p => pendingKey(p) === pendingKey(d))).map(d => ({ type: 'blocked fix', ...d, blocker: stuck[d.wp] })))
+const noteSecurity = () => {
+  const found = (run.verification || {}).security, why = Object.keys(securityWhy).sort().filter(wp => found &&
+    securityWhy[wp][1].some(x => found.ids.includes(x))).map(wp => `${wp}: ${securityWhy[wp][0]}`).join('; ')
+  securityPending = found ? [{ ...found.item, type: 'security finding', ...(why ? { blocker: why } : {}) }] : []
+  run.pending = pendingNow()
+}
 const noteStuck = (byWp, wpIds, reports, closed) => wpIds.forEach((wp, i) => {
   const rep = reports[i] || {}, blocker = rep.blocker && typeof rep.blocker === 'object' ? rep.blocker : {}
   if (rep.status !== 'BLOCKED' || closed[wp] || ['acceptance', 'flaky'].includes(blocker.in) ||
     !str(blocker.missing).trim()) return
-  stuck[wp] = blocker.missing, closed[wp] = [], listStuck(byWp[wp]), run.pending = pendingNow()
+  const asked = byWp[wp].map(d => d.fix === SECURITY_FIX)  // beside other defects, the answer is on the security one
+  if (asked.some(Boolean)) securityWhy[wp] = [blocker.missing, securityBy(run.verification)[wp] || []]
+  if (asked.every(Boolean) || !asked.some(Boolean)) stuck[wp] = blocker.missing, listStuck(byWp[wp])
+  closed[wp] = [], noteSecurity()
 })
 // Fix attempts are counted per work package: a package that used up its attempts is left pending, the others go on.
 const fixCount = {}, fixHistory = {}, limitPending = [], flakyPending = []
@@ -617,7 +622,8 @@ const conflictPending = []  // Standards findings an acceptance test pins: liste
 let qaPending = []  // the last QA's design and no-WP items: they stay listed whatever comes after
 const outsideZonePending = []  // files QA left outside its zone: kept across QA rounds (design 0041)
 const newPending = []  // what a re-review found that was not open: listed, never fixed in this run
-let securityPending = [], securityIds = []  // the last verification's security finding (design 0118)
+let securityPending = []  // the last verification's security finding (design 0118)
+const securityBy = v => ((v || {}).security || {}).by || {}, securityLeft = new Set(), securityWhy = {}  // { wp: [why, ids] }
 let unrunPending = []  // the last full verify's test files no suite runs (design 0097, #312)
 const pendingNow = () => [
   ...qaPending, ...outsideZonePending, ...limitPending, ...stuckPending, ...flakyPending, ...conflictPending,
@@ -673,13 +679,19 @@ const verificationEvidence = (v, wp) => {
 // A verification failure becomes defects of the packages that own what it mentions (agentic.py attributes them).
 const SECURITY_FIX = 'remove the finding from your files; if it is a false positive, change nothing to silence the ' +
   'scanner: answer BLOCKED, with the rule, the file and the line in `missing`, and a person decides'
-const verificationDefects = v => Object.entries((v && v.suspects) || {}).filter(([wp]) => isWp(wp)).map(([wp, info]) => ({
-  source: 'verification', severity: 'high', wp, file: (info.files || [])[0] || '',
-  ...((info.phases || []).includes('security') ? { fix: SECURITY_FIX } : {}),
-  problem: `verification fails (${(info.phases || []).join(', ')})${info.acs && info.acs.length ? ` on ${info.acs.join(', ')}` : ''}`,
-  evidence: verificationEvidence(v, wp) }))
-// Living documentation, only with accepted behaviour (reflex items may stay open): codemap, doc-updater, docs-check.
-// Design 0090 (#290): the doc-updater fixes, once, the lines the project's checks report on its files.
+const defectParts = phases => {  // pipeline_parts.defect_parts: security goes on its own (design 0118)
+  const rest = phases.filter(p => p !== 'security')
+  return [...(rest.length || !phases.length ? [rest] : []), ...(rest.length < phases.length ? [['security']] : [])]
+}
+const verificationDefects = v => Object.entries((v || {}).suspects || {}).filter(([w]) => isWp(w)).flatMap(([wp, info]) =>
+  defectParts(info.phases || []).map(part => {
+    const own = part[0] === 'security', acs = own ? [] : info.acs || []
+    return { source: 'verification', severity: 'high', wp, file: (info.files || [])[0] || '',
+      ...(own ? { fix: SECURITY_FIX } : {}), problem: `verification fails (${part.join(', ')})` +
+        (acs.length ? ` on ${acs.join(', ')}` : ''),
+      evidence: verificationEvidence({ ...v, suspects: { ...v.suspects, [wp]: { ...info, phases: part } } }, wp) }
+  }))
+// Living documentation, only with accepted behaviour. The doc-updater fixes its files' check lines once (0090, #290).
 const DOC_CHECKS_PROMPT = 'Fix the documentation you wrote: the project\'s checks (lint, quality, ' +
   'the acceptance tests that read your files) report these lines on your files, as JSON:\n%s\n' +
   'Change only what they name.'
@@ -793,8 +805,7 @@ const verifyTail = async () => {  // scoped_until_final (0097): after every fix,
   return untilFinal || !ok(step(scoped, 0)) ? scoped : fullVerify()
 }
 async function runWaves(waves, byWave, defectsByWp, opened) {
-  const fixing = !!defectsByWp
-  const verifyPost = async () => ({ post: ((await verifyTail()) || {}).steps || [] })
+  const fixing = !!defectsByWp, verifyPost = async () => ({ post: ((await verifyTail()) || {}).steps || [] })
   if (!waves.length) return verifyPost()
   for (let i = 0; i < waves.length; i += 1) {
     const wave = waves[i]
@@ -978,9 +989,7 @@ const recordFlaky = (wp, blocker) => {
 async function fixCycle(defects, opened) {
   const short = budgetForCycle(defects)
   if (short) return { stopped: short }
-  run.fix_cycles += 1
-  notDone = new Set(), awaitingTests.length = 0
-  phase('Fixes')
+  run.fix_cycles += 1, notDone = new Set(), awaitingTests.length = 0, phase('Fixes')
   const by = groupByWp(defects)
   for (const wp of Object.keys(by)) fixHistory[wp] = [...(fixHistory[wp] || []), by[wp]]
   const waves = wavesOf(by), byWave = {}
@@ -1162,8 +1171,7 @@ const fullReview = async post => {
   const union = k => [...record.spec[k], ...record.standards[k]]
   run.review = {
     scoped: false, ...record, confirmed: union('confirmed'), refuted: union('refuted'), advisory: union('advisory'),
-    waived,
-    opened: ok(post[1]), callers: callerItems.length, diffs_read: diffsRead(specR, stdR),
+    waived, opened: ok(post[1]), callers: callerItems.length, diffs_read: diffsRead(specR, stdR),
     failure_paths: specR.failure_paths || [] }
   needsReview = (specR.needs_validation || []).map(i => needsItem('reviewer', i))
   return closeReview({ spec: record.spec.confirmed, standards: record.standards.confirmed })
@@ -1400,8 +1408,7 @@ const closeMechanical = async impl => {
   run.mechanical_closed.push(...run.pending.filter(shut))
   for (const b of [limitPending, stuckPending, conflictPending, newPending])
     b.splice(0, b.length, ...b.filter(p => !shut(p)))
-  qaPending = qaPending.filter(p => !shut(p))
-  run.pending = pendingNow()
+  qaPending = qaPending.filter(p => !shut(p)), run.pending = pendingNow()
   return impl.filter(d => !shut(d))
 }
 // RepairMixin.run_rest (design 0117, #362): the run ends at this verification, so what it left out runs once.
@@ -1414,23 +1421,18 @@ const runRest = async () => {
   run.verification_rest = found.phases || []
   return old + found.note
 }
-// RepairMixin.note_security, leave_security, cleared (0118, #365): red only in security, the run goes on, never to OK.
-const securityLeft = new Set()
-const noteSecurity = t => {
-  const v = run.verification || {}, found = v.security, before = securityPending[0] || {}
-  const why = Object.keys(v.suspects || {}).sort().filter(wp => wp in stuck && (v.suspects[wp].phases || [])
-    .includes('security')).map(wp => `${wp}: ${stuck[wp]}`).join('; ')
-  const blocker = why || (found && found.ids.some(x => securityIds.includes(x)) ? before.blocker : '')
-  securityIds = found ? found.ids : [], securityPending = found
-    ? [{ ...found.item, type: 'security finding', ...(blocker ? { blocker } : {}) }] : [], run.pending = pendingNow()
-  if (!found || !securityLeft.size || !found.ids.every(x => securityLeft.has(x))) return
-  t.cleared.push('security'), t.all_cleared = (v.blocking || []).every(b => t.cleared.includes(b))
+// RepairMixin.without_left, leave_security, cleared (0118, #365): red only in security, the run goes on, never to OK.
+const withoutLeft = v => {
+  const by = securityBy(v), left = wp => !!by[wp] && by[wp].every(x => securityLeft.has(x))
+  if (!Object.keys(by).some(left)) return v
+  const kept = Object.entries(v.suspects || {}).map(([wp, s]) => [wp,
+    { ...s, phases: (s.phases || []).filter(p => p !== 'security' || !left(wp)) }])
+  return { ...v, suspects: Object.fromEntries(kept.filter(([, s]) => s.phases.length)) }
 }
 const leaveSecurity = async (v, t) => {
   const last = run.verification || {}, red = (last.blocking || []).filter(b => !t.cleared.includes(b))
   if (red.join() !== 'security' || !last.security) return null
-  for (const x of [...last.security.ids, '']) securityLeft.add(x)  // '': it named nothing
-  noteSecurity(t)
+  for (const x of last.security.ids) securityLeft.add(x)
   return clearedVerification(v)
 }
 const clearedVerification = async v => {
@@ -1454,9 +1456,9 @@ async function failedVerification(v) {
     const seen = run.qa_known_failures.some(x => x.phase === k.phase && x.line === k.line)
     if (!seen) run.qa_known_failures.push({ fix_cycle: run.fix_cycles, ...k })
   }
-  noteSecurity(t)
+  noteSecurity()
   if (t.all_cleared) return clearedVerification(v)
-  const defects = verificationDefects(withoutCleared(run.verification, t.cleared))
+  const defects = verificationDefects(withoutLeft(withoutCleared(run.verification, t.cleared)))
   const owned = new Set(defects.map(d => d.wp))
   defects.push(...t.defects.filter(d => isWp(d.wp) && !owned.has(d.wp)))
   const named = t.open.map(d => `${d.id} (${typeof d.wp === 'string' ? d.wp : 'no WP'})`).join(', ')
@@ -1496,8 +1498,7 @@ const endRun = async (open, qa, closeQa) => {
     Object.assign(run, { result: 'REVIEW', docs: null })  // until this verification passes
     const tail = await fullVerify(false)
     if (owesFull) return { post: (tail && tail.steps) || [] }
-    run.verification = noteRetried(lastJson(step(tail, 0).output))
-    run.pending = pendingNow()
+    run.verification = noteRetried(lastJson(step(tail, 0).output)), run.pending = pendingNow()
     docs = outcome(open, qa)
   }
   const notes = [...(qaEnvironmentBlocked(qa) ? [QA_NOT_RUN_DETAIL] : []), ...(owesFull ? [NOT_VERIFIED_WHOLE] : [])]
@@ -1594,8 +1595,7 @@ while (true) {
   if (reviewed.stopped) return reviewed.stopped
   const repairedFiles = await repairTestFiles(reviewed.confirmed)  // design 0046
   if (repairedFiles.stopped) return repairedFiles.stopped
-  const confirmed = repairedFiles.confirmed
-  const qa = await qaStage()
+  const confirmed = repairedFiles.confirmed, qa = await qaStage()
   if (!qa) return stop('qa', 'QA returned no report')
   const implDefects = [
     ...confirmed.map(f => ({ source: REVIEW_SOURCES[f.axis], ...f })),

@@ -167,7 +167,7 @@ def retry_flaky(manifest, phase, started):
     for token in template:
         argv += names if token == TESTS_TOKEN else [token]
     code, tail = run_command(argv, timeout=command_log.timeout_for(time.monotonic() - started))
-    tail = security_scan.masked(tail) if phase["name"] == SECURITY_PHASE else tail
+    tail = security_scan.masked(tail, cut=True) if phase["name"] == SECURITY_PHASE else tail
     phase = dict(phase, retry={"tests": names, "exit": code, "tail": tail})
     passed = dict(phase, passed=True, flaky=names, status="ok")
     return (dict(passed, verdict="GREEN") if "verdict" in phase else passed) if code == 0 else phase
@@ -598,7 +598,6 @@ def _trim_strings(value):
         return {k: _trim_strings(v) for k, v in value.items()}
     return value
 
-
 def _trim_steps(data):
     """The ways to shorten a verify or baseline JSON, mildest first. failing_lines and new_failures are never
     shortened: QA's triage clears a phase only when its list is shorter than QA_TRIAGE_MAX_LINES."""
@@ -711,7 +710,8 @@ def _print_verify(manifest, phases, scoped, tests, acceptance, head=False):
     at_suspects = old_tests.added(manifest, phases, scans, at_suspects, guess)  # design 0117
     preexisting = [p["name"] for p in phases if p.get("status") == "pre-existing failure"]
     ok = not blocking
-    unrun = {"unrun_tests": unrun_tests(manifest, phases)} if ok and not head and not scoped else {}
+    asked = blocking in ([], [SECURITY_PHASE]) and not head and not scoped  # the run may go on (0097, 0118)
+    unrun = {"unrun_tests": unrun_tests(manifest, phases)} if asked else {}
     for p in phases:
         p.pop("_names", None)
     mark = " (scoped)" if scoped else ""
@@ -723,7 +723,7 @@ def _print_verify(manifest, phases, scoped, tests, acceptance, head=False):
                    "timed_out": [p["name"] for p in phases if p.get("timed_out")],
                    "flaky": [{"phase": p["name"], "tests": p["flaky"]} for p in phases if p.get("flaky")],
                    "phases": phases, **({"acceptance": "next"} if head else {}), **unrun,
-                   **security_scan.found(phases, scans)}, "verify.json")
+                   **security_scan.found(manifest, phases, scans)}, "verify.json")
     sys.exit(0 if ok else 3)
 
 

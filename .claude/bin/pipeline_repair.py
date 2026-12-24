@@ -14,7 +14,7 @@ from pipeline_parts import (
     CALLERS_PROMPT, CALLERS_TRUNCATED, callers_of, close_refused, concern_ids, concern_verdicts, concerns_prompt,
     diffs_read, failure_path_item, group_suffix, merge_reviews, review_calls, review_groups, side_findings,
     AXES, AXIS_NAMES, LOST, RE_REVIEW_SCHEMA, REVIEW_SOURCES, WAVE_TAIL, VERIFY_HEAD, VERIFY_TAIL, repairable,
-    brief, compact, changed_tests, old_tests_note, NO_REST,
+    brief, compact, changed_tests, old_tests_note, NO_REST, SECURITY_FIX,
     lines_json, pending_key, render, qa_texts, NOT_VERIFIED_WHOLE,
     DONE_STATUSES, handed_over, repaired_item, still_open, stuck_fixes, tests_blocked,
 )
@@ -386,10 +386,16 @@ class RepairMixin:
         """Design 0115 (issue 355): the packages of this fix wave that cannot fix what they got. They are not launched
         again, a person gets their findings with the reason, and the run goes on. Returns their ids."""
         stuck = stuck_fixes(wp_ids, reports, closed)
-        self.stuck.update(stuck)
-        self.list_stuck([d for wp in stuck for d in by_wp[wp]])
+        by = ((self.run["verification"] or {}).get("security") or {}).get("by") or {}
+        for wp, why in stuck.items():  # design 0118: beside other defects, its answer is on the security one only
+            asked = [d.get("fix") == SECURITY_FIX for d in by_wp[wp]]
+            if any(asked):
+                self.security_why[wp] = (why, set(by.get(wp) or []))
+            if all(asked) or not any(asked):
+                self.stuck[wp] = why
+        self.list_stuck([d for wp in stuck if wp in self.stuck for d in by_wp[wp]])
         if stuck:
-            self.run["pending"] = self.pending_now()
+            self.note_security()
         return list(stuck)
 
     def outcome(self, impl, qa):
@@ -522,21 +528,24 @@ class RepairMixin:
         tail = self.full_verify()
         return "again", (tail or {}).get("steps") or []
 
-    def note_security(self, triage):
-        """Design 0118 (issue 365): the security finding of this verification is pending, with why its package could not
-        fix it; one that the run already went on with is cleared, so nobody gets it twice."""
+    def note_security(self):
+        """Design 0118 (issue 365): the security finding of this verification is pending, with what each package said of
+        its own part of it."""
         v = self.run["verification"] if isinstance(self.run["verification"], dict) else {}
-        found, before = v.get("security") or {}, self.security_pending
-        its = sorted(wp for wp, s in (v.get("suspects") or {}).items() if "security" in (s.get("phases") or []))
-        why = "; ".join(f"{wp}: {self.stuck[wp]}" for wp in its if wp in self.stuck)
+        found = v.get("security") or {}
         ids = set(found.get("ids") or [])
-        why = why or (before[0].get("blocker") if before and ids & self.security_ids else None)  # of the same finding
-        self.security_ids = ids
+        why = "; ".join(f"{wp}: {said}" for wp, (said, its) in sorted(self.security_why.items()) if ids & its)
         self.security_pending = [{**found["item"], **({"blocker": why} if why else {})}] if found else []
         self.run["pending"] = self.pending_now()
-        if found and self.security_left and ids <= self.security_left:
-            triage["cleared"].append("security")
-            triage["all_cleared"] = all(b in triage["cleared"] for b in v.get("blocking") or [])
+
+    def without_left(self, v):
+        """The verification without the security phase of each suspect whose findings the run already went on with:
+        nobody gets one twice."""
+        by = ((v or {}).get("security") or {}).get("by") or {}
+        left = {wp for wp, ids in by.items() if set(ids) <= self.security_left}
+        kept = {wp: {**s, "phases": [p for p in s.get("phases") or [] if p != "security" or wp not in left]}
+                for wp, s in ((v or {}).get("suspects") or {}).items()} if left else {}
+        return {**v, "suspects": {wp: s for wp, s in kept.items() if s["phases"]}} if left else v
 
     def leave_security(self, v, triage):
         """With only the security phase red and nobody left to fix it, the run goes on to the review and QA: its item
@@ -545,8 +554,7 @@ class RepairMixin:
         red = [b for b in last.get("blocking") or [] if b not in triage["cleared"]]
         if red != ["security"] or not last.get("security"):
             return None
-        self.security_left |= {*last["security"]["ids"], ""}  # "": it named nothing
-        self.note_security(triage)
+        self.security_left |= set(last["security"]["ids"])
         return self.cleared(v)
 
     def cleared(self, v):

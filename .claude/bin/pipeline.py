@@ -28,7 +28,7 @@ from pipeline_parts import (  # noqa: F401 - re-exported: launch.py and the test
     OUTSIDE_ZONE_PROBLEM, outside_zone_files, only_outside_zone, NO_OWNER, open_defects_note, verification_stop_detail,
     gate_timeout_note, BASELINE_ERROR, FLAKY_PROBLEM, RETRIED_PROBLEM, is_flaky, guides_sentence, RELAUNCH,
     RELAUNCH_AMENDED, wave0_texts, concerns_prompt, concern_verdicts, review_calls,
-    qa_texts, unrun_item, SECURITY_FIX)
+    qa_texts, unrun_item, SECURITY_FIX, defect_parts)
 
 
 def without_cleared(v, cleared):
@@ -59,7 +59,7 @@ class Pipeline(RepairMixin):
         self.plan = None
         self.rules = ""
         self.fix_count, self.fix_history, self.limit_pending, self.flaky_pending = {}, {}, [], []
-        self.security_pending, self.security_ids = [], set()  # design 0118: the last finding, and what it was
+        self.security_pending, self.security_why = [], {}  # design 0118: the last finding; {wp: (why not, its ids)}
         self.security_left = set()  # what the run went on with
         self.stuck, self.stuck_pending = {}, []  # packages that cannot fix what they got, and those findings (0115)
         self.qa_pending = []  # the last QA's design and no-WP items: they stay listed whatever comes after
@@ -222,13 +222,14 @@ class Pipeline(RepairMixin):
         for wp, info in suspects.items():
             if wp not in self.plan["wave_of"]:
                 continue
-            acs = info.get("acs") or []
-            fix = {"fix": SECURITY_FIX} if "security" in (info.get("phases") or []) else {}  # design 0118
-            out.append({"source": "verification", "severity": "high", "wp": wp,
-                        "file": (info.get("files") or [""])[0], **fix,
-                        "problem": f"verification fails ({', '.join(info.get('phases') or [])})"
-                                   + (f" on {', '.join(acs)}" if acs else ""),
-                        "evidence": verification_evidence(v, wp, self.plan["wave_of"])})
+            for part in defect_parts(info.get("phases") or []):
+                own, said = part == ["security"], {**v, "suspects": {**suspects, wp: {**info, "phases": part}}}
+                acs = [] if own else info.get("acs") or []
+                out.append({"source": "verification", "severity": "high", "wp": wp,
+                            "file": (info.get("files") or [""])[0], **({"fix": SECURITY_FIX} if own else {}),
+                            "problem": f"verification fails ({', '.join(part)})"
+                                       + (f" on {', '.join(acs)}" if acs else ""),
+                            "evidence": verification_evidence(said, wp, self.plan["wave_of"])})
         return out
 
     # ---------- the pipeline ----------
@@ -643,10 +644,10 @@ class Pipeline(RepairMixin):
         for k in triage["known"]:
             if not any(x["phase"] == k["phase"] and x["line"] == k["line"] for x in run["qa_known_failures"]):
                 run["qa_known_failures"].append({"fix_cycle": run["fix_cycles"], **k})
-        self.note_security(triage)
+        self.note_security()
         if triage["all_cleared"]:
             return self.cleared(v)
-        defects = self.verification_defects(without_cleared(run["verification"], triage["cleared"]))
+        defects = self.verification_defects(self.without_left(without_cleared(run["verification"], triage["cleared"])))
         owned = {d["wp"] for d in defects}
         defects += [d for d in triage["defects"] if d["wp"] in self.plan["wave_of"] and d["wp"] not in owned]
         if not defects:
