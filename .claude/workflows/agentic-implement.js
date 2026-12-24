@@ -126,8 +126,7 @@ const lastJson = out => {
   const lines = String(out || '').trim().split('\n').filter(l => l.trim().startsWith('{'))
   try { return lines.length ? JSON.parse(lines[lines.length - 1]) : null } catch (e) { return null }
 }
-// Several commands in one gatekeeper call: { steps: [{ cmd, exit_code, output }] }, up to the first failing step, or
-// null when the reply is lost or garbled. Not retried (close-stage changes state), except through seqRetry.
+// Several commands in one gatekeeper call: { steps: [{ cmd, exit_code, output }] } up to the first failure, or null.
 let seqTag = 0, lostWhy = null  // seq-result recovers a garbled reply by its tag; lost() says why it could not
 const seq = async (cmds, label, keepMissing = false) => {
   lostWhy = null
@@ -145,8 +144,7 @@ const seq = async (cmds, label, keepMissing = false) => {
       "the workflow could read; the saved result was not this call's"
     return null
   }
-  // A whole call that timed out is a step with exit 124, so it is never retried (design 0043); one that could not
-  // find agentic.py is a step too, so prepare names the cause (design 0048).
+  // A call that timed out is a step with exit 124, never retried (0043); so is one that found no agentic.py (0048).
   if (!g || (g.exit_code !== 124 && !(keepMissing && missingScript(g.output)))) return null
   return { steps: [{ cmd: `seq ${cmds.join(' + ')}`, exit_code: g.exit_code, output: String(g.output || '') }] }
 }
@@ -221,8 +219,7 @@ const withFingerprints = findings => {
     return { ...f, fingerprint: seen[fp] === 1 ? fp : `${fp}-${seen[fp]}` }
   })
 }
-// findings.py's split_by_owner: a confirmed finding whose evidence or fix names files of other packages (whole paths,
-// root removed, ASCII case folded) keeps its own files in "scope" and gets one part per other owner, in id order.
+// findings.py's helpers of split_by_owner: the root removed, ASCII case folded, whole paths only.
 const lowAscii = t => t.replace(/[A-Z]/g, c => c.toLowerCase())
 const noRoot = (text, root) => {
   const t = text.replace(/\\/g, '/'), needle = lowAscii(root.replace(/\\/g, '/') + '/'), low = lowAscii(t)
@@ -407,8 +404,7 @@ const mechanicalKind = f => {
 const mechanicalKey = (f, kind = mechanicalKind(f)) =>
   (kind ? `${f.file}:${Number.isInteger(f.line) ? f.line : 0}:${kind}` : null)
 const mechanicalArgs = items => [...new Set(items.map(f => mechanicalKey(f)).filter(Boolean))].slice(0, PIN_MAX_ARGS)
-// findings.py's qa_triage: the failing lines of a failed verification that are tests QA left red on purpose, the
-// phases made only of them, whether every blocking phase is cleared, and defects for the open QA defects lines name.
+// findings.py's qa_triage: a failed verification's lines that QA left red on purpose or that an open QA defect names.
 const TRIAGED = ['quality', 'acceptance'], QA_TRIAGE_MAX_LINES = 10
 const triageLines = p => (['new_failures', 'failing_lines'].map(k => p[k])
   .find(x => Array.isArray(x) && x.length) || []).filter(x => typeof x === 'string')
@@ -489,7 +485,7 @@ const unchangedClaims = (report, out, id) => {
 }
 const run = { result: 'REVIEW', stages: [], baseline: null, work_packages: {}, verification: null, review: null, qa: null, test_audit: null, docs: null, fix_cycles: 0, pending: [], not_checked: [], gate_denials: {}, verification_failures: [], agent_calls: 0, environment_retries: [], qa_passes: [], acceptance_repairs: [], qa_known_failures: [], gate_timeouts: [], test_file_repairs: [], flaky_claims: [], verifier_model: null,
   qa_test_repairs: [], mechanical_closed: [], at_test_repairs: [], verifications: { mode: 'full', full: 0, scoped: 0 },
-  handed_over: [], review_cost: { groups: [], calls: 0 } }
+  verification_rest: null, handed_over: [], review_cost: { groups: [], calls: 0 } }
 let docsPlanned = false  // the plan has docs: stop() can run before `plan` exists (design 0097)
 // Keeps each report's not_checked per call; passes `model` only when set (escalation); counts every call, failed too.
 const report = async (prompt, opts) => {
@@ -548,8 +544,7 @@ const DONE_STATUSES = new Set(['DONE', 'DONE_WITH_CONCERNS'])
 const waveStates = (wpIds, reports, counts, handed) => wpIds.map((wp, i) => `${wp}=${!reports[i] ? 'error'
   : DONE_STATUSES.has(reports[i].status) || handed[wp] || (counts && isFlaky(reports[i])) ? 'done' : 'blocker'}${counts
   ? `@${(counts[wp] || 0) + 1}` : ''}`)
-// pipeline_parts.handed_over and RepairMixin.hand_over (design 0099, #332): a fix wave's BLOCKED does not stop the run
-// when each defect the package got is a part of a split finding whose sibling part is with another package.
+// pipeline_parts.handed_over (0099, #332): a BLOCKED part whose sibling part is with another package does not stop.
 const isDone = rep => DONE_STATUSES.has((rep || {}).status)
 let notDone = new Set()  // the packages of this fix cycle whose report was not DONE
 const handOver = (byWp, wpIds, reports) => {
@@ -611,8 +606,7 @@ const stop = (stage, detail, extra) =>
     relaunch: amended.length ? RELAUNCH_AMENDED : RELAUNCH,
     ...(docsPlanned && !run.docs ? { docs: { skipped: `the run stopped at ${stage}` } } : {}), ...(extra || {}) })
 
-// pipeline_parts.stuck_fixes and RepairMixin.note_stuck (design 0115, #355): a fix wave's packages that say why they
-// cannot fix what they got close, are not launched again, and leave their findings to a person; the run goes on.
+// pipeline_parts.stuck_fixes, RepairMixin.note_stuck (0115, #355): who says why it cannot fix leaves it to a person.
 const stuck = {}
 let stuckPending = []
 const listStuck = (ds, to = stuckPending) => to.push(...ds.filter(d => ![...limitPending, ...stuckPending]
@@ -778,10 +772,8 @@ async function withWholeDocument(wpIds, reports, fixing) {
   return out
 }
 
-// Runs waves in order; each close-stage travels with the next open-stage, the last with nothing (verify and open-stage
-// review follow alone). `opened`: the first wave is open. Returns { post: [verify, open-stage review] } or { stopped }.
-// pipeline_repair.verify_tail (design 0063): after a fix cycle that follows a failed verification, a scoped verify
-// of the fixed packages; when it passes, the full verify with the review's opening, as always.
+// Runs waves in order. `opened`: the first is open. Returns { post: [verify, open-stage review] } or { stopped }.
+// pipeline_repair.verify_tail (0063): after a failed verification's fix cycle, a scoped verify, then the full one.
 let scopeNext = null, owesFull = false  // owesFull: a scoped verify passed after the last full one (0097, #326)
 // RepairMixin.verified: counts a verification that answered; a full one that passes settles what scoped ones left owed.
 const verified = (kind, res) => {
@@ -874,8 +866,7 @@ async function repairTests(wave, wps, where, extra) {
   return status === 'DONE' && ok(close) ? null
     : { stopped: stop(where, 'the test-author could not repair the acceptance tests') }
 }
-// The repair of a fix cycle (design 0104, #338), once, after its last wave: no package runs again, and the verification
-// and the re-review say what is left. The packages that wait closed as done.
+// The repair of a fix cycle (design 0104, #338), once, after its last wave; the packages that wait closed as done.
 const awaitingTests = []
 const repairAfterFixes = async (wave, byWp) => {
   const wps = awaitingTests.splice(0).sort(), where = `fix wave ${wave}`
@@ -888,8 +879,7 @@ const repairAfterFixes = async (wave, byWp) => {
 const repairedItem = wp => ({ type: 'needs validation', source: 'test-author', wp, file: null, kind: 'repaired test',
   claim: 'the repaired test may check less than its criterion asks', how_to_check: 'read its diff against the criterion',
   fact: 'the test-author changed acceptance tests after the review, and no judge read that change' })
-// A wave blocked by the acceptance tests, once per wave (design 0082): the test-author repairs them, then the packages
-// they block run again; with another one not done, the wave stops there. null when it does not apply.
+// A wave blocked by the acceptance tests, once per wave (0082, 0115): repaired, then resumed or stopped, or null.
 async function repairAcceptance(wave, wpIds, output) {
   const [blocked, others] = repairable(wpIds, wpIds.map(wp => run.work_packages[wp]))
   const strays = others.length ? closeRefused(output) : String(output || '').includes('OUTSIDE OWNERSHIP')
@@ -974,8 +964,7 @@ async function repairTestFiles(confirmed) {
   return { confirmed: confirmed.filter(f => !addressed.includes(f)) }
 }
 
-// Each phase verification passed only on its retry goes to a person (design 0076, #241); so do the run's test
-// files that no suite runs (pipeline_parts.unrun_item, design 0097, #312).
+// Phases that passed only on a retry (design 0076) and test files that no suite runs (0097, #312) go to a person.
 const noteRetried = verification => {
   const unrun = verification && verification.unrun_tests
   if (Array.isArray(unrun)) unrunPending = !unrun.length ? [] : [{ type: 'tests never run', files: unrun,
@@ -1044,8 +1033,7 @@ const budgetForCycle = defects => {
 }
 
 // ---------- Prepare + Baseline ----------
-// The baseline (build, types, lint, tests, security before anything changes) makes a phase that already failed a
-// pre-existing failure, blamed on no package. A resumed run (start_wave) keeps the original baseline.
+// The baseline makes a phase that already failed a pre-existing failure, of no package. A resumed run keeps the first.
 phase('Prepare')
 // hooks-check goes first: a session whose guardrail hook does not fire must not pay for a single agent.
 const first = await seqRetry(['hooks-check', 'pipeline-plan', 'briefs'], 'prepare', true), hookStep = step(first, 0)
@@ -1071,7 +1059,6 @@ const RULES = rulesIntact ? plan.rules_text
 run.rules = rulesIntact ? 'printed' : RULES ? 'pointed' : 'none'
 const WAIVERS = Array.isArray(plan.waivers) ? plan.waivers : []
 const REVIEW_SOURCES = { spec: 'reviewer', standards: 'standards-reviewer' }
-// pipeline_parts.py's CALLERS_TRUNCATED: the printed list is cut, the whole one is on disk (design 0058).
 const CALLERS_TRUNCATED = ' The list is truncated; the whole list is in .claude/state/runs/callers.json.'
 const diffsRead = (s, t) => ({ spec: [].concat(s.diffs_read || []), standards: [].concat(t.diffs_read || []) })
 // Design 0090 (#249): an axis that left package diffs unread reads them once more; what stays unread blocks the OK.
@@ -1091,8 +1078,7 @@ const readUnread = async (r, agentType, schema, diffs, first, label) => {
     problem: `${agentType} did not read these package diffs: ${left.join(', ')}`, diffs: left })
   return merged
 }
-// pipeline_parts.review_calls, review_groups, group_suffix, merge_reviews, failure_path_item (design 0095, #317, #318):
-// a reviewer does not read a large plan whole, so each axis reviews it in groups of packages.
+// pipeline_parts.review_calls, review_groups, group_suffix, merge_reviews (0095, #317): each axis reviews in groups.
 const REVIEW_GROUP_WPS = 4, REVIEW_GROUP_LINES = 1500
 const GROUP_PROMPT = '\nThis review is split by package: review only {wps} in this call, and read their diffs: ' +
   '{paths}. Other calls cover the other packages.'
@@ -1196,8 +1182,7 @@ const fullReview = async post => {
   needsReview = (specR.needs_validation || []).map(i => needsItem('reviewer', i))
   return closeReview({ spec: record.spec.confirmed, standards: record.standards.confirmed })
 }
-// Each axis re-reviews its open findings of the packages fixed since, against the fixes' diffs, by fingerprint, with no
-// verifiers. A missing verdict is NOT_ADDRESSED; anything new goes to pending and never starts a fix cycle.
+// Each axis re-reviews its open findings against the fixes' diffs; no verdict is NOT_ADDRESSED, a new one pending.
 const AXIS_NAMES = { spec: 'Spec', standards: 'Standards' }
 const NO_RE_REVIEW = {
   spec: 'the reviewer returned no re-review report',
@@ -1237,8 +1222,7 @@ const reReviewStage = async post => {
     opened: ok(post[1]), callers: 0, failure_paths: (run.review || {}).failure_paths || [] }
   return closeReview({ spec: record.spec.confirmed, standards: record.standards.confirmed })
 }
-// The Standards findings an acceptance test pins leave the fix queue and become pending items. One lone gate call, and
-// only when some finding may be pinned; a step that fails or answers no JSON pins nothing.
+// The Standards findings an acceptance test pins leave the fix queue as pending items; no JSON pins nothing.
 const checkPins = async byAxis => {
   const args = pinnedArgs(byAxis.standards)
   let split = { kept: byAxis.standards, pinned: [] }
@@ -1269,8 +1253,7 @@ const fixDiffs = (wps, countAt) => wps.flatMap(wp =>
 const QA_AT_END = ' This run verifies the whole project once, at its end: do not run the full suite now, whatever ' +
   'your instructions say. Run the tests in your zone and those of the packages named above, if any.'
 const suiteAgain = owed => (owed ? '' : ' and the full suite again'), atEnd = owed => (owed ? QA_AT_END : '')
-// QA's pass: whole the first time. After fixes, a re-check of the packages fixed since its last pass; or no call at
-// all, its report standing, when every defect fixed since came from the standards reviewer. Null when QA gave none.
+// QA's pass: whole at first, then a re-check of the packages fixed since, or none (Standards only). Null: no report.
 const qaStage = async () => {
   phase('QA')
   const onlyStandards = sourcesSinceQa.size === 1 && sourcesSinceQa.has('standards-reviewer')
@@ -1301,11 +1284,9 @@ const reviewStage = async post => {
   run.review_cost.calls += run.agent_calls - before  // design 0099, #334
   return out
 }
-// pipeline.py's failed_verification (design 0036): { post } when QA's report clears the failure, so the review
-// follows; { again, post } after a fix cycle; { end } when the run stops or ends. The packages that own what a failing
-// phase mentions, or the package of an open QA defect a failing line names, get it as a defect; else a person decides.
+// pipeline.py's failed_verification (0036): { post } when QA's report clears it; { again, post } after a fix; { end }.
 const NO_OWNER = 'a verification phase fails and no work package owns the failure (see verification)'
-// pipeline_parts.verification_stop_detail: the phases cut by time, by name, else NO_OWNER.
+// pipeline_parts.verification_stop_detail: the phases cut by time, by name, else NO_OWNER; then the notes.
 const verificationStopDetail = (v, note) => {
   const timed = ((v && v.phases) || []).filter(p => p && p.timed_out)
     .map(p => `${p.name} after ${p.timeout_s} s${p.budget_shared ? ', Bash budget shared' : ''}`)
@@ -1322,7 +1303,7 @@ const withoutCleared = (v, cleared) => {
   return { ...v, suspects }
 }
 // pipeline_repair.repair_qa_tests: a failing test of QA's zone goes back to QA once per run (design 0062).
-let qaTestsRepaired = false
+let qaTestsRepaired = false, atTestsRepaired = false
 const QA_REPAIR = failing => 'Repair the tests of your zone that fail at verification, according to ' +
   `architecture.md. The failing files and lines, as JSON:\n${failing}\nIf a test is wrong (a limit too tight, a ` +
   'wrong expectation), fix it. If it shows a real defect in the code, leave it red, list it in red_tests and report ' +
@@ -1351,30 +1332,39 @@ const repairQaTests = async v => {
   if (fixed) return fixed.stopped ? { end: fixed.stopped } : { again: true, post: fixed.post }
   return { again: true, post: ((await fullVerify()) || {}).steps || [] }
 }
-let atTestsRepaired = false // pipeline_repair.repair_at_tests: an old acceptance test no package owns (0064)
+// pipeline_repair.repair_at_tests: an old test no package owns (0064, 0117), once per run.
 const AT_REPAIR = failing => 'Some acceptance tests of your zone that no package of this run owns fail at ' +
   `verification (your brief is ${brief('AT')}), as JSON:\n${failing}\n` +
   'A lint or security line names a finding in a test: fix it without changing what the test checks. Change a ' +
   'test only where architecture.md changed the behaviour it reads, and name that section in the test or its ' +
   'docstring. If the test still describes what the plan wants, do not change it: report BLOCKER with the ' +
   'behaviour it shows. When a line says that the files are the ones this run wrote, find the one that breaks ' +
-  'what the failing test checks and fix that file, not the failing test; with none, report BLOCKER. Do not touch ' +
-  'production code. Run the acceptance command on these tests before you report: they must pass.'
+  'what the failing test checks and fix that file, not the failing test; with none, report BLOCKER. The files in ' +
+  '"old" are tests of an earlier cycle that nobody owns in this plan, open for you only in this repair: the same ' +
+  'rule holds for them; run them with a command your brief allows, or leave it to the verification that follows. ' +
+  'Do not touch production code. Run the acceptance command on the others before you report: they must pass.'
+const CHANGED_TEST = 'a test of an earlier cycle was changed to match this plan: check what it still tests'
 const repairAtTests = async v => {
   const found = (v && v.at_suspects) || {}, files = Array.isArray(found.files) ? found.files : []
   if (atTestsRepaired || !files.length || !fitsQaRepair()) return null
   atTestsRepaired = true
-  const opened = step(await seqRetry(['open-stage acceptance'], 'open-stage acceptance'), 0)
+  const old = found.old || [], opening = `open-stage acceptance${old.length ? ' --old' : ''}`  // design 0117
+  const opened = step(await seqRetry([opening], 'open-stage acceptance'), 0), more = old.length ? { old } : {}
   if (!ok(opened)) return { end: stop('verification', 'the acceptance stage could not be opened to repair its tests') }
-  const failing = JSON.stringify({ files, lines: found.lines || [] })
+  const failing = JSON.stringify({ files, lines: found.lines || [], ...more })
   const at = await report(AT_REPAIR(failing), { agentType: 'test-author', label: 'test-author (old tests)',
     schema: AT_SCHEMA }), status = at ? at.status : null
-  const cmd = `close-stage acceptance AT=${status === 'DONE' ? 'done@1 --expect green --fix' : 'blocker'}`
-  const closed = ok(step(await closeSeq([cmd], 'close-stage acceptance'), 0))
-  run.at_test_repairs.push({ files, status })
+  const cmd = 'close-stage acceptance AT=' + (status !== 'DONE' ? 'blocker'
+    : `done@1${old.length ? '' : ' --expect green'} --fix`)  // an old test: the verification that follows judges
+  const close = step(await closeSeq([cmd], 'close-stage acceptance'), 0), seen = changedBy((close || {}).output, 'AT')
+  if (old.length && status !== 'DONE') more.blocker = at ? at.blocker : null
+  run.at_test_repairs.push({ files, status, ...more })
+  newPending.push(...old.filter(f => (seen ? seen.includes(f) : status === 'DONE'))
+    .map(file => ({ type: 'changed test', source: 'test-author', file, problem: CHANGED_TEST })))
+  run.pending = pendingNow()
   if (status !== 'DONE') return null
-  const failed = "the test-author's repair of old tests did not pass the close of the acceptance stage"
-  if (!closed) return { end: stop('verification', failed) }
+  if (!ok(close)) return { end: stop('verification',
+    "the test-author's repair of old tests did not pass the close of the acceptance stage") }
   return { again: true, post: ((await fullVerify()) || {}).steps || [] }
 }
 // pipeline_parts.side_findings and RepairMixin.side_repairs (design 0095, #315): the lint and security findings in the
@@ -1430,6 +1420,16 @@ const closeMechanical = async impl => {
   run.pending = pendingNow()
   return impl.filter(d => !shut(d))
 }
+// RepairMixin.run_rest (design 0117, #362): the run ends at this verification, so what it left out runs once.
+const runRest = async () => {
+  const v = run.verification || {}, tests = (v.at_suspects || {}).old || []
+  const old = tests.length ? `; tests of an earlier cycle that nobody owns in this plan: ${tests.join(', ')}` : ''
+  if (!(v.phases || []).some(p => p && p.cut_after)) return old
+  const found = lastJson((step(await seq(['verify --rest'], 'verify --rest'), 0) || {}).output)
+  if (!found || typeof found.note !== 'string') return old + '; the phases after the first red one could not be run'
+  run.verification_rest = found.phases || []
+  return old + found.note
+}
 async function failedVerification(v) {
   // Each failed verification stays in the result: the run's last verification overwrites the earlier ones.
   const V = run.verification && typeof run.verification === 'object' ? run.verification : {}
@@ -1458,11 +1458,12 @@ async function failedVerification(v) {
   const note = t.open.length ? `; QA's open defects: ${named}` : ''
   if (!defects.length) {
     const repaired = await repairQaTests(run.verification) || await repairAtTests(run.verification)
-    return repaired || { end: stop('verification', verificationStopDetail(run.verification, note)) }
+    return repaired || { end: stop('verification', verificationStopDetail(run.verification, await runRest() + note)) }
   }
   const eligible = splitByLimit(defects)
   run.pending = pendingNow()
   if (!eligible.length) {
+    run.detail = (await runRest()).slice(2) || run.detail
     if (plan.docs) run.docs = { skipped: docsSkipReason([], (run.qa || {}).status, run.pending) }
     return { end: run }
   }
@@ -1473,8 +1474,7 @@ async function failedVerification(v) {
   if (fixed.stopped) return { end: fixed.stopped }
   return { again: true, post: fixed.post }
 }
-// RepairMixin.outcome and end_run (design 0097, #326): the run's end, with nothing left to fix: { end }, or { post }
-// when the full verification that a scoped one left owed fails, so the loop treats it as any failed one.
+// RepairMixin.outcome, end_run (0097, #326): the run's end: { end }, or { post } when the full verification owed fails.
 const outcome = (open, qa) => {
   run.result = open.length || qa.status === 'BLOCKER' || run.pending.some(p => blocks(p)) ? 'REVIEW' : 'OK'
   return docsNow(open, qa.status)

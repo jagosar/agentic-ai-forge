@@ -117,7 +117,9 @@ def whole(text, owned=(), files=None):
     path is known when it is a file of the list or somebody owns it; a known path with nothing before it stays, a bare
     file name too, and any other is replaced when exactly one candidate ends with it. Never raises."""
     from findings import _without_root  # here, not at the top: the hook loads this module, and findings is heavy
-    text = _without_root(_plain(text), _plain(ROOT.as_posix()))
+    text = _plain(text)
+    for root in dict.fromkeys((ROOT, ROOT.resolve())):  # a tool prints the real folder of a link or a short name
+        text = _without_root(text, _plain(root.as_posix()))
     index = _index(files)
 
     def resolve(match):

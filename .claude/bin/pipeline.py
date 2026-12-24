@@ -86,7 +86,7 @@ class Pipeline(RepairMixin):
                     "not_checked": [], "gate_denials": {}, "verification_failures": [], "agent_calls": 0,
                     "environment_retries": [], "qa_passes": [], "acceptance_repairs": [], "qa_known_failures": [],
                     "gate_timeouts": [], "test_file_repairs": [], "flaky_claims": [], "verifier_model": None,
-                    "qa_test_repairs": [], "mechanical_closed": [], "at_test_repairs": [],
+                    "qa_test_repairs": [], "mechanical_closed": [], "at_test_repairs": [], "verification_rest": None,
                     "verifications": {"mode": "full", "full": 0, "scoped": 0},
                     "handed_over": [], "review_cost": {"groups": [], "calls": 0}}
         self.not_done = set()  # the packages of this fix cycle whose report was not DONE (design 0099)
@@ -652,11 +652,12 @@ class Pipeline(RepairMixin):
         defects += [d for d in triage["defects"] if d["wp"] in self.plan["wave_of"] and d["wp"] not in owned]
         if not defects:
             repaired = self.repair_qa_tests(run["verification"]) or self.repair_at_tests(run["verification"])
-            return repaired or ("end", self.stop("verification", verification_stop_detail(run["verification"],
-                                                                                          triage["open"])))
+            return repaired or ("end", self.stop("verification", verification_stop_detail(
+                run["verification"], triage["open"], self.run_rest())))
         eligible = self.split_by_limit(defects)
         run["pending"] = self.pending_now()
         if not eligible:
+            run["detail"] = self.run_rest()[2:] or run.get("detail")
             if self.plan.get("docs"):
                 run["docs"] = {"skipped": docs_skip_reason([], (run["qa"] or {}).get("status"), run["pending"],
                                                            self.blocking)}

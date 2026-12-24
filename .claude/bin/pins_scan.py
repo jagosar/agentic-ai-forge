@@ -14,7 +14,8 @@ PIN_CODE_SUFFIXES = (".py", ".pyi", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx"
                      ".java", ".kt", ".cs", ".rb", ".php", ".swift", ".ps1", ".psm1", ".sh", ".c", ".h", ".cpp")
 MIN_LITERAL = 3
 SHAPE = 'pins: must be {"literals": [...], "untouched": [...]}.'
-LITERAL_SHAPE = "pins.literals[{}]: a string of at least 3 characters."
+LITERAL_SHAPE = ("pins.literals[{}]: a string of at least 3 characters. Write a shorter value with its context, such "
+                 "as `toHaveLength(20)`.")
 UNTOUCHED_SHAPE = 'pins.untouched[{}]: {{"file", "reason"}}, both non-empty strings.'
 ENDING = "and no package owns it: assign it to the package that updates it, or list it in pins.untouched with the " \
          "reason it stays"

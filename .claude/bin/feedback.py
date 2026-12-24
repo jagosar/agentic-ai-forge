@@ -41,7 +41,7 @@ AGENTS = ("test-author", "test-auditor", "implementer", "reviewer", "standards-r
           "doc-updater", "gatekeeper", "plan-reviewer")
 PENDING = ("needs validation", "new finding", "flaky test", "tests never run", "review unread", "red test",
            "over budget", "outside zone", "no WP", "fix limit reached", "blocked fix", "failure paths not recorded",
-           "documentation", "design", "concern", "acceptance conflict")
+           "documentation", "design", "concern", "acceptance conflict", "changed test")
 ACTED = ("acceptance_repairs", "test_file_repairs", "qa_test_repairs", "at_test_repairs", "flaky_claims",
          "handed_over", "environment_retries", "gate_timeouts", "mechanical_closed", "qa_known_failures")
 RUNS = ("runs", "cached", "repeats", "seconds")

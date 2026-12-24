@@ -15,12 +15,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from core import (  # noqa: E402
-    ARCHIVE_DIR, BASELINE, CLAIMS, GATE, GATE_MAX_DENIALS, GATE_MAX_LINES, GATE_STATUSES, GATE_TIMEOUT_S,
-    ARCH, HOOK_SEEN, LEDGER_STATES, ManifestError, OWN_TESTS, PROTECTED_CONFIG_RE, ROOT, RUN_FILES, SECRET_RES,
-    SKIP_MARKER_RE, STATE, TEST_PATH_RE, WP_ID_RE, ZONE_GATE_STATUSES, at_entity, codemap_path, die, docs_entity,
-    entities, flow_path_refused, ignored,
-    ledger_read, ledger_stage, ledger_update, load_manifest, locked_json, owns, qa_entity,
-    review_entity, shortcut_problems, sibling, stage_of, wps
+    ARCHIVE_DIR, BASELINE, CLAIMS, GATE, GATE_MAX_DENIALS, GATE_MAX_LINES, GATE_STATUSES, GATE_TIMEOUT_S, ARCH,
+    HOOK_SEEN, LEDGER_STATES, ManifestError, OWN_TESTS, PROTECTED_CONFIG_RE, ROOT, RUN_FILES, SECRET_RES,
+    SKIP_MARKER_RE, STATE, TEST_PATH_RE, WP_ID_RE, ZONE_GATE_STATUSES, at_entity, at_opened, codemap_path, die,
+    docs_entity, entities, flow_path_refused, ignored, ledger_read, ledger_stage, ledger_update, load_manifest,
+    locked_json, owns, qa_entity, review_entity, shortcut_problems, sibling, stage_of, wps
 )
 import command_log  # noqa: E402
 import path_forms  # noqa: E402
@@ -41,7 +40,7 @@ DEFAULT_IGNORE = ["__pycache__/", "*.pyc", ".pytest_cache/", ".mypy_cache/", ".r
 EXECUTABLE_MAGICS = (b"\x7fELF", b"MZ", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe",
                      b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
 
-STAGE_LABELS = {"qa": qa_entity, "acceptance": at_entity, "review": review_entity, "docs": docs_entity}
+STAGE_LABELS = {"qa": qa_entity, "acceptance": at_opened, "review": review_entity, "docs": docs_entity}
 
 MAX_DIFF_BYTES = 200_000
 
@@ -530,8 +529,8 @@ def only_refusal(manifest, label, only):
             return f"open-stage: --only: {jid} of wave {label} is {state}, not done: relaunch it too"
     return None
 
-def open_stage(manifest, label, only=None):
-    refused = only_refusal(manifest, label, only) if only else None
+def open_stage(manifest, label, only=None, old=False):
+    refused = sibling("old_tests").refusal(old) or (only_refusal(manifest, label, only) if only else None)
     if refused:
         print(refused)
         sys.exit(3)
@@ -622,6 +621,7 @@ def close_stage(manifest, label, items):
     note_build(manifest, label, ok, new_run=expect == "red" and not amended)
     if amended:  # design 0091: the rewritten files were judged; the gate goes back to the whole acceptance command
         RUN_FILES.unlink(missing_ok=True)
+    sibling("old_tests").forget()
     gate = gate_line(marks)
     if gate:  # the stop gate's denials, for the engines' run record
         print("GATE: " + gate)

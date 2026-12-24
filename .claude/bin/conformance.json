@@ -4874,7 +4874,7 @@
               ],
               "lines": [
                 "acceptance: FAILED test_guard - 1 file breaks the rule",
-                "acceptance: these lines name no file of a package or of a test zone; the files listed are the ones this run wrote, one of which may break what the failing test checks"
+                "acceptance: these lines name no file of a package or of a test zone; the files listed, but for those in `old`, are the ones this run wrote, one of which may break what the failing test checks"
               ]
             },
             "phases": [
@@ -8797,6 +8797,576 @@
             ],
             "truncated": true
           }
+        }
+      ]
+    },
+    {
+      "name": "a test of an earlier cycle that nobody owns is repaired by the test-author",
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {},
+            "at_suspects": {
+              "phases": [
+                "tests"
+              ],
+              "files": [
+                "pages/pages_test.py"
+              ],
+              "lines": [
+                "tests: FAILED pages/pages_test.py::test_count"
+              ],
+              "old": [
+                "pages/pages_test.py"
+              ]
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "FAILED pages/pages_test.py::test_count"
+                ]
+              },
+              {
+                "name": "acceptance",
+                "skipped": true,
+                "cut_after": "tests"
+              }
+            ]
+          }
+        },
+        {
+          "exit_code": 0,
+          "output": {
+            "ok": true,
+            "blocking": [],
+            "preexisting_failures": [],
+            "suspects": {},
+            "phases": [
+              {
+                "name": "tests",
+                "passed": true
+              }
+            ]
+          }
+        }
+      ],
+      "test_author": [
+        {
+          "status": "DONE",
+          "coverage": [
+            {
+              "ac": "AC-001",
+              "tests": [
+                "test_ac_001"
+              ]
+            }
+          ],
+          "blocker": null
+        },
+        {
+          "status": "DONE",
+          "coverage": [
+            {
+              "ac": "AC-001",
+              "tests": [
+                "test_ac_001"
+              ]
+            }
+          ],
+          "blocker": null
+        }
+      ],
+      "gate_fail": [
+        {
+          "prefix": "close-stage acceptance AT=done@1 --fix",
+          "exit_code": 0,
+          "output": "AT: 1 file(s) changed: pages/pages_test.py\nRESULT: OK"
+        }
+      ]
+    },
+    {
+      "name": "a repaired test of an earlier cycle does not wait for an acceptance failure of a package",
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {},
+            "at_suspects": {
+              "phases": [
+                "tests"
+              ],
+              "files": [
+                "pages/pages_test.py"
+              ],
+              "lines": [
+                "tests: FAILED pages/pages_test.py::test_count"
+              ],
+              "old": [
+                "pages/pages_test.py"
+              ]
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "FAILED pages/pages_test.py::test_count"
+                ]
+              },
+              {
+                "name": "acceptance",
+                "skipped": true,
+                "cut_after": "tests"
+              }
+            ]
+          }
+        },
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "acceptance"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "acceptance"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": []
+              }
+            },
+            "phases": [
+              {
+                "name": "acceptance",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "FAILED src/a.py"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "exit_code": 0,
+          "output": {
+            "ok": true,
+            "blocking": [],
+            "preexisting_failures": [],
+            "suspects": {},
+            "phases": [
+              {
+                "name": "tests",
+                "passed": true
+              }
+            ]
+          }
+        }
+      ],
+      "test_author": [
+        {
+          "status": "DONE",
+          "coverage": [
+            {
+              "ac": "AC-001",
+              "tests": [
+                "test_ac_001"
+              ]
+            }
+          ],
+          "blocker": null
+        },
+        {
+          "status": "DONE",
+          "coverage": [
+            {
+              "ac": "AC-001",
+              "tests": [
+                "test_ac_001"
+              ]
+            }
+          ],
+          "blocker": null
+        }
+      ],
+      "gate_fail": [
+        {
+          "prefix": "close-stage acceptance AT=done@1 --fix",
+          "exit_code": 0,
+          "output": "AT: 1 file(s) changed: pages/pages_test.py\nRESULT: OK"
+        }
+      ]
+    },
+    {
+      "name": "the test-author keeps a test of an earlier cycle and the stop lists the rest",
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {},
+            "at_suspects": {
+              "phases": [
+                "tests"
+              ],
+              "files": [
+                "pages/pages_test.py"
+              ],
+              "lines": [
+                "tests: FAILED pages/pages_test.py::test_count"
+              ],
+              "old": [
+                "pages/pages_test.py"
+              ]
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "FAILED pages/pages_test.py::test_count"
+                ]
+              },
+              {
+                "name": "acceptance",
+                "skipped": true,
+                "cut_after": "tests"
+              }
+            ]
+          }
+        }
+      ],
+      "test_author": [
+        {
+          "status": "DONE",
+          "coverage": [
+            {
+              "ac": "AC-001",
+              "tests": [
+                "test_ac_001"
+              ]
+            }
+          ],
+          "blocker": null
+        },
+        {
+          "status": "BLOCKER",
+          "coverage": [],
+          "blocker": "the plan does not change the count"
+        }
+      ],
+      "gate_fail": [
+        {
+          "prefix": "verify --rest",
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "phases": [
+              {
+                "name": "acceptance",
+                "status": "fails",
+                "failing_lines": [
+                  "FAILED acceptance/test_a.py::x"
+                ]
+              }
+            ],
+            "note": "; also failing after tests: acceptance"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a failure nobody owns stops the run with everything that fails",
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "types"
+            ],
+            "preexisting_failures": [],
+            "suspects": {},
+            "phases": [
+              {
+                "name": "types",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "lib/x.py:3: error: bad"
+                ]
+              },
+              {
+                "name": "tests",
+                "skipped": true,
+                "cut_after": "types"
+              },
+              {
+                "name": "acceptance",
+                "skipped": true,
+                "cut_after": "types"
+              }
+            ]
+          }
+        }
+      ],
+      "gate_fail": [
+        {
+          "prefix": "verify --rest",
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "phases": [
+              {
+                "name": "tests",
+                "status": "fails",
+                "failing_lines": [
+                  "FAILED pages/pages_test.py"
+                ]
+              },
+              {
+                "name": "acceptance",
+                "status": "fails",
+                "failing_lines": [
+                  "FAILED acceptance/test_a.py::x"
+                ]
+              }
+            ],
+            "note": "; also failing after types: tests, acceptance"
+          }
+        }
+      ]
+    },
+    {
+      "name": "the phases left out that give no answer are said in the stop",
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "types"
+            ],
+            "preexisting_failures": [],
+            "suspects": {},
+            "phases": [
+              {
+                "name": "types",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "lib/x.py:3: error: bad"
+                ]
+              },
+              {
+                "name": "tests",
+                "skipped": true,
+                "cut_after": "types"
+              },
+              {
+                "name": "acceptance",
+                "skipped": true,
+                "cut_after": "types"
+              }
+            ]
+          }
+        }
+      ],
+      "gate_fail": [
+        {
+          "prefix": "verify --rest",
+          "exit_code": 1,
+          "output": "Traceback"
+        }
+      ]
+    },
+    {
+      "name": "a verification at the fix limit lists the phases it left out",
+      "plan": {
+        "max_fix_cycles": 0
+      },
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "tests"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": []
+              }
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "FAILED src/a.py"
+                ]
+              },
+              {
+                "name": "acceptance",
+                "skipped": true,
+                "cut_after": "tests"
+              }
+            ],
+            "at_suspects": {
+              "phases": [
+                "tests"
+              ],
+              "files": [
+                "pages/pages_test.py"
+              ],
+              "lines": [
+                "tests: FAILED pages/pages_test.py::test_count"
+              ],
+              "old": [
+                "pages/pages_test.py"
+              ]
+            }
+          }
+        }
+      ],
+      "gate_fail": [
+        {
+          "prefix": "verify --rest",
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "phases": [
+              {
+                "name": "acceptance",
+                "status": "fails",
+                "failing_lines": [
+                  "FAILED acceptance/test_a.py::x"
+                ]
+              }
+            ],
+            "note": "; also failing after tests: acceptance"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a test of an earlier cycle that was changed and then given up is listed too",
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {},
+            "at_suspects": {
+              "phases": [
+                "tests"
+              ],
+              "files": [
+                "pages/pages_test.py"
+              ],
+              "lines": [
+                "tests: FAILED pages/pages_test.py::test_count"
+              ],
+              "old": [
+                "pages/pages_test.py"
+              ]
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "FAILED pages/pages_test.py::test_count"
+                ]
+              },
+              {
+                "name": "acceptance",
+                "skipped": true,
+                "cut_after": "tests"
+              }
+            ]
+          }
+        }
+      ],
+      "test_author": [
+        {
+          "status": "DONE",
+          "coverage": [
+            {
+              "ac": "AC-001",
+              "tests": [
+                "test_ac_001"
+              ]
+            }
+          ],
+          "blocker": null
+        },
+        {
+          "status": "BLOCKER",
+          "coverage": [],
+          "blocker": "the plan does not change the count"
+        }
+      ],
+      "gate_fail": [
+        {
+          "prefix": "verify --rest",
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "phases": [
+              {
+                "name": "acceptance",
+                "status": "fails",
+                "failing_lines": [
+                  "FAILED acceptance/test_a.py::x"
+                ]
+              }
+            ],
+            "note": "; also failing after tests: acceptance"
+          }
+        },
+        {
+          "prefix": "close-stage acceptance AT=blocker",
+          "exit_code": 3,
+          "output": "AT: 1 file(s) changed: pages/pages_test.py\nRESULT: REVIEW"
         }
       ]
     }

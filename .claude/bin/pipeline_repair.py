@@ -14,7 +14,7 @@ from pipeline_parts import (
     CALLERS_PROMPT, CALLERS_TRUNCATED, callers_of, close_refused, concern_ids, concern_verdicts, concerns_prompt,
     diffs_read, failure_path_item, group_suffix, merge_reviews, review_calls, review_groups, side_findings,
     AXES, AXIS_NAMES, LOST, RE_REVIEW_SCHEMA, REVIEW_SOURCES, WAVE_TAIL, VERIFY_HEAD, VERIFY_TAIL, repairable,
-    brief, compact,
+    brief, compact, changed_tests, old_tests_note, NO_REST,
     lines_json, pending_key, render, qa_texts, NOT_VERIFIED_WHOLE,
     DONE_STATUSES, handed_over, repaired_item, still_open, stuck_fixes, tests_blocked,
 )
@@ -496,22 +496,44 @@ class RepairMixin:
         if self.at_tests_repaired or not isinstance(files, list) or not files or not self.fits_qa_repair():
             return None
         self.at_tests_repaired = True
-        if not self.ok(self.step(self.seq_retry(["open-stage acceptance"], "open-stage acceptance"), 0)):
+        old = found.get("old") or []  # design 0117: of nobody in this plan, open only for this repair
+        opening = "open-stage acceptance" + (" --old" if old else "")
+        if not self.ok(self.step(self.seq_retry([opening], "open-stage acceptance"), 0)):
             return "end", self.stop("verification", AT_NOT_OPENED)
-        failing = compact({"files": files, "lines": found.get("lines") or []})
+        failing = compact({"files": files, "lines": found.get("lines") or [], **({"old": old} if old else {})})
         prompt = render(self.prompts["at_repair"], brief=brief("AT"), failing=failing)
         at = self.call("test-author", "test-author (old tests)", prompt, "AT")
         status = at.get("status") if isinstance(at, dict) else None
-        cmd = ("close-stage acceptance AT=done@1 --expect green --fix" if status == "DONE"
-               else "close-stage acceptance AT=blocker")
-        closed = self.ok(self.step(self.close_seq([cmd], "close-stage acceptance"), 0))
-        self.run["at_test_repairs"].append({"files": files, "status": status})
+        # An old test is judged by the verification that follows: acceptance may be red for a package's own reasons.
+        done = "AT=done@1 --fix" if old else "AT=done@1 --expect green --fix"
+        cmd = f"close-stage acceptance {done if status == 'DONE' else 'AT=blocker'}"
+        close = self.step(self.close_seq([cmd], "close-stage acceptance"), 0)
+        closed, more = self.ok(close), {"old": old} if old else {}
+        if old and status != "DONE":
+            more["blocker"] = at.get("blocker") if isinstance(at, dict) else None
+        self.run["at_test_repairs"].append({"files": files, "status": status, **more})
+        seen = self.changed_by((close or {}).get("output"), "AT")
+        self.new_pending += changed_tests(old if status == "DONE" or seen else [], seen)
+        self.run["pending"] = self.pending_now()
         if status != "DONE":
             return None
         if not closed:
             return "end", self.stop("verification", AT_REPAIR_FAILED)
         tail = self.full_verify()
         return "again", (tail or {}).get("steps") or []
+
+    def run_rest(self):
+        """Design 0117 (issue 362): the run ends at this verification, so what it left out runs once and the result
+        says it. Returns the note for its detail: the old tests nobody owns, and what the rest gave."""
+        v = self.run["verification"] if isinstance(self.run["verification"], dict) else {}
+        old = old_tests_note(v)
+        if not any(p.get("cut_after") for p in v.get("phases") or [] if isinstance(p, dict)):
+            return old
+        found = lines_json((self.step(self.seq(["verify --rest"], "verify --rest"), 0) or {}).get("output"))
+        if not isinstance(found, dict) or not isinstance(found.get("note"), str):
+            return old + NO_REST
+        self.run["verification_rest"] = found.get("phases") or []
+        return old + found["note"]
 
     def close_mechanical(self, impl):
         """Pending reflex findings on a quality limit that hold now are closed (design 0062, issue 221): removed
