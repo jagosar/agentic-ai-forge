@@ -79,10 +79,11 @@ def ledger_update(jid, **fields):
     """Writes an entry of this plan: one an earlier plan left under the same id is replaced whole."""
 NOT_STARTED = 0  # no process has this pid
 def ledger_note(jid, note):
-    """Notes something on an entry of this plan or on a running one of an earlier plan; with none, writes nothing."""
+    """Notes something on an entry the ledger holds, whichever plan's; with none, writes nothing."""
 def ledger_end(jid, ended, **fields):
     """How the agent of the process `ended` did: None for a workflow's, which has none; NOT_STARTED when it could not
-    start. An earlier plan's entry stays marked as its own, and one that another agent holds is left alone."""
+    start. An earlier plan's entry stays marked as its own, and one that another process holds is left alone.
+    A start that failed takes any entry but a running one of an earlier plan."""
 def ledger_stopped(jid, pid):
     """Whether `stop` ended that agent, whichever plan is in force now."""
 ```
@@ -198,7 +199,7 @@ The acceptance file first, red. A temporary repository (`test_agentic.Repo`) wit
 
 ## 11. Risks and open questions
 - An acceptance failure caused by production code whose line names nothing now asks the test-author first. It is told to fix only a file of the run that breaks what the failing test checks, and otherwise to answer `BLOCKER`; it could still bend a good test. The close asks for green on the run's files and the full verification follows, but no judge compares the test with its criterion afterwards.
-- When the new plan launches a package whose id an earlier plan's agent still holds, that agent leaves the ledger, as it does today between two runs of one plan.
+- When the new plan launches a package (or counts a `--fix` of it, just before) whose id an earlier plan's agent still holds, that agent leaves the ledger, as it does today between two runs of one plan.
 - `status` lists a live agent of an earlier plan only while it is quiet; `doctor`, `stop` and the install guard always do.
 - Two plans with the same first line share the ledger, as they share the other records.
 - The ledger marks a package closed as `blocked fix` (design 0115) as done, like a handed over one: the run's result says it, not `status`.

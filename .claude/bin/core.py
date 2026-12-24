@@ -469,13 +469,13 @@ def ledger_update(jid, **fields):
     _ledger_write(jid, fields, lambda entry: {} if _earlier(entry) else entry)
 
 def ledger_note(jid, note):
-    """Notes something on an entry of this plan or on a running one of an earlier plan; with none, writes nothing."""
+    """Notes something on an entry the ledger holds, whichever plan's; with none, writes nothing."""
     _ledger_write(jid, {"note": note}, lambda entry: entry or None)
 
 def ledger_end(jid, ended, **fields):
     """How the agent of the process `ended` did: None for a workflow's, which has none; NOT_STARTED when it could not
-    start. An earlier plan's entry stays marked as its own, and one that another agent holds is left alone: two plans
-    use the same ids."""
+    start. An earlier plan's entry stays marked as its own, and one that another process holds is left alone: two plans
+    use the same ids. A start that failed takes any entry but a running one of an earlier plan."""
     def base(entry):
         if ended == NOT_STARTED and _earlier(entry):
             return None if entry.get("state") == "running" else {}

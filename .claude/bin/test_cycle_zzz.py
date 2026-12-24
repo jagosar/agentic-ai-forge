@@ -194,6 +194,15 @@ class LedgerTests(unittest.TestCase):
             core.ledger_end(jid, core.NOT_STARTED, state="error", pid=None)
             self.assertEqual(core.ledger_read()[jid]["state"], "error")
 
+    def test_ac_014_a_wave_whose_agents_cannot_start(self):
+        self.left_running(pid=1)
+        self.repo.write("no-cli.txt", "not a program")
+        r = self.repo.run("run-wave", "1", env={"AGENTIC_CLAUDE": str(self.repo.dir / "no-cli.txt")})
+        self.assertEqual(r.returncode, 3, r.stderr)
+        data = self.read()
+        self.assertEqual((data["WP-01"]["state"], data["WP-01"]["pid"]), ("running", 1), "the earlier one is in reach")
+        self.assertEqual(data["WP-02"]["state"], "error")
+
     def test_ac_014_stop_marks_a_workflows_agent_of_the_earlier_plan(self):
         self.left_running(pid=None)
         self.assertIn("WP-01: marked as stopped", self.repo.run("stop").stdout)
