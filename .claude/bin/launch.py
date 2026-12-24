@@ -19,10 +19,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compat  # noqa: E402  - the operating-system layer, next to this file
 from core import (  # noqa: E402
-    ARCH, BASE_TOOLS, ENTRY, READ_ONLY_AGENTS, ROOT, STATE, USAGE,
-    WORKER_MODEL, at_entity, child_env, codemap_path, die, docs_entity, entities, ledger_end, ledger_read,
-    ledger_stage, ledger_update, load_config, now_hm, qa_entity, sibling, stage_of, status_to_state,
-    usage_records, usage_summary, wps
+    ARCH, BASE_TOOLS, ENTRY, READ_ONLY_AGENTS, ROOT, STATE, USAGE, WORKER_MODEL, at_entity, child_env, codemap_path,
+    die, docs_entity, entities, ledger_end, ledger_note, ledger_read, ledger_stage, ledger_stopped, ledger_update,
+    load_config, now_hm, qa_entity, sibling, stage_of, status_to_state, usage_records, usage_summary, wps
 )
 import command_log  # noqa: E402
 from stage import check_stage, snapshot, stage_owners  # noqa: E402
@@ -242,7 +241,7 @@ def run_agent(manifest, cfg, spec, agent_type, ident, label, prompt, out_path, f
     zone = entity or ident
     env = child_env(cfg, AGENTIC_WP=zone or "REVIEW", CLAUDE_PROJECT_DIR=str(ROOT))
     tracked = agent_type not in READ_ONLY_AGENTS and zone in entities(manifest)
-    report, status = None, "NO REPORT"
+    report, status, proc = None, "NO REPORT", None
     try:
         with open(out_path, "w", encoding="utf-8") as out, \
                 open(out_path.with_suffix(".log"), "w", encoding="utf-8") as err:
@@ -253,7 +252,7 @@ def run_agent(manifest, cfg, spec, agent_type, ident, label, prompt, out_path, f
                               started=now_hm(), note="")
             try:
                 proc.communicate(input=prompt.encode("utf-8"), timeout=cfg["timeout_s"])
-                if tracked and ledger_read(any_plan=True).get(ident, {}).get("state") == "stopped":
+                if tracked and ledger_stopped(ident, proc.pid):
                     status = "STOPPED"
                 else:
                     report = structured_report(out_path, schema)
@@ -267,7 +266,7 @@ def run_agent(manifest, cfg, spec, agent_type, ident, label, prompt, out_path, f
     with open(USAGE, "a", encoding="utf-8") as f, compat.locked(f):  # agents finish in parallel threads
         f.write(json.dumps({"id": ident or agent_type, "agent": agent_type, "label": label, **usage}) + "\n")
     if final and tracked:
-        ledger_end(ident, state=status_to_state(status), pid=None, note=status)
+        ledger_end(ident, proc and proc.pid, state=status_to_state(status), pid=None, note=status)
     print(f"{label}: {status}", flush=True)
     return {"report": report, "status": status, "usage": usage, "session_id": session_of(out_path),
             "session_cost": (usage["cost_usd"] or 0.0) + (spent if resume else 0.0)}
@@ -667,7 +666,7 @@ def release_on_resume(start_wave):
         return
     for agent_id, jid in sibling("guardrail").release_claims([]):
         print(f"Released {jid} (agent {agent_id}).")
-        ledger_update(jid, note="claim released on resume")
+        ledger_note(jid, "claim released on resume")
 
 def pipeline_args(args):
     """(start_wave, only_wps, resume) of `run-pipeline [--start-wave N [--only ID,ID]] [--resume]` (design 0077)."""

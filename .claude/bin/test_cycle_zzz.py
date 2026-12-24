@@ -152,16 +152,49 @@ class LedgerTests(unittest.TestCase):
                 self.assertIn("No agents are running", self.repo.run("stop").stdout)
                 self.assertNotIn("WP-01", self.status())
 
+    def in_process(self):
+        state = self.ledger.parent
+        patched = mock.patch.multiple(core, ARCH=self.arch, LEDGER_JSON=self.ledger, STATE=state,
+                                      LEDGER_MD=state / "ledger.md", USAGE=state / "usage.jsonl")
+        patched.start()
+        self.addCleanup(patched.stop)
+
     def test_ac_014_how_an_earlier_agent_ends_is_not_this_plans_answer(self):
         self.left_running(pid=1)
-        with mock.patch.multiple(core, ARCH=self.arch, LEDGER_JSON=self.ledger, STATE=self.ledger.parent,
-                                 LEDGER_MD=self.ledger.with_suffix(".md"),
-                                 USAGE=self.ledger.parent / "usage.jsonl"):
-            core.ledger_end("WP-01", state="done", pid=None)
-            self.assertNotIn("WP-01", core.ledger_read())
-            self.assertEqual(core.ledger_read(any_plan=True)["WP-01"]["state"], "done")
-            core.ledger_update("WP-01", state="done")
-            self.assertEqual(core.ledger_read()["WP-01"]["state"], "done", "this plan's own close counts")
+        self.in_process()
+        core.ledger_end("WP-01", 1, state="done", pid=None)
+        self.assertNotIn("WP-01", core.ledger_read())
+        self.assertEqual(core.ledger_read(any_plan=True)["WP-01"]["state"], "done")
+        core.ledger_update("WP-01", state="done")
+        self.assertEqual(core.ledger_read()["WP-01"]["state"], "done", "this plan's own close counts")
+
+    def test_ac_014_an_earlier_agent_that_ends_after_this_plan_took_its_id(self):
+        self.left_running(pid=1)
+        self.in_process()
+        core.ledger_update("WP-01", state="running", pid=2)
+        core.ledger_end("WP-01", 1, state="done", pid=None)
+        entry = core.ledger_read()["WP-01"]
+        self.assertEqual((entry["state"], entry["pid"]), ("running", 2))
+        core.ledger_end("WP-01", 2, state="stopped")
+        self.assertEqual((core.ledger_stopped("WP-01", 1), core.ledger_stopped("WP-01", 2)), (False, True))
+
+    def test_ac_014_an_agent_that_could_not_start_hides_no_live_one(self):
+        self.left_running(pid=1)
+        self.in_process()
+        core.ledger_end("WP-01", None, state="error", pid=None)
+        entry = core.ledger_read(any_plan=True)["WP-01"]
+        self.assertEqual((entry["state"], entry["pid"]), ("running", 1))
+        core.ledger_end("WP-02", None, state="error", pid=None)
+        self.assertEqual(core.ledger_read()["WP-02"]["state"], "error")
+
+    def test_ac_014_a_released_claim_is_noted_only_on_an_entry_there_is(self):
+        self.left_running(pid=1)
+        self.in_process()
+        core.ledger_note("WP-01", "claim released by hand")
+        core.ledger_note("WP-02", "claim released by hand")
+        data = core.ledger_read(any_plan=True)
+        self.assertEqual((data["WP-01"]["state"], "WP-02" in data), ("running", False))
+        self.assertNotIn("WP-01", core.ledger_read())
 
 
 class GuardTests(unittest.TestCase):

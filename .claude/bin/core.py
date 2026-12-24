@@ -466,14 +466,29 @@ def ledger_update(jid, **fields):
     """Writes an entry of this plan: one an earlier plan left under the same id is replaced whole."""
     _ledger_write(jid, fields, lambda entry: {} if _earlier(entry) else entry)
 
-def ledger_end(jid, **fields):
-    """How an agent that was running ended: an earlier plan's stays marked as its own."""
-    _ledger_write(jid, fields, lambda entry: entry)
+def ledger_note(jid, note):
+    """Notes something on an entry there is, whichever plan's; with none, it writes nothing."""
+    _ledger_write(jid, {"note": note}, lambda entry: entry or None)
+
+def ledger_end(jid, ended, **fields):
+    """How the agent of the process `ended` did; None: it has none, or could not start. An earlier plan's entry stays
+    marked as its own, and one that another agent took since is left alone: two plans use the same ids."""
+    def base(entry):
+        its_own = entry.get("pid") == ended or (ended is None and not _earlier(entry))
+        return entry if its_own else None
+    _ledger_write(jid, fields, base)
+
+def ledger_stopped(jid, pid):
+    """Whether `stop` ended that agent, whichever plan is in force now."""
+    entry = ledger_read(any_plan=True).get(jid, {})
+    return entry.get("state") == "stopped" and entry.get("pid") == pid
 
 def _ledger_write(jid, fields, base):
+    """Saves base(the entry, or {}) with those fields; base gives None to write nothing."""
     def upd(d):
         d = _of_this_plan(d)
-        return dict(d, **{jid: dict(base(d.get(jid, {})), **fields, updated=now_hm())})
+        entry = base(d.get(jid, {}))
+        return None if entry is None else dict(d, **{jid: dict(entry, **fields, updated=now_hm())})
     locked_json(LEDGER_JSON, upd)
     ledger_render()
 
@@ -572,7 +587,7 @@ def stop(ids):
         return
     for jid in targets:
         e = d[jid]
-        ledger_end(jid, state="stopped", note="stopped on request")
+        ledger_end(jid, e.get("pid"), state="stopped", note="stopped on request")
         if e.get("pid"):
             compat.kill_tree(e["pid"])
             print(f"{jid}: stopped (pid {e['pid']}).")
