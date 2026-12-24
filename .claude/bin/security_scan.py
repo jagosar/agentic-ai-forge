@@ -13,16 +13,18 @@ UNKNOWN_RE = re.compile(r"file\?[0-9a-f]{8}")  # what _name keeps of a file it d
 WORD_RE = re.compile(UNKNOWN_RE.pattern + r"|(?<![\w./@+-])/?[\w.@+-]+(?:/[\w.@+-]+)*")
 FILE_RE = re.compile(r"/?[\w.@+-]+(?:/[\w.@+-]+)*\.[A-Za-z]\w*")
 POSITION_RE = re.compile(r":(\d+)(?::\d+)?(?!\w)|\((\d+)(?:,\d+)?\)|\", line (\d+)")
-# B602, CKV_AWS_20, generic-api-key
-CODE = r"[A-Z]{1,4}\d{2,5}|[A-Z]{2,5}(?:[-_][A-Z0-9]{2,8}){1,3}|[a-z]+(?:-[a-z0-9]+)+"
+CODE = r"[A-Z]{1,4}\d{2,5}|[A-Z]{2,5}(?:[-_][A-Z]{2,8}){0,2}[-_]\d{1,5}"  # B602, G404, CKV_AWS_20
+FINGERPRINT_RE = re.compile(r":([A-Za-z][\w.-]{1,60}):\d+\s*$")  # path:generic-api-key:12
+DIGEST_RE = re.compile(r" ~([0-9a-f]{8})$")  # what facts adds: the whole line's, so two findings never read as one
+MOVES_RE = re.compile(r"(?i):\d+(?::\d+)?(?!\w)|\(\d+(?:,\d+)?\)|\b\w*(?:line|column)\W{0,4}\d+")
+SIMPLE_RE = re.compile(r"[\w./@+-]+")
 LABELLED_RE = re.compile(r"""\b(?:rule(?:[ _-]?id)?|check[ _-]?id|detector[ _-]?type)["']?\s*[:=]\s*["']?"""
                          r"""([A-Za-z][\w.-]{1,60})""", re.I)
 BRACKETED_RE = re.compile(r"\[([A-Z]{1,4}\d{2,5})\b")
-AFTER_RE = re.compile(rf"[\s:]*(?:(?:error|warning)\b[\s:]*)?({CODE})(?![\w.-])")  # after a file
+AFTER_RE = re.compile(rf"[\s:\])-]*(?:(?:error|warning)\b[\s:]*)?({CODE})(?![\w.-])")  # after a file
 LINE_RE = re.compile(r"^\W*(?:start)?line\W*[:=]\W*(\d+)\W*$", re.I)
 NO_ANSWER = (124, 126, 127)  # cut by time, or it could not run
 MAX_SHOWN = 20
-MAX_REPEATS = 200  # as many lines as a scan keeps
 ID_CHARS = 8
 SAME_CODE = 0.6  # how alike two lines are for one to be the other edited
 MARK_RE = re.compile(r"(?i)\bgitleaks:allow\b|\btrufflehog:ignore\b|\bpragma:\s*(?:allow|white)list\b|\bnosec\b|"
@@ -35,8 +37,9 @@ SETTLE = ("the security phase fails and nobody in this run settled it: fix it or
 UNNAMED = "; the command names no file, rule or advisory: run it by hand, and make it print the details"
 GIT = "scans what git holds, and a run's code is not committed, nor its new files added"
 SILENT = "ends without an error when it finds a secret"
-TREE = "gitleaks dir . -v --redact"
-FILES = "trufflehog filesystem . --fail"
+TREE = "gitleaks dir src -v --redact"
+FILES = "trufflehog filesystem src --fail"
+RECORD = "also reads .claude/state, where the flow keeps diffs with the lines that a fix removed"
 HOOK = "a script that runs detect-secrets-hook on the files of the working tree"
 
 
@@ -45,6 +48,11 @@ def _runs(scanner, commands, others):
     known = "|".join((*commands, *others))
     options = rf"(?:-\S+\s+(?:(?!(?:{known})(?:\s|$))[^-\s]\S*\s+)?)*"
     return re.compile(rf"(?<![\w-]){scanner}(?:\.exe)?\s+{options}(?:{'|'.join(commands)})(?=\s|$)")
+
+
+def _whole_tree(scanner, commands):
+    """The scanner on the repository's root: `.` or `./` as a word of its own."""
+    return re.compile(rf"(?<![\w-]){scanner}(?:\.exe)?\s(?:.*\s)?(?:{commands})(?:\s.*)?\s\./?(?=\s|$)")
 
 
 # (the command, unless it matches this too, why the phase would pass whatever the run writes, what to use). Read in the
@@ -56,11 +64,14 @@ BLIND = (
     (_runs("trufflehog", ("filesystem",), ("git", "github", "gitlab")), re.compile(r"\s--fail(?=\s|=|$)"), SILENT,
      FILES),
     (_runs("detect-secrets", ("scan",), ("audit",)), None, SILENT, HOOK),
+    (_whole_tree("gitleaks", "dir|directory|detect"), None, RECORD, TREE),
+    (_whole_tree("trufflehog", "filesystem"), None, RECORD, FILES),
 )
 
 
 def _known_files():
-    """(the repository's files, their names, what the plan owns): what a word of the output may be."""
+    """(the repository's files, their names, what the plan owns, the paths no plain word holds, such as
+    `app/[slug]/page.tsx`): what the output may name."""
     import path_forms
     from core import ManifestError, load_manifest
     files = set(path_forms.repo_files())
@@ -68,48 +79,62 @@ def _known_files():
         owned = path_forms.owned(load_manifest())
     except (ManifestError, OSError, SystemExit):  # facts are read without a plan too
         owned = []
-    return files, {f.rsplit("/", 1)[-1] for f in files}, owned
+    odd = sorted((f for f in files | {o for o in owned if not o.endswith("/")} if not SIMPLE_RE.fullmatch(f)), key=len,
+                 reverse=True)
+    return files, {f.rsplit("/", 1)[-1] for f in files}, owned, odd
 
 
 def _name(word, known_files):
     """What to keep of a word: a file's path or name as it is; of one that only looks like a file, a digest, so that it
     counts and says nothing; None for any other."""
     from core import owns
-    files, names, owned = known_files
+    files, names, owned, _ = known_files
     if word in files or word in names or FILE_RE.fullmatch(word) and any(owns(o, word) for o in owned):
         return word
     return f"file?{_id(word)}" if FILE_RE.fullmatch(word) else None
 
 
 def _fact(line, known_files):
-    """(the text without positions, with them) of a line: its files, rules and advisories, and nothing else of it."""
+    """(the finding, the fact) of a line: its files, rules and advisories, with a digest of the line, and nothing else
+    of it. The finding has no position, and is "" when the line names no file or advisory."""
     import path_forms
     if SECRET_LINE_RE.match(line):
         return "", ""
-    line = path_forms.whole(line)
+    said = DIGEST_RE.search(line)
+    line = path_forms.whole(DIGEST_RE.sub("", line))
+    digest = said.group(1) if said else _id(" ".join(MOVES_RE.sub("", line).split()))
     plain, placed = [], []
 
     def add(text, place=""):
         if text not in plain:
             plain.append(text)
             placed.append(text + place)
+
+    def name_file(name, end):
+        at = POSITION_RE.match(line, end)
+        rule = AFTER_RE.match(line, at.end() if at else end)
+        mark = None if at else FINGERPRINT_RE.match(line, end)
+        place = next((g for g in at.groups() if g), "") if at else mark and line[mark.end(1) + 1:].strip()
+        add(name, f":{place}" if place else "")
+        for m in (rule, mark):
+            if m:
+                add(f"rule={m.group(1)}")
+    for path in (o for o in known_files[3] if o in line):
+        name_file(path, line.index(path) + len(path))
+        line = line.replace(path, " " * len(path))
     for m in WORD_RE.finditer(line):
         word = m.group(0).rstrip(".")
         name = word if UNKNOWN_RE.fullmatch(word) else _name(word, known_files)
-        if name is None:
-            continue
-        at = POSITION_RE.match(line, m.start() + len(word))
-        rule = AFTER_RE.match(line, at.end() if at else m.start() + len(word))
-        at = at or rule and POSITION_RE.match(line, rule.end())  # a fingerprint: path:rule:12
-        add(name, f":{next(g for g in at.groups() if g)}" if at else "")
-        if rule:
-            add(f"rule={rule.group(1)}")
+        if name is not None:
+            name_file(name, m.start() + len(word))
     for m in (*LABELLED_RE.finditer(line), *BRACKETED_RE.finditer(line)):
         add(f"rule={m.group(1)}")
     for m in ADVISORY_RE.finditer(line):
         add(m.group(0))
+    if any(not x.startswith("rule=") for x in plain):
+        return " ".join([*plain, f"~{digest}"]), " ".join([*placed, f"~{digest}"])
     only = LINE_RE.match(line)
-    return " ".join(plain), " ".join(placed) or (f"line={only.group(1)}" if only else "")
+    return "", " ".join(placed) or (f"line={only.group(1)}" if only else "")
 
 
 def facts(lines):
@@ -124,7 +149,7 @@ def failing(lines):
     known_files, seen, out = _known_files(), Counter(), []
     for line in lines:
         text = _fact(str(line), known_files)[0]
-        if any(not x.startswith("rule=") for x in text.split()):
+        if text:
             seen[text] += 1
             out.append(text if seen[text] == 1 else f"{text} #{seen[text]}")
     return sorted(out)
@@ -135,12 +160,13 @@ def is_new(line, new):
     return any(n == text or n.startswith(text + " #") for text in failing([line]) for n in new)
 
 
-def known(name, failures, counted):
+def known(name, failures, counted, found):
     """A baseline's failures as they are read now: as they are, but for the security phase of an earlier version, which
-    kept the tool's text and counted no repeats (counted False): then every repeat of a known one is known."""
+    kept the tool's text without its position (counted False): then what names the same as a known one is known."""
     if name != "security" or failures is None or counted:
         return failures
-    return [y for x in failing(failures) for y in (x, *(f"{x} #{n}" for n in range(2, MAX_REPEATS + 1)))]
+    old = {x.split(" ~")[0] for x in failing(failures)}
+    return [x for x in found if x.split(" ~")[0] in old]
 
 
 def _id(text):
@@ -183,7 +209,7 @@ def _in_head(line):
 def _code(line):
     """What a marked line has before its mark: "" for a comment alone, whose mark is for the next line."""
     code = line[:MARK_RE.search(line).start()]
-    return code if re.search(r"\w", code) else ""
+    return "" if re.fullmatch(r"[\s#/*<!;%-]*", code) else code
 
 
 def silenced(path, old, new):
@@ -213,6 +239,6 @@ def blind(command):
 def blind_warnings(manifest):
     """One warning for each verify command that runs a secret scanner in a way that cannot fail."""
     verify = manifest.get("verify") if isinstance(manifest.get("verify"), dict) else {}
-    return [f"verify.{name} (`{command}`) {said[0]}: the phase passes whatever the run writes; use one that reads the "
-            f"working tree and fails on a finding, such as `{said[1]}`"
+    return [f"verify.{name} (`{command}`) {said[0]}: its result does not say how the run's code is; use one "
+            f"that reads the folders of the code in the working tree and fails on a finding, such as `{said[1]}`"
             for name, command in verify.items() for said in [blind(command)] if said]

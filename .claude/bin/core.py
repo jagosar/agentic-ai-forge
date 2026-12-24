@@ -125,7 +125,7 @@ PROTECTED_CONFIG_RE = re.compile(
     r"(jest|vitest|playwright)\.config\.[cm]?[jt]s|\.stylelintrc(\.\w+)?|\.golangci\.ya?ml|\.?rustfmt\.toml|"
     r"clippy\.toml|\.editorconfig|\.shellcheckrc|\.(eslint|prettier|stylelint)ignore)$", re.I)
 # A security scanner's: creating it is not allowed either (design 0118), since a new one can leave the code out.
-SCANNER_CONFIG_RE = re.compile(r"(^|/)(\.gitleaks\.toml|\.bandit|\.semgrep\.ya?ml|trivy\.ya?ml|\.checkov\.ya?ml|"
+SCANNER_CONFIG_RE = re.compile(r"^trivy\.ya?ml$|(^|/)(\.gitleaks\.toml|\.bandit|\.semgrep\.ya?ml|\.checkov\.ya?ml|"
                                r"sonar-project\.properties|\.tfsec/config\.(ya?ml|json))$", re.I)
 # Unconditionally disabling tests to turn them green (conditional skipIf/skipUnless are allowed).
 SKIP_MARKER_RE = re.compile(

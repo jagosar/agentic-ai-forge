@@ -356,7 +356,8 @@ def _run_once(manifest, key, cmd, timeout, entry, last, line):
         result.update(code=code, tail=[*tail, POLICY_REFUSED], scan=[])
     if key == "security":  # its text may print the secret: only what it names is kept (design 0118)
         kept = {k: security_scan.facts(result[k]) for k in ("lines", "scan")}
-        result.update(kept, tail=[x for x in result["tail"] if x == POLICY_REFUSED] or kept["scan"][-8:])
+        why = [m.group(0) for m in map(verification.ENVIRONMENT_RE.search, [*result["tail"], *result["scan"]]) if m]
+        result.update(kept, tail=[x for x in result["tail"] if x == POLICY_REFUSED] or [*kept["scan"][-7:], *why[:1]])
     result.update(_build_marks(manifest, key, start))
     if last and code != 124:  # cut at its own limit, which may be shorter than a waiting caller's
         _store(last, dict(result, ended=ended))

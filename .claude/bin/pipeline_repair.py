@@ -378,6 +378,7 @@ class RepairMixin:
         """A verification passed: what an earlier one said of a stuck package is no longer so, and a package with
         nothing else blocked can take a fix again."""
         self.stuck_pending = [p for p in self.stuck_pending if p.get("source") != "verification"]
+        self.limit_pending = [p for p in self.limit_pending if p.get("source") != "verification"]
         still = {p["wp"] for p in self.limit_pending + self.stuck_pending if p["type"] == "blocked fix"}
         self.stuck = {wp: why for wp, why in self.stuck.items() if wp in still}
         self.run["pending"] = self.pending_now()
@@ -521,7 +522,7 @@ class RepairMixin:
         seen = self.changed_by((close or {}).get("output"), "AT")
         self.new_pending += changed_tests(old if status == "DONE" or seen else [], seen)
         self.run["pending"] = self.pending_now()
-        if status != "DONE":
+        if status != "DONE" and close and not close_refused(close["output"]):
             return None
         if not closed:
             return "end", self.stop("verification", AT_REPAIR_FAILED)

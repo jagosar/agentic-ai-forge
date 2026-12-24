@@ -739,7 +739,7 @@ def _classify(ph, base):
     if ph.get("report") == "read" and base.get(ph["name"], {}).get("message_form") != MESSAGE_FORM:
         known = None  # a baseline from before design 0097 kept each case's first line, not its informative one
     found = failure_lines(ph["_scan"], ph["name"])
-    known = security_scan.known(ph["name"], known, base.get(ph["name"], {}).get("lint_form") == 2)
+    known = security_scan.known(ph["name"], known, base.get(ph["name"], {}).get("lint_form") == 2, found)
     new = [f for f in found if f not in set(known)] if known is not None else []
     if ph["passed"]:
         ph["status"] = "ok"

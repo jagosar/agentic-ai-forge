@@ -5,6 +5,7 @@ Docs: docs/architecture/0118-security-and-quotes.md.
 Run: python3 -m unittest discover -s .claude/bin -p test_cycle_zzzb.py
 """
 import json
+import re
 import subprocess
 import sys
 import time
@@ -73,10 +74,14 @@ class PhaseTests(unittest.TestCase):
 
     def facts(self, *lines):
         files = ("src/client.py", "src/a.py", "services/Dockerfile", "config/.env")
-        known = (set(files), {f.rsplit("/", 1)[-1] for f in files}, ["lib/"])
+        known = (set(files), {f.rsplit("/", 1)[-1] for f in files}, ["lib/"], ["app/[slug]/my page.tsx"])
         with mock.patch.object(path_forms, "_repo_index", lambda: path_forms._by_name(files)), \
                 mock.patch.object(security_scan, "_known_files", lambda: known):
             return security_scan.facts(lines), security_scan.failing(lines)
+
+    def bare(self, *lines):
+        """The facts without the digest of their line."""
+        return [re.sub(r" ~[0-9a-f]{8}$", "", x) for x in self.facts(*lines)[0]]
 
     def test_ac_013_only_what_a_line_names_is_kept(self):
         for line, kept in (
@@ -86,7 +91,12 @@ class PhaseTests(unittest.TestCase):
                 ("Fingerprint: src/client.py:generic-api-key:12", ["src/client.py:12 rule=generic-api-key"]),
                 (">> Issue: [B105:hardcoded_password] Possible password: 'hunter2'", ["rule=B105"]),
                 ("   Location: src/a.py:12:4", ["src/a.py:12"]), ('src/a.py:3: if p == "hunter2":', ["src/a.py:3"]),
-                ("services\\Dockerfile:12: generic-api-key", ["services/Dockerfile:12 rule=generic-api-key"]),
+                ("services\\Dockerfile:12: generic-api-key", ["services/Dockerfile:12"]),
+                ("src/a.py:3: x-client-9f8a7b6c5d4e", ["src/a.py:3"]), ("src/a.py:3: AKIA-QWER-TYUI", ["src/a.py:3"]),
+                ("[src/a.py:12] - G404 (CWE-338): weak", ["src/a.py:12 rule=G404"]),
+                ("src/a.py:3 CKV_AWS_20 public", ["src/a.py:3 rule=CKV_AWS_20"]),
+                ("File: app/[slug]/my page.tsx", ["app/[slug]/my page.tsx"]),
+                ("app/[slug]/my page.tsx:generic-api-key:12", ["app/[slug]/my page.tsx:12 rule=generic-api-key"]),
                 ("Dockerfile DL3002 last user is root", ["Dockerfile rule=DL3002"]),
                 ("config/.env:3: x", ["config/.env:3"]),
                 (f'{{"File":"src/a.py","Secret":"{SECRET}","RuleID":"aws-key"}}', ["src/a.py rule=aws-key"]),
@@ -96,15 +106,41 @@ class PhaseTests(unittest.TestCase):
                 ("lib/new.py:4 B602 x", ["lib/new.py:4 rule=B602"]),
                 ("lodash <4.17 GHSA-ab12-cd34-ef56", ["GHSA-ab12-cd34-ef56"])):
             with self.subTest(line=line):
-                self.assertEqual(self.facts(line)[0], kept)
-                self.assertEqual(self.facts(*kept)[0], kept, "read twice, it is the same")
+                self.assertEqual(self.bare(line), kept)
+                self.assertEqual(self.facts(*self.facts(line)[0]), self.facts(line), "read twice, it is the same")
 
     def test_ac_013_a_file_nobody_knows_counts_and_says_nothing(self):
         kept, found = self.facts("pkg/gone.py:3: generic-api-key", "k = eyJhbGciOi.eyJzdWIi.dozjgN")
-        self.assertRegex(kept[0], r"^file\?[0-9a-f]{8}:3 rule=generic-api-key$")
-        self.assertRegex(kept[1], r"^file\?[0-9a-f]{8}$")
+        self.assertRegex(kept[0], r"^file\?[0-9a-f]{8}:3 ~[0-9a-f]{8}$")
+        self.assertRegex(kept[1], r"^file\?[0-9a-f]{8} ~[0-9a-f]{8}$")
         self.assertEqual(len(found), 2)
         self.assertEqual(self.facts(*kept), (kept, found), "read twice, it is the same")
+
+    def test_ac_013_two_findings_never_read_as_one(self):
+        first = "src/a.py:3: weak hash"
+        self.assertEqual(self.facts(first)[1], self.facts("src/a.py:9: weak hash")[1], "it only moved")
+        for other in ("src/a.py:3: weak cipher", "src/a.py:3: XX_weak hash"):
+            self.assertNotEqual(self.facts(first)[1], self.facts(other)[1])
+        one, two = ({"File": "src/a.py", "RuleID": "key", "StartLine": n} for n in (3, 40))
+        self.assertEqual(self.facts(json.dumps([one]))[1], self.facts(json.dumps([dict(one, StartLine=5)]))[1])
+        self.assertNotEqual(self.facts(json.dumps([one]))[1], self.facts(json.dumps([one, two]))[1])
+        self.assertEqual(len(self.facts(first, first)[1]), 2, "a repeat counts")
+
+    def test_ac_013_a_baseline_of_an_earlier_version(self):
+        found = self.facts("src/a.py:3: weak hash", "src/client.py:1: other")[1]
+        old = self.facts("src/a.py: weak  hash in text")[1]
+        with mock.patch.object(security_scan, "failing", lambda lines: old):
+            self.assertEqual(security_scan.known("security", ["old"], False, found), found[:1])
+        self.assertEqual(security_scan.known("security", ["old"], True, found), ["old"])
+        self.assertIsNone(security_scan.known("security", None, False, found))
+
+    def test_ac_013_what_the_environment_did_is_still_told(self):
+        repo = self.repo()
+        self.prints(repo, f"cannot open cache: EACCES {SECRET}")
+        said = json.loads(repo.run("verify").stdout)
+        phase = next(p for p in said["phases"] if p["name"] == "security")
+        self.assertEqual(phase["tail"], ["EACCES"])
+        self.assertTrue(verification.environment_failed(phase))
 
     def test_ac_013_a_hostile_line_costs_nothing(self):
         started = time.monotonic()
@@ -140,6 +176,8 @@ class PhaseTests(unittest.TestCase):
         red = {"phases": both, "suspects": {"WP-01": {"phases": ["security"]}}}
         said = findings.verification_evidence(red, "WP-01", {})
         self.assertEqual(said, "security: security line")
+        red["suspects"]["WP-01"]["phases"] = ["tests"]
+        self.assertEqual(findings.verification_evidence(red, "WP-01", {}), "tests: tests line")
 
     def test_ac_013_whose_each_finding_is(self):
         said = self.verify(self.repo(), finding(path="src/a.py") + finding(path="src/b/x.py", rule="key"))["security"]
@@ -260,6 +298,16 @@ class RunTests(unittest.TestCase):
         self.assertIn("verify --scope WP-01", s["gates"])
         self.assertGreater(s["gates"].index("open-stage review"), s["gates"].index("verify --scope WP-01"))
 
+    def test_ac_014_the_test_author_wrote_outside_its_zone(self):
+        s = run("a test-author that keeps the test and writes outside its zone stops the run")
+        self.assertEqual((s["result"], s["failed_stage"]), ("REVIEW", "verification"))
+        self.assertIn("did not pass the close", s["detail"])
+        self.assertNotIn("open-stage review", s["gates"])
+
+    def test_ac_014_the_fix_limit_of_a_verification_that_later_passes(self):
+        s = run("a fix limit of a verification is not pending once one passes")
+        self.assertEqual((s["result"], s["pending"]), ("OK", []))
+
     def test_ac_014_when_it_still_stops(self):
         for name, items in (("a security finding beside another red phase stops the run", 1),
                             ("a security phase that gave no answer stops the run", 0)):
@@ -319,15 +367,19 @@ class MarkTests(unittest.TestCase):
 class ValidateTests(unittest.TestCase):
     GIT = ("gitleaks git .", "gitleaks git -v --redact", "gitleaks detect", "gitleaks -v detect --source .",
            "gitleaks -c cfg.toml git .", "gitleaks protect --staged", "trufflehog git file://. --fail")
+    WHOLE = ("gitleaks dir . -v --redact", "gitleaks dir ./", "gitleaks detect --no-git -s .",
+             "trufflehog filesystem . --fail", "trufflehog --json filesystem --fail .")
     SILENT = ("trufflehog filesystem .", "trufflehog --json filesystem .",
-              "trufflehog filesystem . --fail-on-scan-errors", "detect-secrets scan",
+              "trufflehog filesystem src --fail-on-scan-errors", "detect-secrets scan",
               "detect-secrets scan --all-files")
-    FINE = ("gitleaks dir . -v --redact", "gitleaks detect --no-git", "trufflehog filesystem . --fail", "npm audit",
+    FINE = ("gitleaks dir src -v --redact", "gitleaks detect --no-git", "trufflehog filesystem src --fail", "npm audit",
+            "gitleaks dir ./src", "gitleaks dir .github",
             "bandit -r src", "gitleaks dir tools/git", "gitleaks dir git",
             "detect-secrets-hook a.py", "tools/scan.sh", None, 3)
 
     def test_ac_016_what_each_command_can_find(self):
-        for commands, why in ((self.GIT, security_scan.GIT), (self.SILENT, security_scan.SILENT)):
+        for commands, why in ((self.GIT, security_scan.GIT), (self.SILENT, security_scan.SILENT),
+                              (self.WHOLE, security_scan.RECORD)):
             for command in commands:
                 with self.subTest(command=command):
                     said = security_scan.blind(command)
@@ -349,12 +401,12 @@ class ValidateTests(unittest.TestCase):
     def test_ac_016_validate_warns(self):
         found = self.warnings({"security": "gitleaks git ."})
         self.assertEqual(len(found), 1)
-        self.assertIn("gitleaks dir . -v --redact", found[0])
-        self.assertEqual(self.warnings({"security": "gitleaks dir . -v"}), [])
+        self.assertIn("gitleaks dir src -v --redact", found[0])
+        self.assertEqual(self.warnings({"security": "gitleaks dir src -v"}), [])
         ci = "scan:\n  script:\n    - gitleaks git --exit-code 1 .\n"
         found = self.warnings({"tests": f"{PY} t.py"}, ci)
         self.assertEqual(len(found), 1)
-        self.assertIn("gitleaks dir . -v --redact", found[0])
+        self.assertIn("gitleaks dir src -v --redact", found[0])
 
 
 class QuoteTests(unittest.TestCase):

@@ -663,10 +663,10 @@ const wavesOf = by => [...new Set(Object.keys(by).map(wp => plan.wave_of[wp]))].
 const failingLines = p => [p.new_failures, p.failing_lines].find(x => Array.isArray(x) && x.length) || p.tail || []
 // findings.py's verification_evidence: a package's own failing lines and the other suspects named (issue 157).
 const verificationEvidence = (v, wp) => {
-  const suspects = (v && v.suspects) || {}, mine = suspects[wp] || {}
-  const own = (mine.lines || []).filter(x => typeof x === 'string' && (mine.phases || []).includes(x.split(': ')[0]))
+  const suspects = (v && v.suspects) || {}, mine = suspects[wp] || {}, named = mine.phases || []
+  const own = (mine.lines || []).filter(x => typeof x === 'string' && named.includes(x.split(': ')[0]))
   if (!own.length) {
-    const all = (v && v.phases) || [], its = all.filter(p => (mine.phases || []).includes(p.name))
+    const all = (v && v.phases) || [], its = all.filter(p => (p.name === 'security') === named.includes('security'))
     const failing = (its.length ? its : all).filter(p => p.status === 'regression' || p.status === 'fails')
     return failing.map(p => `${p.name}: ${failingLines(p).join('\n')}`).join('\n').slice(0, 1500)
   }
@@ -1353,7 +1353,7 @@ const repairAtTests = async v => {
   newPending.push(...old.filter(f => (seen ? seen.includes(f) : status === 'DONE'))
     .map(file => ({ type: 'changed test', source: 'test-author', file, problem: CHANGED_TEST })))
   run.pending = pendingNow()
-  if (status !== 'DONE') return null
+  if (status !== 'DONE' && close && !closeRefused(close.output)) return null
   if (!ok(close)) return { end: stop('verification',
     "the test-author's repair of old tests did not pass the close of the acceptance stage") }
   return { again: true, post: ((await fullVerify()) || {}).steps || [] }
@@ -1570,13 +1570,11 @@ if ((startWave === null || amended.length) && plan.acceptance) {
     }
   }
 }
-// ---------- Waves ----------
 phase('Waves')
 const waves = plan.waves.filter(w => startWave === null || w >= startWave)
 const wavesRun = await runWaves(waves, firstWaveOnly(plan.work_packages), null, false)
 if (wavesRun.stopped) return wavesRun.stopped
-let post = wavesRun.post
-// `post` holds the results that came in the call that closed the last wave: [verify, open-stage review].
+let post = wavesRun.post  // the results of the call that closed the last wave: [verify, open-stage review]
 while (true) {
   phase('Verification')
   const v = post[0]
@@ -1588,7 +1586,9 @@ while (true) {
     post = out.post
     if (out.again) continue
   } else securityPending = []
-  stuckPending = stuckPending.filter(d => d.source !== 'verification'), run.pending = pendingNow()  // it passed since
+  const others = d => d.source !== 'verification'  // it passed since: what an earlier one said is no longer so
+  stuckPending = stuckPending.filter(others), limitPending.splice(0, Infinity, ...limitPending.filter(others))
+  run.pending = pendingNow()
   for (const wp of Object.keys(stuck)) if (![...limitPending, ...stuckPending]
     .some(p => p.type === 'blocked fix' && p.wp === wp)) delete stuck[wp]  // nothing else blocked: it can take a fix
   const reviewed = await reviewStage(post)
