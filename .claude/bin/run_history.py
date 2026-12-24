@@ -30,6 +30,7 @@ STOP_TABLE = (
     ("the review stage could not be opened", "environment", "stage-not-opened"),
     ("the QA stage could not be opened", "environment", "stage-not-opened"),
     ("a verification phase fails and no work package owns the failure", "project", "no-owner"),
+    ("the wave was not opened: after wave", "project", "wave-broke-another"),
     ("the wave ended with blockers", "project", "wave-blocked"),
     ("the test-author could not repair the acceptance tests", "project", "acceptance-not-repaired"),
     ("the test-author's fix did not pass", "project", "fix-not-accepted"),

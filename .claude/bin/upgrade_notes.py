@@ -4,6 +4,11 @@ from upgrade_notes_old import OLD
 
 NOTES = {
     **OLD,
+    "2.46.6": [
+        "fix: before a wave opens, the flow runs build, types, lint and, with scoped_tests, the tests of the packages of "
+        "the waves already closed. What broke there goes to its owners at once, in a fix cycle, instead of stopping a "
+        "later wave that owns none of it. It adds the time of those commands to each wave but the first (#370).",
+    ],
     "2.46.5": [
         "fix: the hook refuses a command of an agent that would wait for input nobody gives, such as a filler `cat > file` "
         "after a heredoc, which blocked it for the whole Bash time limit. `agentic.py status` marks a quiet agent on its "

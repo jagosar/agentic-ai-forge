@@ -33,74 +33,57 @@ const ROOT = /^(\/|[A-Za-z]:[\\/])/.test(rootArg) && !rootArg.includes('"') ? ro
 const AGENTIC = ROOT ? `cd "${ROOT}" && python3 .claude/bin/agentic.py` : 'python3 .claude/bin/agentic.py'
 // ---------- schemas ----------
 const obj = (required, properties) => ({ type: 'object', required, properties })
-const GATE_SCHEMA = obj(['exit_code', 'output'], { exit_code: { type: 'integer' }, output: { type: 'string' } })
-const SEVERITY = { type: 'string', enum: ['critical', 'high', 'medium', 'low'] }
-// What happens to a finding: floor never ships, reflex blocks unless the plan waives it, finish never blocks.
-const JUDGE_TIER = { type: 'string', enum: ['floor', 'finish'] }
-const PROVENANCE = { type: 'string', enum: ['read', 'inferred'] }
-// What the agent did not check, skipped, or sees as a risk; [] when nothing.
-const NOT_CHECKED = { type: 'array', items: { type: 'string' } }
+const oneOf = (...words) => ({ type: 'string', enum: words }), list = items => ({ type: 'array', items })
+const TEXT = { type: 'string' }, WHOLE = { type: 'integer' }, FLAG = { type: 'boolean' }, TEXTS = list(TEXT)
+const MAYBE_TEXT = { type: ['string', 'null'] }, PASS_FAIL = oneOf('PASS', 'FAIL'), WRITTEN = oneOf('DONE', 'BLOCKER')
+const GATE_SCHEMA = obj(['exit_code', 'output'], { exit_code: WHOLE, output: TEXT })
+// What happens to a finding: floor never ships, reflex blocks unless the plan waives it, finish never blocks. Its four
+// parts: problem, evidence (the concrete case), fix and if_skipped. not_checked: what the agent skipped, or a risk.
+const JUDGE_TIER = oneOf('floor', 'finish'), SEVERITY = oneOf('critical', 'high', 'medium', 'low')
+const FOUND = { wp: TEXT, file: TEXT, line: WHOLE, problem: TEXT, evidence: TEXT }, FIX = { fix: TEXT, if_skipped: TEXT }
+const PROVENANCE = oneOf('read', 'inferred')
 // A claim the code alone cannot settle: no severity, never blocks, the person checks the fact.
-const NEEDS_VALIDATION = { type: 'array', items: obj(['wp', 'file', 'kind', 'claim', 'fact', 'how_to_check'], { wp: { type: 'string' }, file: { type: 'string' }, line: { type: 'integer' }, kind: { type: 'string', enum: ['external', 'unchanged_code'] }, claim: { type: 'string' }, fact: { type: 'string' }, how_to_check: { type: 'string' } }) }
-const AT_SCHEMA = obj(['status', 'coverage', 'blocker', 'not_checked'], {
-  status: { type: 'string', enum: ['DONE', 'BLOCKER'] },
-  coverage: { type: 'array', items: { type: 'object', required: ['ac', 'tests'], properties: { ac: { type: 'string' }, tests: { type: 'array', items: { type: 'string' } } } } },
-  blocker: { type: ['string', 'null'] }, not_checked: NOT_CHECKED, })
+const NEEDS_VALIDATION = list(obj(['wp', 'file', 'kind', 'claim', 'fact', 'how_to_check'], { wp: TEXT, file: TEXT,
+  line: WHOLE, kind: oneOf('external', 'unchanged_code'), claim: TEXT, fact: TEXT, how_to_check: TEXT }))
+const AT_SCHEMA = obj(['status', 'coverage', 'blocker', 'not_checked'], { status: WRITTEN,
+  coverage: list(obj(['ac', 'tests'], { ac: TEXT, tests: TEXTS })), blocker: MAYBE_TEXT, not_checked: TEXTS })
 const REPORT_SCHEMA = obj(['status', 'wp', 'files', 'checks', 'internal_decisions', 'blocker', 'not_checked',
-  'concerns', 'missing_context'], {
-  status: { type: 'string', enum: ['DONE', 'DONE_WITH_CONCERNS', 'NEEDS_CONTEXT', 'BLOCKED'] },
-  wp: { type: 'string', pattern: '^WP-[0-9]+$' }, files: { type: 'array', items: { type: 'string' } },
-  checks: { type: 'array', items: { type: 'object', required: ['command', 'passed'], properties: { command: { type: 'string' }, passed: { type: 'boolean' }, detail: { type: 'string' } } } },
-  internal_decisions: { type: 'array', items: { type: 'string' } },
-  blocker: { type: ['object', 'null'], required: ['missing', 'section'], properties: { missing: { type: 'string' }, section: { type: 'string' }, options: { type: 'array', items: { type: 'string' } },
-    in: { type: 'string', enum: ['design', 'acceptance', 'flaky'] } } },
-  not_checked: NOT_CHECKED, concerns: { type: 'array', items: { type: 'string' } },
-  missing_context: { type: ['object', 'null'], required: ['what', 'section'], properties: { what: { type: 'string' }, section: { type: 'string' } } }, })
-const AUDIT_SCHEMA = obj(['status', 'findings', 'not_checked'], {
-  status: { type: 'string', enum: ['PASS', 'FAIL'] },
-  findings: { type: 'array', items: obj(['tier', 'severity', 'wp', 'file', 'problem', 'evidence'], { tier: JUDGE_TIER, severity: SEVERITY, wp: { type: 'string' }, file: { type: 'string' }, line: { type: 'integer' }, problem: { type: 'string' }, evidence: { type: 'string' } }) },
-  not_checked: NOT_CHECKED, })
-// A finding has four parts: problem, evidence (the concrete case), fix and if_skipped.
-const DIFFS_READ = { type: 'array', items: { type: 'string' } }  // the review diff files read whole (design 0078)
-const REVIEW_SCHEMA = obj(['status', 'findings', 'needs_validation', 'not_checked'], {
-  status: { type: 'string', enum: ['PASS', 'FAIL'] },
-  findings: { type: 'array', items: obj(['tier', 'severity', 'provenance', 'wp', 'file', 'problem', 'evidence', 'fix', 'if_skipped'], { tier: JUDGE_TIER, severity: SEVERITY, wp: { type: 'string' }, file: { type: 'string' }, line: { type: 'integer' }, problem: { type: 'string' }, evidence: { type: 'string' }, fix: { type: 'string' }, if_skipped: { type: 'string' }, provenance: PROVENANCE }) },
-  needs_validation: NEEDS_VALIDATION, not_checked: NOT_CHECKED, diffs_read: DIFFS_READ,
-  failure_paths: { type: 'array', items: obj(['read', 'verdict', 'file'], { read: { type: 'string' },
-    verdict: { type: 'string' }, file: { type: 'string' }, line: { type: 'integer' } }) },
-  concern_verdicts: { type: 'array', items: obj(['id', 'verdict', 'evidence'], { id: { type: 'string' },
-    verdict: { type: 'string', enum: ['confirmed', 'dismissed'] }, evidence: { type: 'string' } }) }, })
+  'concerns', 'missing_context'], { status: oneOf('DONE', 'DONE_WITH_CONCERNS', 'NEEDS_CONTEXT', 'BLOCKED'),
+  wp: { type: 'string', pattern: '^WP-[0-9]+$' }, files: TEXTS,
+  checks: list(obj(['command', 'passed'], { command: TEXT, passed: FLAG, detail: TEXT })), internal_decisions: TEXTS,
+  blocker: { type: ['object', 'null'], required: ['missing', 'section'], properties: { missing: TEXT, section: TEXT,
+    options: TEXTS, in: oneOf('design', 'acceptance', 'flaky') } }, not_checked: TEXTS, concerns: TEXTS,
+  missing_context: { type: ['object', 'null'], required: ['what', 'section'], properties: { what: TEXT, section: TEXT } } })
+const AUDIT_SCHEMA = obj(['status', 'findings', 'not_checked'], { status: PASS_FAIL, findings: list(
+  obj(['tier', 'severity', 'wp', 'file', 'problem', 'evidence'], { tier: JUDGE_TIER, severity: SEVERITY, ...FOUND })),
+  not_checked: TEXTS })
+const REVIEW_SCHEMA = obj(['status', 'findings', 'needs_validation', 'not_checked'], { status: PASS_FAIL,
+  findings: list(obj(['tier', 'severity', 'provenance', 'wp', 'file', 'problem', 'evidence', 'fix', 'if_skipped'],
+    { tier: JUDGE_TIER, severity: SEVERITY, ...FOUND, ...FIX, provenance: PROVENANCE })),
+  needs_validation: NEEDS_VALIDATION, not_checked: TEXTS, diffs_read: TEXTS,  // the diff files read whole (0078)
+  failure_paths: list(obj(['read', 'verdict', 'file'], { read: TEXT, verdict: TEXT, file: TEXT, line: WHOLE })),
+  concern_verdicts: list(obj(['id', 'verdict', 'evidence'], { id: TEXT, verdict: oneOf('confirmed', 'dismissed'), evidence: TEXT })) })
 // The Standards axis: breaches of a written rule (reflex) and notes (finish); "axis" tells its report from the others.
-const STANDARDS_SCHEMA = obj(['status', 'axis', 'findings', 'not_checked'], {
-  status: { type: 'string', enum: ['PASS', 'FAIL'] }, axis: { type: 'string', enum: ['standards'] },
-  findings: { type: 'array', items: obj(['tier', 'rule', 'provenance', 'wp', 'file', 'problem', 'evidence', 'fix', 'if_skipped'], { tier: { type: 'string', enum: ['reflex', 'finish'] }, rule: { type: 'string' }, provenance: PROVENANCE, wp: { type: 'string' }, file: { type: 'string' }, line: { type: 'integer' }, problem: { type: 'string' }, evidence: { type: 'string' }, fix: { type: 'string' }, if_skipped: { type: 'string' } }) },
-  not_checked: NOT_CHECKED, diffs_read: DIFFS_READ, })
-const VERDICT_SCHEMA = obj(['is_real', 'confidence', 'reasoning'], { is_real: { type: 'boolean' }, confidence: { type: 'number', minimum: 0, maximum: 1 }, reasoning: { type: 'string' } })
-const GAP = obj(['gap', 'evidence'], { gap: { type: 'string' }, evidence: { type: ['string', 'null'] } })  // 0086
+const STANDARDS_SCHEMA = obj(['status', 'axis', 'findings', 'not_checked'], { status: PASS_FAIL, axis: oneOf('standards'),
+  findings: list(obj(['tier', 'rule', 'provenance', 'wp', 'file', 'problem', 'evidence', 'fix', 'if_skipped'],
+    { tier: oneOf('reflex', 'finish'), rule: TEXT, provenance: PROVENANCE, ...FOUND, ...FIX })), not_checked: TEXTS, diffs_read: TEXTS })
+const VERDICT_SCHEMA = obj(['is_real', 'confidence', 'reasoning'], { is_real: FLAG,
+  confidence: { type: 'number', minimum: 0, maximum: 1 }, reasoning: TEXT })
+// Optional: blocker_kind, not_run (the environment refused it), red_tests (red on purpose, 0036), guide_steps (0057).
 const QA_SCHEMA = obj(['status', 'plan', 'defects', 'gaps', 'needs_validation'], {
-  status: { type: 'string', enum: ['PASS', 'FAIL', 'BLOCKER'] }, plan: { type: 'array', items: { type: 'string' } },
-  defects: { type: 'array', items: obj(['tier', 'id', 'severity', 'wp', 'kind', 'section', 'repro', 'fix', 'if_skipped'], { tier: JUDGE_TIER, id: { type: 'string' }, severity: SEVERITY, wp: { type: 'string' }, kind: { type: 'string', enum: ['implementation', 'design'] }, section: { type: 'string' }, repro: { type: 'string' }, fix: { type: 'string' }, if_skipped: { type: 'string' } }) },
-  gaps: { type: 'array', items: GAP }, needs_validation: NEEDS_VALIDATION,
-  // Optional: a BLOCKER the environment caused (a command refused, a tool missing), and the commands QA could not run.
-  blocker_kind: { type: 'string', enum: ['environment', 'design'] }, not_run: { type: 'array', items: { type: 'string' } },
-  // Optional: the tests QA leaves red on purpose, each with the defect it reproduces (design 0036).
-  red_tests: { type: 'array', items: obj(['test'], { test: { type: 'string' }, defect: { type: 'string' } }) },
-  // Optional: each step of the plan's verification guides QA followed (design 0057).
-  guide_steps: { type: 'array', items: obj(['step', 'ran'], { guide: { type: 'string' }, step: { type: 'string' },
-    ran: { type: 'boolean' }, passed: { type: 'boolean' }, evidence: { type: 'string' },
-    defect: { type: 'string' } }) }, })
+  status: oneOf('PASS', 'FAIL', 'BLOCKER'), plan: TEXTS,
+  defects: list(obj(['tier', 'id', 'severity', 'wp', 'kind', 'section', 'repro', 'fix', 'if_skipped'], { tier: JUDGE_TIER,
+    id: TEXT, severity: SEVERITY, wp: TEXT, kind: oneOf('implementation', 'design'), section: TEXT, repro: TEXT, ...FIX })),
+  gaps: list(obj(['gap', 'evidence'], { gap: TEXT, evidence: MAYBE_TEXT })), needs_validation: NEEDS_VALIDATION,
+  blocker_kind: oneOf('environment', 'design'), not_run: TEXTS, red_tests: list(obj(['test'], { test: TEXT, defect: TEXT })),
+  guide_steps: list(obj(['step', 'ran'], { guide: TEXT, step: TEXT, ran: FLAG, passed: FLAG, evidence: TEXT, defect: TEXT })) })
 // A re-review: one verdict per fingerprint it was given; anything new is recorded and never reopens the fix.
-const TEXT = { type: 'string' }
-const VERDICT_ITEM = obj(['fingerprint', 'verdict', 'evidence'], { fingerprint: TEXT, verdict: { type: 'string', enum: ['ADDRESSED', 'NOT_ADDRESSED'] }, evidence: TEXT })
-const NEW_FINDING = obj(['tier', 'wp', 'file', 'problem', 'evidence'], { tier: { type: 'string', enum: ['floor', 'reflex', 'finish'] }, wp: TEXT, file: TEXT, problem: TEXT, evidence: TEXT })
-const RE_REVIEW_SCHEMA = obj(['status', 'verdicts', 'new_findings', 'not_checked'], {
-  status: { type: 'string', enum: ['PASS', 'FAIL'] },
-  verdicts: { type: 'array', items: VERDICT_ITEM }, new_findings: { type: 'array', items: NEW_FINDING },
-  not_checked: NOT_CHECKED, })
-const DOCS_SCHEMA = obj(['status', 'files', 'changes', 'unverified', 'blocker'], {
-  status: { type: 'string', enum: ['DONE', 'BLOCKER'] }, files: { type: 'array', items: { type: 'string' } },
-  changes: { type: 'array', items: { type: 'string' } }, unverified: { type: 'array', items: { type: 'string' } },
-  blocker: { type: ['string', 'null'] }, })
+const RE_REVIEW_SCHEMA = obj(['status', 'verdicts', 'new_findings', 'not_checked'], { status: PASS_FAIL,
+  verdicts: list(obj(['fingerprint', 'verdict', 'evidence'], { fingerprint: TEXT, verdict: oneOf('ADDRESSED', 'NOT_ADDRESSED'),
+    evidence: TEXT })), new_findings: list(obj(['tier', 'wp', 'file', 'problem', 'evidence'], {
+    tier: oneOf('floor', 'reflex', 'finish'), wp: TEXT, file: TEXT, problem: TEXT, evidence: TEXT })), not_checked: TEXTS })
+const DOCS_SCHEMA = obj(['status', 'files', 'changes', 'unverified', 'blocker'], { status: WRITTEN, files: TEXTS,
+  changes: TEXTS, unverified: TEXTS, blocker: MAYBE_TEXT })
 // ---------- utilities ----------
 const safe = (p, label) => p.catch(err => { log(`${label} failed: ${String((err && err.message) || err)}`); return null })
 // The gatekeeper's Bash timeout: the plan's bash_timeout_ms once it is read (design 0042), 30 minutes before.
@@ -302,9 +285,8 @@ const splitByOwner = (findings, callers, cut) => {
     return [original, ...others.map(([o, scope]) => {
       const part = { ...f, wp: o, file: scope[0], scope, split_from: f.fingerprint ?? null }
       delete part.line, delete part.wp_from
-      const base = fingerprint(part)
-      let fp = base
-      for (let n = 2; taken.has(fp); n += 1) fp = `${base}-${n}`
+      let fp = fingerprint(part)
+      for (let n = 2, base = fp; taken.has(fp); n += 1) fp = `${base}-${n}`
       taken.add(fp)
       return { ...part, fingerprint: fp }
     })]
@@ -476,7 +458,7 @@ const unchangedClaims = (report, out, id) => {
 }
 const run = { result: 'REVIEW', stages: [], baseline: null, work_packages: {}, verification: null, review: null, qa: null, test_audit: null, docs: null, fix_cycles: 0, pending: [], not_checked: [], gate_denials: {}, verification_failures: [], agent_calls: 0, environment_retries: [], qa_passes: [], acceptance_repairs: [], qa_known_failures: [], gate_timeouts: [], test_file_repairs: [], flaky_claims: [], verifier_model: null,
   qa_test_repairs: [], mechanical_closed: [], at_test_repairs: [], verifications: { mode: 'full', full: 0, scoped: 0 },
-  verification_rest: null, handed_over: [], review_cost: { groups: [], calls: 0 } }
+  verification_rest: null, wave_checks: [], handed_over: [], review_cost: { groups: [], calls: 0 } }
 let docsPlanned = false  // the plan has docs: stop() can run before `plan` exists (design 0097)
 // Keeps each report's not_checked per call; passes `model` only when set (escalation); counts every call, failed too.
 const report = async (prompt, opts) => {
@@ -553,8 +535,7 @@ const handOver = (byWp, wpIds, reports) => {
     findings: byWp[wp].map(d => d.fingerprint), blocker: reports[wpIds.indexOf(wp)].blocker })
   return handed
 }
-const OTHER_CLOSE_FAILURES = [
-  'git state changed during the stage', 'GUARDRAIL HOOK SAW NO FLOW AGENT', 'CONTENT NOT ALLOWED']
+const OTHER_CLOSE_FAILURES = ['git state changed during the stage', 'GUARDRAIL HOOK SAW NO FLOW AGENT', 'CONTENT NOT ALLOWED']
 const closeRefused = out => ['OUTSIDE OWNERSHIP', ...OTHER_CLOSE_FAILURES].some(x => String(out || '').includes(x))
 const outsideZoneFiles = out => {
   const lines = String(out || '').replace(/\r/g, '').split('\n')
@@ -586,8 +567,7 @@ const missingContext = rep => {
 }
 const gateTimeoutNote = labels => (labels.length
   ? `; the gatekeeper's Bash call timed out (exit 124) at ${labels.join(', ')} and was not retried, ` +
-    `since the command may have run: check \`agentic.py status\`, then ${RELAUNCH}`
-  : '')
+    `since the command may have run: check \`agentic.py status\`, then ${RELAUNCH}` : '')
 const stop = (stage, detail, extra) =>
   ({ ...run, result: 'REVIEW', failed_stage: stage, detail: detail + gateTimeoutNote(run.gate_timeouts),
     relaunch: amended.length ? RELAUNCH_AMENDED : RELAUNCH,
@@ -778,8 +758,8 @@ async function withWholeDocument(wpIds, reports, fixing) {
 }
 // Runs waves in order. `opened`: the first is open. Returns { post: [verify, open-stage review] } or { stopped }.
 // pipeline_repair.verify_tail (0063): after a failed verification's fix cycle, a scoped verify, then the full one.
-let scopeNext = null, owesFull = false  // owesFull: a scoped verify passed after the last full one (0097, #326)
-// RepairMixin.verified: counts a verification that answered; a full one that passes settles what scoped ones left owed.
+// owesFull: a scoped verify passed after the last full one (0097). checking: the wave whose check a fix must pass.
+let scopeNext = null, owesFull = false, checking = null
 const verified = (kind, res) => {
   const answer = step(res, 0)
   if (answer) run.verifications[kind] += 1
@@ -797,22 +777,45 @@ const fullVerify = async (review = true) => {  // false at the run's end: no rev
 const verifyTail = async () => {  // scoped_until_final (0097): after every fix, and the review follows it
   const wps = scopeNext, untilFinal = plan.scoped_until_final
   scopeNext = null
+  if (checking !== null) return waveCheck(checking)  // design 0120: the check that failed is what must pass
   if (!plan.verify_scoped || !wps) return fullVerify()
   const cmds = [`verify --scope ${wps.join(' ')}`, ...(untilFinal ? WAVE_TAIL.slice(1) : [])]
   const scoped = verified('scoped', await seq(cmds, 'verify'))
   return untilFinal || !ok(step(scoped, 0)) ? scoped : fullVerify()
 }
+// RepairMixin.wave_checked (0120, #370): the check after `wave`, before `next` opens: null when it passes, or the stop.
+const waveCheck = wave => seqRetry([`after-wave ${wave}`], `after-wave ${wave}`)
+async function waveChecked(wave, next) {
+  for (let check = step(await waveCheck(wave), 0), fixed = false; ; ) {
+    const v = check && lastJson(check.output)
+    if (!v || !Array.isArray(v.blocking)) return stop(`wave ${next}`, lost())
+    const { blocking, noted = [], unchecked = [] } = v
+    run.wave_checks.push({ wave, ok: ok(check), blocking, noted, unchecked })
+    if (ok(check)) return fixed ? (forgetVerified({}), phase('Waves'), null) : null
+    const eligible = splitByLimit(verificationDefects(v))
+    run.pending = pendingNow()
+    if (!eligible.length) return stop(`wave ${next}`, `the wave was not opened: after wave ${wave} these phases fail and nobody in the run could fix them: ${blocking.join(', ')}`)
+    checking = wave, fixed = true
+    const out = await fixCycle(eligible, false)
+    checking = null
+    if (out.stopped) return out.stopped
+    check = out.post[0]
+  }
+}
 async function runWaves(waves, byWave, defectsByWp, opened) {
   const fixing = !!defectsByWp, verifyPost = async () => ({ post: ((await verifyTail()) || {}).steps || [] })
   if (!waves.length) return verifyPost()
   for (let i = 0; i < waves.length; i += 1) {
-    const wave = waves[i]
+    const wave = waves[i], last = i === waves.length - 1, chained = !last && (fixing || !plan.after_wave)
     if (!opened) {
+      const before = !fixing && plan.after_wave ? plan.waves.filter(w => w < wave) : []
+      const stopped = before.length ? await waveChecked(before.pop(), wave) : null
+      if (stopped) return { stopped }
       const open = await seqRetry([openCommand(wave, fixing)], `open-stage ${wave}`)
       if (!ok(step(open, 0))) return { stopped: stop(`${fixing ? 'fix ' : ''}wave ${wave}`, 'the stage could not be opened') }
     }
-    const { closeCmd } = await launchWave(wave, byWave[wave], defectsByWp), last = i === waves.length - 1
-    const res = await seq([closeCmd, ...(last ? [] : [`open-stage ${waves[i + 1]}`])], `close-stage ${wave}`)
+    const { closeCmd } = await launchWave(wave, byWave[wave], defectsByWp)
+    const res = await seq([closeCmd, ...(chained ? [`open-stage ${waves[i + 1]}`] : [])], `close-stage ${wave}`)
     const close = step(res, 0)
     if (!close) return { stopped: stop(fixing ? `fix wave ${wave}` : `wave ${wave}`, lost()) }
     let good = ok(close)
@@ -826,7 +829,7 @@ async function runWaves(waves, byWave, defectsByWp, opened) {
     }
     if (!good) return { stopped: fixing ? stop(`fix wave ${wave}`, FIX_STOPPED) : stop(`wave ${wave}`, WAVE_STOPPED) }
     if (last) return (fixing && await repairAfterFixes(wave, defectsByWp)) || verifyPost()
-    if (again) { opened = false; continue }  // the failed close carried the next open-stage: it did not run
+    if (again || !chained) { opened = false; continue }  // a failed close carried the next opening: it did not run
     if (!ok(step(res, 1))) return { stopped: stop(`wave ${waves[i + 1]}`, 'the stage could not be opened') }
     opened = true
   }
@@ -843,10 +846,10 @@ const stillOpen = wps => '; the acceptance tests were repaired, and these packag
   .map(([wp, rep]) => `${wp} (${(rep.blocker || {}).in || rep.status || 'no report'})`).join(', ')
 // Whether the budget pays for the repair and the rest of the run, counted as budgetAtStart counts it.
 const affords = calls => plan.max_agent_calls == null || calls <= plan.max_agent_calls - run.agent_calls
+const packagesAfter = wave => Object.entries(plan.work_packages).reduce((n, [w, p]) => n + (w > wave && p.length), 0)
 const fitsRepair = (wave, blocked, others) => {
   if (others.length) return affords(1 + blocked.length)  // the run stops after it
-  const later = Object.entries(plan.work_packages).filter(([w]) => Number(w) > Number(wave)).flatMap(([, ids]) => ids)
-  return affords(2 + blocked.length + later.length + reviewCalls(Object.keys(plan.wave_of).length) + (plan.docs ? 1 : 0))
+  return affords(2 + blocked.length + packagesAfter(wave) + reviewCalls(Object.keys(plan.wave_of).length) + (plan.docs ? 1 : 0))
 }
 const FIX_STOPPED = 'the fix ended with blockers or writes outside ownership'
 const WAVE_STOPPED = 'the wave ended with blockers, missing reports or writes outside ownership'
@@ -1016,7 +1019,7 @@ const cycleCost = defects => {
   const packages = Object.keys(groupByWp(defects)), scope = new Set([...packages, ...fixedSinceReview])
   const reviewers = !reviewed ? reviewCalls(Object.keys(plan.wave_of).length)
     : AXES.filter(axis => lastConfirmed[axis].some(f => scope.has(f.wp))).length
-  return packages.length + reviewers + 1 + (plan.docs ? 1 : 0)
+  return packages.length + (checking === null ? 0 : packagesAfter(checking)) + reviewers + 1 + (plan.docs ? 1 : 0)
 }
 // A stop, with the cycle's defects in pending, when the cycle and the review and QA after it do not fit.
 const budgetForCycle = defects => {
@@ -1176,8 +1179,7 @@ const fullReview = async post => {
 }
 // Each axis re-reviews its open findings against the fixes' diffs; no verdict is NOT_ADDRESSED, a new one pending.
 const AXIS_NAMES = { spec: 'Spec', standards: 'Standards' }
-const NO_RE_REVIEW = {
-  spec: 'the reviewer returned no re-review report',
+const NO_RE_REVIEW = { spec: 'the reviewer returned no re-review report',
   standards: 'the standards reviewer returned no re-review report' }
 // The spec's re_review prompt: one axis, its open findings and the diffs of the fix that should close them.
 const reReviewPrompt = (axis, findings, diffs) => `Re-review the fix, on the ${AXIS_NAMES[axis]} axis only. ` +
@@ -1209,8 +1211,7 @@ const reReviewStage = async post => {
   record.standards.waived = []
   listOnce(newPending, found.map(f => ({ type: 'new finding', source: REVIEW_SOURCES[f.axis], ...f })))
   const union = k => [...record.spec[k], ...record.standards[k]]
-  run.review = {
-    scoped: true, ...record, confirmed: union('confirmed'), refuted: [], advisory: [], waived: [], new: found,
+  run.review = { scoped: true, ...record, confirmed: union('confirmed'), refuted: [], advisory: [], waived: [], new: found,
     opened: ok(post[1]), callers: 0, failure_paths: (run.review || {}).failure_paths || [] }
   return closeReview({ spec: record.spec.confirmed, standards: record.standards.confirmed })
 }
@@ -1484,6 +1485,13 @@ async function failedVerification(v) {
   if (fixed.stopped) return { end: fixed.stopped }
   return { again: true, post: fixed.post }
 }
+const forgetVerified = v => {  // RepairMixin.forget_verified: a verification passed
+  const others = d => d.source !== 'verification', scoped = String(v.cmd).startsWith('verify --scope')
+  limitPending.splice(0, Infinity, ...limitPending.filter(d => scoped || others(d)))
+  stuckPending = stuckPending.filter(others), run.pending = pendingNow()
+  for (const wp of Object.keys(stuck)) if (![...limitPending, ...stuckPending]
+    .some(p => p.type === 'blocked fix' && p.wp === wp)) delete stuck[wp]  // nothing else blocked: it can take a fix
+}
 // RepairMixin.outcome, end_run (0097, #326): the run's end: { end }, or { post } when the full verification owed fails.
 const outcome = (open, qa) => {
   run.result = open.length || qa.status === 'BLOCKER' || run.pending.some(p => blocks(p)) ? 'REVIEW' : 'OK'
@@ -1512,7 +1520,6 @@ const endRun = async (open, qa, closeQa) => {
   }
   return { end: run }
 }
-// The rest of the run, from briefs on.
 const runAfterPlan = async () => {
 if (!ok(step(first, 2))) return stop('prepare', 'briefs failed', { gate: step(first, 2) })
 if (startWave === null) {
@@ -1522,7 +1529,6 @@ if (startWave === null) {
   run.baseline = lastJson(base.output)
   if (!ok(base)) return stop('baseline', BASELINE_ERROR, { gate: base })
 }
-// ---------- Wave 0 ----------
 if ((startWave === null || amended.length) && plan.acceptance) {
   phase('Wave 0')
   if (plan.type === 'refactor') {
@@ -1586,26 +1592,18 @@ while (true) {
     post = out.post
     if (out.again) continue
   } else securityPending = []
-  const others = d => d.source !== 'verification', scoped = String(v.cmd).startsWith('verify --scope')  // it passed
-  limitPending.splice(0, Infinity, ...limitPending.filter(d => scoped || others(d)))
-  stuckPending = stuckPending.filter(others), run.pending = pendingNow()
-  for (const wp of Object.keys(stuck)) if (![...limitPending, ...stuckPending]
-    .some(p => p.type === 'blocked fix' && p.wp === wp)) delete stuck[wp]  // nothing else blocked: it can take a fix
+  forgetVerified(v)
   const reviewed = await reviewStage(post)
   if (reviewed.stopped) return reviewed.stopped
   const repairedFiles = await repairTestFiles(reviewed.confirmed)  // design 0046
   if (repairedFiles.stopped) return repairedFiles.stopped
   const confirmed = repairedFiles.confirmed, qa = await qaStage()
   if (!qa) return stop('qa', 'QA returned no report')
-  const implDefects = [
-    ...confirmed.map(f => ({ source: REVIEW_SOURCES[f.axis], ...f })),
-    ...qa.defects.filter(d => d.kind === 'implementation' && blocks(d)).map(d => ({ source: 'qa', ...d })),
-  ].filter(d => isWp(d.wp))
-  const designDefects = qa.defects.filter(d => d.kind === 'design')
-  const unassigned = [...confirmed, ...qa.defects.filter(d => d.kind === 'implementation' && blocks(d))]
-    .filter(d => !isWp(d.wp))
-  const baseline = [...designDefects.map(d => ({ type: 'design', ...d })), ...unassigned.map(d => ({ type: 'no WP', ...d })),
-    ...needsReview, ...(qa.needs_validation || []).map(i => needsItem('qa', i)), ...qaNotRunItems(qa), ...redTestItems(qa),
+  const broken = qa.defects.filter(d => d.kind === 'implementation' && blocks(d))
+  const implDefects = [...confirmed.map(f => ({ source: REVIEW_SOURCES[f.axis], ...f })),
+    ...broken.map(d => ({ source: 'qa', ...d }))].filter(d => isWp(d.wp))
+  const baseline = [...qa.defects.filter(d => d.kind === 'design').map(d => ({ type: 'design', ...d })),
+    ...[...confirmed, ...broken].filter(d => !isWp(d.wp)).map(d => ({ type: 'no WP', ...d })), ...needsReview, ...(qa.needs_validation || []).map(i => needsItem('qa', i)), ...qaNotRunItems(qa), ...redTestItems(qa),
     ...guideStepItems(qa)]
   const closeQa = `close-stage qa QA=${qa.status === 'PASS' ? 'pass' : 'fail'}`
   qaPending = baseline, stuckPending = []  // judged: the next line lists what is open

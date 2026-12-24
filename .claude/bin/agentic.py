@@ -374,6 +374,13 @@ def cmd_verify(args):
     verify(manifest, scope)
 
 
+def cmd_after_wave(args):
+    manifest = require_valid()
+    if len(args) != 1 or not args[0].isdigit() or int(args[0]) not in {wp["wave"] for wp in wps(manifest).values()}:
+        die("Usage: after-wave N (a wave of the manifest)")
+    sibling("after_wave").check(manifest, int(args[0]))
+
+
 def cmd_baseline(args):
     manifest = require_valid()
     sibling("run_base").record()  # the commit this run begins from (design 0105)
@@ -752,7 +759,7 @@ COMMANDS = {
     "snapshot": cmd_snapshot, "check-wave": cmd_check_wave, "run-wave": cmd_run_wave, "doctor": cmd_doctor,
     "plan-picture": cmd_plan_picture, "sessions-check": cmd_sessions_check, "receipt": cmd_receipt,
     "feedback": cmd_feedback,
-    "debt": cmd_debt,
+    "debt": cmd_debt, "after-wave": cmd_after_wave,
 }
 
 

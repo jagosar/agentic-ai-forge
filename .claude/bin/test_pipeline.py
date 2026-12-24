@@ -71,14 +71,15 @@ def world(decl):
                 return {"exit_code": f["exit_code"], "output": text(f["output"])}
         if cmd.split(" ")[0] == "verify" and decl.get("verify") and answers(cmd, decl, state):  # --scope too (0063)
             state["verifies"] += 1
-            v = pick(decl["verify"], state["verifies"])
-            if v:
+            if v := pick(decl["verify"], state["verifies"]):
                 return {"exit_code": v["exit_code"], "output": text(v["output"])}
         if cmd.startswith("pipeline-plan"):
             return {"exit_code": 0, "output": json.dumps({**base, **decl.get("plan", {})})}
         if cmd.split(" ")[0] == "verify":
             return {"exit_code": 0, "output": json.dumps({"ok": True, "blocking": [], "preexisting_failures": [], "suspects": {},
                                                           "phases": [{"name": "tests", "passed": True}]})}
+        if cmd.startswith("after-wave"):  # design 0120
+            return {"exit_code": 0, "output": json.dumps({"ok": True, "blocking": []})}
         if cmd == "baseline":
             return {"exit_code": 0, "output": json.dumps({"phases": [{"name": "tests", "passed": True}], "preexisting_failures": []})}
         if cmd == "codemap":
@@ -204,6 +205,7 @@ def summarize(result, state):
             "blocked_fixes": [[p["wp"], p.get("file"), p["blocker"]] for p in result.get("pending", [])
                               if p.get("type") == "blocked fix"],  # design 0115
             "verification_rest": result.get("verification_rest"),  # design 0117
+            "wave_checks": result.get("wave_checks"),  # design 0120
             "security": [p for p in result.get("pending", []) if p.get("type") == "security finding"],  # design 0118
             "changed_tests": [[p["file"], p["source"], p["problem"]] for p in result.get("pending", [])
                               if p.get("type") == "changed test"],
@@ -275,7 +277,7 @@ class ConformanceTests(unittest.TestCase):
                         "test_file_repairs", "flaky_claims", "relaunch", "verifier_model",
                         "qa_test_repairs", "mechanical_closed", "at_test_repairs", "review_diffs_read",
                         "docs_skipped", "verifications", "handed_over", "review_cost", "blocked_fixes",
-                        "verification_rest", "changed_tests", "security")
+                        "verification_rest", "changed_tests", "security", "wave_checks")
                 for key in keys:
                     self.assertEqual(mine[key], theirs[key], key)
                 self.assertEqual(mine["prompts"], theirs["prompts"], "the agents must receive the same prompts")

@@ -89,9 +89,9 @@ class Pipeline(RepairMixin):
                     "environment_retries": [], "qa_passes": [], "acceptance_repairs": [], "qa_known_failures": [],
                     "gate_timeouts": [], "test_file_repairs": [], "flaky_claims": [], "verifier_model": None,
                     "qa_test_repairs": [], "mechanical_closed": [], "at_test_repairs": [], "verification_rest": None,
-                    "verifications": {"mode": "full", "full": 0, "scoped": 0},
+                    "wave_checks": [], "verifications": {"mode": "full", "full": 0, "scoped": 0},
                     "handed_over": [], "review_cost": {"groups": [], "calls": 0}}
-        self.not_done = set()  # the packages of this fix cycle whose report was not DONE (design 0099)
+        self.not_done, self.checking = set(), None  # this fix cycle's packages not DONE (0099); the wave checked (0120)
 
     # ---------- utilities ----------
     def stop(self, stage, detail, **extra):
@@ -404,20 +404,23 @@ class Pipeline(RepairMixin):
     def run_waves(self, waves, by_wave, defects_by_wp, opened):
         fixing = bool(defects_by_wp)
         if not waves:
-            tail = self.verify_tail()
-            return {"post": (tail and tail["steps"]) or []}
+            return {"post": (self.verify_tail() or {}).get("steps") or []}
         for i, wave in enumerate(waves):
+            where = f"fix wave {wave}" if fixing else f"wave {wave}"
+            last = i == len(waves) - 1
+            chained = not last and (fixing or not self.plan.get("after_wave"))
             if not opened:
+                if not fixing and (stopped := self.check_before(wave)):
+                    return {"stopped": stopped}
                 only = None if fixing or wave != self.start_wave else self.only_wps
                 open_ = self.seq_retry([open_command(wave, only)], f"open-stage {wave}")
                 if not self.ok(self.step(open_, 0)):
-                    return {"stopped": self.stop(f"{'fix ' if fixing else ''}wave {wave}", "the stage could not be opened")}
+                    return {"stopped": self.stop(where, "the stage could not be opened")}
             close_cmd = self.launch_wave(wave, by_wave[wave], defects_by_wp)
-            last = i == len(waves) - 1
-            res = self.seq([close_cmd] + ([] if last else [f"open-stage {waves[i + 1]}"]), f"close-stage {wave}")
+            res = self.seq([close_cmd] + ([f"open-stage {waves[i + 1]}"] if chained else []), f"close-stage {wave}")
             close = self.step(res, 0)
             if not close:
-                return {"stopped": self.stop(f"fix wave {wave}" if fixing else f"wave {wave}", LOST)}
+                return {"stopped": self.stop(where, LOST)}
             good = self.ok(close)
             self.run["stages"].append({"stage": f"wave {wave} (fix)" if fixing else f"wave {wave}", "ok": good,
                                        "check": close["output"]})
@@ -429,18 +432,15 @@ class Pipeline(RepairMixin):
                     return out
                 repaired = good = bool(out)
             if not good:
-                return {"stopped": self.stop(f"fix wave {wave}" if fixing else f"wave {wave}",
-                                             "the fix ended with blockers or writes outside ownership" if fixing
-                                             else "the wave ended with blockers, missing reports or writes outside ownership")}
+                return {"stopped": self.stop(where, "the fix ended with blockers or writes outside ownership" if fixing else
+                                             "the wave ended with blockers, missing reports or writes outside ownership")}
             if not fixing:
                 self.wave_done(wave)
             if last:
-                stopped = self.repair_after_fixes(wave, defects_by_wp) if fixing else None
-                if stopped:
+                if fixing and (stopped := self.repair_after_fixes(wave, defects_by_wp)):
                     return stopped
-                tail = self.verify_tail()
-                return {"post": (tail and tail["steps"]) or []}
-            if repaired:  # the close that failed carried the next open-stage, which did not run
+                return {"post": (self.verify_tail() or {}).get("steps") or []}
+            if repaired or not chained:  # a close that failed carried the next open-stage, which did not run
                 opened = False
                 continue
             if not self.ok(self.step(res, 1)):
@@ -515,7 +515,8 @@ class Pipeline(RepairMixin):
         scope = packages | self.fixed_since_review
         reviewers = (review_calls(len(self.plan["wave_of"])) if not self.reviewed else
                      sum(1 for axis in AXES if any(f.get("wp") in scope for f in self.last_confirmed[axis])))
-        return len(packages) + reviewers + 1 + (1 if self.plan.get("docs") else 0)
+        later = 0 if self.checking is None else self.packages_after(self.checking)
+        return len(packages) + later + reviewers + 1 + (1 if self.plan.get("docs") else 0)
 
     def budget_for_cycle(self, defects):
         """A stop, with the cycle's defects in pending, when the cycle and the review and QA after it do not fit."""

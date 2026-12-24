@@ -222,6 +222,8 @@ OUTSIDE_ZONE_PROBLEM = "QA wrote files outside its zone: move or delete them, th
 CHANGED_TEST = "a test of an earlier cycle was changed to match this plan: check what it still tests"
 SECURITY_FIX = ("remove the finding from your files; if it is a false positive, change nothing to silence the scanner: "
                 "answer BLOCKED, with `missing` beginning by `security:`, then the rule, the file and the line")
+WAVE_CHECK_FAILED = ("the wave was not opened: after wave {wave} these phases fail and nobody in the run could fix "
+                     "them: {phases}")
 NO_REST = "; the phases after the first red one could not be run"
 NO_OWNER = "a verification phase fails and no work package owns the failure (see verification)"
 TIMED_OUT_HINT = ("raise command_timeout_s in .claude/agentic.json, and BASH_MAX_TIMEOUT_MS in .claude/settings.json "
