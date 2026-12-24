@@ -167,6 +167,7 @@ def retry_flaky(manifest, phase, started):
     for token in template:
         argv += names if token == TESTS_TOKEN else [token]
     code, tail = run_command(argv, timeout=command_log.timeout_for(time.monotonic() - started))
+    tail = security_scan.masked(tail) if phase["name"] == SECURITY_PHASE else tail
     phase = dict(phase, retry={"tests": names, "exit": code, "tail": tail})
     passed = dict(phase, passed=True, flaky=names, status="ok")
     return (dict(passed, verdict="GREEN") if "verdict" in phase else passed) if code == 0 else phase
@@ -646,7 +647,7 @@ def baseline(manifest):
     for ph in phases:
         scan, _ = ph.pop("_scan", None), ph.pop("_names", None)
         failures = failure_lines(scan, ph.get("name")) if ph.get("passed") is False else None
-        mark = {"lint_form": 2} if ph.get("name") == "lint" else {}  # design 0093: lint lines read by position
+        mark = {"lint_form": 2} if ph.get("name") in NO_CUT_PHASES else {}  # designs 0093, 0118: how lines read
         if failures is not None and ph.get("report") == "read":  # design 0097: every failure a case holds is known
             known = failure_lines(known_lines(ROOT / report_path(manifest, ph["name"])), ph["name"])
             failures, mark = sorted({*failures, *known}), dict(mark, message_form=MESSAGE_FORM)
@@ -738,7 +739,7 @@ def _classify(ph, base):
     if ph.get("report") == "read" and base.get(ph["name"], {}).get("message_form") != MESSAGE_FORM:
         known = None  # a baseline from before design 0097 kept each case's first line, not its informative one
     found = failure_lines(ph["_scan"], ph["name"])
-    known = security_scan.known(ph["name"], known)
+    known = security_scan.known(ph["name"], known, base.get(ph["name"], {}).get("lint_form") == 2)
     new = [f for f in found if f not in set(known)] if known is not None else []
     if ph["passed"]:
         ph["status"] = "ok"

@@ -17,6 +17,7 @@ import pipeline_parts  # noqa: E402
 import security_scan  # noqa: E402
 import test_pipeline  # noqa: E402
 import upgrade_notes  # noqa: E402
+import verification  # noqa: E402
 from test_agentic import MANIFEST, PY, Repo  # noqa: E402
 
 ROOT = BIN.parents[1]
@@ -75,6 +76,12 @@ class PhaseTests(unittest.TestCase):
             self.assertNotIn(secret, kept)
         for name in ('"File":"src/a.py"', "[B105:hardcoded_password]", "src/a.py:12:"):
             self.assertIn(name, kept)
+        jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.dozjgNryP4J3jVmN"
+        cut = "x = '" + "ab" * 147
+        cut += "c" * (verification.MAX_TAIL_LINE - len(cut))
+        for line in (f"src/a.py:3: t = {jwt}", f'src/a.py:3: t = "{jwt}"', cut):
+            self.assertRegex(security_scan.masked([line])[0], r"\*\*\*")
+            self.assertNotRegex(security_scan.masked([line])[0], "dozjgN|eyJ|abab")
         plain = ["Location: src/deep/module2/some_long_file_name.py:12:4", "GHSA-ab12-cd34-ef56 high in lodash",
                  "Fingerprint: src/client.py:generic-api-key:12", 'File "/repo/src/a.py", line 3',
                  r"C:\repo\src\b2\a_long_file_name.py", "WRN leaks found: 1", "RUSTSEC-2024-0001"]
@@ -100,6 +107,10 @@ class PhaseTests(unittest.TestCase):
         data["phases"][0]["failures"] = ["File: src/client.py", "Fingerprint: src/client.py:generic-api-key:12"]
         path.write_text(json.dumps(data), encoding="utf-8")
         self.assertTrue(self.verify(repo, finding(12))["ok"])
+        for phase in data["phases"]:
+            phase.pop("lint_form", None)
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertTrue(self.verify(repo, finding(12) + finding(40))["ok"], "it counted no repeats")
 
     def test_ac_013_nothing_without_an_answer(self):
         self.assertNotIn("security", self.verify(self.repo(), ""))
@@ -199,7 +210,8 @@ class MarkTests(unittest.TestCase):
 class ValidateTests(unittest.TestCase):
     GIT = ("gitleaks git .", "gitleaks git -v --redact", "gitleaks detect", "gitleaks -v detect --source .",
            "gitleaks -c cfg.toml git .", "gitleaks protect --staged", "trufflehog git file://. --fail")
-    SILENT = ("trufflehog filesystem .", "trufflehog --json filesystem .", "detect-secrets scan",
+    SILENT = ("trufflehog filesystem .", "trufflehog --json filesystem .",
+              "trufflehog filesystem . --fail-on-scan-errors", "detect-secrets scan",
               "detect-secrets scan --all-files")
     FINE = ("gitleaks dir . -v --redact", "gitleaks detect --no-git", "trufflehog filesystem . --fail", "npm audit",
             "bandit -r src", "gitleaks dir tools/git", "gitleaks dir git",

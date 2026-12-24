@@ -6,6 +6,7 @@ import re
 
 SECRET_LINE_RE = re.compile(r"^\W*(?:finding|secret|match|raw(?: ?result|v2)?)\W*:", re.I)  # detailed output
 QUOTED_RE = re.compile(r"""\"[^"]*"\s*:|(["'`])((?:(?!\1).)+)\1""")  # a JSON key, which stays, or a quoted value
+OPEN_QUOTE_RE = re.compile(r"""["'`][^"'`]*$""")  # a value that a line's length limit cut
 TOKEN_RE = re.compile(r"[\w+/=.-]{20,}")  # a key, a line of a PEM block, a commit
 MASK = "***"
 LABEL_RE = re.compile(r"^\W*(?:rule ?id|rule|detector ?type|issue|severity|line)\W*:", re.I)
@@ -13,6 +14,8 @@ LINE_END_RE = re.compile(r":\d+\s*$")  # a fingerprint: path:rule:12
 ADVISORY_RE = re.compile(r"\b(?:CVE-\d{4}-\d+|GHSA(?:-\w{4}){3}|RUSTSEC-\d{4}-\d+|GO-\d{4}-\d+|PYSEC-\d{4}-\d+)\b")
 NO_ANSWER = (124, 126, 127)  # cut by time, or it could not run
 MAX_SHOWN = 10
+MAX_EXTENSION = 10  # a longer one is the last part of a token with dots, not a file's
+MAX_REPEATS = 200  # as many lines as a scan keeps
 ID_CHARS = 8
 SETTLE = ("the security phase fails and nobody in this run settled it: fix it or, if it is a false positive, add it to "
           "the scanner's own ignore list")
@@ -37,7 +40,7 @@ BLIND = (
     (_runs("gitleaks", ("git", "detect", "protect"), ("dir", "directory", "file", "stdin")),
      re.compile(r"\s--no-git\b"), GIT, TREE),
     (_runs("trufflehog", ("git", "github", "gitlab"), ("filesystem",)), None, GIT, FILES),
-    (_runs("trufflehog", ("filesystem",), ("git", "github", "gitlab")), re.compile(r"\s--fail\b"), SILENT, FILES),
+    (_runs("trufflehog", ("filesystem",), ("git", "github", "gitlab")), re.compile(r"\s--fail(?=\s|=|$)"), SILENT, FILES),
     (_runs("detect-secrets", ("scan",), ("audit",)), None, SILENT, HOOK),
 )
 
@@ -46,19 +49,25 @@ def _is_path(text):
     """Whether it reads as a file's path, absolute or not, or holds an advisory id: what a mask must leave."""
     from verification import FINDING_PATH_RE
     path = text.replace("\\", "/").split(":", 1)[-1] if text[1:2] == ":" else text
-    return bool(FINDING_PATH_RE.fullmatch(path.lstrip("./")) or ADVISORY_RE.search(text))
+    is_file = FINDING_PATH_RE.fullmatch(path.lstrip("./")) and len(path.rsplit(".", 1)[-1]) <= MAX_EXTENSION
+    return bool(is_file and not text.startswith("eyJ") or ADVISORY_RE.search(text))  # eyJ: a JSON web token
 
 
 def masked(lines):
     """The lines without those that print the secret itself, and with quoted values and long mixed tokens masked, but
     for paths and advisory ids. A short secret with no quotes is not recognised: the scanner's own option redacts it."""
+    from verification import MAX_TAIL_LINE
+
     def quoted(m):
         return m.group(0) if not m.group(1) or _is_path(m.group(2)) else f"{m.group(1)}{MASK}{m.group(1)}"
 
     def token(m):
         text = m.group(0)
         return MASK if re.search(r"\d", text) and re.search(r"[A-Za-z]", text) and not _is_path(text) else text
-    return [TOKEN_RE.sub(token, QUOTED_RE.sub(quoted, str(x))) for x in lines if not SECRET_LINE_RE.match(str(x))]
+    def clean(line):
+        line = TOKEN_RE.sub(token, QUOTED_RE.sub(quoted, line))
+        return line if len(line) < MAX_TAIL_LINE else OPEN_QUOTE_RE.sub(MASK, line)
+    return [clean(x) for x in map(str, lines) if not SECRET_LINE_RE.match(x)]
 
 
 def _names_one(line):
@@ -85,9 +94,13 @@ def is_new(line, new):
     return any(n == text or n.startswith(text + " #") for text in failing([line]) for n in new)
 
 
-def known(name, failures):
-    """A baseline's failures as they are read now: one of an earlier version kept a fingerprint's line."""
-    return failing(failures) if name == "security" and failures is not None else failures
+def known(name, failures, counted):
+    """A baseline's failures as they are read now. One of an earlier version kept a fingerprint's line and counted no
+    repeats: then every repeat of a known one is known."""
+    if name != "security" or failures is None:
+        return failures
+    found = failing(failures)
+    return found if counted else [y for x in found for y in (x, *(f"{x} #{n}" for n in range(2, MAX_REPEATS + 1)))]
 
 
 def found(phases, scans):

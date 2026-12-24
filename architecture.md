@@ -62,12 +62,12 @@ docs/architecture/0118-security-and-quotes.md   maintainer (archive copy), with 
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| The lines that name a failure | `.claude/bin/verification.py:355-365` | security: a line that names a file or an advisory id, `:line[:col]` removed after an extension; a fingerprint `path:rule:12` keeps its line | read |
+| The lines that name a failure | `.claude/bin/verification.py:356-366` | security: a line that names a file or an advisory id, `:line[:col]` removed after an extension; a fingerprint `path:rule:12` keeps its line | read |
 | A command's result is stored | `.claude/bin/command_log.py:342-366` | `tail`, `lines` and `scan` go to the cache and to whoever waits for it | read |
-| Tests that pin what changes | `.claude/bin/test_cycle_zzm.py:439-448`, `.claude/bin/test_cycle_x.py:179-185`, `.claude/bin/test_cycle_p.py` | the JS writes each pending type as a literal; the scenarios that may use `--scope` are named; the security phase of design 0055 stays as it is | read |
-| A phase runs, and is compared | `.claude/bin/verification.py:435-442`, `.claude/bin/verification.py:729-755` | `tail` and `_scan` are kept; `failures` of the baseline are normalised lines | read |
-| What verify prints | `.claude/bin/verification.py:703-726`, `.claude/bin/verification.py:758-778` | `_scan` is kept aside in `scans` before `_suspects` takes it | read |
-| Security cuts nothing | `.claude/bin/verification.py:444-464` | tests and acceptance have run when only security is red | read |
+| Tests that pin what changes | `.claude/bin/test_cycle_zzm.py:439-448`, `.claude/bin/test_cycle_x.py:179-185`, `.claude/bin/test_cycle_p.py:76-80` | the JS writes each pending type as a literal; the scenarios that may use `--scope` are named; the security phase of design 0055 stays as it is | read |
+| A phase runs, and is compared | `.claude/bin/verification.py:436-443`, `.claude/bin/verification.py:730-756` | `tail` and `_scan` are kept; `failures` of the baseline are normalised lines | read |
+| What verify prints | `.claude/bin/verification.py:704-727`, `.claude/bin/verification.py:759-779` | `_scan` is kept aside in `scans` before `_suspects` takes it | read |
+| Security cuts nothing | `.claude/bin/verification.py:445-465` | tests and acceptance have run when only security is red | read |
 | QA's triage lets a red phase through to the review | `.claude/bin/pipeline.py:635-675`, `.claude/bin/findings.py:583-605` | `cleared`, `all_cleared`; a scoped verification is confirmed by a full one, or owed until the end | read |
 | The end of a run that owes a full verification | `.claude/bin/pipeline_repair.py:402-431`, `.claude/bin/findings.py:83-87` | it is asked only for `OK` or for the docs: a pending item of the floor tier avoids both | read |
 | A package that cannot fix | `.claude/bin/pipeline_repair.py:385-393`, `.claude/bin/pipeline_repair.py:377-383`, `.claude/bin/pipeline.py:190-198` | its verification items go when a verification passes, and `stuck` with them | read |
@@ -86,11 +86,11 @@ docs/architecture/0118-security-and-quotes.md   maintainer (archive copy), with 
 def masked(lines):
     """The lines without those that print the secret itself, and with quoted values and long mixed tokens masked."""
 def failing(lines):
-    """The finding lines of the phase, normalised, sorted, each once."""
+    """The finding lines of the phase, normalised and sorted; a repeat is counted (`x #2`)."""
 def is_new(line, new):
     """Whether a line is of one of the new findings: every repeat of it."""
-def known(name, failures):
-    """A baseline's failures as they are read now."""
+def known(name, failures, counted):
+    """A baseline's failures as they are read now. counted: it is of this version, which counts repeats."""
 def found(phases, scans):
     """{"security": {"item", "ids"}} for verify's output; {} when the phase does not block or gave no answer."""
 def blind(command):
@@ -105,9 +105,9 @@ def leave_security(self, v, triage):  # ("post" | "again" | "end", ...) when onl
 def cleared(self, v):                 # what all_cleared does today
 ```
 
-**Secrets.** `masked` drops a line that begins with `Finding:`, `Secret:`, `Match:` or `Raw result:` (any case, quoted as a JSON key too), and writes `***` for a quoted value and for a token of 20 characters or more that mixes letters and digits. A JSON key, a file's path and an advisory id stay. `_run_once` applies it to the security command's `tail`, `lines` and `scan` before the result is stored, so the secret reaches no file of `.claude/state`, no prompt and no result.
+**Secrets.** `masked` drops a line that begins with `Finding:`, `Secret:`, `Match:` or `Raw result:` (any case, quoted as a JSON key too), and writes `***` for a quoted value and for a token of 20 characters or more that mixes letters and digits. A JSON key, a file's path (its extension has 10 characters at most, and it is no JSON web token) and an advisory id stay. A quote that the length limit of a line left open is masked to the end. A retry's `tail` is masked too. `_run_once` applies it to the security command's `tail`, `lines` and `scan` before the result is stored, so the secret reaches no file of `.claude/state`, no prompt and no result.
 
-**Finding lines.** `failing` is today's rule for security (`failure_lines` calls it) over the masked lines, and with `:<line>` removed at the end of a line too, so a fingerprint that only moved is the same finding. A line that repeats is counted (`x`, `x #2`): one more of the same kind in the same file is a new finding, not the old one. `is_new` then takes every repeat, since the count does not say which one is new. `_classify` reads the baseline's `failures` of this phase through `known`: one written by an earlier version is compared alike.
+**Finding lines.** `failing` is today's rule for security (`failure_lines` calls it) over the masked lines, and with `:<line>` removed at the end of a line too, so a fingerprint that only moved is the same finding. A line that repeats is counted (`x`, `x #2`): one more of the same kind in the same file is a new finding, not the old one. `is_new` then takes every repeat, since the count does not say which one is new. `_classify` reads the baseline's `failures` of this phase through `known`: one written by an earlier version kept the line of a fingerprint and no repeats, so every repeat of what it knew is known. The mark is `lint_form`, which the baseline now writes for both phases.
 
 **verify.** `found` gives nothing when the phase did not block, was cut by time or could not run (exit 124, 126, 127): those stop the run as today. `findings` has the lines that name a file or an advisory id, and, when the phase had passed before, those that begin with a label (`RuleID:`, `Rule:`, `Issue:`, `Severity:`, `Line:`), in the tool's order; over a baseline that failed only the new findings' own lines are left. `problem` says that nobody in the run settled it, that a person fixes it or adds it to the scanner's own ignore list, and, when there is no finding line, that the command names none and must print its details.
 
@@ -247,7 +247,7 @@ The acceptance file first, red. A temporary repository (`test_agentic.Repo`) who
 - A finding that the run left behind and that a later fix moves to another file is a new one: its owner gets it.
 - A scanner without details names no file: the package that wrote the line is not found, and a person must run the scanner by hand.
 - The options of `gitleaks`, `trufflehog` and `detect-secrets` were read in their code and guides, of today: the advice may not fit an old version. `ggshield`'s guide could not be reached, so `validate` says nothing of it.
-- A short secret with no quotes and no label is not recognised, and stays in what the run keeps: the advice for `gitleaks` carries `--redact`. A rule's name inside JSON output is masked like any quoted value.
+- A short secret with no quotes and no label is not recognised, nor one that reads as a file's name (`word.word`), and stays in what the run keeps: the advice for `gitleaks` carries `--redact`. A rule's name inside JSON output is masked like any quoted value.
 - A scanner that could not run and ends with another code than 124, 126 or 127 (a bad configuration) reads as one that names nothing: the run goes on, and the item says to run it by hand.
 - An option whose value is the name of a subcommand (`gitleaks -c git dir .`) is misread.
 - The rule on quotes depends on the agents following it.
