@@ -40,7 +40,8 @@ BLIND = (
     (_runs("gitleaks", ("git", "detect", "protect"), ("dir", "directory", "file", "stdin")),
      re.compile(r"\s--no-git\b"), GIT, TREE),
     (_runs("trufflehog", ("git", "github", "gitlab"), ("filesystem",)), None, GIT, FILES),
-    (_runs("trufflehog", ("filesystem",), ("git", "github", "gitlab")), re.compile(r"\s--fail(?=\s|=|$)"), SILENT, FILES),
+    (_runs("trufflehog", ("filesystem",), ("git", "github", "gitlab")), re.compile(r"\s--fail(?=\s|=|$)"), SILENT,
+     FILES),
     (_runs("detect-secrets", ("scan",), ("audit",)), None, SILENT, HOOK),
 )
 
