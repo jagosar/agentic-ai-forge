@@ -263,11 +263,12 @@ The commands the manifest's `verify` leaves out are run by hand, all of them, be
 ## 11. Risks and open questions
 Added after two code reviews, and not in the contracts above:
 - `snapshot`, not `open_stage`, records who may write, so `run-wave` does too. The first wave a run opens clears `over` when it is the builder's or an earlier one: a relaunch of the same plan waits for the builder again.
-- The builder's files are saved in `.claude/state/build-originals.json` before a build and deleted once put back: a build that was killed, or one file that could not be written, is put right by the next build of the same stage. Every file is tried.
+- Every file of the builder is tried, its mode included. One that cannot be written now is kept in `.claude/state/build-originals.json` with a hash of what the build left in it: the next build of the same stage puts it back only if nobody has touched it since. A build that was killed is not put right: what it left cannot be told from a person's work.
+- A source of another package that the build writes again alike is no change: contents are compared, not times (`last.late`). A `.gitkeep` is no output.
 - A build that passes and leaves no output counts as failed. A build that ends while somebody looks at it counts as having run. The record is read under its lock. A repeated red that is again another caller's run over a build is run for real.
 - A relaunch from the verification has a fix wave as its first wave: a verification of the same run in the log tells it from a relaunched wave, and `over` stays.
 - Left as risks: a build whose `agentic.py` was killed may go on by itself, as any command of the flow, and write while the next one builds; and, below: the builder's own edits during another package's build. Building once more whenever the builder's files changed would close it, at the cost of one more build for almost every fix of the builder.
-- A build killed by the system, not by its time limit, leaves the builder's files changed until the next build of the stage: with none, the close of the wave reports them as outside ownership, with their paths.
+- A build killed by the system, not by its time limit, leaves the builder's files changed: the close of the wave reports them as outside ownership, with their paths.
 - A test that reads a generated source, not the output, sees the old one until the next verification.
 - In the builder's own fix wave, a source it edits while another package's build runs counts as written by the build, and the next acceptance may read the output without it. The verification builds again.
 - A refactor has no red wave 0: rerun under the same title from its start the flow may build before the builder's wave of that second run closes. The build then reads the sources as they are, and a failure is told as today.

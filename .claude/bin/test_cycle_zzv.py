@@ -104,7 +104,8 @@ class OtherFailureTests(Case):
     def test_ac_014_an_output_that_counts_a_test_keeps_the_red(self):
         for count in ("1 failed, 2 passed in 0.10s", "Ran 3 tests in 0.1s", "Tests Passed: 0, Failed: 2, Skipped: 0",
                       "--- FAIL: TestOpen (0.00s)", "Tests:       1 failed, 4 passed, 5 total",
-                      "Tests run: 3, Failures: 0", "# tests 3", "# fail 2", "not ok 1 - opens"):
+                      "Tests run: 3, Failures: 0", "\x1b[31m1 failed\x1b[0m",
+                      "# tests 3", "# fail 2", "not ok 1 - opens"):
             with self.subTest(count=count):
                 r = self.result([CATEGORY, ERROR_ID, count])
                 self.assertEqual((r["code"], r["ok"], r["verdict"]), (1, True, RED))

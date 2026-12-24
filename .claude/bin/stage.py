@@ -391,8 +391,11 @@ def newest_file(entries):
     found = []
     for entry in (e for e in entries if isinstance(e, str)):
         path = ROOT / entry
-        files = [f for f in path.rglob("*") if ".git" not in f.relative_to(path).parts] if entry.endswith("/") \
-            else [path]
+        try:
+            files = [f for f in path.rglob("*") if ".git" not in f.relative_to(path).parts] if entry.endswith("/") \
+                else [path]
+        except OSError:  # a folder a build deleted while it was walked: nothing is known of it
+            continue
         for f in files:
             try:
                 if f.is_file():

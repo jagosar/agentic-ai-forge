@@ -23,8 +23,8 @@ from test_agentic import MANIFEST, PY, SCRIPT  # noqa: E402
 from test_faster_runs import Case  # noqa: E402
 
 FLOW_REPO_ONLY = unittest.skipUnless(core.is_flow_repo(ROOT), "the flow's own repo")
-# What the build does besides its bundle is a word of .claude/state/mode.txt: keep, gen, fail, late, slow, hang or
-# none.
+# What the build does besides its bundle is a word of .claude/state/mode.txt: keep, gen, fail, late, slow, hang,
+# same or none.
 BUILD = '''import pathlib, sys, time
 state = pathlib.Path(".claude/state")
 mode = (state / "mode.txt").read_text().split() if (state / "mode.txt").exists() else []
@@ -40,6 +40,9 @@ if "late" in mode:
     time.sleep(0.05)
     pathlib.Path("src/a.py").write_text("late = 1\\n")
     time.sleep(0.05)
+if "same" in mode:
+    time.sleep(0.05)
+    pathlib.Path("src/a.py").write_text(pathlib.Path("src/a.py").read_text())
 if "gen" in mode:
     pathlib.Path("gen/api.py").write_text("# api of " + repr(text))
     pathlib.Path("gen/new.py").write_text("new")
@@ -241,9 +244,14 @@ class SeenOutputTests(NotDeclaredTests):
 class PutBackTests(BuildCase):
     FILES = ("gen/api.py", "gen/old.py", "gen/new.py", "src/c.py")
 
+    def setUp(self):
+        super().setUp()
+        os.chmod(self.repo.dir / "gen/old.py", 0o755)
+
     def look(self):
         paths = {f: self.repo.dir / f for f in self.FILES}
-        return {f: (p.read_bytes(), p.stat().st_mtime_ns) if p.exists() else None for f, p in paths.items()}
+        return {f: (p.read_bytes(), p.stat().st_mtime_ns, p.stat().st_mode) if p.exists() else None
+                for f, p in paths.items()}
 
     def test_ac_014_the_builders_files_are_as_they_were(self):
         for word, code in (("gen", 0), ("gen fail", 3)):
@@ -294,6 +302,27 @@ class PutBackTests(BuildCase):
         self.assertIsNotNone(after["gen/new.py"])
         self.acceptance(0)
         self.assertEqual(self.look(), before)
+
+    def test_ac_014_what_a_person_wrote_since_is_theirs(self):
+        self.fix_wave()
+        self.mode("gen")
+        stopped = ("import build_output as b, core\nfrom unittest import mock\n"
+                   "with mock.patch.object(b, '_restore', side_effect=PermissionError):\n"
+                   "    b.build(core.load_manifest(), 60)")
+        self.py(stopped)
+        self.repo.write("gen/api.py", "a person's repair")
+        self.mode("")
+        self.acceptance(0)
+        self.assertEqual((self.repo.dir / "gen/api.py").read_text(encoding="utf-8"), "a person's repair")
+        self.assertTrue((self.repo.dir / "gen/old.py").exists(), "nobody touched this one: it is put back")
+        self.assertFalse((self.repo.dir / "gen/new.py").exists())
+
+    def test_ac_014_another_packages_file_written_again_alike_is_no_change(self):
+        self.fix_wave()
+        self.mode("same")
+        self.acceptance(0)
+        self.acceptance(0)
+        self.assertEqual(self.builds(), 1)
 
     def test_ac_014_a_builder_that_started_meanwhile_keeps_its_work(self):
         self.fix_wave()
@@ -375,6 +404,15 @@ class BadBuildTests(BuildCase):
         self.assertIn("the build passed and left no output in out/", out)
         self.assertIn("STALE BUILD: no build output in out/", out)
         self.assertEqual(self.calls("acc"), [])
+        self.repo.write("out/.gitkeep", "")
+        os.utime(self.repo.dir / "out/.gitkeep", (500, 500))
+        self.assertIn("the build passed and left no output in out/", self.acceptance(3))
+
+    def test_ac_015_a_folder_that_vanishes_is_no_crash(self):
+        code = ("import pathlib, stage\nfrom unittest import mock\n"
+                "with mock.patch.object(type(stage.ROOT), 'rglob', side_effect=FileNotFoundError):\n"
+                "    print(stage.newest_file(['out/']))")
+        self.assertEqual(self.py(code).stdout.strip(), "None")
 
     def test_ac_015_someone_elses_later_build_counts(self):
         self.fix_wave()

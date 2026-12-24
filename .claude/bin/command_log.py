@@ -47,6 +47,7 @@ POLICY_REFUSED = ("PowerShell's execution policy refused a script, so the comman
 # The user's profile is refused at every start of PowerShell, and the command runs all the same.
 SCRIPT_RE = re.compile(r"[^\\/\"':]+\.ps[md]?1")
 PROFILE_RE = re.compile(r"(?:microsoft\.\w+_)?profile\.ps1")
+COLOUR_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 POLICY_BLOCK_LINES = 12  # what one error takes, its wrapped lines included
 # A runner that counted a test did run: the text came from a test. Pester's "Container failed: 1" counts files, "Passed:
 # 0" counts nothing, and a count of errors, files or a bare total may be any tool's.
@@ -333,6 +334,7 @@ def _scripts(lines):
 def policy_refused(code, lines, reported):
     """Design 0112 (issue 336): the command failed because PowerShell would not run a script. Not when its report holds
     a test (`reported`) or its output counts one: the runner ran."""
+    lines = [COLOUR_RE.sub("", str(line)) for line in lines]
     return code not in (0, *NOT_STORED) and not reported and _refusals(lines) > 0 \
         and not any(map(TESTS_RAN_RE.search, lines))
 
