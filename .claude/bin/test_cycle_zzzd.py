@@ -103,6 +103,9 @@ class CheckTests(unittest.TestCase):
                      "src/late.py(3,4): error TS1: x\n  src/a.py(1,1): declared here", "> cmd src/a.py",
                      "src/a.py\n  3:5  warning  long line  max-len", "src/a.py(3,4): warning CS0168: x",
                      "src/late.py:3:5 - error TS1: x\n\n3   x: 1\n\n  src/a.py:1:14", "src/a.py:3: note: here",
+                     "src/late.py:1:1: error: x\nsrc/a.py:3:5:3:9: note: here", "src/a.py:3:5: [warning] x",
+                     "src/a.py:3: DeprecationWarning: x",
+                     "src/a.py(3,2): error TS2306: File 'src/late.py' is no module",
                      "src/late.py(3,4): error TS1: see src/a.py", "# src/a.py was read",
                      "error: x\nnote: y\n --> src/a.py:1:1"):
             with self.subTest(text=text):
@@ -124,7 +127,8 @@ class CheckTests(unittest.TestCase):
         repo, text = self.repo(), "error: function `load` is never used\n --> src/a.py:3:15"
         self.assertTrue(self.check(repo, lint=text)["ok"])
         row = "src/a.py\n  3:5  error  'x' is defined but never used  no-unused-vars"
-        self.assertTrue(self.check(repo, lint=row)["ok"])
+        for text in (row, "src/a.py:3: unused function 'load' (60% confidence)", 'src/a.py:3:1: "x" is not accessed'):
+            self.assertTrue(self.check(repo, lint=text)["ok"], text)
         self.assertFalse(self.check(repo, types=text)["ok"], "a compiler that refuses it does")
         for text in ("error: unused `Result` that must be used\n --> src/a.py:3:5",
                      "src/a.py:3:2: result of x not used"):
@@ -136,6 +140,20 @@ class CheckTests(unittest.TestCase):
         self.assertTrue(self.check(repo, wave=1, lint=f"{page}\n  3:5  warning  x  max-len")["ok"])
         for text in (f"{page}(3,4): error TS1: x", f"{page}\n  3:5  error  x", "warn/x.ts(3,4): error TS1: x"):
             self.assertEqual(list(self.check(repo, wave=1, lint=text)["suspects"]), ["WP-01"], text)
+
+    def test_ac_013_what_the_usual_runners_print(self):
+        mine = ["src/a.test.ts", "src/a.py", ".storybook/", "tests/test_a.py"]
+        repo = self.repo(packages=((1, mine), (2, ["src/b/"])))
+        root = repo.dir.resolve()
+        for text in ("FAIL src/a.test.ts", " FAIL  |web| src/a.test.ts > x", "FAIL web src/a.test.ts",
+                     "FAILED tests/test_a.py::test_x[/api/users] - assert", "FAIL .storybook/a.js",
+                     f"*** Error compiling '{root}/src/a.py'...", f"{root}/src/a.py:3:5 - error: x", "at src/a.py",
+                     "FAILED suite::x [src/a.py] boom", "Would reformat: src/a.py", "ERROR in ./src/a.test.ts:3:5",
+                     "ERROR collecting tests/test_a.py", '\u2718 [ERROR] No matching export\n\n    src/a.py:3:5:',
+                     f'ERROR: test_x (m.C)\nTraceback (most recent call last):\n'
+                     f'  File "{root}/tests/test_a.py", line 5'):
+            with self.subTest(text=text):
+                self.assertEqual(list(self.check(repo, wave=1, types=text)["suspects"]), ["WP-01"])
 
     def test_ac_013_a_long_line_costs_nothing(self):
         started = time.monotonic()

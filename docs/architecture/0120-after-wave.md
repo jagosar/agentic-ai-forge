@@ -94,12 +94,15 @@ def wave_checked(self, wave, following):
 | the file and its position first; one further in needs the word `error` after the position, but in `tests` | `src/a.go:3:2: undefined: x`, `src/a.ts(3,4): error TS1: x`, `vet: ./a.go:3:1: x`, `[ERROR] A.java:[3,4] x` |
 | ` --> file:line`, with the line before it, unless that one is a warning or a note | rustc, ruff |
 | a file alone on its line; with lines under it, one finding for each that says `line:column  error` | eslint, `gofmt -l` |
-| `FAILED`, `FAIL`, `ERROR` or `Error compiling` and the file | pytest, jest, compileall |
+| indented under a line that begins by `[ERROR]` | esbuild |
+| `FAILED`, `FAIL`, `ERROR`, `Error compiling` or `Would reformat:` and the file, with one label between them at most | pytest, jest, vitest, webpack, compileall, ruff format |
+| `FAILED <name> [<file>]` and `at <file>` | the flow's own lines of an XML report |
+| the first file of the repository in a Python traceback | unittest |
 | `imports x from file.go`, all the steps of a cycle together | `go vet` |
 
 A warning, a note or a hint, told by the word right after the position, is no finding. A finding blames the packages of waves 1 to N that own its file, but:
-- none when the file, or one of the cycle's, is of the acceptance or QA zones or of a package of a later wave: that code may not be written yet;
-- none when, in `lint`, it is code that nobody uses (`never used`, `is unused`, `imported but unused`): a later wave may use it.
+- none when the file, one of the cycle's or one that the text names is of the acceptance or QA zones or of a package of a later wave: that code may not be written yet;
+- none when, in `lint`, it is code that nobody uses (`never used`, `is unused`, `unused import`...): a later wave may use it.
 
 A phase blocks when a finding blames somebody. Those packages are its suspects, all of them, as in a verification; their `lines` are the findings, written `<phase>: <text>` as `own_lines` does, since `verification_evidence` reads no other form, 10 at most for each phase. A red phase that blames none does not block: its lines, 10 at most, go to `noted`, the run goes on and the final verification decides. A phase cut by time, or whose command could not run (124, 126, 127), goes to `unchecked` and does not block, as do the tests that a failed build left out. Nothing red is silent: a phase that also failed at the baseline, with no failure recognised as new, and one that printed nothing, have a line of their own in `noted`.
 
