@@ -1,40 +1,38 @@
-"""The security phase's findings (design 0118, issue 365): the lines that name one, what looks like a secret masked;
-what verify says of them; and validate's warning for a scanner that would pass whatever the run writes. Deterministic.
+"""The security phase's findings (design 0118, issue 365): only the facts of a scanner's output are kept (a file, its
+position, a rule, an advisory), never its text, which may print the secret; what verify says of them; what silences a
+scanner; and validate's warning for one that would pass whatever the run writes. Deterministic.
 """
+import difflib
 import hashlib
 import re
 from collections import Counter
 
-SECRET_LINE_RE = re.compile(r"^\W*(?:finding|secret|match|raw(?: ?result|v2)?)\W*:", re.I)  # detailed output
-# A JSON key, which stays; or a quoted value, an escaped quote inside it included. The ' of "don't" opens nothing, that
-# of a prefixed literal (b'x') does. The branches of a value exclude each other, or a cut one is read again and again.
-OPENS = r"""(?:(?<!\w)[bBrRuUfF]{1,2}(?=')|(?<!\w)(?=')|(?=["`]))"""
-QUOTED_RE = re.compile(r'''(?P<key>"(?:\\.|[^"\\])*"\s*:)|(?P<pre>''' + OPENS +
-                       r''')(?P<mark>["'`])(?P<value>(?:\\.|(?!(?P=mark))[^\\])+)(?P=mark)''')
-OPEN_RE = re.compile(QUOTED_RE.pattern + r"|(?P<cut>" + OPENS + r"""["'`].*$)""")  # or one a line's length limit cut
-TOKEN_RE = re.compile(r"[\w+/=.-]{20,}")  # a key, a line of a PEM block, a commit
-MASK = "***"
-LABEL_RE = re.compile(r"^\W*(?:rule ?id|rule|detector ?type|issue|severity|line)\W*:", re.I)
-LINE_END_RE = re.compile(r"(?::\d+)+\s*$")  # a fingerprint: path:rule:12
 ADVISORY_RE = re.compile(r"\b(?:CVE-\d{4}-\d+|GHSA(?:-\w{4}){3}|RUSTSEC-\d{4}-\d+|GO-\d{4}-\d+|PYSEC-\d{4}-\d+)\b")
+SECRET_LINE_RE = re.compile(r"^\W*(?:finding|secret|match|raw(?: ?result|v2)?)\W*:", re.I)  # detailed output prints it
+UNKNOWN_RE = re.compile(r"file\?[0-9a-f]{8}")  # what _name keeps of a file it does not know
+WORD_RE = re.compile(UNKNOWN_RE.pattern + r"|(?<![\w./@+-])/?[\w.@+-]+(?:/[\w.@+-]+)*")
+FILE_RE = re.compile(r"/?[\w.@+-]+(?:/[\w.@+-]+)*\.[A-Za-z]\w*")
+POSITION_RE = re.compile(r":(\d+)(?::\d+)?(?!\w)|\((\d+)(?:,\d+)?\)|\", line (\d+)")
+# B602, CKV_AWS_20, generic-api-key
+CODE = r"[A-Z]{1,4}\d{2,5}|[A-Z]{2,5}(?:[-_][A-Z0-9]{2,8}){1,3}|[a-z]+(?:-[a-z0-9]+)+"
+LABELLED_RE = re.compile(r"""\b(?:rule(?:[ _-]?id)?|check[ _-]?id|detector[ _-]?type)["']?\s*[:=]\s*["']?"""
+                         r"""([A-Za-z][\w.-]{1,60})""", re.I)
+BRACKETED_RE = re.compile(r"\[([A-Z]{1,4}\d{2,5})\b")
+AFTER_RE = re.compile(rf"[\s:]*(?:(?:error|warning)\b[\s:]*)?({CODE})(?![\w.-])")  # after a file
+LINE_RE = re.compile(r"^\W*(?:start)?line\W*[:=]\W*(\d+)\W*$", re.I)
 NO_ANSWER = (124, 126, 127)  # cut by time, or it could not run
 MAX_SHOWN = 20
-MAX_CHARS = 200  # of a finding line shown
-MAX_EXTENSION = 10  # a longer one is the last part of a token with dots, not a file's
 MAX_REPEATS = 200  # as many lines as a scan keeps
 ID_CHARS = 8
-MODULE_RE = re.compile(r"(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/[\w.@-]{1,19})+")  # github.com/owner/repo/v4
-PLACE_RE = re.compile(r"([\w./@+-]+):\d")  # services/Dockerfile:12
-NAMED_RE = re.compile(r"^\W*(?:file|location|path|fingerprint)\W*:\s*\S|(?:^|[\s/])\.[A-Za-z][\w.-]*:", re.I)  # .env:12
+SAME_CODE = 0.6  # how alike two lines are for one to be the other edited
 MARK_RE = re.compile(r"(?i)\bgitleaks:allow\b|\btrufflehog:ignore\b|\bpragma:\s*(?:allow|white)list\b|\bnosec\b|"
-                     r"\bnosem(?:grep)?\b|\b(?:trivy|tfsec):ignore\b|\bcheckov:skip\b|\bnolint:[\w,]*gosec\b|"
-                     r"\bNOSONAR\b|\bnoqa:[\w, ]*\bS\d{3}\b")
-COMMENT_RE = re.compile(r"^(?:#|//|/\*|--|<!--|;|\*|%)")
+                     r"\bnosem(?:grep)?\b|\b(?:trivy|tfsec):ignore\b|\bcheckov:skip\b|\bNOSONAR\b|"
+                     r"\bnolint\b(?!:)|\bnolint:[\w,\s-]*\b(?:all|gosec)\b|\bnoqa\b(?!:)|\bnoqa:[\w, ]*\bS\d{3}\b")
 IGNORE_LISTS = (".gitleaksignore", ".trivyignore", ".trivyignore.yaml", ".semgrepignore", ".secrets.baseline")
 PROSE = (".md", ".rst", ".adoc")  # they may name a mark
 SETTLE = ("the security phase fails and nobody in this run settled it: fix it or, if it is a false positive, add it to "
           "the scanner's own ignore list")
-UNNAMED = "; the command names no finding: run it by hand, and make it print the details"
+UNNAMED = "; the command names no file, rule or advisory: run it by hand, and make it print the details"
 GIT = "scans what git holds, and a run's code is not committed, nor its new files added"
 SILENT = "ends without an error when it finds a secret"
 TREE = "gitleaks dir . -v --redact"
@@ -61,64 +59,73 @@ BLIND = (
 )
 
 
-def _is_path(text):
-    """Whether it reads as a file's path or a module's, absolute or not, with a position or not, or holds an advisory
-    id: what a mask must leave."""
+def _known_files():
+    """(the repository's files, their names, what the plan owns): what a word of the output may be."""
     import path_forms
-    from verification import FINDING_PATH_RE
-    if ADVISORY_RE.search(text):
-        return True
-    path = text.replace("\\", "/")
-    path = LINE_END_RE.sub("", path.split(":", 1)[-1] if path[1:2] == ":" else path).rstrip(".")
-    path = re.sub(r"^(?:file|filename|path|location)=", "", path, flags=re.I)
-    path = path[2:] if path.startswith("./") else path
-    is_file = FINDING_PATH_RE.fullmatch(path.lstrip("/")) and len(path.rsplit(".", 1)[-1]) <= MAX_EXTENSION
-    return bool(is_file and not path.startswith("eyJ") or MODULE_RE.fullmatch(path)  # eyJ: a JSON web token
-                or path in path_forms.repo_files())
+    from core import ManifestError, load_manifest
+    files = set(path_forms.repo_files())
+    try:
+        owned = path_forms.owned(load_manifest())
+    except (ManifestError, OSError, SystemExit):  # facts are read without a plan too
+        owned = []
+    return files, {f.rsplit("/", 1)[-1] for f in files}, owned
 
 
-def _mask_quoted(m):
-    said = m.groupdict()
-    if said["key"] or said["value"] and _is_path(said["value"]):
-        return m.group(0)
-    return f"{said['pre']}{said['mark']}{MASK}{said['mark']}" if said["value"] else MASK
+def _name(word, known_files):
+    """What to keep of a word: a file's path or name as it is; of one that only looks like a file, a digest, so that it
+    counts and says nothing; None for any other."""
+    from core import owns
+    files, names, owned = known_files
+    if word in files or word in names or FILE_RE.fullmatch(word) and any(owns(o, word) for o in owned):
+        return word
+    return f"file?{_id(word)}" if FILE_RE.fullmatch(word) else None
 
 
-def _mask_token(m):
-    text = m.group(0)
-    return MASK if re.search(r"\d", text) and re.search(r"[A-Za-z]", text) and not _is_path(text) else text
-
-
-def masked(lines, cut=False):
-    """The lines without those that print the secret itself, and with quoted values and long mixed tokens masked, but
-    for paths and advisory ids. cut: long lines lost their end, so a value there may have no closing quote. A short
-    secret with no quotes is not recognised: the scanner's own option redacts it."""
-    from verification import MAX_TAIL_LINE
-
-    def clean(line):
-        quotes = OPEN_RE if cut and len(line) >= MAX_TAIL_LINE else QUOTED_RE
-        return TOKEN_RE.sub(_mask_token, quotes.sub(_mask_quoted, line))
-    return [clean(x) for x in map(str, lines) if not SECRET_LINE_RE.match(x)]
-
-
-def _names_one(line):
-    from verification import FINDING_PATH_RE
+def _fact(line, known_files):
+    """(the text without positions, with them) of a line: its files, rules and advisories, and nothing else of it."""
     import path_forms
-    if FINDING_PATH_RE.search(line) or ADVISORY_RE.search(line) or NAMED_RE.search(line):
-        return True
-    return any(re.sub(r"^\./", "", m.group(1)) in path_forms.repo_files() for m in PLACE_RE.finditer(line))
+    if SECRET_LINE_RE.match(line):
+        return "", ""
+    line = path_forms.whole(line)
+    plain, placed = [], []
+
+    def add(text, place=""):
+        if text not in plain:
+            plain.append(text)
+            placed.append(text + place)
+    for m in WORD_RE.finditer(line):
+        word = m.group(0).rstrip(".")
+        name = word if UNKNOWN_RE.fullmatch(word) else _name(word, known_files)
+        if name is None:
+            continue
+        at = POSITION_RE.match(line, m.start() + len(word))
+        rule = AFTER_RE.match(line, at.end() if at else m.start() + len(word))
+        at = at or rule and POSITION_RE.match(line, rule.end())  # a fingerprint: path:rule:12
+        add(name, f":{next(g for g in at.groups() if g)}" if at else "")
+        if rule:
+            add(f"rule={rule.group(1)}")
+    for m in (*LABELLED_RE.finditer(line), *BRACKETED_RE.finditer(line)):
+        add(f"rule={m.group(1)}")
+    for m in ADVISORY_RE.finditer(line):
+        add(m.group(0))
+    only = LINE_RE.match(line)
+    return " ".join(plain), " ".join(placed) or (f"line={only.group(1)}" if only else "")
+
+
+def facts(lines):
+    """The lines of a scanner's output reduced to what they name, with positions; a line that names nothing goes."""
+    known_files = _known_files()
+    return [x for x in (_fact(str(line), known_files)[1] for line in lines) if x]
 
 
 def failing(lines):
-    """The finding lines, those that name a file or an advisory id, normalised and without their position: a finding
-    that moved is the same one. A line that repeats is counted (`x`, `x #2`): one more of the same kind in the same
-    file is a new finding. Sorted."""
-    from verification import POSITION_RE, normal_failure
-    seen, out = {}, []
-    for line in masked(lines):
-        text = normal_failure(LINE_END_RE.sub("", POSITION_RE.sub(r"\1", line))) if _names_one(line) else ""
-        if text:
-            seen[text] = seen.get(text, 0) + 1
+    """The findings: the lines that name a file or an advisory, without their position, so one that moved is the same.
+    A line that repeats is counted (`x`, `x #2`): one more of the same kind in the same file is a new one. Sorted."""
+    known_files, seen, out = _known_files(), Counter(), []
+    for line in lines:
+        text = _fact(str(line), known_files)[0]
+        if any(not x.startswith("rule=") for x in text.split()):
+            seen[text] += 1
             out.append(text if seen[text] == 1 else f"{text} #{seen[text]}")
     return sorted(out)
 
@@ -130,7 +137,7 @@ def is_new(line, new):
 
 def known(name, failures, counted):
     """A baseline's failures as they are read now: as they are, but for the security phase of an earlier version, which
-    kept a fingerprint's line and counted no repeats (counted False): then every repeat of a known one is known."""
+    kept the tool's text and counted no repeats (counted False): then every repeat of a known one is known."""
     if name != "security" or failures is None or counted:
         return failures
     return [y for x in failing(failures) for y in (x, *(f"{x} #{n}" for n in range(2, MAX_REPEATS + 1)))]
@@ -140,57 +147,61 @@ def _id(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:ID_CHARS]
 
 
-def found(manifest, phases, scans, suspects):
+def found(manifest, phases, scans):
     """{"security": {"item", "ids", "by"}} for verify's output: the pending item of a security phase that blocks, a
-    short digest of each finding line, and those of each package. {} when it does not block or gave no answer."""
+    short digest of each finding, and those of each package. {} when it does not block or gave no answer."""
     from verification import attribute
     phase = next((p for p in phases if p.get("name") == "security"), {})
     if phase.get("status") not in ("regression", "fails") or phase.get("timed_out") or phase.get("exit") in NO_ANSWER:
         return {}
-    scan, new, by = scans.get("security") or [], phase.get("new_failures"), {}
+    scan, by = scans.get("security") or [], {}
     lines = failing(scan)
     for line in lines:
         for wp in attribute(manifest, [line], by_criteria=False):
             by.setdefault(wp, []).append(_id(line))
-    for wp in (w for w, s in suspects.items() if "security" in s["phases"] and w not in by):
-        by[wp] = [_id(f"{wp}: {len(scan)} lines")]  # its lines have no form of a finding: they are still its own
-        lines.append(f"{wp}: {len(scan)} lines")
-    shown = [x.strip()[:MAX_CHARS] for x in scan if _names_one(x) or (not new and LABEL_RE.match(x))]
-    more = len(shown) - MAX_SHOWN
+    more = len(scan) - MAX_SHOWN
     problem = SETTLE + ("" if lines else UNNAMED) + (f"; {more} more lines are not shown: run the command by hand"
                                                      if more > 0 else "")
     item = {"type": "security finding", "severity": "high", "source": "verification", "problem": problem,
-            "findings": shown[:MAX_SHOWN]}
+            "findings": scan[:MAX_SHOWN]}
     return {"security": {"item": item, "ids": [_id(x) for x in lines], "by": by}}
 
 
 def _in_head(line):
-    """Whether code of HEAD has that whole line, whatever its indentation: code that moves takes its mark along. Never
-    a line that is only a comment, whose mark is for the next one."""
+    """Whether code of HEAD has that whole line, whatever its indentation: code that moves takes its mark along."""
     import subprocess
 
     from core import ROOT
-    if COMMENT_RE.match(line):
-        return False
+    asked = ["git", "grep", "-hF", "--no-line-number", "--no-column", "--no-color", "-e", line, "HEAD", "--"]
     try:
-        r = subprocess.run(["git", "grep", "-hF", "-e", line, "HEAD", "--", *(f":!*{x}" for x in PROSE)], cwd=ROOT,
-                           capture_output=True)
+        r = subprocess.run([*asked, *(f":!*{x}" for x in PROSE)], cwd=ROOT, capture_output=True)
     except OSError:
         return False
     return line in (x.strip() for x in r.stdout.decode("utf-8", "replace").splitlines())
 
 
+def _code(line):
+    """What a marked line has before its mark: "" for a comment alone, whose mark is for the next line."""
+    code = line[:MARK_RE.search(line).start()]
+    return code if re.search(r"\w", code) else ""
+
+
 def silenced(path, old, new):
     """What a change adds to silence a security scanner: a mark, in any file but prose, or an entry of its ignore list.
-    Whoever wrote the line is not the judge of its finding."""
-    before = Counter(x.strip() for x in (old or "").splitlines())
-    added = [x for x in Counter(map(str.strip, new.splitlines())) - before if x]
+    Whoever wrote the line is not the judge of its finding. A marked line of code may move, or be edited."""
+    before, after = (Counter(x.strip() for x in (text or "").splitlines()) for text in (old, new))
+    added, gone = [x for x in after - before if x], [x for x in before - after if x]
     if path.rsplit("/", 1)[-1] in IGNORE_LISTS:
         return ["an entry in a security scanner's ignore list"] if added else []
-    if path.endswith(PROSE) or len(MARK_RE.findall(new)) <= len(MARK_RE.findall(old or "")):
+    if path.endswith(PROSE):
         return []
-    marks = [x for x in added if MARK_RE.search(x)]
-    return [] if all(map(_in_head, marks)) else ["a mark that silences a security scanner"]
+    edited = [c for c in (_code(x) for x in gone if MARK_RE.search(x)) if c]
+
+    def allowed(line):
+        code = _code(line)
+        return bool(code) and (_in_head(line) or any(difflib.SequenceMatcher(None, c, code).ratio() >= SAME_CODE
+                                                     for c in edited))
+    return [] if all(allowed(x) for x in added if MARK_RE.search(x)) else ["a mark that silences a security scanner"]
 
 
 def blind(command):

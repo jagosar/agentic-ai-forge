@@ -248,7 +248,7 @@ def open_defects_note(open_):
 def about_security(defects, why):
     """Whether a package's reason is about its security defect: the only one it had, or the answer says so."""
     asked = [d.get("fix") == SECURITY_FIX for d in defects]
-    return any(asked) and (all(asked) or re.match(r"\W*security\b", why, re.I) is not None)
+    return any(asked) and (all(asked) or re.match(r"\W*security\s*:", why, re.I) is not None)
 
 
 def defect_parts(phases):

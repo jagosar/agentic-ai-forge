@@ -651,8 +651,7 @@ class Pipeline(RepairMixin):
         owned = {d["wp"] for d in defects}
         defects += [d for d in triage["defects"] if d["wp"] in self.plan["wave_of"] and d["wp"] not in owned]
         if not defects:
-            ids = ((run["verification"] or {}).get("security") or {}).get("ids") or []
-            repaired = self.leave_security(v, triage) if set(ids) <= self.security_left else None  # it was left before
+            repaired = self.leave_security(v, triage) if self.left_before(triage) else None
             repaired = repaired or self.repair_qa_tests(run["verification"]) or self.repair_at_tests(run["verification"])
             repaired = repaired or self.leave_security(v, triage)
             return repaired or ("end", self.stop("verification", verification_stop_detail(

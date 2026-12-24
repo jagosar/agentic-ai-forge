@@ -547,6 +547,13 @@ class RepairMixin:
                 for wp, s in ((v or {}).get("suspects") or {}).items()} if left else {}
         return {**v, "suspects": {wp: s for wp, s in kept.items() if s["phases"]}} if left else v
 
+    def left_before(self, triage):
+        """Whether the run already went on with every finding, and QA and the test-author have nothing to repair."""
+        v = self.run["verification"] if isinstance(self.run["verification"], dict) else {}
+        theirs = [p for k in ("qa_suspects", "at_suspects") for p in (v.get(k) or {}).get("phases") or []]
+        return set((v.get("security") or {}).get("ids") or []) <= self.security_left \
+            and all(p in triage["cleared"] for p in theirs)
+
     def leave_security(self, v, triage):
         """With only the security phase red and nobody left to fix it, the run goes on to the review and QA: its item
         keeps the result from OK. None when something else is red too."""

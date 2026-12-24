@@ -4,7 +4,7 @@ Type: fix · Size: standard
 Executed by hand by the maintainer, tests first: each test of `.claude/bin/test_cycle_zzzb.py` that tells the new behaviour fails on main 6e4d542. Written with Opus 5.6, the model the user confirmed.
 
 ## 1. Goal
-- **#365:** a false positive of `verify.security` stops the run before the review and QA, although everything else is green, and the stop does not say what was found. The run must go on and end `REVIEW`, never `OK`, with the finding pending: rule, file and line, with what looks like the secret masked.
+- **#365:** a false positive of `verify.security` stops the run before the review and QA, although everything else is green, and the stop does not say what was found. The run must go on and end `REVIEW`, never `OK`, with the finding pending: rule, file and line, and never the scanner's text, which may print the secret.
 - **#365, the silent half:** a run's code is not committed until the person approves it. A scanner that reads git's history (`gitleaks git`) sees none of it, so the phase always passes. `validate` even quotes the CI's own command when it asks for the phase. It must say which command reads the working tree, and fails on a finding: some scanners end without an error when they find one.
 - **#364:** the plan quotes what existing code prints, the quote is wrong, and the test-author copies it into the fake: every test is green against a text nobody prints. The plan must say where the text comes from, the plan-reviewer must open that line, and the test-author must take it from there.
 
@@ -13,7 +13,7 @@ Reproduction: on main 6e4d542, `python3 -m unittest discover -s .claude/bin -p t
 ## 2. Scope
 
 ### Included
-- `verify`: what the security phase found, in its output; what looks like a secret is masked in everything that is kept.
+- `verify`: what the security phase found, in its output; only the facts of its output are kept, never its text.
 - Both engines: the finding as a pending item, and the run that goes on when only security is red.
 - The fix prompt and the hook: a scanner is not silenced by an agent.
 - `validate`: scanners that would pass whatever the run writes.
@@ -31,8 +31,8 @@ Python 3.9+ standard library and `unittest`; the workflow script in JavaScript; 
 
 ## 4. Repository structure
 ```
-.claude/bin/security_scan.py            WP-01  new: masked, the finding lines, verify's "security", validate's warning
-.claude/bin/command_log.py              WP-01  _run_once masks the security command's result before it is stored
+.claude/bin/security_scan.py            WP-01  new: facts, the finding lines, verify's "security", validate's warning
+.claude/bin/command_log.py              WP-01  _run_once reduces the security command's result before it is stored
 .claude/bin/verification.py             WP-01  failure_lines, _is_new, _classify, retry_flaky and _print_verify call it; baseline marks the form
 .claude/bin/lint_scan.py                WP-01  secret_warnings says when CI's command would not do
 .claude/bin/agentic.py                  WP-01  validate prints the warning
@@ -65,12 +65,12 @@ docs/architecture/0118-security-and-quotes.md   maintainer (archive copy), with 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
 | The lines that name a failure | `.claude/bin/verification.py:356-366` | security: a line that names a file or an advisory id, `:line[:col]` removed after an extension; a fingerprint `path:rule:12` keeps its line | read |
-| A command's result is stored | `.claude/bin/command_log.py:342-366` | `tail`, `lines` and `scan` go to the cache and to whoever waits for it | read |
+| A command's result is stored | `.claude/bin/command_log.py:342-367` | `tail`, `lines` and `scan` go to the cache and to whoever waits for it | read |
 | Tests that pin what changes | `.claude/bin/test_cycle_zzm.py:439-448`, `.claude/bin/test_cycle_x.py:179-185`, `.claude/bin/test_cycle_p.py:76-80` | the JS writes each pending type as a literal; the scenarios that may use `--scope` are named; the security phase of design 0055 stays as it is | read |
 | A phase runs, and is compared | `.claude/bin/verification.py:436-443`, `.claude/bin/verification.py:730-756` | `tail` and `_scan` are kept; `failures` of the baseline are normalised lines | read |
 | What verify prints | `.claude/bin/verification.py:703-727`, `.claude/bin/verification.py:759-779` | `_scan` is kept aside in `scans` before `_suspects` takes it | read |
 | Security cuts nothing | `.claude/bin/verification.py:445-465` | tests and acceptance have run when only security is red | read |
-| QA's triage lets a red phase through to the review | `.claude/bin/pipeline.py:636-678`, `.claude/bin/findings.py:584-606` | `cleared`, `all_cleared`; a scoped verification is confirmed by a full one, or owed until the end | read |
+| QA's triage lets a red phase through to the review | `.claude/bin/pipeline.py:636-677`, `.claude/bin/findings.py:584-606` | `cleared`, `all_cleared`; a scoped verification is confirmed by a full one, or owed until the end | read |
 | The end of a run that owes a full verification | `.claude/bin/pipeline_repair.py:408-437`, `.claude/bin/findings.py:83-87` | it is asked only for `OK` or for the docs: a pending item of the floor tier avoids both | read |
 | A package that cannot fix | `.claude/bin/pipeline_repair.py:385-399`, `.claude/bin/pipeline_repair.py:377-383`, `.claude/bin/pipeline.py:190-198` | its verification items go when a verification passes, and `stuck` with them | read |
 | What a package gets from a verification | `.claude/bin/pipeline.py:218-233` | one defect for each suspect | read |
@@ -80,14 +80,13 @@ docs/architecture/0118-security-and-quotes.md   maintainer (archive copy), with 
 
 ## 5. Data model
 - verify's output gains `security` when that phase blocks and gave an answer: `{"item": <pending item>, "ids": [a digest of 8 characters of each finding line], "by": {<WP>: [the ids of the lines that name its files]}}`.
-- The pending item: `{"type": "security finding", "severity": "high", "source": "verification", "problem", "findings": [at most 20 lines, masked, 200 characters each]}`, and `blocker` when a package said why it could not fix it. It has no tier, so it counts as floor: the run is never `OK` and the docs do not run.
+- The pending item: `{"type": "security finding", "severity": "high", "source": "verification", "problem", "findings": [at most 20 facts]}`, and `blocker` when a package said why it could not fix it. It has no tier, so it counts as floor: the run is never `OK` and the docs do not run.
 
 ## 6. Contracts between modules
 ```python
 # .claude/bin/security_scan.py
-def masked(lines, cut=False):
-    """The lines without those that print the secret itself, and with quoted values and long mixed tokens masked. cut:
-    long lines lost their end."""
+def facts(lines):
+    """The lines of a scanner's output reduced to what they name, with positions; a line that names nothing goes."""
 def silenced(path, old, new):
     """What a change adds to silence a scanner; core.shortcut_problems asks it."""
 def failing(lines):
@@ -97,7 +96,7 @@ def is_new(line, new):
 def known(name, failures, counted):
     """A baseline's failures as they are read now. counted: it is of this version, and stays as it is; otherwise the
     security phase's are read again, and every repeat of one is known. Another phase's never change, and None (no list was kept) stays None."""
-def found(manifest, phases, scans, suspects):
+def found(manifest, phases, scans):
     """{"security": {"item", "ids", "by"}} for verify's output; {} when the phase does not block or gave no answer."""
 def blind(command):
     """(why, what to use) for a secret scanner's command that would pass whatever the run writes, or None."""
@@ -112,23 +111,29 @@ def leave_security(self, v, triage):  # ("post" | "again" | "end", ...) when onl
 def cleared(self, v):                 # what all_cleared does today
 ```
 
-**Secrets.** `masked` drops a line that begins with `Finding:`, `Secret:`, `Match:`, `Raw:`, `RawV2:` or `Raw result:` (any case, quoted as a JSON key too), and writes `***` for a quoted value (an escaped quote inside it is part of it, the apostrophe of "don't" opens nothing, and that of `b'x'` does) and for a token of 20 characters or more that mixes letters and digits. What stays: a JSON key, an advisory id, a file's path (with a position, after `file=` or `path=`, or with no extension when the repository has it; an extension has 10 characters at most and it is no JSON web token) and a module's (`github.com/owner/repo/v4`). In a `tail`, a quote that the length limit (300 characters, before any mask) left open is masked to the end. `_run_once` applies it to the security command's `tail`, `lines` and `scan` before the result is stored, so the secret reaches no file of `.claude/state`, no prompt and no result. `retry_flaky` masks its own `tail`.
+**Only facts are kept.** A scanner's text may print the secret, and there is no telling every form of one. So nothing of the text is kept but what is recognised, rewritten by the flow:
+- a file, with its line: one of the repository (by its path, or by its bare name), or one that the plan owns. A word that only looks like a file (`pkg/gone.py`) is kept as `file?` and a digest of 8 characters: it counts as a finding and says nothing;
+- a rule, as `rule=<name>`: after a label (`RuleID`, `check_id`, `Detector Type`), in brackets (`[B105`), or right after a file and its position when it has the form of a code (`B602`, `CKV_AWS_20`, `generic-api-key`);
+- an advisory id;
+- `line=<n>`, of a line that holds only that.
 
-**Finding lines.** A line names a finding when it has a file with an extension or an advisory id, as today, or is a `File:`, `Location:`, `Path:` or `Fingerprint:` label, or gives a position in a dotfile or in a file of the repository: a new secret in `.env` or in a `Dockerfile` was not seen before. `failing` is today's rule for security (`failure_lines` calls it) over the masked lines, and with `:<line>[:<column>]` removed at the end of a line too, so a fingerprint that only moved is the same finding. A line that repeats is counted (`x`, `x #2`): one more of the same kind in the same file is a new finding, not the old one. `is_new` then takes every repeat, since the count does not say which one is new. `_classify` reads the baseline's `failures` of this phase through `known`. One of this version is compared as it was written, never read twice: a line cut at its limit would not give itself back. One written by an earlier version kept the line of a fingerprint and no repeats, so every repeat of what it knew is known. The mark is `lint_form`, which the baseline now writes for both phases.
+A line that begins with `Finding:`, `Secret:`, `Match:` or `Raw result:` gives nothing. `facts` read twice gives the same. `_run_once` applies it to the security command's `lines` and `scan`, and takes `tail` from them, before the result is stored: no file of `.claude/state`, no prompt and no result has the tool's text. `retry_flaky` does it with its own `tail`.
 
-**verify.** `found` gives nothing when the phase did not block, was cut by time or could not run (exit 124, 126, 127): those stop the run as today. `findings` has the lines that name a file or an advisory id, and, when the phase had passed before, those that begin with a label (`RuleID:`, `Rule:`, `Issue:`, `Severity:`, `Line:`), in the tool's order; over a baseline that failed only the new findings' own lines are left. `problem` says that nobody in the run settled it, that a person fixes it or adds it to the scanner's own ignore list, and, when there is no finding line, that the command names none and must print its details.
+**Finding lines.** `failing` (`failure_lines` calls it for security) gives each line that names a file or an advisory, without positions, so a finding that only moved is the same. A line that repeats is counted (`x`, `x #2`): one more of the same kind in the same file is a new finding, not the old one. `is_new` then takes every repeat, since the count does not say which one is new. `_classify` reads the baseline's `failures` of this phase through `known`. One of this version is compared as it was written. One of an earlier version kept the tool's text and no repeats: it is reduced the same way, and every repeat of what it knew is known. The mark is `lint_form`, which the baseline now writes for both phases.
+
+**verify.** `found` gives nothing when the phase did not block, was cut by time or could not run (exit 124, 126, 127): those stop the run as today. `findings` has the first 20 facts, in the tool's order, and `problem` says how many are not shown. `problem` also says that nobody in the run settled it, that a person fixes it or adds it to the scanner's own ignore list, and, when nothing was recognised, that the command must be run by hand and print its details.
 
 **The engines.** `failed_verification` calls `note_security` right after QA's triage: the item of this verification replaces the one before (none when security does not block; a verification that passes empties it), and `blocker` joins `"<WP>: <what it lacks>"` of the packages whose answer was about a finding that is still there.
 
 `verification_defects` gives a suspect's security phase as a defect of its own (`defect_parts`), with `"fix": SECURITY_FIX`: remove the finding from its files; if it is a false positive, change nothing to silence the scanner and answer `BLOCKED`, with `missing` beginning by `security:`, then the rule, the file and the line. `note_stuck` keeps the reason with the ids of that package (`security_why`). When the package had other defects too, the answer is about the finding only if `missing` begins by `security:`, as `SECURITY_FIX` asks (`about_security`): then the package is not stuck, and the next verification says whether the rest is still open. Any other answer blocks the package as today, and says nothing of the finding.
 
-`leave_security` applies when the blocking phases that QA's triage did not clear are `["security"]` and the output has `security`. It remembers the ids and returns `cleared(v)`: a scoped verification is confirmed by a full one or owed, as today, and otherwise the review opens. It is asked at the two ends of `failed_verification`: no defect and no repair left, and no eligible defect. So a package that owns the finding gets it first, and QA or the test-author theirs. `without_left` then takes security out of each suspect whose ids were all left behind, one package at a time, so a new finding of another one does not send it again. A suspect whose lines have no form of a finding gets an id of its own, so its reason is kept too. When every finding was left behind already, `leave_security` is asked before QA's and the test-author's repairs: a test QA left red on purpose is not sent to them.
+`leave_security` applies when the blocking phases that QA's triage did not clear are `["security"]` and the output has `security`. It remembers the ids and returns `cleared(v)`: a scoped verification is confirmed by a full one or owed, as today, and otherwise the review opens. It is asked at the two ends of `failed_verification`: no defect and no repair left, and no eligible defect. So a package that owns the finding gets it first, and QA or the test-author theirs. `without_left` then takes security out of each suspect whose ids were all left behind, one package at a time, so a new finding of another one does not send it again. When every finding was left behind already and neither QA nor the test-author has a phase to repair that the triage did not clear, `leave_security` is asked before QA's and the test-author's repairs: a test QA left red on purpose is not sent to them.
 
-A defect's evidence is of its own phases: a suspect keeps up to 20 lines of each phase, not of all together, and without lines of its own the evidence is what those phases print.
+A defect's evidence is of its own phases: a suspect's security lines go first and are never cut, and without lines of its own the evidence is what those phases print.
 
 `unrun_tests` is computed too when only security blocks: the run goes on.
 
-**The hook.** `shortcut_problems` asks `silenced` for any file but prose (`.md`, `.rst`, `.adoc`), so the hook and the stage's close refuse the marks `gitleaks:allow`, `trufflehog:ignore`, `pragma: allowlist` or `whitelist`, `nosec`, `nosemgrep`, `nosem`, `trivy:ignore`, `tfsec:ignore`, `checkov:skip`, `nolint:gosec`, `NOSONAR` and `noqa: S...`, and any entry added to `.gitleaksignore`, `.trivyignore` (or its `.yaml`), `.semgrepignore` or `.secrets.baseline`. Only what a change adds counts, and a whole line of code that HEAD already has may move with its mark, but not a line that is only a comment, whose mark is for the next one. `config_refused` asks for `config_edit` to write a scanner's configuration (`.gitleaks.toml`, `.bandit`...) even when it is new.
+**The hook.** `shortcut_problems` asks `silenced` for any file but prose (`.md`, `.rst`, `.adoc`), so the hook and the stage's close refuse the marks `gitleaks:allow`, `trufflehog:ignore`, `pragma: allowlist` or `whitelist`, `nosec`, `nosemgrep`, `nosem`, `trivy:ignore`, `tfsec:ignore`, `checkov:skip`, `nolint:gosec`, `NOSONAR` and `noqa: S...`, and any entry added to `.gitleaksignore`, `.trivyignore` (or its `.yaml`), `.semgrepignore` or `.secrets.baseline`. Only what a change adds counts, and a line of code with its mark may move (HEAD has that whole line) or be edited (the code before the mark is alike, 0.6, to that of a marked line that goes); a line that is only a comment may not, since its mark is for the next one. A bare `noqa` or `nolint`, or one with `all`, silences security too. `config_refused` asks for `config_edit` to write a scanner's configuration (`.gitleaks.toml`, `.bandit`, `sonar-project.properties`, `.tfsec/config.yml`...) even when it is new.
 
 **validate.** `blind` reads each command of `verify`, whatever options come before the subcommand:
 
@@ -245,7 +250,7 @@ The acceptance file first, red. A temporary repository (`test_agentic.Repo`) who
 | The run goes on, and ends `REVIEW` | A stop that explains itself | The user's choice. A false positive is settled in the scanner's own list, and the review and QA are not lost. |
 | The scanner's own ignore list | An accepted finding in the plan | CI reads the scanner's list: another one would let the finding stop CI. |
 | A package may not add the inline mark | Letting the package decide | It is the one that wrote the line: it would be judge of its own finding. |
-| What looks like a secret is masked, and the rest stays | Keeping only lines known to be safe | A scanner that could not run says why in its own words: without them nobody could tell. |
+| Only recognised facts are kept | Masking what looks like a secret | It was built first, and three reviews found new forms that passed and paths that were lost. What is not kept cannot leak. The price: a scanner that could not run no longer says why in the record, and a person runs it by hand. |
 | A warning in `validate` | An error | A plan approved before must keep running, and the scan may be meant for the history. |
 | Rules for the three agents on quotes | A field of the plan that `validate` checks | The user's choice: one case is known. |
 | The finding that moved is the same one | As today | A pre-existing finding that moved a line would block every run on that file. |
@@ -255,7 +260,8 @@ The acceptance file first, red. A temporary repository (`test_agentic.Repo`) who
 - A finding that the run left behind and that a later fix moves to another file is a new one: its owner gets it.
 - A scanner without details names no file: the package that wrote the line is not found, and a person must run the scanner by hand.
 - The options of `gitleaks`, `trufflehog` and `detect-secrets` were read in their code and guides, of today: the advice may not fit an old version. `ggshield`'s guide could not be reached, so `validate` says nothing of it.
-- A short secret with no quotes and no label is not recognised, nor one that reads as a file's name (`word.word`), and stays in what the run keeps: the advice for `gitleaks` carries `--redact`. A rule's name inside JSON output is masked like any quoted value.
+- The record no longer has the scanner's own words: a tool's message, a package's name in an audit or an error of its configuration are not kept. The item says to run the command by hand.
+- A secret that is also the name of a file of the repository, or a rule's label in the scanned code, would be kept as that.
 - A scanner that could not run and ends with another code than 124, 126 or 127 (a bad configuration) reads as one that names nothing: the run goes on, and the item says to run it by hand.
 - An option whose value is the name of a subcommand (`gitleaks -c git dir .`) is misread.
 - With both kinds of defect, an answer about the finding that does not begin by `security:` blocks the package whole.

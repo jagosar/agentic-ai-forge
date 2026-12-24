@@ -274,8 +274,8 @@ def content_checks(owner_id, ent, rel, abs_path, tool, tinput):
                   "Use a synthetic value or an environment variable; never a real secret.")
     if config_refused(rel, abs_path.exists()) and not ent.get("config_edit"):
         block(f"{owner_id}: {rel} is existing quality configuration, or a security scanner's. A rule is not "
-              "relaxed to pass a check: fix the code. If it really has to change, return the blocked status your schema allows "
-              "(BLOCKED for an implementer, BLOCKER for the others).")
+              "relaxed to pass a check: fix the code. If it has to change, return the blocked status your schema "
+              "allows (BLOCKED for an implementer, BLOCKER for the others).")
     if old is None:
         try:
             existed = tool == "Write" and abs_path.exists()

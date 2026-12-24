@@ -246,7 +246,6 @@ const ownedBy = findings => {
     return wp === f.wp ? f : { ...f, wp, wp_from: f.wp }
   })
 }
-// findings.py's claims_unseen: claimed paths close-stage did not see, after the flow's normalisation (issue 158).
 const claimsUnseen = (claimed, seen, root) => {
   const keys = seen.filter(s => typeof s === 'string' && s).map(lowAscii)
   return (claimed || []).filter(c => typeof c === 'string').filter(c => {
@@ -609,7 +608,7 @@ const noteStuck = (byWp, wpIds, reports, closed) => wpIds.forEach((wp, i) => {
   if (rep.status !== 'BLOCKED' || closed[wp] || ['acceptance', 'flaky'].includes(blocker.in) ||
     !str(blocker.missing).trim()) return
   const asked = byWp[wp].map(d => d.fix === SECURITY_FIX), all = asked.every(Boolean)  // pipeline_parts.about_security
-  const own = asked.some(Boolean) && (all || /^\W*security\b/i.test(blocker.missing))
+  const own = asked.some(Boolean) && (all || /^\W*security\s*:/i.test(blocker.missing))
   if (own) securityWhy[wp] = [blocker.missing, securityBy(run.verification)[wp] || []]
   if (!own || all) stuck[wp] = blocker.missing, listStuck(byWp[wp])
   closed[wp] = [], noteSecurity()
@@ -1463,7 +1462,8 @@ async function failedVerification(v) {
   const named = t.open.map(d => `${d.id} (${typeof d.wp === 'string' ? d.wp : 'no WP'})`).join(', ')
   const note = t.open.length ? `; QA's open defects: ${named}` : ''
   if (!defects.length) {
-    const before = (((run.verification || {}).security || {}).ids || []).every(x => securityLeft.has(x))
+    const V = run.verification || {}, before = ((V.security || {}).ids || []).every(x => securityLeft.has(x)) &&
+      [V.qa_suspects, V.at_suspects].every(z => ((z || {}).phases || []).every(p => t.cleared.includes(p)))
     const repaired = (before && await leaveSecurity(v, t)) || await repairQaTests(run.verification) ||
       await repairAtTests(run.verification) || await leaveSecurity(v, t)
     return repaired || { end: stop('verification', verificationStopDetail(run.verification, await runRest() + note)) }

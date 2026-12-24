@@ -349,13 +349,14 @@ def _run_once(manifest, key, cmd, timeout, entry, last, line):
     code, tail = verification.run_command(cmd, timeout=timeout, scan=lines)
     ended, seconds = time.time(), round(verification.last_seconds, 2)
     scan, report = verification.scan_lines(manifest, key, lines)
-    if key == "security":  # a scanner may print the secret: it is kept nowhere (design 0118)
-        tail, lines, scan = security_scan.masked(tail, cut=True), *map(security_scan.masked, (lines, scan))
     result = {"code": code, "tail": tail, "lines": lines, "scan": scan, "report": report,
               "names": ran_names(manifest, key)}
     if policy_refused(code, lines, ran_any(manifest, key)):  # it blames nobody, as one that never started
         code = 126
         result.update(code=code, tail=[*tail, POLICY_REFUSED], scan=[])
+    if key == "security":  # its text may print the secret: only what it names is kept (design 0118)
+        kept = {k: security_scan.facts(result[k]) for k in ("lines", "scan")}
+        result.update(kept, tail=[x for x in result["tail"] if x == POLICY_REFUSED] or kept["scan"][-8:])
     result.update(_build_marks(manifest, key, start))
     if last and code != 124:  # cut at its own limit, which may be shorter than a waiting caller's
         _store(last, dict(result, ended=ended))
