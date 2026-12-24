@@ -27,6 +27,7 @@ Subcommands:
                       Build/types/lint/tests/security phases + green acceptance, compared with the baseline. JSON,
                       with the work packages that own what a failure mentions ("suspects"). --scope, with the
                       manifest's scoped_tests: only those packages' tests and this run's acceptance files (0063).
+  after-wave N        Before the next wave opens: what the waves up to N broke, and whose it is (0120). JSON.
   sync-permissions    Adds to .claude/settings.local.json the permissions the agents need.
   save-result [FILE | --from TASK_OUTPUT] [--run RUN_ID]
                       Saves the workflow JSON in .claude/state/runs/workflow-result.json (from FILE, which it
@@ -372,6 +373,13 @@ def cmd_verify(args):
             die("Usage: verify [--scope WP-NN ...] (package ids of the manifest)")
         scope = args[1:]
     verify(manifest, scope)
+
+
+def cmd_after_wave(args):
+    manifest = require_valid()
+    if len(args) != 1 or not args[0].isdigit() or int(args[0]) not in {wp["wave"] for wp in wps(manifest).values()}:
+        die("Usage: after-wave N (a wave of the manifest)")
+    sibling("after_wave").check(manifest, int(args[0]))
 
 
 def cmd_baseline(args):
@@ -752,7 +760,7 @@ COMMANDS = {
     "snapshot": cmd_snapshot, "check-wave": cmd_check_wave, "run-wave": cmd_run_wave, "doctor": cmd_doctor,
     "plan-picture": cmd_plan_picture, "sessions-check": cmd_sessions_check, "receipt": cmd_receipt,
     "feedback": cmd_feedback,
-    "debt": cmd_debt,
+    "debt": cmd_debt, "after-wave": cmd_after_wave,
 }
 
 

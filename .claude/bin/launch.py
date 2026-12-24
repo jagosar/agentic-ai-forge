@@ -53,7 +53,7 @@ SEQ_PRINT_MAX = 24_000  # seq's whole printed line (design 0058); the whole payl
 SEQ_TRIMMED_TEXT = 500  # what is left of a step's output with no JSON line when the line is trimmed
 
 SEQ_COMMANDS = {"pipeline-plan", "briefs", "baseline", "open-stage", "close-stage", "verify", "codemap", "docs-check",
-                "acceptance", "callers", "hooks-check", "pinned", "mechanical", "at-lint"}
+                "acceptance", "callers", "hooks-check", "pinned", "mechanical", "at-lint", "after-wave"}
 
 PIPELINE_STATE = STATE / "pipeline.json"
 
@@ -791,7 +791,7 @@ def pipeline_plan(manifest):
             "owners": {wp["id"]: list(wp["files"]) for wp in wps(manifest).values()}, "root": ROOT.as_posix(),
             "at_files": list(at_entity(manifest)["files"]) if at_entity(manifest)["command"] else [],  # 0046
             "qa_guides": qa_guides(manifest), "scoped_until_final": manifest.get("scoped_until_final", False),
-            "verify_scoped": bool(manifest.get("scoped_tests")),
+            "verify_scoped": bool(manifest.get("scoped_tests")), "after_wave": sibling("after_wave").applies(manifest),
             "bash_timeout_ms": command_log.bash_limit_ms(),
             # design 0084 (issue 272): the manifest's waves, never a relaunch's only-N.json (cleared below)
             "work_packages": {str(w): sorted(i for i, wp in wps(manifest).items() if wp["wave"] == w) for w in waves}}

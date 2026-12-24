@@ -35,6 +35,7 @@ async function simulate(scenario = {}, args = {}) {
     if (forced) return forced
     if (cmd.startsWith('pipeline-plan')) return { exit_code: 0, output: JSON.stringify({ ...PLAN, ...(scenario.plan || {}) }) }
     if (cmd.split(' ')[0] === 'verify') return { exit_code: 0, output: JSON.stringify({ ok: true, blocking: [], preexisting_failures: [], suspects: {}, phases: [{ name: 'tests', passed: true }] }) }
+    if (cmd.startsWith('after-wave')) return { exit_code: 0, output: JSON.stringify({ ok: true, blocking: [] }) }  // 0120
     if (cmd === 'baseline') return { exit_code: 0, output: JSON.stringify({ phases: [{ name: 'tests', passed: true }], preexisting_failures: [] }) }
     if (cmd === 'codemap') return { exit_code: 0, output: JSON.stringify({ path: 'docs/CODEMAP.md', files: 3, changed: true }) }
     if (cmd === 'docs-check') return { exit_code: 0, output: JSON.stringify({ ok: true, checked: 2, broken: [] }) }
@@ -743,6 +744,7 @@ const summarize = ({ result, calls, gates, gateCalls }) => {
     handed_over: result.handed_over || null, review_cost: result.review_cost || null,  // design 0099
     blocked_fixes: (result.pending || []).filter(p => p.type === 'blocked fix').map(p => [p.wp, p.file || null, p.blocker]),
     verification_rest: result.verification_rest ?? null,  // design 0117
+    wave_checks: result.wave_checks ?? null,  // design 0120
     security: (result.pending || []).filter(p => p.type === 'security finding'),  // design 0118
     changed_tests: (result.pending || []).filter(p => p.type === 'changed test').map(p => [p.file, p.source, p.problem]),
     mechanical_closed: (result.mechanical_closed || []).map(p => p.type),

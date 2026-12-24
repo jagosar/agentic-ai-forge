@@ -11614,6 +11614,483 @@
           "gaps": []
         }
       ]
+    },
+    {
+      "name": "a wave opens after the check of the one before it",
+      "plan": {
+        "after_wave": true
+      }
+    },
+    {
+      "name": "a package that broke an earlier wave fixes it before the next one opens",
+      "plan": {
+        "after_wave": true
+      },
+      "gate_fail": [
+        {
+          "prefix": "after-wave 1",
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "wave": 1,
+            "blocking": [
+              "types"
+            ],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "types"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "types: src/a.py:3: broken"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "types",
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:3: broken"
+                ]
+              }
+            ],
+            "noted": [
+              "lint: x"
+            ],
+            "unchecked": [
+              "tests"
+            ]
+          },
+          "times": 1
+        }
+      ]
+    },
+    {
+      "name": "a wave that stays broken stops the run before the next one opens",
+      "plan": {
+        "after_wave": true
+      },
+      "gate_fail": [
+        {
+          "prefix": "after-wave 1",
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "wave": 1,
+            "blocking": [
+              "types"
+            ],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "types"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "types: src/a.py:3: broken"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "types",
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:3: broken"
+                ]
+              }
+            ],
+            "noted": [
+              "lint: x"
+            ],
+            "unchecked": [
+              "tests"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "two packages of the closed waves fix what broke together",
+      "plan": {
+        "after_wave": true
+      },
+      "gate_fail": [
+        {
+          "prefix": "after-wave 1",
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "wave": 1,
+            "blocking": [
+              "types"
+            ],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "types"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "types: src/a.py:3: broken"
+                ]
+              },
+              "WP-02": {
+                "phases": [
+                  "types"
+                ],
+                "files": [
+                  "src/b/x.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "types: src/b/x.py:3: broken"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "types",
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:3: broken",
+                  "src/b/x.py:3: broken"
+                ]
+              }
+            ],
+            "noted": [
+              "lint: x"
+            ],
+            "unchecked": [
+              "tests"
+            ]
+          },
+          "times": 1
+        }
+      ]
+    },
+    {
+      "name": "a package that cannot fix what broke between waves stops the run",
+      "plan": {
+        "after_wave": true
+      },
+      "gate_fail": [
+        {
+          "prefix": "after-wave 1",
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "wave": 1,
+            "blocking": [
+              "types"
+            ],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "types"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "types: src/a.py:3: broken"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "types",
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:3: broken"
+                ]
+              }
+            ],
+            "noted": [
+              "lint: x"
+            ],
+            "unchecked": [
+              "tests"
+            ]
+          }
+        }
+      ],
+      "reports": {
+        "implementer": {
+          "WP-01": [
+            {},
+            {
+              "status": "BLOCKED",
+              "blocker": {
+                "missing": "the test of WP-02 is wrong",
+                "section": "6"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "the check between waves is asked once more when its answer is lost",
+      "plan": {
+        "after_wave": true
+      },
+      "gate_lost": [
+        {
+          "prefix": "after-wave 1",
+          "times": 1
+        }
+      ]
+    },
+    {
+      "name": "a check between waves with no answer stops the run",
+      "plan": {
+        "after_wave": true
+      },
+      "gate_lost": [
+        "after-wave 1"
+      ]
+    },
+    {
+      "name": "a check between waves that cannot be read stops the run",
+      "plan": {
+        "after_wave": true
+      },
+      "gate_fail": [
+        {
+          "prefix": "after-wave 1",
+          "exit_code": 3,
+          "output": "Traceback"
+        }
+      ]
+    },
+    {
+      "name": "a relaunched wave opens after the check of the one before it",
+      "plan": {
+        "after_wave": true
+      },
+      "args": {
+        "start_wave": 2
+      }
+    },
+    {
+      "name": "a budget that cannot pay a fix between waves stops the run",
+      "plan": {
+        "after_wave": true,
+        "max_agent_calls": 8
+      },
+      "gate_fail": [
+        {
+          "prefix": "after-wave 1",
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "wave": 1,
+            "blocking": [
+              "types"
+            ],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "types"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "types: src/a.py:3: broken"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "types",
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:3: broken"
+                ]
+              }
+            ],
+            "noted": [
+              "lint: x"
+            ],
+            "unchecked": [
+              "tests"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "scoped until final: a fix between waves is judged by the check",
+      "plan": {
+        "after_wave": true,
+        "scoped_until_final": true,
+        "verify_scoped": true
+      },
+      "gate_fail": [
+        {
+          "prefix": "after-wave 1",
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "wave": 1,
+            "blocking": [
+              "types"
+            ],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "types"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "types: src/a.py:3: broken"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "types",
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:3: broken"
+                ]
+              }
+            ],
+            "noted": [
+              "lint: x"
+            ],
+            "unchecked": [
+              "tests"
+            ]
+          },
+          "times": 1
+        }
+      ]
+    },
+    {
+      "name": "a repaired wave is checked before the next one opens",
+      "plan": {
+        "after_wave": true
+      },
+      "reports": {
+        "implementer": {
+          "WP-02": [
+            {
+              "status": "BLOCKED",
+              "blocker": {
+                "missing": "test_ac_002 dies in its double",
+                "section": "8",
+                "in": "acceptance"
+              }
+            },
+            {}
+          ]
+        }
+      },
+      "gate_fail": [
+        {
+          "prefix": "close-stage 1 WP-01=done WP-02=blocker",
+          "exit_code": 3,
+          "output": "WP-01: 1 file(s) changed: src/a.py\nWP-02: 0 file(s) changed\nRESULT: REVIEW"
+        }
+      ]
+    },
+    {
+      "name": "the budget of a fix between waves counts the relaunched packages only",
+      "plan": {
+        "after_wave": true,
+        "max_agent_calls": 7,
+        "waves": [
+          1,
+          2
+        ],
+        "work_packages": {
+          "1": [
+            "WP-01",
+            "WP-02"
+          ],
+          "2": [
+            "WP-03",
+            "WP-04",
+            "WP-05"
+          ]
+        },
+        "wave_of": {
+          "WP-01": 1,
+          "WP-02": 1,
+          "WP-03": 2,
+          "WP-04": 2,
+          "WP-05": 2
+        },
+        "agents": {}
+      },
+      "gate_fail": [
+        {
+          "prefix": "after-wave 1",
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "wave": 1,
+            "blocking": [
+              "types"
+            ],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "types"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "types: src/a.py:3: broken"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "types",
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:3: broken"
+                ]
+              }
+            ],
+            "noted": [
+              "lint: x"
+            ],
+            "unchecked": [
+              "tests"
+            ]
+          },
+          "times": 1
+        }
+      ],
+      "args": {
+        "start_wave": 2,
+        "only_wps": [
+          "WP-03"
+        ]
+      }
     }
   ]
 }

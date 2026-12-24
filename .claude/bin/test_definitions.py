@@ -302,7 +302,8 @@ class CommandAndWorkflowTests(unittest.TestCase):
 
     def test_workflow_and_agents_share_states(self):
         src = WORKFLOW.read_text(encoding="utf-8")
-        for enum in ("['DONE', 'BLOCKER']", "['PASS', 'FAIL']", "['PASS', 'FAIL', 'BLOCKER']", "['implementation', 'design']"):
+        for enum in ("oneOf('DONE', 'BLOCKER')", "oneOf('PASS', 'FAIL')", "oneOf('PASS', 'FAIL', 'BLOCKER')",
+                     "oneOf('implementation', 'design')"):
             with self.subTest(enum=enum):
                 self.assertIn(enum, src)
 
@@ -527,7 +528,7 @@ class StructureTests(unittest.TestCase):
     def test_commands_match_the_docstring(self):
         listed = set(re.findall(r"^  ([a-z][\w-]+)", agentic.__doc__.split("Subcommands:")[1], re.M))
         self.assertEqual(set(agentic.COMMANDS), listed)
-        self.assertEqual(len(agentic.COMMANDS), 51)  # added by 0052, 0054, 0062, 0069, 0071, 0086-0096, 0101
+        self.assertEqual(len(agentic.COMMANDS), 52)  # added by 0052, 0054, 0062, 0069, 0071, 0086-0096, 0101, 0120
 
     @FLOW_REPO_ONLY  # a project does not carry the flow's own guides
     def test_docs_list_every_module(self):

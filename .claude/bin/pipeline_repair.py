@@ -14,7 +14,8 @@ from pipeline_parts import (
     CALLERS_PROMPT, CALLERS_TRUNCATED, callers_of, close_refused, concern_ids, concern_verdicts, concerns_prompt,
     diffs_read, failure_path_item, group_suffix, merge_reviews, review_calls, review_groups, side_findings,
     AXES, AXIS_NAMES, LOST, RE_REVIEW_SCHEMA, REVIEW_SOURCES, WAVE_TAIL, VERIFY_HEAD, VERIFY_TAIL, repairable,
-    brief, compact, changed_tests, old_tests_note, NO_REST, SECURITY_FIX, about_security,
+    brief, compact, changed_tests, old_tests_note, NO_REST, SECURITY_FIX, WAVE_CHECK_FAILED,
+    first_wave_only, about_security,
     lines_json, pending_key, render, qa_texts, NOT_VERIFIED_WHOLE,
     DONE_STATUSES, handed_over, repaired_item, still_open, stuck_fixes, tests_blocked,
 )
@@ -245,10 +246,51 @@ class RepairMixin:
         most = self.plan.get("max_agent_calls")
         if most is None or others:
             return most is None or 1 + len(blocked) <= most - self.run["agent_calls"]
-        later = sum(len(ids) for w, ids in self.plan["work_packages"].items() if int(w) > int(wave))
+        later = self.packages_after(wave)
         docs = 1 if self.plan.get("docs") else 0
         needed = 1 + len(blocked) + later + review_calls(len(self.plan["wave_of"])) + 1 + docs
         return needed <= most - self.run["agent_calls"]
+
+    def packages_after(self, wave):
+        """The packages this run launches after that wave: a relaunch may run only some of its first one."""
+        by = {int(w): ids for w, ids in self.plan["work_packages"].items()}
+        return sum(len(ids) for w, ids in first_wave_only(by, self.start_wave, self.only_wps).items() if w > int(wave))
+
+    def wave_check(self, wave):
+        return self.seq_retry([f"after-wave {wave}"], f"after-wave {wave}")
+
+    def check_before(self, wave):
+        """The check a wave needs before it opens (design 0120, issue 370), or None: the stop when it does not pass."""
+        before = [w for w in self.plan["waves"] if w < wave] if self.plan.get("after_wave") else []
+        return self.wave_checked(before[-1], wave) if before else None
+
+    def wave_checked(self, wave, following):
+        """The check after `wave`, before `following` opens: None when it passes, at once or after its fixes; else the
+        stop. The packages that broke something fix it as after a failed verification, within the same limit."""
+        check, fixed = self.step(self.wave_check(wave), 0), False
+        while True:
+            v = lines_json(check["output"]) if check else None
+            if not isinstance(v, dict) or not isinstance(v.get("blocking"), list):
+                return self.stop(f"wave {following}", LOST)
+            self.run["wave_checks"].append({"wave": wave, "ok": self.ok(check), "blocking": v["blocking"],
+                                            "noted": v.get("noted") or [], "unchecked": v.get("unchecked") or []})
+            if self.ok(check):
+                break
+            eligible, fixed = self.split_by_limit(self.verification_defects(v)), True
+            self.run["pending"] = self.pending_now()
+            if not eligible:
+                return self.stop(f"wave {following}",
+                                 WAVE_CHECK_FAILED.format(wave=wave, phases=", ".join(v["blocking"])))
+            self.checking = wave
+            out = self.fix_cycle(eligible, False)
+            self.checking = None
+            if out.get("stopped"):
+                return out["stopped"]
+            check = out["post"][0] if out["post"] else None
+        if fixed:
+            self.forget_verified({})
+            self.phase("Waves")
+        return None
 
     def test_file_findings(self, confirmed):
         """The confirmed findings no package owns whose file is in the acceptance zone (design 0046)."""
@@ -636,6 +678,8 @@ class RepairMixin:
         verify of the fixed packages; when it passes, the full verify with the review's opening, as always. With
         scoped_until_final (design 0097), after every fix cycle, and the review follows it with no full verify."""
         wps, self.scope_next = self.scope_next, None
+        if self.checking is not None:  # design 0120: between two waves, the check that failed is what must pass
+            return self.wave_check(self.checking)
         if not self.plan.get("verify_scoped") or not wps:
             return self.full_verify()
         until_final = self.plan.get("scoped_until_final")
