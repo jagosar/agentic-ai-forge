@@ -44,6 +44,9 @@ class LedgerTests(unittest.TestCase):
         with path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(dict(USAGE, label=label)) + "\n")
 
+    def read(self):
+        return json.loads(self.ledger.read_text(encoding="utf-8"))
+
     def edit(self, old, new):
         self.arch.write_text(self.arch.read_text(encoding="utf-8").replace(old, new, 1), encoding="utf-8")
 
@@ -79,14 +82,14 @@ class LedgerTests(unittest.TestCase):
 
     def test_ac_013_an_earlier_versions_ledger_is_taken_as_this_plans(self):
         self.cycle()
-        data = json.loads(self.ledger.read_text(encoding="utf-8"))
+        data = self.read()
         self.assertEqual(data["_plan"], "# A")
         data.pop("_plan")
         self.ledger.write_text(json.dumps(data), encoding="utf-8")
         self.assertIn("wave 1: OK", self.status())
         self.repo.run("open-stage", "2")
         self.assertIn("wave 1: OK", self.status())
-        self.assertEqual(json.loads(self.ledger.read_text(encoding="utf-8"))["_plan"], "# A")
+        self.assertEqual(self.read()["_plan"], "# A")
 
     def test_ac_013_no_plan_is_no_reason_to_forget(self):
         self.cycle()
@@ -96,6 +99,23 @@ class LedgerTests(unittest.TestCase):
                 if text is not None:
                     self.arch.write_text(text, encoding="utf-8")
                 self.assertIn("wave 1: OK", self.status())
+
+    def test_ac_013_usage_that_was_deleted_or_a_ledger_that_was(self):
+        self.cycle()
+        self.edit("# A\n", "# B\n")
+        self.repo.run("open-stage", "2")
+        (self.repo.dir / ".claude/state/usage.jsonl").unlink()
+        self.assertNotIn("## Usage", self.status())
+        self.use("WP-03")
+        self.use("WP-04")
+        self.ledger.write_text(json.dumps(dict(self.read(), _usage=9)), encoding="utf-8")
+        self.assertIn("WP-03: in 1", self.status(), "fewer lines than the count: all are shown")
+        self.ledger.unlink()
+        self.repo.run("open-stage", "2")
+        self.use("WP-05")
+        said = self.status()
+        self.assertIn("WP-05: in 1", said)
+        self.assertNotIn("WP-03: in 1", said, "a new ledger starts with nothing before it")
 
     def test_ac_013_one_definition_of_the_title(self):
         self.assertIs(pins_scan.plan_title, core.plan_title)
@@ -108,21 +128,47 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(r.returncode, 3)
         self.assertIn("WP-01 of wave 1 is not run, not done", r.stdout)
 
-    def test_ac_014_stop_reaches_an_agent_of_the_earlier_plan(self):
-        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
-        self.addCleanup(lambda: (proc.poll() is None and proc.kill(), proc.wait()))
+    def left_running(self, **entry):
+        """The plan "# B" over a ledger of "# A" whose WP-01 still runs."""
         self.repo.run("open-stage", "1")
-        data = json.loads(self.ledger.read_text(encoding="utf-8"))
-        data["WP-01"] = {"state": "running", "stage": "wave 1", "pid": proc.pid}
-        self.ledger.write_text(json.dumps(data), encoding="utf-8")
+        self.ledger.write_text(json.dumps(dict(self.read(), **{"WP-01": {"state": "running", **entry}})),
+                               encoding="utf-8")
         self.edit("# A\n", "# B\n")
-        self.assertIn("WP-01: stopped", self.repo.run("stop").stdout)
-        self.assertIsNotNone(proc.wait(timeout=10))
+
+    def test_ac_014_stop_reaches_an_agent_of_the_earlier_plan(self):
+        for wrote in (False, True):
+            with self.subTest(wrote=wrote):
+                proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+                self.addCleanup(lambda p=proc: (p.poll() is None and p.kill(), p.wait()))
+                self.arch.write_text(self.arch.read_text(encoding="utf-8").replace("# B\n", "# A\n", 1),
+                                     encoding="utf-8")
+                self.left_running(pid=proc.pid)
+                if wrote:  # the new plan's first write keeps it within reach
+                    self.repo.run("open-stage", "2")
+                    self.assertNotIn("WP-01", self.status())
+                self.assertIn("WP-01: stopped", self.repo.run("stop").stdout)
+                self.assertIsNotNone(proc.wait(timeout=10))
+                self.assertEqual(self.read()["WP-01"]["state"], "stopped", "an install is not refused any more")
+                self.assertIn("No agents are running", self.repo.run("stop").stdout)
+                self.assertNotIn("WP-01", self.status())
+
+    def test_ac_014_how_an_earlier_agent_ends_is_not_this_plans_answer(self):
+        self.left_running(pid=1)
+        with mock.patch.multiple(core, ARCH=self.arch, LEDGER_JSON=self.ledger, STATE=self.ledger.parent,
+                                 LEDGER_MD=self.ledger.with_suffix(".md"),
+                                 USAGE=self.ledger.parent / "usage.jsonl"):
+            core.ledger_end("WP-01", state="done", pid=None)
+            self.assertNotIn("WP-01", core.ledger_read())
+            self.assertEqual(core.ledger_read(any_plan=True)["WP-01"]["state"], "done")
+            core.ledger_update("WP-01", state="done")
+            self.assertEqual(core.ledger_read()["WP-01"]["state"], "done", "this plan's own close counts")
 
 
 class GuardTests(unittest.TestCase):
     def verify(self, line=GUARD, wrote=True, code=1, *args):
         manifest = json.loads(json.dumps(MANIFEST))
+        if args:  # without scoped_tests a verify with --scope is a full one
+            manifest["scoped_tests"] = f"{PY} -c pass {{files}}"
         manifest["acceptance"].update(command=f"{PY} acc.py", files_command=f"{PY} acc.py {{files}}")
         repo = Repo(manifest)
         self.addCleanup(repo.cleanup)
@@ -141,7 +187,7 @@ class GuardTests(unittest.TestCase):
         found = said["at_suspects"]
         self.assertEqual((found["phases"], found["files"]), (["acceptance"], ["acceptance/test_new.py"]))
         self.assertEqual(found["lines"][0], f"acceptance: {GUARD}")
-        self.assertIn("these lines name no file", found["lines"][-1])
+        self.assertIn("these lines name no file of a package", found["lines"][-1])
 
     def test_ac_015_a_failure_somebody_owns_is_theirs(self):
         self.assertEqual(self.verify("FAILED src/a.py broke")["at_suspects"], {})
@@ -152,6 +198,8 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(self.verify(wrote=False)["at_suspects"], {}, "the run wrote no acceptance file")
         self.assertEqual(self.verify("it ended")["at_suspects"], {}, "no failing line")
         self.assertEqual(self.verify("FAILED: PSSecurityException")["at_suspects"], {}, "it could not run")
+        said = self.verify(GUARD, True, 1, "--scope", "WP-01")
+        self.assertEqual((said["ok"], said["scope"]["wps"], said["at_suspects"]), (False, ["WP-01"], {}))
 
     def test_ac_015_the_rule_beside_the_command(self):
         import stage
@@ -171,7 +219,7 @@ class GuardTests(unittest.TestCase):
         s = test_pipeline.run_scenario(decls["a guard over every test file is asked of the test-author"])
         self.assertEqual((s["result"], len(s["at_test_repairs"])), ("OK", 1))
         prompt = s["prompts"]["test-author:test-author (old tests)#1"]
-        self.assertIn("these lines name no file", prompt)
+        self.assertIn("these lines name no file of a package", prompt)
         self.assertIn("When a line says that the files are the ones this run wrote", prompt)
 
 

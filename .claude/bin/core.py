@@ -441,30 +441,39 @@ def plan_title():
         return None
 
 def ledger_read(any_plan=False):
-    """The entries of the plan of now, {} when the ledger is another plan's (design 0116); any_plan: whatever it holds.
-    One with no `_plan`, an earlier version's, is taken as this plan's."""
+    """The entries of the plan of now: none when the ledger is another plan's (design 0116); any_plan: whatever it
+    holds. One with no `_plan`, an earlier version's, is taken as this plan's."""
     if not LEDGER_JSON.exists():
         return {}  # reading must not create it: an empty ledger used to stop the next install
     data = locked_json(LEDGER_JSON, lambda d: None)
-    return data if any_plan or not _another_plans(data) else {}
+    return data if any_plan else {k: v for k, v in _of_this_plan(data).items() if not _earlier(v)}
 
-def _another_plans(data):
-    title = plan_title()
-    return bool(title) and data.get("_plan", title) != title
+def _earlier(entry):
+    return isinstance(entry, dict) and bool(entry.get("earlier"))
 
 def _of_this_plan(data):
-    """What a write starts from: the ledger, or an empty one when it is another plan's, which remembers how many lines
-    of usage came before."""
+    """What a write starts from: the ledger, or a new one when it is empty or another plan's. A new one remembers how
+    many lines of usage came before, and keeps the agents that still run, marked `earlier`, so that they can be seen
+    and stopped."""
     title = plan_title()
-    if _another_plans(data):
-        data = {"_usage": len(usage_records())}
+    if title and (not data or data.get("_plan", title) != title):
+        running = {k: dict(v, earlier=True) for k, v in data.items()
+                   if not k.startswith("_") and v.get("state") == "running"}
+        data = {"_usage": len(usage_records()), **running}
     return {**data, "_plan": title} if title else data
 
 def ledger_update(jid, **fields):
+    """Writes an entry of this plan: one an earlier plan left under the same id is replaced whole."""
+    _ledger_write(jid, fields, lambda entry: {} if _earlier(entry) else entry)
+
+def ledger_end(jid, **fields):
+    """How an agent that was running ended: an earlier plan's stays marked as its own."""
+    _ledger_write(jid, fields, lambda entry: entry)
+
+def _ledger_write(jid, fields, base):
     def upd(d):
         d = _of_this_plan(d)
-        entry = dict(d.get(jid, {}), **fields, updated=now_hm())
-        return dict(d, **{jid: entry})
+        return dict(d, **{jid: dict(base(d.get(jid, {})), **fields, updated=now_hm())})
     locked_json(LEDGER_JSON, upd)
     ledger_render()
 
@@ -546,8 +555,8 @@ def ledger_render():
         lines.append(" — ".join(parts))
     if not agents:
         lines.append("- (none)")
-    skip = len(usage_records()) if _another_plans(ledger_read(any_plan=True)) else d.get("_usage", 0)
-    records = usage_records()[skip:]
+    records, before = usage_records(), d.get("_usage", 0)
+    records = records[before if before <= len(records) else 0:]  # fewer: the file was started again
     if records:
         lines += ["", "## Usage", ""] + [f"- {r['label']}: {usage_line(r)}" for r in records]
         lines.append("Total: " + usage_line(usage_summary(records)["total"]))
@@ -555,7 +564,7 @@ def ledger_render():
     LEDGER_MD.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 def stop(ids):
-    d, mine = ledger_read(any_plan=True), ledger_read()  # an agent of an earlier plan may still run
+    d = ledger_read(any_plan=True)  # an agent of an earlier plan may still run
     targets = [k for k, v in d.items() if not k.startswith("_") and v.get("state") == "running"
                and (not ids or k in ids)]
     if not targets:
@@ -563,8 +572,7 @@ def stop(ids):
         return
     for jid in targets:
         e = d[jid]
-        if jid in mine:
-            ledger_update(jid, state="stopped", note="stopped on request")
+        ledger_end(jid, state="stopped", note="stopped on request")
         if e.get("pid"):
             compat.kill_tree(e["pid"])
             print(f"{jid}: stopped (pid {e['pid']}).")

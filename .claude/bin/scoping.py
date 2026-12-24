@@ -10,8 +10,8 @@ import compat
 import path_forms
 from core import FILES_TOKEN, ROOT, STATE, TEST_PATH_RE, at_entity, owns, qa_entity, source_files, wps
 
-UNNAMED = ("acceptance: these lines name no file; the files listed are the ones this run wrote, one of which may break "
-           "what the failing test checks")
+UNNAMED = ("acceptance: these lines name no file of a package or of a test zone; the files listed are the ones this "
+           "run wrote, one of which may break what the failing test checks")
 
 
 def dependents(manifest, ids):

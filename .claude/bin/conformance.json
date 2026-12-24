@@ -4874,7 +4874,7 @@
               ],
               "lines": [
                 "acceptance: FAILED test_guard - 1 file breaks the rule",
-                "acceptance: these lines name no file; the files listed are the ones this run wrote, one of which may break what the failing test checks"
+                "acceptance: these lines name no file of a package or of a test zone; the files listed are the ones this run wrote, one of which may break what the failing test checks"
               ]
             },
             "phases": [
