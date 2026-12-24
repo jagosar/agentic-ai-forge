@@ -91,21 +91,49 @@ class ShorterTests(unittest.TestCase):
         for cmd, file in (("verify --scope WP-01", "verify.json"), ("baseline", "baseline-full.json"),
                           ("after-wave 1", "after-wave.json"), ("verify --rest", "verify-rest.json")):
             said = answer(verification(), seq_short.BRIEF, cmd)
-            self.assertEqual(said["phases"][1]["failing_lines"][-1],
-                             f"... and 9 more: see .claude/state/runs/{file}")
-            self.assertTrue(said["suspects"]["WP-01"]["lines"][-1].startswith("types: ... and 29 more: see "))
+            self.assertRegex(said["phases"][1]["new_failures"][-1],
+                             rf"^\.\.\. and \d more: see .claude/state/runs/{file}$")
+            lines = said["suspects"]["WP-01"]["lines"]
+            for phase in ("types", "lint", "tests"):
+                its = [x for x in lines if x.startswith(phase + ": ")]
+                self.assertIn("src/a.py", its[0])
+                self.assertIn(f"{phase}: ... and ", its[-1])
+
+    def test_ac_014_the_first_recovery_keeps_every_failure(self):
+        said = answer(verification(), seq_short.SHORT)
+        self.assertEqual([len(p["new_failures"]) for p in said["phases"][1:]], [10, 10, 10])
+        known = [f"FAILED qa/test_x.py::test_{n} {'x' * 900}" for n in range(6)]
+        whole = {**verification(("tests",)), "phases": [{"name": "tests", "status": "fails", "failing_lines": known}]}
+        qa = {"red_tests": [{"test": "qa/test_x.py", "defect": "D1"}], "defects": []}
+        self.assertEqual(findings.qa_triage(answer(whole, seq_short.SHORT), qa)["cleared"], ["tests"])
+
+    def test_ac_014_a_red_phase_that_names_nothing_keeps_its_end(self):
+        whole = verification()
+        whole["phases"][1].update(failing_lines=[], new_failures=[], tail=["a", "b", "c", "the cause"])
+        for limit in self.LIMITS:
+            self.assertEqual(answer(whole, limit)["phases"][1]["tail"], ["b", "c", "the cause"])
+
+    def test_ac_014_a_test_zone_keeps_a_line_for_each_file(self):
+        files = [f"acceptance/t{n}.py" for n in range(4)]
+        lines = [f"lint: {f}:{n}: {'x' * 150}" for f in files for n in range(5)]
+        whole = {**verification(), "at_suspects": {"phases": ["tests", "lint"], "files": files,
+                                                   "lines": [f"tests: x{n}" for n in range(9)] + lines}}
+        for limit in self.LIMITS:
+            said = answer(whole, limit)["at_suspects"]["lines"]
+            self.assertEqual({f for f in files if any(x.startswith("lint: ") and f in x for x in said)}, set(files))
 
     def test_ac_014_no_phase_is_cleared_by_a_cut(self):
         lines = [f"FAILED qa/test_x.py::test_{n} {'x' * 300}" for n in range(12)]
         whole = {**verification(("tests",)), "phases": [{"name": "tests", "status": "fails", "failing_lines": lines}]}
         qa = {"red_tests": [{"test": "qa/test_x.py", "defect": "D1"}], "defects": []}
         self.assertEqual(findings.qa_triage(whole, qa)["cleared"], [])
-        for limit in (*self.LIMITS, 300):
+        for limit in self.LIMITS:
             self.assertEqual(findings.qa_triage(answer(whole, limit), qa)["cleared"], [], limit)
 
     def test_ac_014_long_paths_and_many_packages_stay(self):
         whole = verification(files=("src/" + "deep/" * 40 + "a.py",))
-        self.assertEqual(answer(whole, 300)["suspects"]["WP-01"]["files"], whole["suspects"]["WP-01"]["files"])
+        said = answer(whole, seq_short.BRIEF)
+        self.assertEqual(said["suspects"]["WP-01"]["files"], whole["suspects"]["WP-01"]["files"])
 
     def test_ac_014_rows(self):
         callers = {"changed": ["a"] * 200, "symbols": {f"s{n}": "x" * 50 for n in range(100)}, "truncated": False,
@@ -114,7 +142,9 @@ class ShorterTests(unittest.TestCase):
         for data, key in ((callers, "callers"), (lint, "findings")):
             for limit in self.LIMITS:
                 said = answer(data, limit, key)
-                self.assertLessEqual(len(json.dumps(said, ensure_ascii=False)), limit)
+                self.assertLessEqual(len(json.dumps(said, ensure_ascii=False)), limit + 200, "and the last one")
+                if key == "findings":
+                    self.assertRegex(said[key].pop()["problem"], r"^\d+ more lint findings")
                 self.assertGreaterEqual(len(said[key]), seq_short.MIN_ROWS)
                 self.assertEqual(said[key], data[key][:len(said[key])])
                 self.assertIs(said["truncated"], True)

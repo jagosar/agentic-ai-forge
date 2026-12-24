@@ -53,6 +53,7 @@ docs/architecture/0121-red-answers.md   maintainer (archive copy), with its row 
 | `seq` prints and ends | `.claude/bin/launch.py:524-546`, `.claude/bin/launch.py:548-549`, `.claude/bin/launch.py:549-568` | the payload has `ok` and each step's `exit_code`; the whole of it is in `runs/seq.json`; 3 when the saved answer is of another call | read |
 | A long line | `.claude/bin/launch.py:512-522`, `.claude/bin/verification.py:613-625` | 24000 characters for the line, 12000 for a verification's JSON | read |
 | What may be shortened | `.claude/bin/verification.py:601-610` | `failing_lines` keep their number: QA's triage clears a phase with fewer than 10, all known | read |
+| Who else reads the lines, on main fb91fb0 | `.claude/workflows/agentic-implement.js:640-660`, `.claude/workflows/agentic-implement.js:1360-1375` | a package's evidence by phase; the side repairs by phase and file | read |
 | Which lists the triage reads | `.claude/workflows/agentic-implement.js:384-387` | `new_failures`, else `failing_lines` | read |
 | The workflow's call | `.claude/workflows/agentic-implement.js:112-138` | a tag only with several commands; any exit of 0, 1 or 3 with no JSON asks for the saved answer, once | read |
 | The simulated gatekeeper | `.claude/bin/test_workflow.mjs:56-88` | keeps each tagged answer; `garbleRecovery` loses the recovery too | read |
@@ -64,7 +65,7 @@ None.
 ## 6. Contracts between modules
 ```python
 # .claude/bin/seq_short.py
-SHORT, BRIEF = 6000, 2500   # characters each long JSON aims at
+SHORT, BRIEF = 9000, 2500   # characters each long JSON aims at
 def shorter(payload, limit):
     """A copy of seq's {"ok", "steps"} whose long answers aim at `limit`. Pure."""
 ```
@@ -72,8 +73,8 @@ def shorter(payload, limit):
 **Exit codes.** `seq` ends with 0 when it printed its line, whatever its steps did, and with 1 for a wrong use, as today. `seq-result --tag N` ends with 0 when it prints the saved answer, and 3 when there is none for that call.
 
 **`seq-result --tag N [--brief]`** prints `shorter(saved, SHORT)`, or with `--brief` `shorter(saved, BRIEF)`, through `bounded_seq`. In each step whose last JSON line is
-- one with `phases`: when it is longer than the limit, without the phases' tails, with a phase that is not red reduced to its name and state, and with each `failing_lines`, `new_failures`, `lines` and `findings` list cut to 5, then 3 entries of 200 characters, then 1 of 120, until it fits, and a last entry `... and N more: see <full>`, after the `<phase>: ` that a package's lines begin by. That entry is no known failure, so QA's triage never clears a phase by a cut list;
-- one with `callers`, or with `findings` at its top (`at-lint`): the first rows that fit, 3 at least, with `truncated` true when any goes, and `changed` and `symbols` empty.
+- one with `phases`: when it is longer than the limit, a phase that is not red keeps only its name and state (with its time limit), and a red one its `new_failures`, else its `failing_lines`, else the last 3 lines of its `tail`. The short form keeps every failure of a phase, cut at 300 and then 160 characters, so the triage decides as with the whole answer. The brief one keeps 5, then 3, then 1, and a last entry `... and N more: see <full>`: it is no known failure, so the triage never clears a phase by a cut list. The `lines` of a package, and those of `qa_suspects` and `at_suspects`, keep the first ones of each phase and one for each file, with an entry `<phase>: ... and N more: see <full>`: the engines choose them by phase and by file;
+- one with `callers`, or with `findings` at its top (`at-lint`): the first rows that fit, 3 at least, with `truncated` true when any goes, and `changed` and `symbols` empty. The workflow reads no `truncated` of `at-lint`: a last finding says how many are missing.
 
 The text before that line goes. Any other step stays as it is: a plan, or the lines of a close, are read whole. `ok`, `cmd`, `exit_code`, `blocking`, and the packages, phases and files of `suspects` never change: with many of them the JSON is longer than the limit, which is an aim.
 
@@ -97,13 +98,13 @@ The repository's own.
   - Scenario: a red verification of two packages with 10 failing lines of 300 characters in each of three phases, 80 callers, and 40 lint findings of the acceptance files.
   - Action: `shorter` with both limits.
   - Expected: each JSON fits its limit (this payload does; 20 packages with long paths do not, and keep them); `ok`, `blocking`, `exit_code` and the suspects' phases and files are those of the whole; a cut list ends with the entry that says how many are missing and where.
-  - Must not: change the payload it gets; shorten a plan or a close; let `qa_triage` clear a phase that it does not clear with the whole answer.
+  - Must not: drop a failure in the short form, or a phase or a file from the lines of an owner; change the payload it gets; shorten a plan or a close; let `qa_triage` clear a phase that it does not clear with the whole answer.
   - Check: `.claude/bin/test_cycle_zzze.py`
   - WP: WP-01
 
 - AC-015 · A red verification that is cut is still red
   - Action: the workflow with a gatekeeper that spoils the answer of the first `verify`, of it and its first recovery, and of all three.
-  - Expected: the first two go to a fix cycle as with the whole answer; the third stops at `verification` with the text of section 6. `garbleFirst` spoils one answer and `garbleRecovery: 1` the first recovery (new in the simulator). The two recovery calls are `seq-result --tag N` and `seq-result --tag N --brief`.
+  - Expected: the first two go to a fix cycle; the third stops at `verification` with the text of section 6. `garbleFirst` spoils one answer and `garbleRecovery: 1` the first recovery (new in the simulator). The two recovery calls are `seq-result --tag N` and `seq-result --tag N --brief`.
   - Must not: ask for the recovery when the call timed out; tag a lone `open-stage`; differ from the fallback engine in any scenario.
   - Check: `node .claude/bin/test_workflow.mjs`, named by `.claude/bin/test_cycle_zzze.py`; the comparison of the two engines.
   - WP: WP-01
@@ -166,6 +167,6 @@ The acceptance file first, red: `seq` in a temporary repository (`test_agentic.R
 ## 11. Risks and open questions
 - The limit for a command that ends well was not measured here: 24000 characters come from design 0058, and longer lines were seen lost there.
 - The field's reply had 2233 characters: the gatekeeper's model also shortened what it saw. It can still do it with a whole answer.
-- With the brief answer a package gets few failing lines, and the entry that names the file with all of them.
+- With the brief answer the triage may not clear a phase, or not find the package of a QA defect, that it would with the whole one: a fix cycle more, never a red taken for green.
 - Not tried in a real run.
 - Rollback: revert the commit.
