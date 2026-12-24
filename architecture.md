@@ -37,7 +37,7 @@ Python 3.9+ standard library and `unittest`; the workflow script in JavaScript.
 .claude/bin/verification.py             WP-01  _print_verify adds the old tests; the classifier shared with --rest
 .claude/bin/core.py                     WP-01  at_entity's zone with the opened files, in entities()
 .claude/bin/stage.py                    WP-01  open_stage(old=), stage_owners, the close forgets the opened files
-.claude/bin/launch.py                   WP-01  pipeline-plan forgets the record
+.claude/bin/launch.py                   WP-01  pipeline-plan and a one-off stage forget the record
 .claude/bin/agentic.py                  WP-01  open-stage acceptance --old; verify --rest
 .claude/bin/installer.py                WP-01  INSTALL_BIN
 .claude/bin/pins_scan.py                WP-01  the message for a short literal
@@ -73,13 +73,13 @@ docs/architecture/0117-old-tests-and-the-rest.md   maintainer (archive copy), wi
 | What verify prints and keeps | `.claude/bin/verification.py:706-727`, `.claude/bin/verification.py:631-636` | the whole JSON goes to `.claude/state/runs/verify.json`, and a trimmed one to the engine | read |
 | Paths in any form | `.claude/bin/path_forms.py:115-137`, `.claude/bin/path_forms.py:52-55`, `.claude/bin/path_forms.py:24-36` | a bare file name stays as it is | read |
 | The files of HEAD | `.claude/bin/pins_scan.py:56-63` | None without git | read |
-| The zones | `.claude/bin/core.py:288-291`, `.claude/bin/core.py:313-322`, `.claude/bin/stage.py:71-76` | the hook reads `entities()` (`.claude/bin/guardrail.py:460-482`, `.claude/bin/guardrail.py:484-504`); `run_files` and the attribution read `at_entity`, which must not change | read |
+| The zones | `.claude/bin/core.py:288-291`, `.claude/bin/core.py:317-326`, `.claude/bin/stage.py:71-76` | the hook reads `entities()` (`.claude/bin/guardrail.py:460-482`, `.claude/bin/guardrail.py:484-504`); `run_files` and the attribution read `at_entity`, which must not change | read |
 | A stage opens and closes | `.claude/bin/stage.py:532-554`, `.claude/bin/stage.py:236-294`, `.claude/bin/stage.py:571-630` | a snapshot at the opening; what changed must be of an owner | read |
-| The repair of old acceptance tests | `.claude/bin/pipeline_repair.py:490-522`, `.claude/workflows/agentic-implement.js:1349-1371` | once per run, only when no package has a defect; `BLOCKER` returns None and the caller stops | read |
+| The repair of old acceptance tests | `.claude/bin/pipeline_repair.py:490-523`, `.claude/workflows/agentic-implement.js:1347-1369` | once per run, only when no package has a defect; `BLOCKER` returns None and the caller stops | read |
 | The end of a failed verification | `.claude/bin/pipeline.py:630-672`, `.claude/bin/pipeline_parts.py:258-265` | no defect: repairs, then the stop; nothing eligible: the run ends with its pending items | read |
 | The kind of a stop | `.claude/bin/run_history.py:32` | it is read from the start of the detail: `NO_OWNER` must stay first | read |
 | The files a close says changed | `.claude/bin/pipeline.py:171-173` | `AT: 1 file(s) changed: a, b`; None when absent | read |
-| Tests that pin what changes | `.claude/bin/test_cycle_y.py:95-103`, `.claude/bin/test_cycle_zf.py:69-90`, `.claude/bin/test_cycle_zzp.py:331-342`, `.claude/bin/test_releases.py:31-44` | the record of a repair of its own zone stays `{"files", "status"}`; so the first does not change; the second compares the message of `pins.literals`, whole; the third lists the versions of `upgrade_notes_old.OLD` and gains 2.12.0; the fourth asks each note to follow its release, from a version on: 2.13.0 is now the last one of the main list before the 2.0 to 2.2 notes | read |
+| Tests that pin what changes | `.claude/bin/test_cycle_y.py:95-103`, `.claude/bin/test_cycle_zf.py:69-90`, `.claude/bin/test_cycle_zzp.py:331-342`, `.claude/bin/test_releases.py:31-44` | the record of a repair of its own zone stays `{"files", "status"}`, so the first does not change; the second compares the message of `pins.literals`, whole; the third lists the versions of `upgrade_notes_old.OLD` and gains 2.12.0; the fourth asks each note to follow its release, from a version on: 2.13.0 is now the last one of the main list before the 2.0 to 2.2 notes | read |
 | Who writes acceptance's line in the ledger | `.claude/bin/verification.py:191-211` | always, whoever calls it | read |
 | Declared old values | `.claude/bin/pins_scan.py:36-38` | at least 3 characters | read |
 
@@ -87,7 +87,7 @@ What must not change: a test in the zones of this plan, or of a package, is attr
 
 ## 5. Data model
 - verify's `at_suspects` gains `old`, the old tests among its `files`; absent when there is none.
-- `.claude/state/old-tests.json`: `{"files": [...]}`, the old tests the open acceptance stage may write. It exists only between `open-stage acceptance --old` and the next `close-stage`, `open-stage` or start of a run (`pipeline-plan`).
+- `.claude/state/old-tests.json`: `{"files": [...]}`, the old tests the open acceptance stage may write. It exists only between `open-stage acceptance --old` and the next `close-stage`, `open-stage`, one-off stage (`run-acceptance`, `run-wave`) or start of a run (`pipeline-plan`).
 - `.claude/state/runs/verify-rest.json`: what `verify --rest` found, whole.
 - The run's result gains `verification_rest`: null, or the phases of `verify --rest`, each `{"name", "status", "failing_lines"}`, with `timed_out` when so.
 - A record of `at_test_repairs` gains `old` when there were old tests and, only then and for any status but `DONE`, `blocker` (null without a report).
@@ -135,7 +135,7 @@ def run_rest(self):  # old_tests_note, then the note of `verify --rest` when the
 
 **Which ones a failure names.** For each phase `tests` or `acceptance` whose status is `regression` or `fails` and that was not cut by time:
 1. the paths of its `failing_lines`, read through `path_forms.whole`;
-2. a bare file name in a failing line, or, when no failing line gave a file and the baseline of the phase had passed, a bare name or a path before `:<line>` in its `tail`. A bare name is a file when one file of the repository has that name; with several, the one whose folder ends the failing lines' package path (`example.com/x/web/pages` names `web/pages/`), if it is only one.
+2. a bare file name in a failing line, or, when no failing line gave an old test and the baseline of the phase had passed, a bare name or a path before `:<line>` in its `tail`. A bare name is a file when one file of the repository has that name; with several, the one whose folder ends the failing lines' package path (`example.com/x/web/pages` names `web/pages/`), if it is only one.
 
 `tail` counts only over a baseline that passed: otherwise it also shows what failed before the run. An acceptance phase has no baseline and no `tail`, so only its failing lines count. A name that could be two files names none. When more than `OLD_TESTS_MAX` are named, the result is {}: so many old tests that fail at once are a broken change, not an outdated value, and the stop's own lines show it.
 
@@ -185,7 +185,7 @@ The repository's own. `core.py` stays loadable by the hook: it imports `old_test
 - AC-016 · The rest of the phases, when the run stops
   - Scenario: types fail with no owner, and tests and acceptance fail too.
   - Action: `agentic.py verify`, `agentic.py verify --rest`; a run in both engines.
-  - Expected: `--rest` runs tests and acceptance, each once, and prints them with the note; the run's detail begins with `NO_OWNER` and ends with that note; `verification_rest` has them; at the fix limit the detail is the note; the kind of the stop is still `no-owner`.
+  - Expected: `--rest` runs tests and acceptance, each once, and prints them with the note; the run's detail begins with `NO_OWNER` and ends with that note, before QA's open defects if there are any; `verification_rest` has them; at the fix limit the detail is the note; the kind of the stop is still `no-owner`.
   - Must not: run after a failed build or a phase cut by time; run when nothing was cut, or when a fix cycle or a repair follows; change `runs/verify.json` or the ledger; hide that the step gave no answer.
   - Check: `.claude/bin/test_cycle_zzza.py`, and the comparison of the two engines.
   - WP: WP-01
@@ -208,7 +208,7 @@ The repository's own. `core.py` stays loadable by the hook: it imports `old_test
 
 #### WP-01 · The old tests and the rest of the phases
 - Wave: 1. Files: section 4. ACs: AC-013 to AC-018.
-- Patterns to mirror: `.claude/bin/scoping.py:84-95`, `.claude/bin/verification.py:781-799`, `.claude/bin/pipeline_repair.py:490-522`.
+- Patterns to mirror: `.claude/bin/scoping.py:84-95`, `.claude/bin/verification.py:781-799`, `.claude/bin/pipeline_repair.py:490-523`.
 - Gotchas:
   - `_suspects` pops `_scan`: the old tests are read from `failing_lines` and `tail`, after it;
   - `verification` and `stage` import each other lazily; the new modules import both inside functions;
@@ -239,7 +239,7 @@ The repository's own. `core.py` stays loadable by the hook: it imports `old_test
                ".claude/commands/implement.md", ".claude/agents/test-author.md", ".claude/bin/test_cycle_zzp.py", ".claude/bin/test_releases.py", ".claude/bin/test_cycle_zf.py", "docs/how-it-works.md", ".claude/bin/upgrade_notes.py", ".claude/bin/upgrade_notes_old.py",
                ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
      "acs": ["AC-013", "AC-014", "AC-015", "AC-016", "AC-017", "AC-018"],
-     "mirror": [".claude/bin/scoping.py:84-95", ".claude/bin/verification.py:781-799", ".claude/bin/pipeline_repair.py:490-522"]}
+     "mirror": [".claude/bin/scoping.py:84-95", ".claude/bin/verification.py:781-799", ".claude/bin/pipeline_repair.py:490-523"]}
   ]
 }
 ```

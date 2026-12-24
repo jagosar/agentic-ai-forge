@@ -166,6 +166,11 @@ class ZoneTests(World):
         repo = self.opened()
         self.assertEqual(repo.run("pipeline-plan").returncode, 0)
         self.assertNotEqual(self.write(repo, OLD), 0, "a new run starts with nothing open")
+        repo = self.opened()
+        fake = repo.dir / "no-cli.txt"
+        fake.write_text("not a program", encoding="utf-8")
+        repo.run("run-acceptance", env={"AGENTIC_CLAUDE": str(fake)})
+        self.assertNotEqual(self.write(repo, OLD), 0, "nor does a one-off stage")
 
     def test_ac_014_nothing_to_open(self):
         repo = self.repo()

@@ -21,8 +21,7 @@ import compat  # noqa: E402  - the operating-system layer, next to this file
 from core import (  # noqa: E402
     ARCH, BASE_TOOLS, ENTRY, NOT_STARTED, READ_ONLY_AGENTS, ROOT, STATE, USAGE, WORKER_MODEL, at_entity, child_env,
     codemap_path, die, docs_entity, entities, ledger_end, ledger_note, ledger_read, ledger_stage, ledger_stopped,
-    ledger_update, load_config, now_hm, qa_entity, sibling, stage_of, status_to_state, usage_records, usage_summary,
-    wps
+    ledger_update, load_config, now_hm, qa_entity, sibling, stage_of, status_to_state, usage_records, usage_summary, wps
 )
 import command_log  # noqa: E402
 from stage import check_stage, snapshot, stage_owners  # noqa: E402
@@ -297,6 +296,7 @@ def run_stage(manifest, label, jobs, expected):
     cfg, spec = load_config(), load_spec()
     require_cli(cfg)
     (STATE / "runs").mkdir(parents=True, exist_ok=True)
+    sibling("old_tests").forget()  # what a repair of a run that died left open (design 0117)
     snapshot(label)
     runs = pipeline_module().threaded([
         (lambda j=j: run_agent(manifest, cfg, spec, j[1], j[0], j[0], j[2], STATE / "runs" / f"{j[0]}.json",
