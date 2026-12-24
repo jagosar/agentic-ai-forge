@@ -3,11 +3,15 @@ what verify says of them; and validate's warning for a scanner that would pass w
 """
 import hashlib
 import re
+from collections import Counter
 
 SECRET_LINE_RE = re.compile(r"^\W*(?:finding|secret|match|raw(?: ?result|v2)?)\W*:", re.I)  # detailed output
-# A JSON key, which stays, or a quoted value, an escaped quote inside it included. The ' of "don't" opens nothing.
-QUOTED_RE = re.compile(r"""\"(?:\\.|[^"\\])*"\s*:|(?<!\w)(["'`])((?:\\.|(?!\1).)+)\1""")
-OPEN_RE = re.compile(QUOTED_RE.pattern + r"""|(?<!\w)["'`].*$""")  # or a value that the length limit of a line cut
+# A JSON key, which stays; or a quoted value, an escaped quote inside it included. The ' of "don't" opens nothing, that
+# of a prefixed literal (b'x') does. The branches of a value exclude each other, or a cut one is read again and again.
+OPENS = r"""(?:(?<!\w)[bBrRuUfF]{1,2}(?=')|(?<!\w)(?=')|(?=["`]))"""
+QUOTED_RE = re.compile(r'''(?P<key>"(?:\\.|[^"\\])*"\s*:)|(?P<pre>''' + OPENS +
+                       r''')(?P<mark>["'`])(?P<value>(?:\\.|(?!(?P=mark))[^\\])+)(?P=mark)''')
+OPEN_RE = re.compile(QUOTED_RE.pattern + r"|(?P<cut>" + OPENS + r"""["'`].*$)""")  # or one a line's length limit cut
 TOKEN_RE = re.compile(r"[\w+/=.-]{20,}")  # a key, a line of a PEM block, a commit
 MASK = "***"
 LABEL_RE = re.compile(r"^\W*(?:rule ?id|rule|detector ?type|issue|severity|line)\W*:", re.I)
@@ -20,10 +24,13 @@ MAX_EXTENSION = 10  # a longer one is the last part of a token with dots, not a 
 MAX_REPEATS = 200  # as many lines as a scan keeps
 ID_CHARS = 8
 MODULE_RE = re.compile(r"(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/[\w.@-]{1,19})+")  # github.com/owner/repo/v4
+PLACE_RE = re.compile(r"([\w./@+-]+):\d")  # services/Dockerfile:12
 NAMED_RE = re.compile(r"^\W*(?:file|location|path|fingerprint)\W*:\s*\S|(?:^|[\s/])\.[A-Za-z][\w.-]*:", re.I)  # .env:12
 MARK_RE = re.compile(r"(?i)\bgitleaks:allow\b|\btrufflehog:ignore\b|\bpragma:\s*(?:allow|white)list\b|\bnosec\b|"
-                     r"\bnosem(?:grep)?\b")
-IGNORE_LISTS = (".gitleaksignore", ".trivyignore", ".semgrepignore", ".secrets.baseline")
+                     r"\bnosem(?:grep)?\b|\b(?:trivy|tfsec):ignore\b|\bcheckov:skip\b|\bnolint:[\w,]*gosec\b|"
+                     r"\bNOSONAR\b|\bnoqa:[\w, ]*\bS\d{3}\b")
+COMMENT_RE = re.compile(r"^(?:#|//|/\*|--|<!--|;|\*|%)")
+IGNORE_LISTS = (".gitleaksignore", ".trivyignore", ".trivyignore.yaml", ".semgrepignore", ".secrets.baseline")
 PROSE = (".md", ".rst", ".adoc")  # they may name a mark
 SETTLE = ("the security phase fails and nobody in this run settled it: fix it or, if it is a false positive, add it to "
           "the scanner's own ignore list")
@@ -63,7 +70,7 @@ def _is_path(text):
         return True
     path = text.replace("\\", "/")
     path = LINE_END_RE.sub("", path.split(":", 1)[-1] if path[1:2] == ":" else path).rstrip(".")
-    path = re.sub(r"^\w+=", "", path)  # file=src/a.py
+    path = re.sub(r"^(?:file|filename|path|location)=", "", path, flags=re.I)
     path = path[2:] if path.startswith("./") else path
     is_file = FINDING_PATH_RE.fullmatch(path.lstrip("/")) and len(path.rsplit(".", 1)[-1]) <= MAX_EXTENSION
     return bool(is_file and not path.startswith("eyJ") or MODULE_RE.fullmatch(path)  # eyJ: a JSON web token
@@ -71,9 +78,10 @@ def _is_path(text):
 
 
 def _mask_quoted(m):
-    if m.group(1):
-        return m.group(0) if _is_path(m.group(2)) else f"{m.group(1)}{MASK}{m.group(1)}"
-    return m.group(0) if m.group(0).endswith(":") else MASK
+    said = m.groupdict()
+    if said["key"] or said["value"] and _is_path(said["value"]):
+        return m.group(0)
+    return f"{said['pre']}{said['mark']}{MASK}{said['mark']}" if said["value"] else MASK
 
 
 def _mask_token(m):
@@ -95,7 +103,10 @@ def masked(lines, cut=False):
 
 def _names_one(line):
     from verification import FINDING_PATH_RE
-    return bool(FINDING_PATH_RE.search(line) or ADVISORY_RE.search(line) or NAMED_RE.search(line))
+    import path_forms
+    if FINDING_PATH_RE.search(line) or ADVISORY_RE.search(line) or NAMED_RE.search(line):
+        return True
+    return any(re.sub(r"^\./", "", m.group(1)) in path_forms.repo_files() for m in PLACE_RE.finditer(line))
 
 
 def failing(lines):
@@ -129,7 +140,7 @@ def _id(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:ID_CHARS]
 
 
-def found(manifest, phases, scans):
+def found(manifest, phases, scans, suspects):
     """{"security": {"item", "ids", "by"}} for verify's output: the pending item of a security phase that blocks, a
     short digest of each finding line, and those of each package. {} when it does not block or gave no answer."""
     from verification import attribute
@@ -141,6 +152,9 @@ def found(manifest, phases, scans):
     for line in lines:
         for wp in attribute(manifest, [line], by_criteria=False):
             by.setdefault(wp, []).append(_id(line))
+    for wp in (w for w, s in suspects.items() if "security" in s["phases"] and w not in by):
+        by[wp] = [_id(f"{wp}: {len(scan)} lines")]  # its lines have no form of a finding: they are still its own
+        lines.append(f"{wp}: {len(scan)} lines")
     shown = [x.strip()[:MAX_CHARS] for x in scan if _names_one(x) or (not new and LABEL_RE.match(x))]
     more = len(shown) - MAX_SHOWN
     problem = SETTLE + ("" if lines else UNNAMED) + (f"; {more} more lines are not shown: run the command by hand"
@@ -151,28 +165,32 @@ def found(manifest, phases, scans):
 
 
 def _in_head(line):
-    """Whether HEAD holds the line: code that moves takes its mark along."""
+    """Whether code of HEAD has that whole line, whatever its indentation: code that moves takes its mark along. Never
+    a line that is only a comment, whose mark is for the next one."""
     import subprocess
 
     from core import ROOT
+    if COMMENT_RE.match(line):
+        return False
     try:
-        return subprocess.run(["git", "grep", "-qF", "-e", line, "HEAD"], cwd=ROOT, capture_output=True).returncode == 0
+        r = subprocess.run(["git", "grep", "-hF", "-e", line, "HEAD", "--", *(f":!*{x}" for x in PROSE)], cwd=ROOT,
+                           capture_output=True)
     except OSError:
         return False
+    return line in (x.strip() for x in r.stdout.decode("utf-8", "replace").splitlines())
 
 
 def silenced(path, old, new):
     """What a change adds to silence a security scanner: a mark, in any file but prose, or an entry of its ignore list.
     Whoever wrote the line is not the judge of its finding."""
-    before = [x.strip() for x in (old or "").splitlines()]
-    added = [x for x in map(str.strip, new.splitlines()) if x and x not in before]
+    before = Counter(x.strip() for x in (old or "").splitlines())
+    added = [x for x in Counter(map(str.strip, new.splitlines())) - before if x]
     if path.rsplit("/", 1)[-1] in IGNORE_LISTS:
         return ["an entry in a security scanner's ignore list"] if added else []
     if path.endswith(PROSE) or len(MARK_RE.findall(new)) <= len(MARK_RE.findall(old or "")):
         return []
-    marks = [x for x in new.splitlines() if MARK_RE.search(x)]
-    moved = all(x.strip() in before or _in_head(x.strip()) for x in marks)
-    return [] if moved else ["a mark that silences a security scanner"]
+    marks = [x for x in added if MARK_RE.search(x)]
+    return [] if all(map(_in_head, marks)) else ["a mark that silences a security scanner"]
 
 
 def blind(command):

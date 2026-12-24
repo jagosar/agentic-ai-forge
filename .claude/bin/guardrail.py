@@ -16,7 +16,7 @@ import compat  # noqa: E402  - the operating-system layer, next to this file
 from core import (  # noqa: E402
     ARCHIVE_DIR, BACKGROUND_REFUSAL, FLOW_COMMAND_RE, GATE_MAX_DENIALS, HOOK_SEEN, HOOK_SEEN_COMMAND_CHARS,
     HOOK_SEEN_MAX_AGE_S, ManifestError, SESSION_SHOWN_CHARS, SESSION_WINDOW_S,
-    PROTECTED_CONFIG_RE, READ_ONLY_AGENTS, ROOT, SECRET_RES, SKIP_MARKER_RE, TEST_PATH_RE, WP_ID_RE, at_entity,
+    READ_ONLY_AGENTS, config_refused, ROOT, SECRET_RES, SKIP_MARKER_RE, TEST_PATH_RE, WP_ID_RE, at_entity,
     codemap_path, entities, flow_hooks, flow_path_refused, ledger_update, load_manifest, locked_json,
     ignored, now_hm, outside_repo_hint, owns, shortcut_problems, sibling_worktree_hint, stage_of, with_claims, wps
 )
@@ -272,9 +272,9 @@ def content_checks(owner_id, ent, rel, abs_path, tool, tinput):
         if len(rx.findall(new)) > len(rx.findall(old or "")):
             block(f"{owner_id}: what you are about to write to {rel} looks like {what}. "
                   "Use a synthetic value or an environment variable; never a real secret.")
-    if PROTECTED_CONFIG_RE.match(Path(rel).name) and abs_path.exists() and not ent.get("config_edit"):
-        block(f"{owner_id}: {rel} is existing quality configuration. A rule is not relaxed to pass "
-              "a check: fix the code. If it really has to change, return the blocked status your schema allows "
+    if config_refused(rel, abs_path.exists()) and not ent.get("config_edit"):
+        block(f"{owner_id}: {rel} is existing quality configuration, or a security scanner's. A rule is not "
+              "relaxed to pass a check: fix the code. If it really has to change, return the blocked status your schema allows "
               "(BLOCKED for an implementer, BLOCKER for the others).")
     if old is None:
         try:

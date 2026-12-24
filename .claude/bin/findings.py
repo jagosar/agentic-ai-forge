@@ -356,8 +356,9 @@ def verification_evidence(verification, wp, plan_wps):
     mine = suspects.get(wp) if isinstance(suspects.get(wp), dict) else {}
     phases = mine.get("phases") or []
     own = [x for x in mine.get("lines") or [] if isinstance(x, str) and x.split(": ", 1)[0] in phases]
-    if not own:
-        return _all_evidence(v)
+    if not own:  # of the phases this defect is about, when they are among the failing ones
+        its = [p for p in v.get("phases") or [] if isinstance(p, dict) and p.get("name") in phases]
+        return _all_evidence({**v, "phases": its} if its else v)
     others = sorted(o for o in suspects if o != wp and o in plan_wps)
     note = f"\nOther failing lines belong to {', '.join(others)}: leave their files alone." if others else ""
     return "\n".join(own)[:EVIDENCE_MAX_CHARS - len(note)] + note

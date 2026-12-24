@@ -7,6 +7,7 @@ Run: python3 -m unittest discover -s .claude/bin -p test_cycle_zzzb.py
 import json
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -15,6 +16,7 @@ BIN = Path(__file__).resolve().parent
 sys.path.insert(0, str(BIN))
 import core  # noqa: E402
 import feedback  # noqa: E402
+import findings  # noqa: E402
 import pipeline_parts  # noqa: E402
 import security_scan  # noqa: E402
 import test_pipeline  # noqa: E402
@@ -88,8 +90,15 @@ class PhaseTests(unittest.TestCase):
                 self.assertIn("***", said)
                 self.assertNotRegex(said, "dozjgN|eyJ|abab")
         for line in (r'"code": "12 password = \"hunter2\"\n13 x"', "src/a.py:3: don't hardcode password 'hunter2'",
-                     "key wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLE2EY"):
+                     "key wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLE2EY",
+                     'src/a.py:3: key = b"hunter2"', "src/a.py:3: key = rb'hunter2'",
+                     "PASSWORD=hunter2Sup3rSecret99.prod",
+                     '"password=hunter2.horse"'):
             self.assertNotRegex(security_scan.masked([line])[0], "hunter2|wJalr")
+        self.assertNotIn("hunter2", security_scan.masked(["word " * 60 + '"R":"hunter2:'], cut=True)[0])
+        started = time.monotonic()
+        security_scan.masked(['"' + r"\n" * 5000, '"' + r"\"" * 5000], cut=True)
+        self.assertLess(time.monotonic() - started, 5, "a cut value is not read again and again")
         self.assertEqual(security_scan.failing(["Location: a/b:x.py:rule:12:4"]), ["Location: a/b:x.py:rule"])
         plain = ["Location: src/deep/module2/some_long_file_name.py:12:4", "GHSA-ab12-cd34-ef56 high in lodash",
                  "Fingerprint: src/client.py:generic-api-key:12", 'File "/repo/src/a.py", line 3',
@@ -132,6 +141,26 @@ class PhaseTests(unittest.TestCase):
                 self.assertFalse(said["ok"], "a new finding")
                 self.assertIn(path, " ".join(said["security"]["item"]["findings"]))
 
+    def test_ac_013_a_path_with_no_label_and_lines_of_no_form(self):
+        repo = self.repo("something failed")
+        repo.write("services/Dockerfile", "x")
+        said = self.verify(repo, "something failed\nservices/Dockerfile:12: generic-api-key")
+        self.assertFalse(said["ok"], "a new finding")
+        phase = {"name": "security", "status": "fails", "exit": 1}
+        said = security_scan.found(MANIFEST, [phase], {"security": ["odd"]}, {"WP-01": {"phases": ["security"]}})
+        self.assertEqual(said["security"]["by"]["WP-01"], said["security"]["ids"])
+
+    def test_ac_013_the_evidence_of_a_finding_is_its_own(self):
+        lines = [f"FAILED src/a.py::test_{n}" for n in range(30)]
+        suspects = {"WP-01": {"phases": ["tests", "security"], "files": ["src/a.py"], "acs": []}}
+        verification.own_lines(MANIFEST, suspects, "tests", lines, True)
+        verification.own_lines(MANIFEST, suspects, "security", ["File: src/a.py"], False)
+        self.assertIn("security: File: src/a.py", suspects["WP-01"]["lines"])
+        both = [{"name": n, "status": "fails", "failing_lines": [f"{n} line"]} for n in ("tests", "security")]
+        red = {"phases": both, "suspects": {"WP-01": {"phases": ["security"]}}}
+        said = findings.verification_evidence(red, "WP-01", {})
+        self.assertEqual(said, "security: security line")
+
     def test_ac_013_whose_each_finding_is(self):
         said = self.verify(self.repo(), finding(path="src/a.py") + finding(path="src/b/x.py", rule="key"))["security"]
         self.assertEqual(set(said["by"]), {"WP-01", "WP-02"})
@@ -164,9 +193,9 @@ class PhaseTests(unittest.TestCase):
         self.assertNotIn("security", self.verify(self.repo(), ""))
         self.assertNotIn("security", self.verify(self.repo(code=127), finding()))
         phase = {"name": "security", "status": "fails", "exit": 1}
-        self.assertTrue(security_scan.found(MANIFEST, [phase], {"security": ["src/a.py:1"]}))
+        self.assertTrue(security_scan.found(MANIFEST, [phase], {"security": ["src/a.py:1"]}, {}))
         for more in ({"exit": 124}, {"timed_out": True}, {"status": "ok"}, {"status": "pre-existing failure"}):
-            said = security_scan.found(MANIFEST, [dict(phase, **more)], {"security": ["src/a.py:1"]})
+            said = security_scan.found(MANIFEST, [dict(phase, **more)], {"security": ["src/a.py:1"]}, {})
             self.assertEqual(said, {}, more)
 
     def test_ac_013_a_quiet_scanner_and_many_findings(self):
@@ -175,11 +204,11 @@ class PhaseTests(unittest.TestCase):
         self.assertIn("names no finding", said["item"]["problem"])
         scan = [f"src/f{i}.py:1: x" for i in range(60)]
         phase = {"name": "security", "status": "fails", "exit": 1}
-        said = security_scan.found(MANIFEST, [phase], {"security": scan})["security"]
+        said = security_scan.found(MANIFEST, [phase], {"security": scan}, {})["security"]
         self.assertEqual((len(said["item"]["findings"]), len(set(said["ids"]))), (20, 60))
         self.assertIn("40 more lines are not shown", said["item"]["problem"])
         long = security_scan.found(MANIFEST, [{"name": "security", "status": "fails"}],
-                                   {"security": ["src/a.py " + "word " * 4000]})
+                                   {"security": ["src/a.py " + "word " * 4000]}, {})
         self.assertLess(len(json.dumps(long)), 1000)
 
 
@@ -221,6 +250,15 @@ class RunTests(unittest.TestCase):
         self.assertEqual(s["agents"].count("implementer:WP-01 (fix)"), 2)
         self.went_on(s, 2)
         self.assertIn("a header's name", s["security"][0]["blocker"])
+
+    def test_ac_014_a_reason_about_the_tests_is_not_said_of_the_finding(self):
+        s = run("a reason about the tests, beside a security finding, blocks the package as before")
+        self.assertEqual(s["agents"].count("implementer:WP-01 (fix)"), 1)
+        self.assertNotIn("blocker", s["security"][0])
+
+    def test_ac_014_a_test_qa_left_red_needs_no_repair(self):
+        s = run("a security finding left behind beside a test QA left red opens the review")
+        self.assertEqual((s["qa_test_repairs"], len(s["security"])), ([], 1))
 
     def test_ac_014_a_reason_is_of_its_own_finding(self):
         s = run("a reason given for a security finding is not said of another one")
@@ -264,7 +302,9 @@ class MarkTests(unittest.TestCase):
 
     def test_ac_015_the_hook_refuses_a_mark(self):
         for mark in ("#gitleaks:allow", "# trufflehog:ignore", "# pragma: allowlist secret", "# nosec B105",
-                     "# nosemgrep: x", "# nosem", "# pragma: whitelist secret"):
+                     "# nosemgrep: x", "# nosem", "# pragma: whitelist secret",
+                     "# noqa: S105", "//nolint:gosec", "// NOSONAR", "# checkov:skip=CKV_AWS_20: x",
+                     "#trivy:ignore:AVD-1"):
             with self.subTest(mark=mark):
                 new = f"KEY = 'a'  {mark}\n"
                 self.assertEqual(core.shortcut_problems("src/a.py", "KEY = 'a'\n", new),
@@ -275,14 +315,17 @@ class MarkTests(unittest.TestCase):
         self.assertEqual(core.shortcut_problems("docs/a.md", "", "use `# nosec`"), [])
         self.assertTrue(core.shortcut_problems(".gitleaksignore", "", "src/a.py:key:3\n"))
         self.assertEqual(core.shortcut_problems(".gitleaksignore", "a\nb\n", "a\n"), [])
-        for name in (".gitleaks.toml", ".bandit"):
-            self.assertRegex(name, core.PROTECTED_CONFIG_RE)
+        self.assertEqual(core.shortcut_problems("src/a.py", "", "import x  # noqa: E402\n"), [])
+        self.assertTrue(core.config_refused("a/.gitleaks.toml", False), "a new one too")
+        self.assertEqual([core.config_refused("ruff.toml", x) for x in (True, False)], [True, False])
         repo = Repo()
         self.addCleanup(repo.cleanup)
-        repo.write("src/old.py", "run(argv)  # nosec B603\n")
+        repo.write("src/old.py", "run(argv)  # nosec B603\n# nosec\n")
         for args in (["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c"]):
             subprocess.run(["git", *args], cwd=repo.dir, check=True, capture_output=True)
         moved = {"file_path": str(repo.dir / "src/a.py"), "content": "x = 1\n    run(argv)  # nosec B603\n"}
+        alone = {"file_path": str(repo.dir / "src/a.py"), "content": "# nosec\nrun(argv)\n"}
+        self.assertNotEqual(repo.hook({"tool_name": "Write", "tool_input": alone}, wp="WP-01"), 0)
         self.assertEqual(repo.hook({"tool_name": "Write", "tool_input": moved}, wp="WP-01"), 0, "code that moves")
         write = {"file_path": str(repo.dir / "src/a.py"), "content": "x = 1  # nosec\n"}
         payload = {"tool_name": "Write", "tool_input": write}

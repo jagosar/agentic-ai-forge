@@ -353,7 +353,6 @@ const guideStepItems = qa => !qa || typeof qa !== 'object' || !Array.isArray(qa.
       kind: 'guide step', problem: `${guide}: ${step}`, claim: `${guide}: ${step}`, fact,
       how_to_check: `follow ${guide}, step ${step}` }] : []
   })
-// pipeline_parts.py's guides_sentence: what QA's full pass is told about the plan's guides.
 const guidesSentence = paths => paths.length ? ' Follow each of these verification guides step by step and report ' +
   `every step in guide_steps, with its evidence: ${paths.join(', ')}.` : ''
 // findings.py's pin helpers: a Standards reflex finding with a line may be pinned by an acceptance test.
@@ -449,7 +448,6 @@ const REFUTE_CONFIDENCE = 0.7
 // verify and baseline run the whole suite: each goes in a gatekeeper call of its own, so it fits in one Bash timeout.
 const WAVE_TAIL = ['verify', 'open-stage review', 'callers']
 const HOOKS_DEAD = 'the guardrail hook is not running in this session: run `agentic.py hooks-check` for the cause, or use /implement fallback'
-// pipeline_parts.RELAUNCH, LOST and BASELINE_ERROR: the same texts (design 0045).
 const RELAUNCH = 'relaunch the run, not a resume (which would replay this answer): with no `start_wave` if it ' +
   'stopped at prepare, baseline or wave 0, else with `start_wave` set to the wave after the last one that closed, ' +
   'and with `only_wps` listing the blocked packages when the others of that wave are done'
@@ -556,7 +554,6 @@ const handOver = (byWp, wpIds, reports) => {
     findings: byWp[wp].map(d => d.fingerprint), blocker: reports[wpIds.indexOf(wp)].blocker })
   return handed
 }
-// pipeline_parts.gate_line, outside_zone_files, only_outside_zone, OUTSIDE_ZONE_PROBLEM: the same rules.
 const OTHER_CLOSE_FAILURES = [
   'git state changed during the stage', 'GUARDRAIL HOOK SAW NO FLOW AGENT', 'CONTENT NOT ALLOWED']
 const closeRefused = out => ['OUTSIDE OWNERSHIP', ...OTHER_CLOSE_FAILURES].some(x => String(out || '').includes(x))
@@ -611,9 +608,10 @@ const noteStuck = (byWp, wpIds, reports, closed) => wpIds.forEach((wp, i) => {
   const rep = reports[i] || {}, blocker = rep.blocker && typeof rep.blocker === 'object' ? rep.blocker : {}
   if (rep.status !== 'BLOCKED' || closed[wp] || ['acceptance', 'flaky'].includes(blocker.in) ||
     !str(blocker.missing).trim()) return
-  const asked = byWp[wp].map(d => d.fix === SECURITY_FIX)  // beside other defects, the answer is on the security one
-  if (asked.some(Boolean)) securityWhy[wp] = [blocker.missing, securityBy(run.verification)[wp] || []]
-  if (asked.every(Boolean) || !asked.some(Boolean)) stuck[wp] = blocker.missing, listStuck(byWp[wp])
+  const asked = byWp[wp].map(d => d.fix === SECURITY_FIX), all = asked.every(Boolean)  // pipeline_parts.about_security
+  const own = asked.some(Boolean) && (all || /^\W*security\b/i.test(blocker.missing))
+  if (own) securityWhy[wp] = [blocker.missing, securityBy(run.verification)[wp] || []]
+  if (!own || all) stuck[wp] = blocker.missing, listStuck(byWp[wp])
   closed[wp] = [], noteSecurity()
 })
 // Fix attempts are counted per work package: a package that used up its attempts is left pending, the others go on.
@@ -669,7 +667,8 @@ const verificationEvidence = (v, wp) => {
   const suspects = (v && v.suspects) || {}, mine = suspects[wp] || {}
   const own = (mine.lines || []).filter(x => typeof x === 'string' && (mine.phases || []).includes(x.split(': ')[0]))
   if (!own.length) {
-    const failing = ((v && v.phases) || []).filter(p => p.status === 'regression' || p.status === 'fails')
+    const all = (v && v.phases) || [], its = all.filter(p => (mine.phases || []).includes(p.name))
+    const failing = (its.length ? its : all).filter(p => p.status === 'regression' || p.status === 'fails')
     return failing.map(p => `${p.name}: ${failingLines(p).join('\n')}`).join('\n').slice(0, 1500)
   }
   const others = Object.keys(suspects).filter(o => o !== wp && isWp(o)).sort()
@@ -678,7 +677,7 @@ const verificationEvidence = (v, wp) => {
 }
 // A verification failure becomes defects of the packages that own what it mentions (agentic.py attributes them).
 const SECURITY_FIX = 'remove the finding from your files; if it is a false positive, change nothing to silence the ' +
-  'scanner: answer BLOCKED, with the rule, the file and the line in `missing`, and a person decides'
+  'scanner: answer BLOCKED, with `missing` beginning by `security:`, then the rule, the file and the line'
 const defectParts = phases => {  // pipeline_parts.defect_parts: security goes on its own (design 0118)
   const rest = phases.filter(p => p !== 'security')
   return [...(rest.length || !phases.length ? [rest] : []), ...(rest.length < phases.length ? [['security']] : [])]
@@ -1464,8 +1463,9 @@ async function failedVerification(v) {
   const named = t.open.map(d => `${d.id} (${typeof d.wp === 'string' ? d.wp : 'no WP'})`).join(', ')
   const note = t.open.length ? `; QA's open defects: ${named}` : ''
   if (!defects.length) {
-    const repaired = await repairQaTests(run.verification) || await repairAtTests(run.verification)
-      || await leaveSecurity(v, t)
+    const before = (((run.verification || {}).security || {}).ids || []).every(x => securityLeft.has(x))
+    const repaired = (before && await leaveSecurity(v, t)) || await repairQaTests(run.verification) ||
+      await repairAtTests(run.verification) || await leaveSecurity(v, t)
     return repaired || { end: stop('verification', verificationStopDetail(run.verification, await runRest() + note)) }
   }
   const eligible = splitByLimit(defects)

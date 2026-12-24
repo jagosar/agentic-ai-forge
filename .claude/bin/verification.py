@@ -515,7 +515,7 @@ def own_lines(manifest, suspects, phase, scan, by_criteria):
                 continue
             mine = entry.setdefault("lines", [])
             text = f"{phase}: {line}"
-            if text not in mine and len(mine) < SUSPECT_MAX_LINES:
+            if text not in mine and sum(x.startswith(f"{phase}: ") for x in mine) < SUSPECT_MAX_LINES:
                 mine.append(text)
 
 # A failure the environment caused, not the code (design 0045): a busy or locked file, no permission.
@@ -723,7 +723,7 @@ def _print_verify(manifest, phases, scoped, tests, acceptance, head=False):
                    "timed_out": [p["name"] for p in phases if p.get("timed_out")],
                    "flaky": [{"phase": p["name"], "tests": p["flaky"]} for p in phases if p.get("flaky")],
                    "phases": phases, **({"acceptance": "next"} if head else {}), **unrun,
-                   **security_scan.found(manifest, phases, scans)}, "verify.json")
+                   **security_scan.found(manifest, phases, scans, suspects)}, "verify.json")
     sys.exit(0 if ok else 3)
 
 

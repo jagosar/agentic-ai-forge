@@ -14,7 +14,7 @@ from pipeline_parts import (
     CALLERS_PROMPT, CALLERS_TRUNCATED, callers_of, close_refused, concern_ids, concern_verdicts, concerns_prompt,
     diffs_read, failure_path_item, group_suffix, merge_reviews, review_calls, review_groups, side_findings,
     AXES, AXIS_NAMES, LOST, RE_REVIEW_SCHEMA, REVIEW_SOURCES, WAVE_TAIL, VERIFY_HEAD, VERIFY_TAIL, repairable,
-    brief, compact, changed_tests, old_tests_note, NO_REST, SECURITY_FIX,
+    brief, compact, changed_tests, old_tests_note, NO_REST, SECURITY_FIX, about_security,
     lines_json, pending_key, render, qa_texts, NOT_VERIFIED_WHOLE,
     DONE_STATUSES, handed_over, repaired_item, still_open, stuck_fixes, tests_blocked,
 )
@@ -387,11 +387,11 @@ class RepairMixin:
         again, a person gets their findings with the reason, and the run goes on. Returns their ids."""
         stuck = stuck_fixes(wp_ids, reports, closed)
         by = ((self.run["verification"] or {}).get("security") or {}).get("by") or {}
-        for wp, why in stuck.items():  # design 0118: beside other defects, its answer is on the security one only
-            asked = [d.get("fix") == SECURITY_FIX for d in by_wp[wp]]
-            if any(asked):
+        for wp, why in stuck.items():  # design 0118: one that is only on the security finding leaves the rest open
+            security = about_security(by_wp[wp], why)
+            if security:
                 self.security_why[wp] = (why, set(by.get(wp) or []))
-            if all(asked) or not any(asked):
+            if not security or all(d.get("fix") == SECURITY_FIX for d in by_wp[wp]):
                 self.stuck[wp] = why
         self.list_stuck([d for wp in stuck if wp in self.stuck for d in by_wp[wp]])
         if stuck:
