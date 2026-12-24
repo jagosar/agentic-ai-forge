@@ -34,6 +34,7 @@ Python 3.9+ standard library and `unittest`; the workflow script in JavaScript.
 ```
 .claude/bin/old_tests.py                WP-01  new: which old tests a failure names; which are open for the test-author
 .claude/bin/verify_rest.py              WP-01  new: verify --rest
+.claude/bin/path_forms.py               WP-01  whole: the root as given and as it really is
 .claude/bin/verification.py             WP-01  _print_verify adds the old tests; the classifier shared with --rest
 .claude/bin/core.py                     WP-01  at_entity's zone with the opened files, in entities()
 .claude/bin/stage.py                    WP-01  open_stage(old=), stage_owners, the close forgets the opened files
@@ -71,7 +72,7 @@ docs/architecture/0117-old-tests-and-the-rest.md   maintainer (archive copy), wi
 | A phase against the baseline | `.claude/bin/verification.py:667-676`, `.claude/bin/verification.py:731-756` | `classify` retries a flaky failure and sets `status`; `baseline_passed`, `new_failures` | read |
 | Who answers for a failure | `.claude/bin/verification.py:759-779`, `.claude/bin/verification.py:782-800`, `.claude/bin/scoping.py:84-95` | `_suspects` pops `_scan` and leaves `failing_lines`; the guess of design 0116 only when nobody is named | read |
 | What verify prints and keeps | `.claude/bin/verification.py:706-728`, `.claude/bin/verification.py:631-636` | the whole JSON goes to `.claude/state/runs/verify.json`, and a trimmed one to the engine | read |
-| Paths in any form | `.claude/bin/path_forms.py:115-137`, `.claude/bin/path_forms.py:52-55`, `.claude/bin/path_forms.py:24-36` | a bare file name stays as it is | read |
+| Paths in any form | `.claude/bin/path_forms.py:115-139`, `.claude/bin/path_forms.py:52-55`, `.claude/bin/path_forms.py:24-36` | a bare file name stays as it is | read |
 | The files of HEAD | `.claude/bin/pins_scan.py:56-63` | None without git | read |
 | The zones | `.claude/bin/core.py:288-291`, `.claude/bin/core.py:317-326`, `.claude/bin/stage.py:71-76` | the hook reads `entities()` (`.claude/bin/guardrail.py:460-482`, `.claude/bin/guardrail.py:484-504`); `run_files` and the attribution read `at_entity`, which must not change | read |
 | A stage opens and closes | `.claude/bin/stage.py:532-554`, `.claude/bin/stage.py:236-294`, `.claude/bin/stage.py:571-630` | a snapshot at the opening; what changed must be of an owner | read |
@@ -138,6 +139,8 @@ def run_rest(self):  # old_tests_note, then the note of `verify --rest` when the
 **Which ones a failure names.** For each phase `tests` or `acceptance` whose status is `regression` or `fails` and that was not cut by time, over every line that was read of it (`_scan`, before `_suspects` takes it; `failing_lines` keeps ten):
 1. the paths of its failing lines, read through `path_forms.whole`, and their bare file names;
 2. when they give no old test, the positions of its other lines: a bare name or a path before `:<line>`, or Python's `File "<path>", line <n>`; never of a line that says "warning". For `tests` only with a baseline: without one the lines may show what failed before the run. With a baseline that failed, `_classify` has left only the new failures there.
+
+`path_forms.whole` removes the root as the session names it and as it resolves: behind a symbolic link, or a short name of Windows, a tool prints the real folder.
 
 A bare name is a file when one file of the repository has that name; with several, the one whose folder ends the failing lines' package path (`example.com/x/web/pages` names `web/pages/`), if it is only one. A name that could be two files names none. When more than `OLD_TESTS_MAX` are named, the result is {}: so many old tests that fail at once are a broken change, not an outdated value, and the stop's own lines show it.
 
@@ -234,7 +237,7 @@ The repository's own. `core.py` stays loadable by the hook: it imports `old_test
     {"file": "bench/test_bench.py", "reason": "it reads the version from plugin.json, whatever it is"}]},
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
-     "files": [".claude/bin/old_tests.py", ".claude/bin/verify_rest.py", ".claude/bin/verification.py", ".claude/bin/core.py",
+     "files": [".claude/bin/old_tests.py", ".claude/bin/path_forms.py", ".claude/bin/verify_rest.py", ".claude/bin/verification.py", ".claude/bin/core.py",
                ".claude/bin/stage.py", ".claude/bin/launch.py", ".claude/bin/agentic.py", ".claude/bin/installer.py", ".claude/bin/pins_scan.py",
                ".claude/bin/pipeline.py", ".claude/bin/pipeline_parts.py", ".claude/bin/pipeline_repair.py", ".claude/bin/feedback.py",
                ".claude/workflows/agentic-implement.js", ".claude/workflows/pipeline-spec.json", ".claude/commands/architect.md",

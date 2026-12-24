@@ -128,6 +128,18 @@ class NamedTests(World):
         self.assertEqual(self.verify(repo)["at_suspects"]["old"], [OLD])
         self.assertEqual(self.named(f"{OLD}:12: DeprecationWarning: x\nFAILED something"), {})
 
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege there; the trace test covers it")
+    def test_ac_013_a_root_behind_a_link(self):
+        repo = self.repo()
+        link = repo.dir.with_name(repo.dir.name + "-link")
+        link.symlink_to(repo.dir)
+        self.addCleanup(link.unlink)
+        env = {"CLAUDE_PROJECT_DIR": str(link)}
+        repo.run("baseline", env=env)
+        real = f"{repo.dir.resolve().as_posix()}/{OLD}"
+        self.says(repo, tests=f'FAIL: test_count\n  File "{real}", line 12, in test_count')
+        self.assertEqual(json.loads(repo.run("verify", env=env).stdout)["at_suspects"].get("old"), [OLD])
+
     def test_ac_013_a_report_whose_cases_give_only_a_position(self):
         manifest = json.loads(json.dumps(MANIFEST))
         manifest["acceptance"]["command"] = f"{PY} acc.py"
