@@ -181,10 +181,10 @@ class FixWaveTests(BuildCase):
             with self.subTest(first=first):
                 self.repo.write(".claude/state/build.json", json.dumps(dict(self.record(), over="# A")))
                 self.py("import command_log\ncommand_log.reset()")
-                self.py(f"import stage\nstage.note_owners({first!r})")
+                self.py(f"import stage\nstage.note_opening({first!r})")
                 self.assertEqual(self.record()["over"], over)
                 self.repo.write(".claude/state/build.json", json.dumps(dict(self.record(), over="# A")))
-                self.py("import stage\nstage.note_owners('1')")  # its fix wave
+                self.py("import stage\nstage.note_opening('1')")  # its fix wave
                 self.assertEqual(self.record()["over"], "# A")
 
     def test_ac_013_a_relaunch_from_the_verification_builds_in_its_fix_wave(self):
@@ -241,37 +241,60 @@ class SeenOutputTests(NotDeclaredTests):
         self.refused()
 
 
-class PutBackTests(BuildCase):
-    FILES = ("gen/api.py", "gen/old.py", "gen/new.py", "src/c.py")
+class WrittenTests(BuildCase):
+    """What the build changes in the files of the package that owns it, in a stage of others."""
 
-    def setUp(self):
-        super().setUp()
-        os.chmod(self.repo.dir / "gen/old.py", 0o755)
+    def close(self, code=0):
+        r = self.repo.run("close-stage", "1", "WP-01=done", "WP-02=done")
+        self.assertEqual(r.returncode, code, r.stdout + r.stderr)
+        return r.stdout
 
-    def look(self):
-        paths = {f: self.repo.dir / f for f in self.FILES}
-        return {f: (p.read_bytes(), p.stat().st_mtime_ns, p.stat().st_mode) if p.exists() else None
-                for f, p in paths.items()}
-
-    def test_ac_014_the_builders_files_are_as_they_were(self):
+    def test_ac_014_the_close_takes_it_for_the_builds(self):
         for word, code in (("gen", 0), ("gen fail", 3)):
             with self.subTest(mode=word):
                 self.fix_wave(f"{word!r}\n")
-                before = self.look()
                 self.mode(word)
                 self.acceptance(code)
-                self.assertEqual(self.look(), before)
-                r = self.repo.run("close-stage", "1", "WP-01=done", "WP-02=done")
-                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn(word, (self.repo.dir / "gen/api.py").read_text(encoding="utf-8"))
+                self.assertFalse((self.repo.dir / "gen/old.py").exists())
+                self.close()
         self.assertEqual(self.builds(), 2)
 
-    def test_ac_014_a_build_out_of_time_leaves_them_too(self):
-        self.fix_wave()
-        before = self.look()
+    def test_ac_014_a_build_out_of_time_too(self):
         self.repo.write(".claude/agentic.json", json.dumps({"command_timeout_s": 2}))
+        self.fix_wave()
         self.mode("hang")
         self.assertIn("exit 124", self.acceptance(3))
-        self.assertEqual(self.look(), before)
+        self.close()
+
+    def test_ac_014_what_anybody_else_writes_there_is_reported(self):
+        self.fix_wave()
+        self.mode("gen")
+        self.acceptance(0)
+        self.repo.write("gen/api.py", "not the build")
+        self.repo.write("src/c.py", "nor this")
+        out = self.close(3)
+        said = out[out.index("OUTSIDE OWNERSHIP"):]
+        self.assertIn("gen/api.py", said)
+        self.assertIn("src/c.py", said)
+        self.assertNotIn("gen/new.py", said)
+        self.assertEqual((self.repo.dir / "gen/api.py").read_text(encoding="utf-8"), "not the build")
+
+    def test_ac_014_a_new_stage_starts_from_what_is_there(self):
+        self.fix_wave()
+        self.mode("gen")
+        self.acceptance(0)
+        self.close()
+        self.assertTrue(self.record()["written"])
+        self.py("import stage\nstage.snapshot('2')")  # what run-wave calls
+        self.assertEqual(self.record()["written"], {})
+
+    def test_ac_014_another_packages_file_written_again_alike_is_no_change(self):
+        self.fix_wave()
+        self.mode("same")
+        self.acceptance(0)
+        self.acceptance(0)
+        self.assertEqual(self.builds(), 1)
 
     def test_ac_014_a_stage_without_the_builder_after_its_wave(self):
         self.wave("2", "WP-03")
@@ -288,61 +311,10 @@ class PutBackTests(BuildCase):
         r = self.repo.run("close-stage", "acceptance", "AT=done")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def test_ac_014_what_a_stopped_build_left_is_put_back_by_the_next(self):
-        self.fix_wave()
-        before = self.look()
-        self.mode("gen")
-        code = ("import build_output as b, core, os\nfrom unittest import mock\nm = core.load_manifest()\n"
-                "with mock.patch.object(type(b.ROOT), 'unlink', side_effect=PermissionError):\n    r = b.build(m, 60)\n"
-                "print(r['code'], r['tail'][-1])")
-        self.assertIn("1 the files of the package that builds the output could not be put back", self.py(code).stdout)
-        after = self.look()
-        self.assertEqual((after["gen/api.py"], after["gen/old.py"]), (before["gen/api.py"], before["gen/old.py"]),
-                         "one file that cannot go does not stop the others")
-        self.assertIsNotNone(after["gen/new.py"])
-        self.acceptance(0)
-        self.assertEqual(self.look(), before)
-
-    def test_ac_014_what_a_person_wrote_since_is_theirs(self):
-        self.fix_wave()
-        self.mode("gen")
-        stopped = ("import build_output as b, core\nfrom unittest import mock\n"
-                   "with mock.patch.object(b, '_restore', side_effect=PermissionError):\n"
-                   "    b.build(core.load_manifest(), 60)")
-        self.py(stopped)
-        self.repo.write("gen/api.py", "a person's repair")
-        self.mode("")
-        self.acceptance(0)
-        self.assertEqual((self.repo.dir / "gen/api.py").read_text(encoding="utf-8"), "a person's repair")
-        self.assertTrue((self.repo.dir / "gen/old.py").exists(), "nobody touched this one: it is put back")
-        self.assertFalse((self.repo.dir / "gen/new.py").exists())
-
-    def test_ac_014_another_packages_file_written_again_alike_is_no_change(self):
-        self.fix_wave()
-        self.mode("same")
-        self.acceptance(0)
-        self.acceptance(0)
-        self.assertEqual(self.builds(), 1)
-
-    def test_ac_014_a_builder_that_started_meanwhile_keeps_its_work(self):
-        self.fix_wave()
-        code = ("import build_output as b, core, pathlib\nm = core.load_manifest()\nbefore = b._builders_files(m)\n"
-                "b.stage_opened(m, '2', ['WP-03'])\n"
-                "pathlib.Path('src/c.py').write_text('mine')\nb._put_back(m, before)\n"
-                "print(sorted(before), pathlib.Path('src/c.py').read_text())")
-        self.assertEqual(self.py(code).stdout.strip(), "['gen/api.py', 'gen/old.py', 'src/c.py'] mine")
-
-    def test_ac_014_every_way_to_open_a_stage_says_who_may_write(self):
-        self.fix_wave()
-        self.assertEqual(self.record()["open"], ["WP-01", "WP-02"])
-        self.py("import stage\nstage.snapshot('2')")  # what run-wave calls
-        self.assertEqual(self.record()["open"], ["WP-03"])
-
     def test_ac_014_a_record_that_cannot_be_written_goes(self):
         self.fix_wave()
         code = ("import build_output as b, core\nfrom unittest import mock\nm = core.load_manifest()\n"
-                "with mock.patch.object(b, 'locked_json', side_effect=OSError):\n"
-                "    b.stage_opened(m, '2', ['WP-03'])\n"
+                "with mock.patch.object(b, 'locked_json', side_effect=OSError):\n    b.stage_opened(m, '2')\n"
                 "print(b.RECORD.exists())")
         self.assertEqual(self.py(code).stdout.strip(), "False")
 
@@ -402,17 +374,19 @@ class BadBuildTests(BuildCase):
         self.mode("none")
         out = self.acceptance(3)
         self.assertIn("the build passed and left no output in out/", out)
-        self.assertIn("STALE BUILD: no build output in out/", out)
+        self.assertIn("STALE BUILD: the last build of out/ by the flow did not end well", out)
         self.assertEqual(self.calls("acc"), [])
         self.repo.write("out/.gitkeep", "")
-        os.utime(self.repo.dir / "out/.gitkeep", (500, 500))
         self.assertIn("the build passed and left no output in out/", self.acceptance(3))
 
     def test_ac_015_a_folder_that_vanishes_is_no_crash(self):
-        code = ("import pathlib, stage\nfrom unittest import mock\n"
-                "with mock.patch.object(type(stage.ROOT), 'rglob', side_effect=FileNotFoundError):\n"
-                "    print(stage.newest_file(['out/']))")
-        self.assertEqual(self.py(code).stdout.strip(), "None")
+        code = ("import os, pathlib, stage\nfrom unittest import mock\n"
+                "real = os.scandir\n"
+                "def scan(path):\n    if str(path).endswith('assets'):\n        raise FileNotFoundError\n"
+                "    return real(path)\n"
+                "with mock.patch.object(os, 'scandir', scan):\n    print(stage.newest_file(['out/'])[1])")
+        self.repo.write("out/assets/x.js", "x")
+        self.assertEqual(self.py(code).stdout.strip(), "out/app.js", "the rest of the folder still counts")
 
     def test_ac_015_someone_elses_later_build_counts(self):
         self.fix_wave()

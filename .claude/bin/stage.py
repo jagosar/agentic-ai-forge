@@ -95,19 +95,19 @@ def git_tree():
     except (subprocess.CalledProcessError, FileNotFoundError, OSError):
         return None
 
-def note_owners(label):
-    """Who may write in the stage that opens, for the builds of the flow (design 0114): `run-wave` opens one too."""
+def note_opening(label):
+    """Tells the builds of the flow that a stage opens (design 0114): `run-wave` opens one too."""
     try:
         manifest = load_manifest()
     except ManifestError:
         return
     if (manifest.get("acceptance") or {}).get("build"):
         import build_output  # here, not above: the hook loads this module
-        build_output.stage_opened(manifest, label, [o["id"] for o in stage_owners(manifest, label)])
+        build_output.stage_opened(manifest, label)
 
 def snapshot(label):
     STATE.mkdir(parents=True, exist_ok=True)
-    note_owners(label)
+    note_opening(label)
     (STATE / f"snapshot-{label}.json").write_text(json.dumps(digest()), encoding="utf-8")
     tree = git_tree()
     if tree:  # what a fix attempt changed is later diffed against this
@@ -221,6 +221,13 @@ def is_build_output(rel):
     except OSError:
         return False
 
+def built_files():
+    """What the builds of the flow left in the files of the package that owns the build, by path (design 0114)."""
+    if not (STATE / "build.json").exists():
+        return {}
+    import build_output
+    return build_output.written()
+
 def check_stage(manifest, label):
     snap_file = STATE / f"snapshot-{label}.json"
     if not snap_file.exists():
@@ -236,6 +243,7 @@ def check_stage(manifest, label):
     report = {o["id"]: [] for o in owners}
     violations, owned = [], []
     nobodys = ("architecture.md", codemap_path(manifest))
+    built = built_files()
     for path in changed:
         owner = next((o for o in owners if any(owns(f, path) for f in o["files"])), None)
         # Nobody writes the plan, the flow, the decision archive or the code map, even inside a zone that covers them.
@@ -244,7 +252,7 @@ def check_stage(manifest, label):
         if owner:
             report[owner["id"]].append(path)
             owned.append((path, owner))
-        else:
+        elif path not in built or built[path] != after.get(path):
             violations.append(path)
     remember_tests([path for path, _ in owned])
     for oid, files in report.items():
@@ -389,19 +397,12 @@ FLOW_BUILDS = "`agentic.py acceptance` builds it"  # design 0114: the end of a s
 def newest_file(entries):
     """(mtime, relative path) of the newest file under those entries (a folder ends in /), or None."""
     found = []
-    for entry in (e for e in entries if isinstance(e, str)):
-        path = ROOT / entry
+    for f in (f for entry in entries for f in path_forms.files_under(entry)):
         try:
-            files = [f for f in path.rglob("*") if ".git" not in f.relative_to(path).parts] if entry.endswith("/") \
-                else [path]
-        except OSError:  # a folder a build deleted while it was walked: nothing is known of it
+            if f.is_file():
+                found.append((f.stat().st_mtime, f.relative_to(ROOT).as_posix()))
+        except OSError:
             continue
-        for f in files:
-            try:
-                if f.is_file():
-                    found.append((f.stat().st_mtime, f.relative_to(ROOT).as_posix()))
-            except OSError:
-                continue
     return max(found) if found else None
 
 def last_build(manifest):

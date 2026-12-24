@@ -1,23 +1,21 @@
 """The build of the output acceptance reads (design 0114, issue 333). Once the wave of the package that builds it has
-closed, `agentic.py acceptance` builds a stale output itself: one package at a time, and the builder's files go back to
-what they were, since no other package may change them. Imported inside functions: the hook loads stage and command_log.
+closed, `agentic.py acceptance` builds a stale output itself, one package at a time. What the build writes in its
+builder's files is recorded, and the close of a stage takes it for the build's while nobody changed it. Imported inside
+functions: the hook loads stage and command_log.
 """
-import base64
 import contextlib
 import hashlib
-import json
-import os
 import time
 
 import compat
 from core import ROOT, STATE, at_entity, locked_json, owns, qa_entity, wps
+from path_forms import files_under
 
 RECORD = STATE / "build.json"
 LOCK = STATE / "build.lock"
-ORIGINALS = STATE / "build-originals.json"  # the builder's files that a build could not put back
+PLACEHOLDERS = (".gitkeep", ".keep", ".gitignore")  # they keep a folder in git: no output
 PROBE_S = 0.5  # two callers that only look whether a build runs hold the lock for an instant each
 NO_OUTPUT = "the build passed and left no output in"
-NOT_PUT_BACK = "the files of the package that builds the output could not be put back as they were"
 
 
 def _declared(manifest):
@@ -33,20 +31,13 @@ def _builder(manifest):
 
 
 def _files(entries):
-    """The files under those entries (a folder ends in /), without .git's; none for what cannot be listed."""
-    found = []
-    for path, folder in ((ROOT / e, e.endswith("/")) for e in entries if isinstance(e, str)):
-        try:
-            listed = path.rglob("*") if folder else [path]
-            found += [f for f in listed if ".git" not in f.relative_to(path).parts and f.is_file()]
-        except OSError:
-            continue
-    return found
+    """The files under those entries (a folder ends in /), without .git's."""
+    return [f for entry in entries for f in files_under(entry)]
 
 
 def _built(outputs):
-    """The files of the outputs that a build left: not a .gitkeep."""
-    return [f for f in _files(outputs) if not f.name.startswith(".")]
+    """The files of the outputs that a build left."""
+    return [f for f in _files(outputs) if f.name not in PLACEHOLDERS]
 
 
 def signature(manifest):
@@ -76,24 +67,24 @@ def _record():
 
 
 def _write(**fields):
-    """Merges the fields into the record. One that cannot be written is deleted: an old one would name the owners of
-    another stage, and with none the flow does not build."""
+    """Merges the fields into the record. One that cannot be written is deleted: an old one would
+    tell of another stage, and with none the flow does not build."""
     try:
         locked_json(RECORD, lambda d: {**(d if isinstance(d, dict) else {}), **fields})
     except OSError:
         RECORD.unlink(missing_ok=True)
 
 
-def stage_opened(manifest, label, owners):
-    """Who may write now. The first wave a run opens says where it starts: at the builder's wave or before it, a
-    relaunch of the same plan too, the output waits for the builder again. Not a fix wave: a verification of this run
-    came before it, and it is the first wave of a relaunch from the verification."""
+def stage_opened(manifest, label):
+    """What earlier builds wrote is part of the new stage's start. The first wave a run opens says where the run
+    starts: at the builder's wave or before it, a relaunch of the same plan too, the output waits for the builder
+    again. Not a fix wave: a verification of this run came before it, and it is the first wave of a relaunch from the
+    verification."""
     import command_log
-    fields, run = {"open": sorted(owners)}, command_log.run_id()
+    fields, run = {"written": {}}, command_log.run_id()
     if label.isdigit() and _record().get("run", "") != run:
         first = int(label) <= ((_builder(manifest) or {}).get("wave") or 0) and not command_log.verified()
         fields.update(run=run, **({"over": None} if first else {}))
-    ORIGINALS.unlink(missing_ok=True)  # what the builder's files were in an earlier stage is no longer so
     _write(**fields)
 
 
@@ -150,9 +141,9 @@ def may_build(manifest):
     build, data = _declared(manifest), _record()
     if not build or not _builder(manifest) or not (manifest.get("verify") or {}).get("build"):
         return False
-    if not _over(data) or not isinstance(data.get("open"), list) or not (_last(data) or _built(build["outputs"])):
+    if not _over(data) or not (_last(data) or _built(build["outputs"])):
         return False
-    return not [f for f in _seen_by_git() if not f.rsplit("/", 1)[-1].startswith(".")
+    return not [f for f in _seen_by_git() if f.rsplit("/", 1)[-1] not in PLACEHOLDERS
                 and any(owns(o, f) for o in build["outputs"])]
 
 
@@ -183,16 +174,16 @@ def verdict(manifest):
     last = _last(data)
     if not build or not last or not _over(data):
         return None
-    if last.get("ended") is None:
-        return "failed"
     times = []
     for path in _built(build["outputs"]):
         with contextlib.suppress(OSError):
             times.append(path.stat().st_mtime)
-    if not times or max(times) > last["ended"]:
+    if last.get("ended") is not None and times and max(times) > last["ended"]:
         return None
     if not last.get("ok"):
         return "failed"
+    if not times:
+        return None
     for path in _sources(build).values():
         with contextlib.suppress(OSError):
             if path.stat().st_mtime > last["ended"]:
@@ -217,97 +208,35 @@ def turn(seconds):
 
 
 def _builders_files(manifest):
-    """{path: (bytes, mtime_ns, mode)} of the files git sees that the builder owns, without the outputs and the links;
-    None when the builder is among the open stage's owners: it may be writing them, and they are its own to change."""
-    build, builder = _declared(manifest), _builder(manifest)
-    if builder["id"] in _record().get("open", []):
-        return None
-    found = {}
-    for rel in _seen_by_git():
-        path = ROOT / rel
-        if any(owns(f, rel) for f in builder["files"]) and not any(owns(o, rel) for o in build["outputs"]) \
-                and path.is_file() and not path.is_symlink():
-            stat = path.stat()
-            found[rel] = (path.read_bytes(), stat.st_mtime_ns, stat.st_mode & 0o7777)
-    return found
+    """{path: hash}, as the stages' check hashes them, of the files git sees that the builder owns."""
+    import stage
+    builder = _builder(manifest)
+    return {rel: sha for rel, sha in stage.digest().items() if any(owns(f, rel) for f in builder["files"])}
 
 
-def _hash(files, rel):
-    return hashlib.sha256(files[rel][0]).hexdigest() if rel in files else None
-
-
-def _restore(rel, original):
-    """Leaves one file as it was, its time too: a new one would make it newer than the output. None: it was
-    not there."""
-    path = ROOT / rel
-    if original is None:
-        path.unlink(missing_ok=True)
-        return
-    content, mtime, mode = original
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(content)
-    os.chmod(path, mode)
-    os.utime(path, ns=(mtime, mtime))
-
-
-def _put_back(manifest, before):
-    """Leaves those files as `before` says. Tries every one; those that cannot be written now are kept with what the
-    build left in them, for the next build of the stage, and their paths returned."""
-    now, pending = _builders_files(manifest), {}
-    if now is None:  # its stage opened while this built, for an agent that was already stopped
-        return []
-    for rel in sorted(now.keys() | before.keys()):
-        original = before.get(rel)
-        if now.get(rel) == original:
-            continue
-        try:
-            _restore(rel, original)
-        except OSError:
-            content = original and [base64.b64encode(original[0]).decode("ascii"), *original[1:]]
-            pending[rel] = {"original": content, "left": _hash(now, rel)}
-    with contextlib.suppress(OSError):
-        ORIGINALS.write_text(json.dumps(pending), encoding="utf-8") if pending else ORIGINALS.unlink(missing_ok=True)
-    return sorted(pending)
-
-
-def _originals(manifest):
-    """The builder's files to put back after a build: as they are, but one that an earlier build of the stage left
-    changed and nobody has touched since, which is as it was before that build. None when the builder may be writing."""
-    before = _builders_files(manifest)
-    if before is None or not ORIGINALS.exists():
-        return before
-    try:
-        pending = json.loads(ORIGINALS.read_text(encoding="utf-8"))
-        for rel, kept in pending.items():
-            if _hash(before, rel) != kept["left"]:
-                continue  # somebody worked on it since: it is theirs
-            before.pop(rel, None)
-            if kept["original"]:
-                content, mtime, mode = kept["original"]
-                before[rel] = (base64.b64decode(content), mtime, mode)
-    except (OSError, ValueError, TypeError, KeyError, AttributeError):
-        pass  # unreadable: the files stay as they are, and the close of the wave names them
-    return before
+def written():
+    """{path: hash, None for a deleted one} of what the flow's builds changed in the builder's files since the last
+    stage opened: the close of a stage takes such a file for the build's while it holds just that."""
+    found = _record().get("written")
+    return found if isinstance(found, dict) else {}
 
 
 def build(manifest, seconds):
-    """Runs verify.build for real, inside the caller's `turn`, and puts the builder's files back. Returns run_logged's
-    result; code 1 when they could not be put back or there is no output after it."""
+    """Runs verify.build for real, inside the caller's `turn`, and records what it changed in the builder's files, also
+    when it fails. Returns run_logged's result; code 1 when it leaves no output."""
     import command_log
-    before, sources, why = _originals(manifest), _others_sources(manifest), None
+    before, sources = _builders_files(manifest), _others_sources(manifest)
     started = time.time()
     _write(last={"ok": False, "started": started, "ended": None})
     result = command_log.run_fresh(manifest, "build", manifest["verify"]["build"], "agent", seconds)
+    ended = time.time()
     outputs = _declared(manifest)["outputs"]
     if result["code"] == 0 and not _built(outputs):
-        why = f"{NO_OUTPUT} {', '.join(outputs)}"
-    left = _put_back(manifest, before) if before is not None else []
-    if left:
-        why = f"{NOT_PUT_BACK}: {', '.join(left)}"
-    if why:
-        result = dict(result, code=1, tail=[*result["tail"], why], scan=[])
-    late = _others_sources(manifest) != sources
-    _write(last={"ok": result["code"] == 0, "started": started, "ended": time.time(), "late": late})
+        result = dict(result, code=1, tail=[*result["tail"], f"{NO_OUTPUT} {', '.join(outputs)}"], scan=[])
+    after = _builders_files(manifest)
+    changed = {rel: after.get(rel) for rel in before.keys() | after.keys() if before.get(rel) != after.get(rel)}
+    _write(written={**written(), **changed}, last={"ok": result["code"] == 0, "started": started, "ended": ended,
+                                                   "late": _others_sources(manifest) != sources})
     return result
 
 
