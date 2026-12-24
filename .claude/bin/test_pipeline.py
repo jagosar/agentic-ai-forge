@@ -201,6 +201,8 @@ def summarize(result, state):
             "docs_skipped": (result.get("docs") or {}).get("skipped"),  # design 0095
             "verifications": result.get("verifications"),  # design 0097
             "handed_over": result.get("handed_over"), "review_cost": result.get("review_cost"),  # design 0099
+            "blocked_fixes": [[p["wp"], p.get("file"), p["blocker"]] for p in result.get("pending", [])
+                              if p.get("type") == "blocked fix"],  # design 0115
             "mechanical_closed": [p.get("type") for p in result.get("mechanical_closed") or []],
             "gate_timeouts": result.get("gate_timeouts") or [],
             "environment_retries": [{"cmd": r["cmd"], "exit_code": r["exit_code"]}
@@ -268,7 +270,7 @@ class ConformanceTests(unittest.TestCase):
                         "agent_calls", "models", "re_review", "qa_passes", "acceptance_repairs", "review_wps",
                         "test_file_repairs", "flaky_claims", "relaunch", "verifier_model",
                         "qa_test_repairs", "mechanical_closed", "at_test_repairs", "review_diffs_read",
-                        "docs_skipped", "verifications", "handed_over", "review_cost")
+                        "docs_skipped", "verifications", "handed_over", "review_cost", "blocked_fixes")
                 for key in keys:
                     self.assertEqual(mine[key], theirs[key], key)
                 self.assertEqual(mine["prompts"], theirs["prompts"], "the agents must receive the same prompts")
@@ -371,16 +373,17 @@ class EngineTests(unittest.TestCase):
         self.assertIsNone(agentic.structured_report(f, schema))
         self.assertIsNone(agentic.structured_report(tmp / "missing.json", schema))
 
-    def test_only_a_wave_blocked_by_the_acceptance_tests_alone_is_repaired(self):
+    def test_a_wave_blocked_by_the_acceptance_tests_is_repaired(self):
         acc = {"status": "BLOCKED", "blocker": {"missing": "m", "section": "8", "in": "acceptance"}}
         done, concerns = {"status": "DONE"}, {"status": "DONE_WITH_CONCERNS"}
-        blocked = pipeline.acceptance_blocked
-        self.assertEqual(blocked(["WP-02", "WP-01"], [acc, concerns]), ["WP-02"])
-        self.assertEqual(blocked(["WP-02", "WP-01"], [acc, acc]), ["WP-01", "WP-02"])
-        for other in (None, {"status": "NEEDS_CONTEXT"}, {"status": "BLOCKED", "blocker": {"missing": "m"}}):
-            self.assertEqual(blocked(["WP-01", "WP-02"], [other, acc]), [], other)
-        self.assertEqual(blocked(["WP-01"], [{"status": "BLOCKED", "blocker": "acceptance"}]), [])
-        self.assertEqual(blocked(["WP-01"], [done]), [])
+        blocked = pipeline.repairable
+        self.assertEqual(blocked(["WP-02", "WP-01"], [acc, concerns]), (["WP-02"], []))
+        self.assertEqual(blocked(["WP-02", "WP-01"], [acc, acc]), (["WP-01", "WP-02"], []))
+        for other in ({"status": "NEEDS_CONTEXT"}, {"status": "BLOCKED", "blocker": {"missing": "m"}}):  # design 0115
+            self.assertEqual(blocked(["WP-01", "WP-02"], [other, acc]), (["WP-02"], ["WP-01"]), other)
+        self.assertEqual(blocked(["WP-01", "WP-02"], [None, acc]), ([], []))
+        self.assertEqual(blocked(["WP-01"], [{"status": "BLOCKED", "blocker": "acceptance"}]), ([], []))
+        self.assertEqual(blocked(["WP-01"], [done]), ([], []))
 
     def test_a_fix_reads_the_failing_lines_and_the_record_keeps_the_zones(self):
         by_name = {d["name"]: d for d in CONFORMANCE["scenarios"]}

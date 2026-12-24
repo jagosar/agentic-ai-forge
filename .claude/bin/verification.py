@@ -18,7 +18,7 @@ import compat  # noqa: E402  - the operating-system layer, next to this file
 from reports import (  # noqa: E402
     AT_ONLY_RE, MESSAGE_FORM, failed_tests, failure_positions, failure_text, known_lines, positions_in, report_path
 )
-from scoping import scope_argv as _scope_argv, scope_of, scoped_selection  # noqa: E402, F401
+from scoping import run_tests_suspected, scope_argv as _scope_argv, scope_of, scoped_selection  # noqa: E402, F401
 from unrun_scan import unrun_tests  # noqa: E402
 from core import (  # noqa: E402
     BASELINE, ENTRY, FILES_TOKEN, QUALITY_BASELINE, ROOT, STATE, VERIFY_PHASES, at_entity, child_env, die, is_flow_repo,
@@ -699,6 +699,8 @@ def _print_verify(manifest, phases, scoped, tests, acceptance, head=False):
     """Prints verify's JSON and exits: 0 when nothing blocks, else 3. A head that passed leaves the ledger alone."""
     blocking = [p["name"] for p in phases if p.get("status") in ("regression", "fails")]
     suspects, zone_suspects, qa_suspects, at_suspects = _suspects(manifest, phases)
+    if not (suspects or zone_suspects or qa_suspects or at_suspects or scoped):
+        at_suspects = run_tests_suspected(manifest, phases)
     preexisting = [p["name"] for p in phases if p.get("status") == "pre-existing failure"]
     ok = not blocking
     unrun = {"unrun_tests": unrun_tests(manifest, phases)} if ok and not head and not scoped else {}

@@ -40,7 +40,7 @@ ROLES = (*VERIFY_PHASES, "acceptance", "shared")  # shared: one command declared
 AGENTS = ("test-author", "test-auditor", "implementer", "reviewer", "standards-reviewer", "verifier", "qa",
           "doc-updater", "gatekeeper", "plan-reviewer")
 PENDING = ("needs validation", "new finding", "flaky test", "tests never run", "review unread", "red test",
-           "over budget", "outside zone", "no WP", "fix limit reached", "failure paths not recorded",
+           "over budget", "outside zone", "no WP", "fix limit reached", "blocked fix", "failure paths not recorded",
            "documentation", "design", "concern", "acceptance conflict")
 ACTED = ("acceptance_repairs", "test_file_repairs", "qa_test_repairs", "at_test_repairs", "flaky_claims",
          "handed_over", "environment_retries", "gate_timeouts", "mechanical_closed", "qa_known_failures")

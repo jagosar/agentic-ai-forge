@@ -22,6 +22,9 @@ ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstu
 QA_NOT_RUN_DETAIL = 'QA did not run: the environment refused its commands (see the pending items of kind "qa not run")'
 QA_NOT_RUN_FACT = "not run: the environment refused it"
 PATH_SEPARATORS = re.compile(r"\s*[,;]\s*")  # a reviewer may join several paths into one `file`
+LINE_SUFFIX = re.compile(r"(?::\d+(?:-\d+)?){1,2}$")  # src/a.py:12, :12:5, :12-14
+ABSOLUTE = re.compile(r"/|[A-Za-z]:/")
+HERE_RE = re.compile(r"(?<![A-Za-z0-9_./-])\./")  # ./src/a.py is src/a.py
 PIN_ZONES = ("AT", "QA")  # the zones whose tests may pin a line (design 0036)
 QA_ID_RE_TEMPLATE = r"(?<![A-Za-z0-9])%s(?![A-Za-z0-9])"  # a defect id as a whole word, ASCII case folded
 TRIAGED = ("quality", "acceptance")  # phases never triaged: their failures are never QA's tests
@@ -218,6 +221,37 @@ def _owner_of(path, owners):
     return None
 
 
+def _maybe_owned(path, owners):
+    """Whether a path with no owner may be a package's, written otherwise: absolute, so under another root than the
+    repository's; a bare name; or, without a leading ./ and a trailing :line, owned, a folder of owned files, or one
+    that leaves out the first folders of an owned path."""
+    bare = LINE_SUFFIX.sub("", path[2:] if path.startswith("./") else path).translate(ASCII_LOWER).rstrip("/")
+    if ABSOLUTE.match(path) or "/" not in bare or _owner_of(bare, owners):
+        return True
+    tops = [bare[:m.end()] for m in re.finditer("/", bare)]  # b/ and b/c/ of b/c/x.py
+    named = [f.translate(ASCII_LOWER) for files in owners.values() if isinstance(files, list) for f in files
+             if isinstance(f, str)]
+    return any(f.endswith("/" + bare) or f.startswith(bare + "/") or any(f.endswith("/" + top) for top in tops)
+               for f in named)
+
+
+def _without_owner(f, wp, unowned, owners, root, callers, cut):
+    """Design 0115 (issue 355): (package, whether nobody owns it) of a package's finding on unowned paths: the first
+    package the fix names, unless it names wp; nobody when neither the fix nor the evidence names a package's file, not
+    even by its bare name; else wp, which may fix it from its own files. A path of `callers`, the ones the change may
+    break (design 0011), stays with wp, and so does any path when that list was `cut`."""
+    if wp not in owners or any(p.translate(ASCII_LOWER) in callers or _maybe_owned(p, owners) for p in unowned):
+        return wp, False  # a wp that is no package: the repair of the test files may take the finding
+    fix, evidence = (HERE_RE.sub("", _without_root(_text(f.get(k)), root)).translate(ASCII_LOWER)
+                     for k in ("fix", "evidence"))
+    files = {o: owners[o] for o in sorted(owners) if isinstance(owners[o], list)}
+    by_fix = [o for o in files if _named(files[o], fix)]
+    if by_fix:
+        return (wp if wp in by_fix else by_fix[0]), False
+    names = [n for o in files for x in files[o] if isinstance(x, str) for n in (x, x.rsplit("/", 1)[-1]) if n]
+    return wp, not cut and not _named(names, fix + "\n" + evidence)
+
+
 def _original(f, wp, new_wp, paths, by_owner, unowned, mine):
     """The finding kept on its (possibly corrected) package, with "scope" and, when corrected, "wp_from"."""
     corrected = new_wp != wp
@@ -232,15 +266,17 @@ def _original(f, wp, new_wp, paths, by_owner, unowned, mine):
     return out
 
 
-def split_by_owner(findings, owners, root):
+def split_by_owner(findings, owners, root, callers=(), cut=False):
     """One axis's confirmed findings, each with "fingerprint". Its `file` is read path by path. A finding whose wp
     owns none of its owned paths goes to the owner of the first one ("wp_from" keeps the reviewer's). Every other
     package that owns a path of `file`, or whose files the fix names, gets a part in ascending id order; a fix that
     names no package's file leaves it to the evidence (design 0099: the evidence also mentions callers and context),
     with that package's "wp", "file", "scope" and "split_from", no "line", and its own fingerprint (suffixed -2,
-    -3 ... when taken). A finding with one path, on its owner, that names no other package is the same object."""
+    -3 ... when taken). A finding with one path, on its owner, that names no other package is the same object. A file
+    no package owns: _without_owner."""
     owners = owners if isinstance(owners, dict) else {}
     root = root if isinstance(root, str) else ""
+    calling = {_text(c.get("file")).translate(ASCII_LOWER) for c in callers if isinstance(c, dict)}
     taken = {f.get("fingerprint") for f in findings if isinstance(f, dict)}
     out = []
     for f in findings:
@@ -254,6 +290,11 @@ def split_by_owner(findings, owners, root):
             o = _owner_of(path, owners)
             (by_owner.setdefault(o, []) if o else unowned).append(path)
         new_wp = next(iter(by_owner)) if by_owner and wp not in by_owner else wp
+        if paths and not by_owner:
+            new_wp, nobody = _without_owner(f, wp, unowned, owners, root, calling, cut)
+            if nobody:
+                out.append({**f, "wp": None, "wp_from": wp})
+                continue
         low = _without_root(_text(f.get("evidence")) + "\n" + _text(f.get("fix")), root).translate(ASCII_LOWER)
         fix = _without_root(_text(f.get("fix")), root).translate(ASCII_LOWER)
         says = fix if any(_named(files, fix) for files in owners.values() if isinstance(files, list)) else low

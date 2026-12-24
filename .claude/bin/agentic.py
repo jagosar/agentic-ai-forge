@@ -122,10 +122,10 @@ if __name__ == "__main__" and sys.argv[1:2] == ["hook"]:  # every tool call runs
 # The modules by domain. Some names are imported only to be re-exported: tests and the acceptance files read them as
 # agentic.<name>, and test_definitions.StructureTests checks they are the modules' own objects.
 from core import (  # noqa: E402
-    ARCH, ARCHIVE_DIR, LEDGER_MD, LEDGER_STATES, QUALITY_BASELINE, ROOT, SKIP_DIRS, STATE, USAGE,
-    ManifestError, die, entities, flow_path_refused, is_flow_repo, ledger_read, ledger_render, ledger_update,
-    load_manifest, locked_json, maintainer_mode, never_owned_problem, now_hm, refuse_by_hand_plan, root_drift, sibling,
-    stage_of, status_to_state, stop, usage_records, with_claims, wps,
+    ARCH, ARCHIVE_DIR, LEDGER_MD, LEDGER_STATES, QUALITY_BASELINE, ROOT, SKIP_DIRS, STATE, USAGE, ManifestError, die,
+    entities, flow_path_refused, is_flow_repo, ledger_note, ledger_read, ledger_render, ledger_update, load_manifest,
+    locked_json, maintainer_mode, never_owned_problem, now_hm, refuse_by_hand_plan, root_drift, sibling, stage_of,
+    status_to_state, stop, usage_records, with_claims, wps,
 )
 from manifest_check import (  # noqa: E402
     complexity_warnings, dirty_files, frontmatter_model, known_packs, moved_mirror_warnings, plan_shape_warnings,
@@ -233,7 +233,7 @@ def cmd_release(args):
     freed = release_claims(args)
     for agent_id, jid in freed:
         print(f"Released {jid} (agent {agent_id}).")
-        ledger_update(jid, note="claim released by hand")
+        ledger_note(jid, "claim released by hand")
     if not freed:
         print("Nothing to release.")
 

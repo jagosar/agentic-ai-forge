@@ -1,6 +1,6 @@
 """The test-author's repairs, as a mixin of the Python engine's Pipeline (designs 0032 and 0046).
 
-The acceptance repair: a wave blocked only by the acceptance tests sends the test-author to fix them, once per wave.
+The acceptance repair: a wave blocked by the acceptance tests sends the test-author to fix them, once per wave.
 The test-file repair: a confirmed review finding on an acceptance file that no package owns sends the test-author to
 fix it, once per run; the acceptance suite must stay green and a clean-context re-review checks each finding against
 the test-author's diff. Both mirror agentic-implement.js. The mixin uses Pipeline's step, ok, seq, seq_retry,
@@ -13,10 +13,10 @@ from findings import (
 from pipeline_parts import (
     CALLERS_PROMPT, CALLERS_TRUNCATED, callers_of, close_refused, concern_ids, concern_verdicts, concerns_prompt,
     diffs_read, failure_path_item, group_suffix, merge_reviews, review_calls, review_groups, side_findings,
-    AXES, AXIS_NAMES, LOST, RE_REVIEW_SCHEMA, REVIEW_SOURCES, WAVE_TAIL, VERIFY_HEAD, VERIFY_TAIL, acceptance_blocked,
+    AXES, AXIS_NAMES, LOST, RE_REVIEW_SCHEMA, REVIEW_SOURCES, WAVE_TAIL, VERIFY_HEAD, VERIFY_TAIL, repairable,
     brief, compact,
     lines_json, pending_key, render, qa_texts, NOT_VERIFIED_WHOLE,
-    DONE_STATUSES, handed_over, repaired_item, tests_blocked,
+    DONE_STATUSES, handed_over, repaired_item, still_open, stuck_fixes, tests_blocked,
 )
 
 AT_DIFF = ".claude/state/runs/AT.fix-1.diff"  # the test-author's changes, written by close-stage acceptance --fix
@@ -103,7 +103,7 @@ class RepairMixin:
         for axis, items in axes.items():
             mine = [f for f in graves if f["axis"] == axis]
             confirmed = split_by_owner([f for f in mine if f not in refuted], self.plan.get("owners"),
-                                       self.plan.get("root"))
+                                       self.plan.get("root"), found, truncated)
             record[axis] = {"confirmed": confirmed, "refuted": own([f for f in mine if f in refuted]),
                             "advisory": own([f for f in items if f not in graves and not waiver_for(f, waivers)])}
         record["standards"]["waived"] = waived
@@ -166,30 +166,35 @@ class RepairMixin:
         return merged
 
     def repair_acceptance(self, wave, wp_ids, output):
-        """A wave blocked only by the acceptance tests, once per wave (design 0082): the test-author repairs them,
-        then only the blocked packages run again. None when it does not apply; {"stopped"} or {"ok"} otherwise."""
-        reports = [self.run["work_packages"].get(wp) for wp in wp_ids]
-        blocked = acceptance_blocked(wp_ids, reports)
-        strays = "OUTSIDE OWNERSHIP" in str(output or "")
-        if wave in self.repaired_waves or not blocked or strays or not self.fits_repair(wave, blocked):
+        """A wave blocked by the acceptance tests, once per wave (design 0082): the test-author repairs them, then only
+        the packages they block run again. With another package not done beside them (design 0115), the wave stops
+        after that. None when it does not apply; {"stopped"} or {"ok"} otherwise."""
+        blocked, others = repairable(wp_ids, [self.run["work_packages"].get(wp) for wp in wp_ids])
+        strays = close_refused(output) if others else "OUTSIDE OWNERSHIP" in str(output or "")
+        if wave in self.repaired_waves or not blocked or strays or not self.fits_repair(wave, blocked, others):
             return None
         self.repaired_waves.add(wave)
         where = f"wave {wave}"
         stopped = self.repair_tests(wave, blocked, where)
         if stopped:
             return stopped
-        reopen = f"open-stage {wave} --only {','.join(blocked)}"  # design 0084: the close then names only these
+        both = ",".join(sorted(blocked + others))  # design 0084: the close then names only these
+        reopen = f"open-stage {wave} --only {both}"
         if not self.ok(self.step(self.seq_retry([reopen], f"open-stage {wave}"), 0)):
             return {"stopped": self.stop(where, "the stage could not be opened")}
-        again = self.step(self.seq([self.launch_wave(wave, blocked, None)], f"close-stage {wave}"), 0)
+        close = " ".join([self.launch_wave(wave, blocked, None), *(f"{wp}=blocker" for wp in others)])
+        again = self.step(self.seq([close], f"close-stage {wave}"), 0)
         if not again:
             return {"stopped": self.stop(where, LOST)}
         self.run["stages"].append({"stage": f"wave {wave} (after repair)", "ok": self.ok(again),
                                    "check": again["output"]})
         self.add_gate_denials(again["output"])
-        if not self.ok(again):
+        if others or not self.ok(again):
+            both = blocked + others
+            known = others and not close_refused(again["output"])  # else the sentence names it
+            left = still_open(both, [self.run["work_packages"].get(wp) for wp in both]) if known else ""
             return {"stopped": self.stop(
-                where, "the wave ended with blockers, missing reports or writes outside ownership")}
+                where, f"the wave ended with blockers, missing reports or writes outside ownership{left}")}
         return {"ok": True}
 
     def repair_tests(self, wave, wps, where, **extra):
@@ -234,11 +239,12 @@ class RepairMixin:
             self.new_pending += [repaired_item(wp) for wp in wps]
         return stopped
 
-    def fits_repair(self, wave, blocked):
-        """Whether the budget pays for the repair and the rest of the run, counted as budget_at_start counts it."""
+    def fits_repair(self, wave, blocked, others=()):
+        """Whether the budget pays for the repair and the rest of the run, counted as budget_at_start counts it. With
+        `others` the run stops after the repair."""
         most = self.plan.get("max_agent_calls")
-        if most is None:
-            return True
+        if most is None or others:
+            return most is None or 1 + len(blocked) <= most - self.run["agent_calls"]
         later = sum(len(ids) for w, ids in self.plan["work_packages"].items() if int(w) > int(wave))
         docs = 1 if self.plan.get("docs") else 0
         needed = 1 + len(blocked) + later + review_calls(len(self.plan["wave_of"])) + 1 + docs
@@ -360,6 +366,32 @@ class RepairMixin:
             for wp, to in handed.items()]
         return handed
 
+    def list_stuck(self, defects, bucket=None):
+        """The findings of packages in `stuck`, for a person, each once: in stuck_pending, which the next judges empty,
+        or in limit_pending, which lasts, for what no later report holds."""
+        bucket = self.stuck_pending if bucket is None else bucket
+        for d in defects:
+            if not any(pending_key(p) == pending_key(d) for p in self.limit_pending + self.stuck_pending):
+                bucket.append({"type": "blocked fix", **d, "blocker": self.stuck[d["wp"]]})
+
+    def forget_verified(self):
+        """A verification passed: what an earlier one said of a stuck package is no longer so, and a package with
+        nothing else blocked can take a fix again."""
+        self.stuck_pending = [p for p in self.stuck_pending if p.get("source") != "verification"]
+        still = {p["wp"] for p in self.limit_pending + self.stuck_pending if p["type"] == "blocked fix"}
+        self.stuck = {wp: why for wp, why in self.stuck.items() if wp in still}
+        self.run["pending"] = self.pending_now()
+
+    def note_stuck(self, by_wp, wp_ids, reports, closed):
+        """Design 0115 (issue 355): the packages of this fix wave that cannot fix what they got. They are not launched
+        again, a person gets their findings with the reason, and the run goes on. Returns their ids."""
+        stuck = stuck_fixes(wp_ids, reports, closed)
+        self.stuck.update(stuck)
+        self.list_stuck([d for wp in stuck for d in by_wp[wp]])
+        if stuck:
+            self.run["pending"] = self.pending_now()
+        return list(stuck)
+
     def outcome(self, impl, qa):
         """Sets the run's result from what is left, and says whether the docs stage runs."""
         run = self.run
@@ -444,9 +476,13 @@ class RepairMixin:
         self.run["qa_test_repairs"].append({"files": files, "status": status, "defects": defects})
         impl = [{"source": "qa", **d} for d in defects if isinstance(d, dict) and d.get("kind") == "implementation"
                 and blocks(d, self.blocking) and d.get("wp") in self.plan["wave_of"]]
-        eligible = self.split_by_limit(impl) if impl else []
+        eligible = self.split_by_limit(impl, keep=True) if impl else []
+        self.run["pending"] = self.pending_now()
         if eligible:
             fixed = self.fix_cycle(eligible, False)
+            mine = [p for p in self.stuck_pending if pending_key(p) in map(pending_key, eligible)]
+            self.limit_pending += mine  # blocked just now: no later report holds them either
+            self.stuck_pending = [p for p in self.stuck_pending if p not in mine]
             return ("end", fixed["stopped"]) if fixed.get("stopped") else ("again", fixed["post"])
         tail = self.full_verify()
         return "again", (tail or {}).get("steps") or []
@@ -493,7 +529,8 @@ class RepairMixin:
             return mechanical_key(item, self.blocking) in closed
 
         self.run["mechanical_closed"] += [p for p in self.run["pending"] if shut(p)]
-        for bucket in (self.limit_pending, self.conflict_pending, self.new_pending, self.qa_pending):
+        for bucket in (self.limit_pending, self.stuck_pending, self.conflict_pending, self.new_pending,
+                       self.qa_pending):
             bucket[:] = [p for p in bucket if not shut(p)]
         self.run["pending"] = self.pending_now()
         return [d for d in impl if not shut(d)]

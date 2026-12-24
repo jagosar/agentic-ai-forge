@@ -433,20 +433,75 @@ def with_claims(fn):
 def now_hm():
     return time.strftime("%H:%M")
 
-def ledger_read():
+def plan_title():
+    """The first line of architecture.md: an amended plan keeps it, a new plan has its own."""
+    try:
+        return ARCH.read_text(encoding="utf-8").split("\n", 1)[0].strip()
+    except OSError:
+        return None
+
+NOT_STARTED = 0  # no process has this pid
+
+def ledger_read(any_plan=False):
+    """The entries of the plan of now: none when the ledger is another plan's (design 0116); any_plan: whatever it
+    holds. One with no `_plan`, an earlier version's, is taken as this plan's."""
     if not LEDGER_JSON.exists():
         return {}  # reading must not create it: an empty ledger used to stop the next install
-    return locked_json(LEDGER_JSON, lambda d: None)
+    data = locked_json(LEDGER_JSON, lambda d: None)
+    return data if any_plan else {k: v for k, v in _of_this_plan(data).items() if not _earlier(v)}
+
+def _earlier(entry):
+    return isinstance(entry, dict) and bool(entry.get("earlier"))
+
+def _of_this_plan(data):
+    """What a write starts from: the ledger, or, when it is empty or another plan's, a new one, which remembers how many
+    lines of usage came before. The other plan's is set aside in `_previous`, and is taken up again when its title
+    comes back; its agents that still run stay in sight, marked `earlier`, so that they can be stopped."""
+    title = plan_title()
+    if title and (not data or data.get("_plan", title) != title):
+        running = {k: dict(v, earlier=True) for k, v in data.items()
+                   if not k.startswith("_") and v.get("state") == "running"}
+        aside = {k: v for k, v in data.items() if k != "_previous" and k not in running and not _earlier(v)}
+        before = data.get("_previous") or {}
+        mine = before if before.get("_plan") == title else {"_usage": len(usage_records())}
+        data = {**mine, **running, **({"_previous": aside} if aside else {})}
+    return {**data, "_plan": title} if title else data
 
 def ledger_update(jid, **fields):
+    """Writes an entry of this plan: one an earlier plan left under the same id is replaced whole."""
+    _ledger_write(jid, fields, lambda entry: {} if _earlier(entry) else entry)
+
+def ledger_note(jid, note):
+    """Notes something on an entry the ledger holds, whichever plan's; with none, writes nothing."""
+    _ledger_write(jid, {"note": note}, lambda entry: entry or None)
+
+def ledger_end(jid, ended, **fields):
+    """How the agent of the process `ended` did: None for a workflow's, which has none; NOT_STARTED when it could not
+    start. An earlier plan's entry stays marked as its own, and one that another process holds is left alone: two plans
+    use the same ids. A start that failed takes any entry but a running one of an earlier plan."""
+    def base(entry):
+        if ended == NOT_STARTED and _earlier(entry):
+            return None if entry.get("state") == "running" else {}
+        return entry if not entry or ended in (entry.get("pid"), NOT_STARTED) else None
+    _ledger_write(jid, fields, base)
+
+def ledger_stopped(jid, pid):
+    """Whether `stop` ended that agent, whichever plan is in force now."""
+    entry = ledger_read(any_plan=True).get(jid, {})
+    return entry.get("state") == "stopped" and entry.get("pid") == pid
+
+def _ledger_write(jid, fields, base):
+    """Saves base(the entry, or {}) with those fields; base gives None to write nothing."""
     def upd(d):
-        entry = dict(d.get(jid, {}), **fields, updated=now_hm())
-        return dict(d, **{jid: entry})
+        d = _of_this_plan(d)
+        entry = base(d.get(jid, {}))
+        return None if entry is None else dict(d, **{jid: dict(entry, **fields, updated=now_hm())})
     locked_json(LEDGER_JSON, upd)
     ledger_render()
 
 def ledger_stage(label, result):
     def upd(d):
+        d = _of_this_plan(d)
         stages = dict(d.get("_stages", {}), **{str(label): f"{result} ({now_hm()})"})
         return dict(d, _stages=stages)
     locked_json(LEDGER_JSON, upd)
@@ -522,7 +577,8 @@ def ledger_render():
         lines.append(" — ".join(parts))
     if not agents:
         lines.append("- (none)")
-    records = usage_records()
+    records, before = usage_records(), d.get("_usage", 0)
+    records = records[before if before <= len(records) else 0:]  # fewer: the file was started again
     if records:
         lines += ["", "## Usage", ""] + [f"- {r['label']}: {usage_line(r)}" for r in records]
         lines.append("Total: " + usage_line(usage_summary(records)["total"]))
@@ -530,7 +586,7 @@ def ledger_render():
     LEDGER_MD.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 def stop(ids):
-    d = ledger_read()
+    d = ledger_read(any_plan=True)  # an agent of an earlier plan may still run
     targets = [k for k, v in d.items() if not k.startswith("_") and v.get("state") == "running"
                and (not ids or k in ids)]
     if not targets:
@@ -538,7 +594,7 @@ def stop(ids):
         return
     for jid in targets:
         e = d[jid]
-        ledger_update(jid, state="stopped", note="stopped on request")
+        ledger_end(jid, e.get("pid"), state="stopped", note="stopped on request")
         if e.get("pid"):
             compat.kill_tree(e["pid"])
             print(f"{jid}: stopped (pid {e['pid']}).")

@@ -196,7 +196,7 @@ def wave_states(wp_ids, reports, fix_count=None, handed=()):
     """The close-stage marks of a wave. DONE and DONE_WITH_CONCERNS are done; no report is error; anything else
     (NEEDS_CONTEXT after its re-dispatch, BLOCKED, or a status outside the schema) is a blocker. In a fix wave
     (fix_count given) each mark carries the attempt in this run, @N, which names the diff the next attempt reads,
-    and a flaky claim with evidence is done (design 0049), as is a package in `handed` (design 0099)."""
+    and a flaky claim with evidence is done (design 0049), as is a package in `handed` (designs 0099 and 0115)."""
     def mark(wp, rep):
         if not rep:
             return "error"
@@ -461,11 +461,35 @@ def repaired_item(wp):
             "how_to_check": "read its diff against the criterion"}
 
 
-def acceptance_blocked(wp_ids, reports):
-    """The packages that are BLOCKED only by the acceptance tests (blocker.in "acceptance"), sorted; [] unless every
-    other report of the wave is DONE or DONE_WITH_CONCERNS. A missing report counts as not done (design 0032)."""
+def repairable(wp_ids, reports):
+    """(blocked, others) of a wave whose acceptance tests can be repaired: the packages they block, and the other ones
+    that did not finish, both sorted (design 0115, issue 358). ([], []) with none blocked by a test, or when one of the
+    others gave no report."""
     blocked = tests_blocked(wp_ids, reports)
-    others = [rep for wp, rep in zip(wp_ids, reports) if wp not in blocked]
-    if not blocked or any(not rep or rep.get("status") not in ("DONE", "DONE_WITH_CONCERNS") for rep in others):
-        return []
-    return blocked
+    others = sorted(wp for wp, rep in zip(wp_ids, reports) if wp not in blocked
+                    and (rep or {}).get("status") not in DONE_STATUSES)
+    return ([], []) if not blocked or not all(rep for rep in reports) else (blocked, others)
+
+
+def still_open(wps, reports):
+    """The end of a stop's detail: the packages of `wps` that are not done, each with why."""
+    def why(rep):
+        blocker = rep.get("blocker")
+        return (blocker.get("in") if isinstance(blocker, dict) else None) or rep.get("status") or "no report"
+    left = [f"{wp} ({why(rep or {})})" for wp, rep in sorted(zip(wps, reports), key=lambda x: x[0])
+            if (rep or {}).get("status") not in DONE_STATUSES]
+    return f"; the acceptance tests were repaired, and these packages are still open: {', '.join(left)}"
+
+
+def stuck_fixes(wp_ids, reports, closed):
+    """{wp: missing} of the packages of a fix wave that say why they cannot fix what they got (design 0115, issue 355):
+    BLOCKED, with a text in blocker.missing, not in `closed` (handed over, or waiting for the tests' repair) and not
+    for the acceptance tests or a flaky one, which have rules of their own."""
+    found = {}
+    for wp, rep in zip(wp_ids, reports):
+        blocker = rep.get("blocker") if rep and rep.get("status") == "BLOCKED" else None
+        if wp in closed or not isinstance(blocker, dict) or blocker.get("in") in ("acceptance", "flaky"):
+            continue
+        if isinstance(blocker.get("missing"), str) and blocker["missing"].strip():
+            found[wp] = blocker["missing"]
+    return found
