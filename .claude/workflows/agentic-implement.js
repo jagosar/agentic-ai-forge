@@ -1286,14 +1286,12 @@ const reviewStage = async post => {
 }
 // pipeline.py's failed_verification (0036): { post } when QA's report clears it; { again, post } after a fix; { end }.
 const NO_OWNER = 'a verification phase fails and no work package owns the failure (see verification)'
-// pipeline_parts.verification_stop_detail: the phases cut by time, by name, else NO_OWNER; then the old tests (0117).
+// pipeline_parts.verification_stop_detail: the phases cut by time, by name, else NO_OWNER; then the notes.
 const verificationStopDetail = (v, note) => {
-  const old = ((v && v.at_suspects) || {}).old || []
   const timed = ((v && v.phases) || []).filter(p => p && p.timed_out)
     .map(p => `${p.name} after ${p.timeout_s} s${p.budget_shared ? ', Bash budget shared' : ''}`)
   return (timed.length ? `verification timed out (${timed.join(', ')}): raise command_timeout_s in .claude/agentic.json, ` +
-    'and BASH_MAX_TIMEOUT_MS in .claude/settings.json if it does not fit' : NO_OWNER) +
-    (old.length ? `; tests of an earlier cycle that nobody owns in this plan: ${old.join(', ')}` : '') + note
+    'and BASH_MAX_TIMEOUT_MS in .claude/settings.json if it does not fit' : NO_OWNER) + note
 }
 const withoutCleared = (v, cleared) => {
   if (!cleared.length || !v || typeof v !== 'object') return v
@@ -1361,10 +1359,10 @@ const repairAtTests = async v => {
   const close = step(await closeSeq([cmd], 'close-stage acceptance'), 0), seen = changedBy((close || {}).output, 'AT')
   if (old.length && status !== 'DONE') more.blocker = at ? at.blocker : null
   run.at_test_repairs.push({ files, status, ...more })
-  if (status !== 'DONE') return null
-  newPending.push(...old.filter(f => !seen || seen.includes(f))
+  newPending.push(...old.filter(f => (seen ? seen.includes(f) : status === 'DONE'))
     .map(file => ({ type: 'changed test', source: 'test-author', file, problem: CHANGED_TEST })))
   run.pending = pendingNow()
+  if (status !== 'DONE') return null
   if (!ok(close)) return { end: stop('verification',
     "the test-author's repair of old tests did not pass the close of the acceptance stage") }
   return { again: true, post: ((await fullVerify()) || {}).steps || [] }
@@ -1424,11 +1422,13 @@ const closeMechanical = async impl => {
 }
 // RepairMixin.run_rest (design 0117, #362): the run ends at this verification, so what it left out runs once.
 const runRest = async () => {
-  if (!((run.verification || {}).phases || []).some(p => p && p.cut_after)) return ''
+  const v = run.verification || {}, tests = (v.at_suspects || {}).old || []
+  const old = tests.length ? `; tests of an earlier cycle that nobody owns in this plan: ${tests.join(', ')}` : ''
+  if (!(v.phases || []).some(p => p && p.cut_after)) return old
   const found = lastJson((step(await seq(['verify --rest'], 'verify --rest'), 0) || {}).output)
-  if (!found || typeof found.note !== 'string') return '; the phases after the first red one could not be run'
+  if (!found || typeof found.note !== 'string') return old + '; the phases after the first red one could not be run'
   run.verification_rest = found.phases || []
-  return found.note
+  return old + found.note
 }
 async function failedVerification(v) {
   // Each failed verification stays in the result: the run's last verification overwrites the earlier ones.

@@ -9244,7 +9244,21 @@
                 "skipped": true,
                 "cut_after": "tests"
               }
-            ]
+            ],
+            "at_suspects": {
+              "phases": [
+                "tests"
+              ],
+              "files": [
+                "pages/pages_test.py"
+              ],
+              "lines": [
+                "tests: FAILED pages/pages_test.py::test_count"
+              ],
+              "old": [
+                "pages/pages_test.py"
+              ]
+            }
           }
         }
       ],
@@ -9265,6 +9279,94 @@
             ],
             "note": "; also failing after tests: acceptance"
           }
+        }
+      ]
+    },
+    {
+      "name": "a test of an earlier cycle that was changed and then given up is listed too",
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {},
+            "at_suspects": {
+              "phases": [
+                "tests"
+              ],
+              "files": [
+                "pages/pages_test.py"
+              ],
+              "lines": [
+                "tests: FAILED pages/pages_test.py::test_count"
+              ],
+              "old": [
+                "pages/pages_test.py"
+              ]
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "FAILED pages/pages_test.py::test_count"
+                ]
+              },
+              {
+                "name": "acceptance",
+                "skipped": true,
+                "cut_after": "tests"
+              }
+            ]
+          }
+        }
+      ],
+      "test_author": [
+        {
+          "status": "DONE",
+          "coverage": [
+            {
+              "ac": "AC-001",
+              "tests": [
+                "test_ac_001"
+              ]
+            }
+          ],
+          "blocker": null
+        },
+        {
+          "status": "BLOCKER",
+          "coverage": [],
+          "blocker": "the plan does not change the count"
+        }
+      ],
+      "gate_fail": [
+        {
+          "prefix": "verify --rest",
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "phases": [
+              {
+                "name": "acceptance",
+                "status": "fails",
+                "failing_lines": [
+                  "FAILED acceptance/test_a.py::x"
+                ]
+              }
+            ],
+            "note": "; also failing after tests: acceptance"
+          }
+        },
+        {
+          "prefix": "close-stage acceptance AT=blocker",
+          "exit_code": 3,
+          "output": "AT: 1 file(s) changed: pages/pages_test.py\nRESULT: REVIEW"
         }
       ]
     }

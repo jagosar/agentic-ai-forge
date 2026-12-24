@@ -795,6 +795,6 @@ def pipeline_plan(manifest):
             "bash_timeout_ms": command_log.bash_limit_ms(),
             # design 0084 (issue 272): the manifest's waves, never a relaunch's only-N.json (cleared below)
             "work_packages": {str(w): sorted(i for i, wp in wps(manifest).items() if wp["wave"] == w) for w in waves}}
-    for marker in STATE.glob("only-*.json"):  # a relaunch's --only applies to its own first wave, not to a later run
+    for marker in (*STATE.glob("only-*.json"), STATE / "old-tests.json"):  # of an earlier run (designs 0077, 0117)
         marker.unlink(missing_ok=True)
     print(json.dumps(plan))

@@ -14,7 +14,7 @@ from pipeline_parts import (
     CALLERS_PROMPT, CALLERS_TRUNCATED, callers_of, close_refused, concern_ids, concern_verdicts, concerns_prompt,
     diffs_read, failure_path_item, group_suffix, merge_reviews, review_calls, review_groups, side_findings,
     AXES, AXIS_NAMES, LOST, RE_REVIEW_SCHEMA, REVIEW_SOURCES, WAVE_TAIL, VERIFY_HEAD, VERIFY_TAIL, repairable,
-    brief, compact, changed_tests, NO_REST,
+    brief, compact, changed_tests, old_tests_note, NO_REST,
     lines_json, pending_key, render, qa_texts, NOT_VERIFIED_WHOLE,
     DONE_STATUSES, handed_over, repaired_item, still_open, stuck_fixes, tests_blocked,
 )
@@ -512,10 +512,11 @@ class RepairMixin:
         if old and status != "DONE":
             more["blocker"] = at.get("blocker") if isinstance(at, dict) else None
         self.run["at_test_repairs"].append({"files": files, "status": status, **more})
+        seen = self.changed_by((close or {}).get("output"), "AT")
+        self.new_pending += changed_tests(old if status == "DONE" or seen else [], seen)
+        self.run["pending"] = self.pending_now()
         if status != "DONE":
             return None
-        self.new_pending += changed_tests(old, self.changed_by((close or {}).get("output"), "AT"))
-        self.run["pending"] = self.pending_now()
         if not closed:
             return "end", self.stop("verification", AT_REPAIR_FAILED)
         tail = self.full_verify()
@@ -523,15 +524,16 @@ class RepairMixin:
 
     def run_rest(self):
         """Design 0117 (issue 362): the run ends at this verification, so what it left out runs once and the result
-        says it. Returns the note for the stop's detail."""
-        phases = (self.run["verification"] or {}).get("phases") or []
-        if not any(p.get("cut_after") for p in phases if isinstance(p, dict)):
-            return ""
+        says it. Returns the note for its detail: the old tests nobody owns, and what the rest gave."""
+        v = self.run["verification"] if isinstance(self.run["verification"], dict) else {}
+        old = old_tests_note(v)
+        if not any(p.get("cut_after") for p in v.get("phases") or [] if isinstance(p, dict)):
+            return old
         found = lines_json((self.step(self.seq(["verify --rest"], "verify --rest"), 0) or {}).get("output"))
         if not isinstance(found, dict) or not isinstance(found.get("note"), str):
-            return NO_REST
+            return old + NO_REST
         self.run["verification_rest"] = found.get("phases") or []
-        return found["note"]
+        return old + found["note"]
 
     def close_mechanical(self, impl):
         """Pending reflex findings on a quality limit that hold now are closed (design 0062, issue 221): removed

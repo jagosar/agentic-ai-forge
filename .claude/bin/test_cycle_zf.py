@@ -70,11 +70,15 @@ class HitTests(unittest.TestCase):
             self.assertEqual(self.ps.pin_hits(only_code), [])
 
 
+SHORT = ("pins.literals[0]: a string of at least 3 characters. Write a shorter value with its context, such as "
+         "`toHaveLength(20)`.")
+
+
 class ShapeTests(unittest.TestCase):
     CASES = [([], 'pins: must be {"literals": [...], "untouched": [...]}.'),
              ({"other": 1}, 'pins: must be {"literals": [...], "untouched": [...]}.'),
-             ({"literals": ["ab"]}, "pins.literals[0]: a string of at least 3 characters."),
-             ({"literals": [3]}, "pins.literals[0]: a string of at least 3 characters."),
+             ({"literals": ["ab"]}, SHORT),
+             ({"literals": [3]}, SHORT),
              ({"untouched": [{"file": "x"}]}, 'pins.untouched[0]: {"file", "reason"}, both non-empty strings.'),
              ({"untouched": ["x"]}, 'pins.untouched[0]: {"file", "reason"}, both non-empty strings.')]
 

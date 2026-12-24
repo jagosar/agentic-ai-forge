@@ -291,8 +291,12 @@ def at_entity(manifest):
             "command": at.get("command"), "files_command": at.get("files_command"), "build": at.get("build")}
 
 def at_opened(manifest):
-    """The test-author with what it may write now: its zone, and the old tests open for its repair (design 0117)."""
-    entity, extra = at_entity(manifest), sibling("old_tests").opened()
+    """The test-author with what it may write now: its zone, and the old tests open for its repair (design 0117) that
+    still belong to nobody: a record a dead run left must not collide with the plan that gives the file to a package."""
+    entity, docs = at_entity(manifest), docs_entity(manifest) or {}
+    owners = [qa_entity(manifest), entity, docs, *wps(manifest).values()]
+    owned = [f for o in owners for f in o.get("files") or [] if isinstance(f, str)]
+    extra = [f for f in sibling("old_tests").opened() if not any(owns(o, f) for o in owned)]
     return dict(entity, files=[*entity["files"], *extra]) if extra else entity
 
 def review_entity(manifest):

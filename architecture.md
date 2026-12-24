@@ -37,6 +37,7 @@ Python 3.9+ standard library and `unittest`; the workflow script in JavaScript.
 .claude/bin/verification.py             WP-01  _print_verify adds the old tests; the classifier shared with --rest
 .claude/bin/core.py                     WP-01  at_entity's zone with the opened files, in entities()
 .claude/bin/stage.py                    WP-01  open_stage(old=), stage_owners, the close forgets the opened files
+.claude/bin/launch.py                   WP-01  pipeline-plan forgets the record
 .claude/bin/agentic.py                  WP-01  open-stage acceptance --old; verify --rest
 .claude/bin/installer.py                WP-01  INSTALL_BIN
 .claude/bin/pins_scan.py                WP-01  the message for a short literal
@@ -48,7 +49,8 @@ Python 3.9+ standard library and `unittest`; the workflow script in JavaScript.
 .claude/workflows/pipeline-spec.json    WP-01  at_repair
 .claude/commands/architect.md           WP-01  pins.literals
 .claude/agents/test-author.md           WP-01  the repair of old tests
-.claude/bin/test_cycle_zzp.py           WP-01  the versions in upgrade_notes_old
+.claude/bin/test_cycle_zzp.py, test_releases.py   WP-01  the versions in upgrade_notes_old
+.claude/bin/test_cycle_zf.py            WP-01  the message of a short literal
 .claude/commands/implement.md           WP-01  what the result shows
 docs/how-it-works.md                    WP-01  verification, repairs
 .claude/bin/upgrade_notes.py            WP-01  notes of 2.46.3
@@ -66,7 +68,7 @@ docs/architecture/0117-old-tests-and-the-rest.md   maintainer (archive copy), wi
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
 | The phases and the cut | `.claude/bin/verification.py:446-466`, `.claude/bin/verification.py:476-487` | a blocking phase but lint and security skips the rest with `cut_after`; quality always runs | read |
-| A phase against the baseline | `.claude/bin/verification.py:678-703`, `.claude/bin/verification.py:730-755` | `classify` retries a flaky failure and sets `status`; `baseline_passed`, `new_failures` | read |
+| A phase against the baseline | `.claude/bin/verification.py:667-676`, `.claude/bin/verification.py:730-755` | `classify` retries a flaky failure and sets `status`; `baseline_passed`, `new_failures` | read |
 | Who answers for a failure | `.claude/bin/verification.py:758-778`, `.claude/bin/verification.py:781-799`, `.claude/bin/scoping.py:84-95` | `_suspects` pops `_scan` and leaves `failing_lines`; the guess of design 0116 only when nobody is named | read |
 | What verify prints and keeps | `.claude/bin/verification.py:706-727`, `.claude/bin/verification.py:631-636` | the whole JSON goes to `.claude/state/runs/verify.json`, and a trimmed one to the engine | read |
 | Paths in any form | `.claude/bin/path_forms.py:115-137`, `.claude/bin/path_forms.py:52-55`, `.claude/bin/path_forms.py:24-36` | a bare file name stays as it is | read |
@@ -77,7 +79,7 @@ docs/architecture/0117-old-tests-and-the-rest.md   maintainer (archive copy), wi
 | The end of a failed verification | `.claude/bin/pipeline.py:630-672`, `.claude/bin/pipeline_parts.py:258-265` | no defect: repairs, then the stop; nothing eligible: the run ends with its pending items | read |
 | The kind of a stop | `.claude/bin/run_history.py:32` | it is read from the start of the detail: `NO_OWNER` must stay first | read |
 | The files a close says changed | `.claude/bin/pipeline.py:171-173` | `AT: 1 file(s) changed: a, b`; None when absent | read |
-| Tests that pin what changes | `.claude/bin/test_cycle_y.py:95-103`, `.claude/bin/test_cycle_zf.py:69-90`, `.claude/bin/test_cycle_zzp.py:331-342` | the record of a repair of its own zone stays `{"files", "status"}`; the message of `pins.literals` keeps its first sentence, so the first two do not change; the third lists the versions of `upgrade_notes_old.OLD` and gains 2.12.0 | read |
+| Tests that pin what changes | `.claude/bin/test_cycle_y.py:95-103`, `.claude/bin/test_cycle_zf.py:69-90`, `.claude/bin/test_cycle_zzp.py:331-342`, `.claude/bin/test_releases.py:31-44` | the record of a repair of its own zone stays `{"files", "status"}`; so the first does not change; the second compares the message of `pins.literals`, whole; the third lists the versions of `upgrade_notes_old.OLD` and gains 2.12.0; the fourth asks each note to follow its release, from a version on: 2.13.0 is now the last one of the main list before the 2.0 to 2.2 notes | read |
 | Who writes acceptance's line in the ledger | `.claude/bin/verification.py:191-211` | always, whoever calls it | read |
 | Declared old values | `.claude/bin/pins_scan.py:36-38` | at least 3 characters | read |
 
@@ -85,10 +87,10 @@ What must not change: a test in the zones of this plan, or of a package, is attr
 
 ## 5. Data model
 - verify's `at_suspects` gains `old`, the old tests among its `files`; absent when there is none.
-- `.claude/state/old-tests.json`: `{"files": [...]}`, the old tests the open acceptance stage may write. It exists only between `open-stage acceptance --old` and the next `close-stage` or `open-stage`.
+- `.claude/state/old-tests.json`: `{"files": [...]}`, the old tests the open acceptance stage may write. It exists only between `open-stage acceptance --old` and the next `close-stage`, `open-stage` or start of a run (`pipeline-plan`).
 - `.claude/state/runs/verify-rest.json`: what `verify --rest` found, whole.
 - The run's result gains `verification_rest`: null, or the phases of `verify --rest`, each `{"name", "status", "failing_lines"}`, with `timed_out` when so.
-- A record of `at_test_repairs` gains `old` when there were old tests and, only then and with `BLOCKER`, `blocker`.
+- A record of `at_test_repairs` gains `old` when there were old tests and, only then and for any status but `DONE`, `blocker` (null without a report).
 - A pending item `{"type": "changed test", "source": "test-author", "file", "problem"}`, with no severity: it never blocks.
 
 ## 6. Contracts between modules
@@ -126,7 +128,7 @@ def old_tests_note(v):  # "" or "; tests of an earlier cycle that nobody owns in
 def changed_tests(old, changed):  # the pending items; changed: what the close said, None when it did not say
 
 # .claude/bin/pipeline_repair.py, RepairMixin (JS: runRest)
-def run_rest(self):  # the note of `verify --rest`, "" when the last verification left nothing out
+def run_rest(self):  # old_tests_note, then the note of `verify --rest` when the last verification left something out
 ```
 
 **An old test** is a file of HEAD that still exists, matches `TEST_PATH_RE`, and is of no package and of no zone (acceptance, QA, docs), nor one of the files nobody writes (`flow_path_refused`, the plan, the archive). Without git there is none.
@@ -139,13 +141,13 @@ def run_rest(self):  # the note of `verify --rest`, "" when the last verificatio
 
 `_print_verify` merges them into `at_suspects`: `phases`, `files` and `lines` joined without repeats, `old` with the list. The guess of design 0116 (`run_tests_suspected`) comes after, and only when nobody is named, these included.
 
-**The opening.** `open-stage acceptance --old` calls `open_for_author`; with nothing to open it exits 3 and says so. Any other `open-stage` forgets the record first. `entities()["AT"]` and the owners of the acceptance stage have `opened()` added to `files`; `at_entity` does not change. `close-stage` forgets the record after `check_stage`. The rules on the content of a test (no new skip, no weaker configuration) hold for these files too.
+**The opening.** `open-stage acceptance --old` calls `open_for_author`; with nothing to open it exits 3 and says so. Any other `open-stage` forgets the record first. `entities()["AT"]` and the owners of the acceptance stage have `opened()` added to `files`, without those that a package or a zone of the plan now owns: a record that a dead run left cannot make a plan invalid. `at_entity` does not change. `close-stage` forgets the record after `check_stage`. The rules on the content of a test (no new skip, no weaker configuration) hold for these files too.
 
-**The repair**, both engines: when `at_suspects.old` is not empty the stage is opened with `--old`; the close is then `AT=done@1 --fix`, with no `--expect`: acceptance may be red for a package's own reasons, which this repair must not turn into a stop, and the full verification that follows judges everything. The rest is today's repair, once per run for both kinds together. `failing`, the JSON of the prompt, gains `old`. The prompt gains, before "Do not touch production code.": "The files in \"old\" are tests of an earlier cycle that nobody owns in this plan, open for you only in this repair: the same rule holds for them; run them with a command your brief allows, or leave it to the verification that follows.", and the last sentence asks for the acceptance command "on the others". `test-author.md` says the same of its zone. With `DONE`, each old file that the close says changed gives a pending item `changed test`; when the close does not say, each of `old`.
+**The repair**, both engines: when `at_suspects.old` is not empty the stage is opened with `--old`; the close is then `AT=done@1 --fix`, with no `--expect`: acceptance may be red for a package's own reasons, which this repair must not turn into a stop, and the full verification that follows judges everything. The rest is today's repair, once per run for both kinds together. `failing`, the JSON of the prompt, gains `old`. The prompt gains, before "Do not touch production code.": "The files in \"old\" are tests of an earlier cycle that nobody owns in this plan, open for you only in this repair: the same rule holds for them; run them with a command your brief allows, or leave it to the verification that follows.", and the last sentence asks for the acceptance command "on the others". `test-author.md` says the same of its zone. Each old file that the close says changed gives a pending item `changed test`, whatever the status; when the close does not say, each of `old`, only with `DONE`.
 
-**The stop.** `verification_stop_detail(v, open_, rest="")` is `NO_OWNER` (or the timeout sentence), then `old_tests_note`, then the note of `run_rest`, then the open defects' note.
+**The stop.** `verification_stop_detail(v, open_, rest="")` is `NO_OWNER` (or the timeout sentence), then `rest`, the note of `run_rest`, then the open defects' note.
 
-**The rest.** `run_rest` is asked at the two ends of `failed_verification` where the verification stops the run: no defect and no repair left, and no eligible defect. It calls nothing when no phase has `cut_after`. Otherwise it runs `verify --rest` as a gate step, and sets `run["verification_rest"]`. The note goes to the end of the stop's detail at the first end, and, without its "; ", to `run["detail"]` at the second, which has none today. A step that gives no JSON gives the note "; the phases after the first red one could not be run".
+**The rest.** `run_rest` is asked at the two ends of `failed_verification` where the verification stops the run: no defect and no repair left, and no eligible defect. It gives `old_tests_note` first, and calls nothing when no phase has `cut_after`. Otherwise it runs `verify --rest` as a gate step, and sets `run["verification_rest"]`. The note goes to the end of the stop's detail at the first end, and, without its "; ", to `run["detail"]` at the second, which has none today. A step that gives no JSON gives the note "; the phases after the first red one could not be run".
 
 `rest` reads `runs/verify.json`. The phase that cut decides: after `build` nothing runs, and the note says "; the phases after build were not run: they need it"; after one cut by time nothing runs either, and the note is "". Otherwise the phases with `cut_after` run whole, in order, in the time of one Bash call, none cutting the next; the note is "; also failing after <phase>: <names>", or "; the phases after <phase> pass" when none blocks, with "(cut by time)" beside a name that was. The files of the last verification are not touched, and nothing is written in the ledger (`by=REST`).
 
@@ -168,7 +170,7 @@ The repository's own. `core.py` stays loadable by the hook: it imports `old_test
   - Scenario: the verification of AC-013.
   - Action: `open-stage acceptance --old`; writes through the hook as AT; `close-stage acceptance`.
   - Expected: the write to the old test passes and the close is OK; after the close the same write is refused.
-  - Must not: open another old test; count the old test among the run's acceptance files; stay open after another `open-stage`; accept a new skip in it.
+  - Must not: open another old test; count the old test among the run's acceptance files; stay open after another `open-stage`; accept a new skip in it; make a plan that gives the file to a package invalid, when a run died with it open.
   - Check: `.claude/bin/test_cycle_zzza.py`
   - WP: WP-01
 
@@ -213,7 +215,7 @@ The repository's own. `core.py` stays loadable by the hook: it imports `old_test
   - `stage.py`, `guardrail.py` and `launch.py` are at 800 lines, and the JS at 1630: what goes in is paid for there;
   - a gate command of the engines must begin with a word of `SEQ_COMMANDS`: `verify` and `open-stage` do;
   - `NO_OWNER` must stay at the start of the detail.
-- Validation: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`, `-s acceptance`, `-s qa`, `-s bench`, `-s bench/acceptance`, `node .claude/bin/test_workflow.mjs`, `python3 .claude/bin/agentic.py quality`, `python3 .claude/shared/shared_texts.py --check`.
+- Validation: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`, `-s acceptance`, `-s qa`, `-s bench`, `-s bench/acceptance` (these two by hand and in CI: the manifest's phases are all taken), `node .claude/bin/test_workflow.mjs`, `python3 .claude/bin/agentic.py quality`, `python3 .claude/shared/shared_texts.py --check`.
 
 ```json wp-manifest
 {
@@ -231,10 +233,10 @@ The repository's own. `core.py` stays loadable by the hook: it imports `old_test
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
      "files": [".claude/bin/old_tests.py", ".claude/bin/verify_rest.py", ".claude/bin/verification.py", ".claude/bin/core.py",
-               ".claude/bin/stage.py", ".claude/bin/agentic.py", ".claude/bin/installer.py", ".claude/bin/pins_scan.py",
+               ".claude/bin/stage.py", ".claude/bin/launch.py", ".claude/bin/agentic.py", ".claude/bin/installer.py", ".claude/bin/pins_scan.py",
                ".claude/bin/pipeline.py", ".claude/bin/pipeline_parts.py", ".claude/bin/pipeline_repair.py", ".claude/bin/feedback.py",
                ".claude/workflows/agentic-implement.js", ".claude/workflows/pipeline-spec.json", ".claude/commands/architect.md",
-               ".claude/commands/implement.md", ".claude/agents/test-author.md", ".claude/bin/test_cycle_zzp.py", "docs/how-it-works.md", ".claude/bin/upgrade_notes.py", ".claude/bin/upgrade_notes_old.py",
+               ".claude/commands/implement.md", ".claude/agents/test-author.md", ".claude/bin/test_cycle_zzp.py", ".claude/bin/test_releases.py", ".claude/bin/test_cycle_zf.py", "docs/how-it-works.md", ".claude/bin/upgrade_notes.py", ".claude/bin/upgrade_notes_old.py",
                ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
      "acs": ["AC-013", "AC-014", "AC-015", "AC-016", "AC-017", "AC-018"],
      "mirror": [".claude/bin/scoping.py:84-95", ".claude/bin/verification.py:781-799", ".claude/bin/pipeline_repair.py:490-522"]}

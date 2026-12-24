@@ -155,6 +155,18 @@ class ZoneTests(World):
                 repo.run("open-stage", *args)
                 self.assertNotEqual(self.write(repo, OLD), 0)
 
+    def test_ac_014_a_record_left_open_blocks_no_plan(self):
+        repo = self.opened()
+        arch = repo.dir / "architecture.md"
+        text = arch.read_text(encoding="utf-8").replace('"src/c.py"', f'"src/c.py", "{OLD}"')
+        arch.write_text(text, encoding="utf-8")
+        r = repo.run("validate")
+        self.assertIn("Manifest valid", r.stdout, r.stderr)
+        self.assertNotEqual(self.write(repo, OLD), 0, "it is a package's now")
+        repo = self.opened()
+        self.assertEqual(repo.run("pipeline-plan").returncode, 0)
+        self.assertNotEqual(self.write(repo, OLD), 0, "a new run starts with nothing open")
+
     def test_ac_014_nothing_to_open(self):
         repo = self.repo()
         r = repo.run("open-stage", "acceptance", "--old")
@@ -191,6 +203,8 @@ class RepairTests(unittest.TestCase):
         self.assertEqual((s["result"], s["pending"]), ("REVIEW", []))
         self.assertEqual(s["detail"], NO_OWNER + NOBODY + "; also failing after tests: acceptance")
         self.assertEqual(s["at_test_repairs"][0]["blocker"], "the plan does not change the count")
+        s = run("a test of an earlier cycle that was changed and then given up is listed too")
+        self.assertEqual((s["result"], s["pending"], s["changed_tests"][0][0]), ("REVIEW", ["changed test"], OLD))
 
     def test_ac_015_the_repair_of_its_own_zone_is_as_before(self):
         s = run("an old acceptance test is repaired by the test-author")
@@ -252,7 +266,8 @@ class RestTests(World):
         self.assertEqual(run_history.stop_code(s), "no-owner")
         self.assertEqual(s["gates"].count("verify --rest"), 1)
         s = run("a verification at the fix limit lists the phases it left out")
-        self.assertEqual((s["result"], s["detail"]), ("REVIEW", "also failing after tests: acceptance"))
+        self.assertEqual(s["result"], "REVIEW")
+        self.assertEqual(s["detail"], (NOBODY + "; also failing after tests: acceptance")[2:])
         self.assertEqual(len(s["verification_rest"]), 1)
 
     def test_ac_016_no_answer_is_said(self):

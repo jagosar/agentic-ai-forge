@@ -257,12 +257,12 @@ def changed_tests(old, changed):
 
 def verification_stop_detail(v, open_, rest=""):
     """Why a failed verification with no owner stops: the phases cut by time, by name, or NO_OWNER (design 0042); then
-    the old tests nobody owns and what the phases left out say (design 0117)."""
+    rest, the note of RepairMixin.run_rest (design 0117)."""
     phases = (v.get("phases") if isinstance(v, dict) else None) or []
     timed = [f"{p.get('name')} after {p.get('timeout_s')} s" + (SHARED if p.get("budget_shared") else "")
              for p in phases if isinstance(p, dict) and p.get("timed_out")]
     head = f"verification timed out ({', '.join(timed)}): {TIMED_OUT_HINT}" if timed else NO_OWNER
-    return head + old_tests_note(v) + rest + open_defects_note(open_)
+    return head + rest + open_defects_note(open_)
 
 
 def outside_zone_files(output):

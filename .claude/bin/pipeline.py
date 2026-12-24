@@ -657,7 +657,7 @@ class Pipeline(RepairMixin):
         eligible = self.split_by_limit(defects)
         run["pending"] = self.pending_now()
         if not eligible:
-            run["detail"] = self.run_rest().lstrip("; ") or run.get("detail")
+            run["detail"] = self.run_rest()[2:] or run.get("detail")
             if self.plan.get("docs"):
                 run["docs"] = {"skipped": docs_skip_reason([], (run["qa"] or {}).get("status"), run["pending"],
                                                            self.blocking)}
