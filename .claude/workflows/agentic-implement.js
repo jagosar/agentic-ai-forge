@@ -617,7 +617,7 @@ const conflictPending = []  // Standards findings an acceptance test pins: liste
 let qaPending = []  // the last QA's design and no-WP items: they stay listed whatever comes after
 const outsideZonePending = []  // files QA left outside its zone: kept across QA rounds (design 0041)
 const newPending = []  // what a re-review found that was not open: listed, never fixed in this run
-let securityPending = []  // the last verification's security finding (design 0118)
+let securityPending = [], securityIds = []  // the last verification's security finding (design 0118)
 let unrunPending = []  // the last full verify's test files no suite runs (design 0097, #312)
 const pendingNow = () => [
   ...qaPending, ...outsideZonePending, ...limitPending, ...stuckPending, ...flakyPending, ...conflictPending,
@@ -1419,17 +1419,17 @@ const securityLeft = new Set()
 const noteSecurity = t => {
   const v = run.verification || {}, found = v.security, before = securityPending[0] || {}
   const why = Object.keys(v.suspects || {}).sort().filter(wp => wp in stuck).map(wp => `${wp}: ${stuck[wp]}`).join('; ')
-  const blocker = why || before.blocker
-  securityPending = found ? [{ ...found.item, ...(blocker ? { blocker } : {}) }] : []
+  const blocker = why || (found && found.ids.some(x => securityIds.includes(x)) ? before.blocker : '')  // the same one's
+  securityIds = found ? found.ids : []
+  securityPending = found ? [{ ...found.item, type: 'security finding', ...(blocker ? { blocker } : {}) }] : []
   run.pending = pendingNow()
-  if (!found || !securityLeft.size || !found.lines.every(x => securityLeft.has(x))) return
-  t.cleared.push('security')
-  t.all_cleared = (v.blocking || []).every(b => t.cleared.includes(b))
+  if (!found || !securityLeft.size || !found.ids.every(x => securityLeft.has(x))) return
+  t.cleared.push('security'), t.all_cleared = (v.blocking || []).every(b => t.cleared.includes(b))
 }
 const leaveSecurity = async (v, t) => {
   const last = run.verification || {}, red = (last.blocking || []).filter(b => !t.cleared.includes(b))
   if (red.join() !== 'security' || !last.security) return null
-  for (const x of [...last.security.lines, '']) securityLeft.add(x)  // '': it named nothing
+  for (const x of [...last.security.ids, '']) securityLeft.add(x)  // '': it named nothing
   noteSecurity(t)
   return clearedVerification(v)
 }

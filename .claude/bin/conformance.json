@@ -9403,7 +9403,7 @@
                   "Fingerprint: src/a.py:generic-api-key:12"
                 ]
               },
-              "lines": [
+              "ids": [
                 "src/a.py:generic-api-key"
               ]
             }
@@ -9457,7 +9457,7 @@
                   "Fingerprint: src/a.py:generic-api-key:12"
                 ]
               },
-              "lines": [
+              "ids": [
                 "src/a.py:generic-api-key"
               ]
             }
@@ -9569,7 +9569,7 @@
                   "Fingerprint: src/a.py:generic-api-key:12"
                 ]
               },
-              "lines": [
+              "ids": [
                 "src/a.py:generic-api-key"
               ]
             }
@@ -9668,7 +9668,7 @@
                   "Fingerprint: src/a.py:generic-api-key:12"
                 ]
               },
-              "lines": [
+              "ids": [
                 "src/a.py:generic-api-key"
               ]
             }
@@ -9752,7 +9752,7 @@
                   "Fingerprint: src/a.py:generic-api-key:12"
                 ]
               },
-              "lines": [
+              "ids": [
                 "src/a.py:generic-api-key"
               ]
             }
@@ -9802,7 +9802,7 @@
                   "Fingerprint: src/a.py:generic-api-key:12"
                 ]
               },
-              "lines": [
+              "ids": [
                 "src/a.py:generic-api-key",
                 "src/a.py:generic-api-key #2"
               ]
@@ -9839,7 +9839,7 @@
                   "Fingerprint: src/a.py:generic-api-key:12"
                 ]
               },
-              "lines": [
+              "ids": [
                 "src/a.py:generic-api-key"
               ]
             }
@@ -9878,7 +9878,7 @@
                   "Fingerprint: src/a.py:generic-api-key:12"
                 ]
               },
-              "lines": []
+              "ids": []
             }
           }
         }
@@ -9926,7 +9926,7 @@
                   "Fingerprint: src/a.py:generic-api-key:12"
                 ]
               },
-              "lines": [
+              "ids": [
                 "src/a.py:generic-api-key"
               ]
             }
@@ -10009,8 +10009,205 @@
                   "Fingerprint: src/a.py:generic-api-key:12"
                 ]
               },
-              "lines": [
+              "ids": [
                 "src/a.py:generic-api-key"
+              ]
+            }
+          }
+        }
+      ],
+      "reports": {
+        "implementer": {
+          "WP-01": [
+            {},
+            {
+              "status": "BLOCKED",
+              "blocker": {
+                "missing": "generic-api-key, src/a.py:12: a header's name",
+                "section": "6",
+                "options": [],
+                "in": "design"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "a reason given for a security finding is not said of another one",
+      "plan": {
+        "owners": {
+          "WP-01": [
+            "src/a.py"
+          ],
+          "WP-02": [
+            "src/b/"
+          ],
+          "WP-03": [
+            "src/c.py"
+          ]
+        },
+        "root": "/repo"
+      },
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "not_checked": [],
+          "findings": [
+            {
+              "severity": "high",
+              "wp": "WP-03",
+              "file": "src/c.py",
+              "line": 7,
+              "problem": "FIRST",
+              "evidence": "src/c.py:9",
+              "fix": "rename it",
+              "if_skipped": "drift",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers"
+            }
+          ]
+        },
+        {
+          "status": "PASS",
+          "axis": "standards",
+          "findings": [],
+          "not_checked": []
+        }
+      ],
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "security"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "security: src/a.py:generic-api-key"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            ],
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "RuleID: generic-api-key",
+                  "Fingerprint: src/a.py:generic-api-key:12"
+                ]
+              },
+              "ids": [
+                "src/a.py:generic-api-key"
+              ]
+            }
+          }
+        },
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "security"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "security: src/a.py:generic-api-key"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            ],
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "RuleID: generic-api-key",
+                  "Fingerprint: src/a.py:generic-api-key:12"
+                ]
+              },
+              "ids": [
+                "src/a.py:generic-api-key"
+              ]
+            }
+          }
+        },
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {},
+            "phases": [
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            ],
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "RuleID: generic-api-key",
+                  "Fingerprint: src/a.py:generic-api-key:12"
+                ]
+              },
+              "ids": [
+                "lib/z.py:other-rule"
               ]
             }
           }

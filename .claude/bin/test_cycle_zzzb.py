@@ -59,8 +59,26 @@ class PhaseTests(unittest.TestCase):
         self.assertNotIn("old.py", shown, "only what is new")
         self.assertEqual((said["security"]["item"]["type"], said["security"]["item"]["severity"]),
                          ("security finding", "high"))
-        for name in ("runs/verify.json", "baseline.json"):
-            self.assertNotIn(SECRET, (repo.dir / ".claude/state" / name).read_text(encoding="utf-8"), name)
+        kept = [p for p in (repo.dir / ".claude/state").rglob("*") if p.is_file()]
+        self.assertTrue({"verify.json", "baseline.json"} <= {p.name for p in kept})
+        for path in kept:
+            self.assertNotIn(SECRET.encode(), path.read_bytes(), path.name)
+
+    def test_ac_013_the_forms_a_secret_takes(self):
+        pem = "MIIEpAIBAAKCAQEA7bq2n8Zk3v0"
+        lines = [f"Raw result: {SECRET}", f'{{"File":"src/a.py","Secret":"{SECRET}","StartLine":3}}', pem,
+                 "12\tpassword = 'hunter2'",
+                 ">> Issue: [B105:hardcoded_password] Possible hardcoded password: 'hunter2'",
+                 f"src/a.py:12: token={SECRET}{SECRET}"]
+        kept = "\n".join(security_scan.masked(lines))
+        for secret in (SECRET, pem, "hunter2"):
+            self.assertNotIn(secret, kept)
+        for name in ('"File":"src/a.py"', "[B105:hardcoded_password]", "src/a.py:12:"):
+            self.assertIn(name, kept)
+        plain = ["Location: src/deep/module2/some_long_file_name.py:12:4", "GHSA-ab12-cd34-ef56 high in lodash",
+                 "Fingerprint: src/client.py:generic-api-key:12", 'File "/repo/src/a.py", line 3',
+                 r"C:\repo\src\b2\a_long_file_name.py", "WRN leaks found: 1", "RUSTSEC-2024-0001"]
+        self.assertEqual(security_scan.masked(plain), plain)
 
     def test_ac_013_the_labels_of_a_first_failure(self):
         shown = self.verify(self.repo(), finding())["security"]["item"]["findings"]
@@ -93,12 +111,11 @@ class PhaseTests(unittest.TestCase):
 
     def test_ac_013_a_quiet_scanner_and_many_findings(self):
         said = self.verify(self.repo(), "WRN leaks found: 1")["security"]
-        self.assertEqual(said["lines"], [])
+        self.assertEqual(said["ids"], [])
         self.assertIn("names no finding", said["item"]["problem"])
         scan = [f"src/f{i}.py:1: x" for i in range(60)]
         said = security_scan.found([{"name": "security", "status": "fails", "exit": 1}], {"security": scan})["security"]
-        self.assertEqual((len(said["item"]["findings"]), len(said["lines"])), (10, 51))
-        self.assertEqual(said["lines"][-1], "60 findings")
+        self.assertEqual((len(said["item"]["findings"]), len(set(said["ids"]))), (10, 60))
 
 
 def run(name):
@@ -129,6 +146,10 @@ class RunTests(unittest.TestCase):
         self.assertEqual(s["agents"].count("implementer:WP-03 (fix)"), 1)
         self.went_on(s, 2)
         self.assertIn("a header's name", s["security"][0]["blocker"])
+
+    def test_ac_014_a_reason_is_of_its_own_finding(self):
+        s = run("a reason given for a security finding is not said of another one")
+        self.assertNotIn("blocker", s["security"][0])
 
     def test_ac_014_a_new_one_is_its_packages(self):
         s = run("a new security finding goes to its package though another was left behind")
@@ -176,22 +197,24 @@ class MarkTests(unittest.TestCase):
 
 
 class ValidateTests(unittest.TestCase):
-    READ_GIT = ("gitleaks git .", "gitleaks git -v --redact", "gitleaks detect", "gitleaks -v detect --source .",
-                "gitleaks protect --staged", "trufflehog git file://.", "detect-secrets scan",
-                "ggshield secret scan repo .", "ggshield secret scan pre-commit")
-    READ_THE_TREE = ("gitleaks dir . -v --redact", "gitleaks detect --no-git", "trufflehog filesystem .",
-                     "detect-secrets scan --all-files", "ggshield secret scan path -r .", "bandit -r src",
-                     "gitleaks dir tools/git", "npm audit --audit-level=high", "gitleaks dir git")
+    GIT = ("gitleaks git .", "gitleaks git -v --redact", "gitleaks detect", "gitleaks -v detect --source .",
+           "gitleaks -c cfg.toml git .", "gitleaks protect --staged", "trufflehog git file://. --fail")
+    SILENT = ("trufflehog filesystem .", "trufflehog --json filesystem .", "detect-secrets scan",
+              "detect-secrets scan --all-files")
+    FINE = ("gitleaks dir . -v --redact", "gitleaks detect --no-git", "trufflehog filesystem . --fail", "npm audit",
+            "bandit -r src", "gitleaks dir tools/git", "gitleaks dir git",
+            "detect-secrets-hook a.py", "tools/scan.sh", None, 3)
 
-    def test_ac_016_what_each_command_reads(self):
-        for command in self.READ_GIT:
+    def test_ac_016_what_each_command_can_find(self):
+        for commands, why in ((self.GIT, security_scan.GIT), (self.SILENT, security_scan.SILENT)):
+            for command in commands:
+                with self.subTest(command=command):
+                    said = security_scan.blind(command)
+                    self.assertEqual(said[0], why)
+                    self.assertIsNone(security_scan.blind(said[1]), "the advice itself is fine")
+        for command in self.FINE:
             with self.subTest(command=command):
-                use = security_scan.reads_git(command)
-                self.assertIsNotNone(use)
-                self.assertIsNone(security_scan.reads_git(use), "the advice itself is fine")
-        for command in (*self.READ_THE_TREE, None, 3):
-            with self.subTest(command=command):
-                self.assertIsNone(security_scan.reads_git(command))
+                self.assertIsNone(security_scan.blind(command))
 
     def warnings(self, verify, ci=None):
         repo = Repo(dict(MANIFEST, verify=verify))
@@ -200,7 +223,7 @@ class ValidateTests(unittest.TestCase):
             repo.write(".gitlab-ci.yml", ci)
         r = repo.run("validate")
         self.assertIn("Manifest valid", r.stdout, r.stderr)
-        return [x for x in r.stdout.splitlines() if "working tree" in x]
+        return [x for x in r.stdout.splitlines() if "gitleaks dir" in x]
 
     def test_ac_016_validate_warns(self):
         found = self.warnings({"security": "gitleaks git ."})

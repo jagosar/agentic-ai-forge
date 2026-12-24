@@ -177,8 +177,8 @@ class EngineTests(unittest.TestCase):
         self.assertTrue(follows(s["gates"], "verify --scope WP-02"), s["gates"])
 
     def test_ac_003_the_existing_scenarios_never_scope(self):
-        for name, s in self.mine.items():
-            if name in NEW or name.startswith("scoped until final: "):  # design 0097: they opt in
+        for name, s in self.mine.items():  # but for those that opt in (designs 0097, 0118)
+            if name in NEW or name.startswith("scoped until final: ") or "in a scoped verification" in name:
                 continue
             for engine, summary in (("python", s), ("node", (self.theirs or {}).get(name))):
                 if summary is not None:

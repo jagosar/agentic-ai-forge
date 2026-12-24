@@ -436,7 +436,6 @@ def run_phase(manifest, name, cmd, by, started):
     """One verify phase, with the time left in the Bash call that started at `started`."""
     timeout = command_log.timeout_for(time.monotonic() - started)
     r = command_log.run_logged(manifest, name, cmd, by, timeout)
-    r = security_scan.without_secrets(r) if name == SECURITY_PHASE else r
     phase = {"name": name, "command": cmd, "exit": r["code"], "passed": r["code"] == 0, "tail": r["tail"],
              "_scan": r["scan"], "_names": r.get("names"), "seconds": r["seconds"], "cached": r["cached"]}
     phase = timed(phase, r["code"], timeout)

@@ -147,7 +147,7 @@ Types, entities, schemas, migrations. Defined in code or pseudocode of the chose
 
 ## 6. Contracts between modules
 Exact signatures (name, parameters, types, return, errors raised) of every function, class, endpoint or event that crosses the boundary between two WPs, or that the acceptance tests use. Nothing that crosses a boundary may be missing here.
-A text that existing code prints (a message, a format, a value), here or in a criterion, is copied from the code, with the `file:line` that prints it beside the quote; one that does not exist yet says `new`.
+A text that existing code prints (a message, a format, a value), here or in a criterion, is copied from the code, with the `file:line` that prints it beside the quote; a new one says `new`.
 
 ## 7. Conventions
 Style, naming, error handling, logging, commit format, what is forbidden. The agents already receive the language's generic rules (`.claude/rules/agentic/`): put the project's own rules here, and any exception to those rules, explicitly.

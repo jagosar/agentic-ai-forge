@@ -6,7 +6,7 @@ NOTES = {
     **OLD,
     "2.46.4": [
         "fix: a security finding nobody settles, alone, no longer stops the run: it goes on and ends REVIEW with a "
-        "pending `security finding`. `validate` warns of a scanner that reads git, which a run's code is not in (#365).",
+        "pending `security finding`. `validate` warns of a secret scanner that would pass whatever the run writes (#365).",
         "fix: a text the plan quotes from existing code names its line, and test doubles take it there (#364).",
     ],
     "2.46.3": [

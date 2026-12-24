@@ -59,7 +59,8 @@ class Pipeline(RepairMixin):
         self.plan = None
         self.rules = ""
         self.fix_count, self.fix_history, self.limit_pending, self.flaky_pending = {}, {}, [], []
-        self.security_pending, self.security_left = [], set()  # design 0118: what the run went on with, by line
+        self.security_pending, self.security_ids = [], set()  # design 0118: the last finding, and what it was
+        self.security_left = set()  # what the run went on with
         self.stuck, self.stuck_pending = {}, []  # packages that cannot fix what they got, and those findings (0115)
         self.qa_pending = []  # the last QA's design and no-WP items: they stay listed whatever comes after
         self.outside_zone_pending = []  # files QA left outside its zone: kept across QA rounds (design 0041)

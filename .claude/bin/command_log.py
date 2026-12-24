@@ -342,12 +342,15 @@ def policy_refused(code, lines, reported):
 def _run_once(manifest, key, cmd, timeout, entry, last, line):
     """Runs the command, keeps its result (in `last` for the callers that wait, whatever the tree did meanwhile; in the
     cache when the tree stood still) and logs it."""
+    import security_scan
     import verification
     clear_report(manifest, key)
     lines, start = [], time.time()
     code, tail = verification.run_command(cmd, timeout=timeout, scan=lines)
     ended, seconds = time.time(), round(verification.last_seconds, 2)
     scan, report = verification.scan_lines(manifest, key, lines)
+    if key == "security":  # a scanner may print the secret: it is kept nowhere (design 0118)
+        tail, lines, scan = map(security_scan.masked, (tail, lines, scan))
     result = {"code": code, "tail": tail, "lines": lines, "scan": scan, "report": report,
               "names": ran_names(manifest, key)}
     if policy_refused(code, lines, ran_any(manifest, key)):  # it blames nobody, as one that never started

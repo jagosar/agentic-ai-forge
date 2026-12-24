@@ -528,10 +528,12 @@ class RepairMixin:
         v = self.run["verification"] if isinstance(self.run["verification"], dict) else {}
         found, before = v.get("security") or {}, self.security_pending
         why = "; ".join(f"{wp}: {self.stuck[wp]}" for wp in sorted(v.get("suspects") or {}) if wp in self.stuck)
-        why = why or (before[0].get("blocker") if before else None)
+        ids = set(found.get("ids") or [])
+        why = why or (before[0].get("blocker") if before and ids & self.security_ids else None)  # of the same finding
+        self.security_ids = ids
         self.security_pending = [{**found["item"], **({"blocker": why} if why else {})}] if found else []
         self.run["pending"] = self.pending_now()
-        if found and self.security_left and set(found["lines"]) <= self.security_left:
+        if found and self.security_left and ids <= self.security_left:
             triage["cleared"].append("security")
             triage["all_cleared"] = all(b in triage["cleared"] for b in v.get("blocking") or [])
 
@@ -542,7 +544,7 @@ class RepairMixin:
         red = [b for b in last.get("blocking") or [] if b not in triage["cleared"]]
         if red != ["security"] or not last.get("security"):
             return None
-        self.security_left |= {*last["security"]["lines"], ""}  # "": it named nothing
+        self.security_left |= {*last["security"]["ids"], ""}  # "": it named nothing
         self.note_security(triage)
         return self.cleared(v)
 
