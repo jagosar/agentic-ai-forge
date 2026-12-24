@@ -216,7 +216,7 @@ The repository's own. Both engines give the same texts. `security_scan` imports 
     {"file": "bench/test_bench.py", "reason": "it reads the version from plugin.json, whatever it is"}]},
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
-     "files": [".claude/bin/security_scan.py", ".claude/bin/verification.py", ".claude/bin/lint_scan.py", ".claude/bin/agentic.py",
+     "files": [".claude/bin/security_scan.py", ".claude/bin/command_log.py", ".claude/bin/verification.py", ".claude/bin/lint_scan.py", ".claude/bin/agentic.py",
                ".claude/bin/core.py", ".claude/bin/installer.py", ".claude/bin/pipeline.py", ".claude/bin/pipeline_parts.py",
                ".claude/bin/pipeline_repair.py", ".claude/bin/feedback.py", ".claude/workflows/agentic-implement.js",
                ".claude/commands/architect.md", ".claude/agents/plan-reviewer.md", ".claude/agents/test-author.md",

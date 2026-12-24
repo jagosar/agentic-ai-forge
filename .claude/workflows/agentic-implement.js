@@ -1419,7 +1419,7 @@ const securityLeft = new Set()
 const noteSecurity = t => {
   const v = run.verification || {}, found = v.security, before = securityPending[0] || {}
   const why = Object.keys(v.suspects || {}).sort().filter(wp => wp in stuck).map(wp => `${wp}: ${stuck[wp]}`).join('; ')
-  const blocker = why || (found && found.ids.some(x => securityIds.includes(x)) ? before.blocker : '')  // the same one's
+  const blocker = why || (found && found.ids.some(x => securityIds.includes(x)) ? before.blocker : '')
   securityIds = found ? found.ids : []
   securityPending = found ? [{ ...found.item, type: 'security finding', ...(blocker ? { blocker } : {}) }] : []
   run.pending = pendingNow()
