@@ -1,234 +1,208 @@
-# Architecture: a test of an earlier cycle that nobody owns gets one narrow repair, and a verification that stops the run says everything that fails (issues 361 and 362; agentic-flow 2.46.3)
+# Architecture: a security finding nobody settles no longer costs the review and QA, a scanner that cannot see the run's code is told, and a quoted output comes from the code (issues 364 and 365; agentic-flow 2.46.4)
 Type: fix · Size: standard
 
-Executed by hand by the maintainer, tests first: each test of `.claude/bin/test_cycle_zzza.py` that tells the new behaviour fails on main cb4cf62. Written with Opus 5.6, the model the user confirmed.
+Executed by hand by the maintainer, tests first: each test of `.claude/bin/test_cycle_zzzb.py` that tells the new behaviour fails on main 6e4d542. Written with Opus 5.6, the model the user confirmed.
 
 ## 1. Goal
-- **#361:** a test written in an earlier cycle, in no zone of this plan and of no package, pins something the plan changes. It fails at the final verification, no suspect is named, and the run stops with `no-owner`: a person has to find out which file it is and that it is only out of date. The test-author gets that file, and only that file, once per run.
-- **#362:** the older tests run for the first time at the verification, when no package is left to answer, and a verification stops at its first red phase of build, types and tests. A stop shows one fault and hides the next: one plan of the field needed three runs. When the run is going to stop, the phases that were left out run once and the result lists them.
+- **#365:** a false positive of `verify.security` stops the run before the review and QA, although everything else is green, and the stop does not say what was found. The run must go on and end `REVIEW`, never `OK`, with the finding pending: rule, file and line, never the secret.
+- **#365, the silent half:** a run's code is not committed until the person approves it. A scanner that reads git's history (`gitleaks git`) sees none of it, so the phase always passes. `validate` even quotes the CI's own command when it asks for the phase. It must say which command reads the working tree.
+- **#364:** the plan quotes what existing code prints, the quote is wrong, and the test-author copies it into the fake: every test is green against a text nobody prints. The plan must say where the text comes from, the plan-reviewer must open that line, and the test-author must take it from there.
 
-Decided with the user: the narrow repair, with the change listed for a person; and the rest of the phases only when the run stops, so a verification that leads to a fix costs what it does today.
-
-Reproduction: on main cb4cf62, `python3 -m unittest discover -s .claude/bin -p test_cycle_zzza.py`, before the code. A test `pages/pages_test.py` in HEAD, owned by nobody, that fails gives empty `suspects`, `qa_suspects` and `at_suspects`.
+Reproduction: on main 6e4d542, `python3 -m unittest discover -s .claude/bin -p test_cycle_zzzb.py`, before the code. `failure_lines` of a scanner's detailed output keeps `File: src/client.py` and the fingerprint; the stop's detail is `NO_OWNER` alone; `validate` accepts `"security": "gitleaks git ."` without a word.
 
 ## 2. Scope
 
 ### Included
-- `verify`: the old tests a red `tests` or `acceptance` phase names, in `at_suspects`, with their list in `at_suspects.old`.
-- `open-stage acceptance --old`: the test-author may write those files too, until the stage closes.
-- The repair in both engines, its pending item, and the stop's text.
-- `verify --rest`, and its call in both engines when a failed verification ends the run.
-- `/architect` and `validate`: how to declare a short old value.
+- `verify`: what the security phase found, in its output; no secret in what it keeps.
+- Both engines: the finding as a pending item, and the run that goes on when only security is red.
+- The fix prompt and the hook: a scanner is not silenced by an agent.
+- `validate`: scanners that read git instead of the working tree.
+- The rules of `/architect`, the plan-reviewer and the test-author on quoted outputs.
 
 ### Excluded (non-goals)
-- Running the older suite before the verification. The verification already comes right after the last wave: a run of the same tests just before it finds the same failure at twice the cost. What was missing is who answers.
-- Running every phase after each red one (discarded by the user: acceptance took 936 s after the tests had failed, design 0062).
-- Giving the phases of `--rest` to a package: they are information for the person.
-- Guessing at plan time which tests pin what changes beyond design 0072's scan.
-- An old file that is no test.
+- A list of accepted findings in the plan or in the flow: each scanner has its own, and the person's CI reads that one.
+- Telling a false positive from a real finding. The run says it could not settle it; a person does.
+- Going on when another phase is red too.
+- Checking the quoted text without a model (discarded by the user: one more field in the plan for one known case).
+- Scanners behind a project's script: their command is not visible.
 
 ## 3. Stack
-Python 3.9+ standard library and `unittest`; the workflow script in JavaScript.
+Python 3.9+ standard library and `unittest`; the workflow script in JavaScript; the prompts of three agents.
 
 ## 4. Repository structure
 ```
-.claude/bin/old_tests.py                WP-01  new: which old tests a failure names; which are open for the test-author
-.claude/bin/verify_rest.py              WP-01  new: verify --rest
-.claude/bin/path_forms.py               WP-01  whole: the root as given and as it really is
-.claude/bin/verification.py             WP-01  _print_verify adds the old tests; the classifier shared with --rest
-.claude/bin/core.py                     WP-01  at_entity's zone with the opened files, in entities()
-.claude/bin/stage.py                    WP-01  open_stage(old=), stage_owners, the close forgets the opened files
-.claude/bin/launch.py                   WP-01  pipeline-plan and a one-off stage forget the record
-.claude/bin/agentic.py                  WP-01  open-stage acceptance --old; verify --rest
+.claude/bin/security_scan.py            WP-01  new: the finding lines, without secrets; verify's "security"; validate's warning
+.claude/bin/verification.py             WP-01  failure_lines, run_phase, _classify and _print_verify call it
+.claude/bin/lint_scan.py                WP-01  secret_warnings names a command that reads the working tree
+.claude/bin/agentic.py                  WP-01  validate prints the warning
+.claude/bin/core.py                     WP-01  SHORTCUT_RES: marks that silence a scanner
 .claude/bin/installer.py                WP-01  INSTALL_BIN
-.claude/bin/pins_scan.py                WP-01  the message for a short literal
-.claude/bin/pipeline.py                 WP-01  verification_rest in the run; the two ends of failed_verification
-.claude/bin/pipeline_parts.py           WP-01  old_tests_note, changed_tests
-.claude/bin/pipeline_repair.py          WP-01  repair_at_tests, run_rest
-.claude/bin/feedback.py                 WP-01  PENDING gains "changed test"
+.claude/bin/pipeline.py                 WP-01  failed_verification, judge, pending_now, verification_defects
+.claude/bin/pipeline_parts.py           WP-01  SECURITY_FIX
+.claude/bin/pipeline_repair.py          WP-01  note_security, leave_security, cleared
+.claude/bin/feedback.py                 WP-01  PENDING gains "security finding"
 .claude/workflows/agentic-implement.js  WP-01  the same
-.claude/workflows/pipeline-spec.json    WP-01  at_repair
-.claude/commands/architect.md           WP-01  pins.literals
-.claude/agents/test-author.md           WP-01  the repair of old tests
-.claude/bin/test_cycle_zzp.py, test_releases.py   WP-01  the versions in upgrade_notes_old
-.claude/bin/test_cycle_zf.py            WP-01  the message of a short literal
+.claude/commands/architect.md           WP-01  quoted outputs; verify.security
+.claude/agents/plan-reviewer.md         WP-01  quoted outputs
+.claude/agents/test-author.md           WP-01  the text of a double
 .claude/commands/implement.md           WP-01  what the result shows
-docs/how-it-works.md                    WP-01  verification, repairs
-.claude/bin/upgrade_notes.py            WP-01  notes of 2.46.3
-.claude/bin/upgrade_notes_old.py        WP-01  the oldest block moves here: upgrade_notes.py is at its size limit
-.claude-plugin/plugin.json              WP-01  2.46.3
+docs/how-it-works.md                    WP-01  the security phase
+.claude/bin/upgrade_notes.py            WP-01  notes of 2.46.4
+.claude-plugin/plugin.json              WP-01  2.46.4
 .claude/flow-budget.json                WP-01  measured
-.claude/bin/test_cycle_zzza.py          AT
-.claude/bin/conformance.json, test_pipeline.py, test_workflow.mjs   maintainer (outside the run)  scenarios and the stub's answer to --rest
+.claude/bin/test_cycle_zzzb.py          AT
+.claude/bin/conformance.json, test_pipeline.py, test_workflow.mjs   maintainer (outside the run)  scenarios and one compared key
 .claude/flow-history.json               maintainer (last commit)
-docs/architecture/0117-old-tests-and-the-rest.md   maintainer (archive copy), with its row in docs/architecture/README.md
+docs/architecture/0118-security-and-quotes.md   maintainer (archive copy), with its row in docs/architecture/README.md
 ```
 
 ## 4b. Existing code context
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| The phases and the cut | `.claude/bin/verification.py:446-466`, `.claude/bin/verification.py:476-487` | a blocking phase but lint and security skips the rest with `cut_after`; quality always runs | read |
-| A phase against the baseline | `.claude/bin/verification.py:667-676`, `.claude/bin/verification.py:731-756` | `classify` retries a flaky failure and sets `status`; `baseline_passed`, `new_failures` | read |
-| Who answers for a failure | `.claude/bin/verification.py:759-779`, `.claude/bin/verification.py:782-800`, `.claude/bin/scoping.py:84-95` | `_suspects` pops `_scan` and leaves `failing_lines`; the guess of design 0116 only when nobody is named | read |
-| What verify prints and keeps | `.claude/bin/verification.py:706-728`, `.claude/bin/verification.py:631-636` | the whole JSON goes to `.claude/state/runs/verify.json`, and a trimmed one to the engine | read |
-| Paths in any form | `.claude/bin/path_forms.py:115-139`, `.claude/bin/path_forms.py:52-55`, `.claude/bin/path_forms.py:24-36` | a bare file name stays as it is | read |
-| The files of HEAD | `.claude/bin/pins_scan.py:56-63` | None without git | read |
-| The zones | `.claude/bin/core.py:288-291`, `.claude/bin/core.py:317-326`, `.claude/bin/stage.py:71-76` | the hook reads `entities()` (`.claude/bin/guardrail.py:460-482`, `.claude/bin/guardrail.py:484-504`); `run_files` and the attribution read `at_entity`, which must not change | read |
-| A stage opens and closes | `.claude/bin/stage.py:532-554`, `.claude/bin/stage.py:236-294`, `.claude/bin/stage.py:571-630` | a snapshot at the opening; what changed must be of an owner | read |
-| The repair of old acceptance tests | `.claude/bin/pipeline_repair.py:490-523`, `.claude/workflows/agentic-implement.js:1347-1369` | once per run, only when no package has a defect; `BLOCKER` returns None and the caller stops | read |
-| The end of a failed verification | `.claude/bin/pipeline.py:630-672`, `.claude/bin/pipeline_parts.py:258-265` | no defect: repairs, then the stop; nothing eligible: the run ends with its pending items | read |
-| The kind of a stop | `.claude/bin/run_history.py:32` | it is read from the start of the detail: `NO_OWNER` must stay first | read |
-| The files a close says changed | `.claude/bin/pipeline.py:171-173` | `AT: 1 file(s) changed: a, b`; None when absent | read |
-| The lines read of a phase | `.claude/bin/verification.py:414-435`, `.claude/bin/verification.py:399-412`, `.claude/bin/verification.py:371-382` | the console without the passing tests, or a report's failures with `at <path>:<line>` | read |
-| Tests that pin what changes | `.claude/bin/test_cycle_y.py:95-103`, `.claude/bin/test_cycle_zf.py:69-90`, `.claude/bin/test_cycle_zzp.py:331-342`, `.claude/bin/test_releases.py:31-44` | the record of a repair of its own zone stays `{"files", "status"}`, so the first does not change; the second compares the message of `pins.literals`, whole; the third lists the versions of `upgrade_notes_old.OLD` and gains 2.12.0; the fourth asks each note to follow its release, from a version on: 2.13.0 is now the last one of the main list before the 2.0 to 2.2 notes | read |
-| Who writes acceptance's line in the ledger | `.claude/bin/verification.py:191-211` | always, whoever calls it | read |
-| Declared old values | `.claude/bin/pins_scan.py:36-38` | at least 3 characters | read |
-
-What must not change: a test in the zones of this plan, or of a package, is attributed as today; a verification that passes or that leads to a fix cycle runs the same commands as today.
+| The lines that name a failure | `.claude/bin/verification.py:355-365` | security: a line that names a file or an advisory id, `:line[:col]` removed after an extension; a fingerprint `path:rule:12` keeps its line | read |
+| A phase runs, and is compared | `.claude/bin/verification.py:435-443`, `.claude/bin/verification.py:730-756` | `tail` and `_scan` are kept; `failures` of the baseline are normalised lines | read |
+| What verify prints | `.claude/bin/verification.py:704-727`, `.claude/bin/verification.py:759-779` | `_scan` is kept aside in `scans` before `_suspects` takes it | read |
+| Security cuts nothing | `.claude/bin/verification.py:445-465` | tests and acceptance have run when only security is red | read |
+| QA's triage lets a red phase through to the review | `.claude/bin/pipeline.py:634-674`, `.claude/bin/findings.py:583-605` | `cleared`, `all_cleared`; a scoped verification is confirmed by a full one, or owed until the end | read |
+| The end of a run that owes a full verification | `.claude/bin/pipeline_repair.py:402-431`, `.claude/bin/findings.py:83-87` | it is asked only for `OK` or for the docs: a pending item of the floor tier avoids both | read |
+| A package that cannot fix | `.claude/bin/pipeline_repair.py:385-393`, `.claude/bin/pipeline_repair.py:377-383`, `.claude/bin/pipeline.py:189-197` | its verification items go when a verification passes, and `stuck` with them | read |
+| What a package gets from a verification | `.claude/bin/pipeline.py:217-231` | one defect for each suspect | read |
+| What the hook refuses as a shortcut | `.claude/bin/core.py:195-204` | counts what a change adds; code files only | read |
+| The warning on CI's scanner | `.claude/bin/lint_scan.py:78-91`, `.claude/bin/test_cycle_zzi.py:213-231` | one warning, with CI's command; its test looks for parts of it, and takes `gitleaks git .` as a security phase: it goes on giving no CI warning | read |
+| Who checks the plan's citations | `.claude/agents/plan-reviewer.md:28`, `.claude/agents/test-author.md:19-26` | item 10 opens 4b's references; the test-author's rule 1 is "only architecture.md", rule 8 is on doubles | read |
 
 ## 5. Data model
-- verify's `at_suspects` gains `old`, the old tests among its `files`; absent when there is none.
-- `.claude/state/old-tests.json`: `{"files": [...]}`, the old tests the open acceptance stage may write. It exists only between `open-stage acceptance --old` and the next `close-stage`, `open-stage`, one-off stage (`run-acceptance`, `run-wave`) or start of a run (`pipeline-plan`).
-- `.claude/state/runs/verify-rest.json`: what `verify --rest` found, whole.
-- The run's result gains `verification_rest`: null, or the phases of `verify --rest`, each `{"name", "status", "failing_lines"}`, with `timed_out` when so.
-- A record of `at_test_repairs` gains `old` when there were old tests and, only then and for any status but `DONE`, `blocker` (null without a report).
-- A pending item `{"type": "changed test", "source": "test-author", "file", "problem"}`, with no severity: it never blocks.
+- verify's output gains `security` when that phase blocks and gave an answer: `{"item": <pending item>, "lines": [normalised finding lines, at most 50]}`.
+- The pending item: `{"type": "security finding", "severity": "high", "source": "verification", "problem", "findings": [at most 10 lines as the tool wrote them]}`, and `blocker` when a package said why it could not fix it. It has no tier, so it counts as floor: the run is never `OK` and the docs do not run.
 
 ## 6. Contracts between modules
 ```python
-# .claude/bin/old_tests.py
-OLD_TESTS_MAX = 5
-def named(manifest, phases, scans):  # scans: {phase: every line read of it}
-    """{"phases", "files", "lines"} of the old tests that the red tests and acceptance phases name; {} for none. Each
-    of "lines" is "<phase>: <failing line>", of the phases that name one; the console's lines are never copied."""
-def opened():
-    """The old tests open for the test-author now: [] without the record, or with a broken one."""
-def added(manifest, phases, scans, at_suspects, guess):
-    """verify's at_suspects with the old tests, and their list in `old`; guess() gives the files this run wrote (design
-    0116) when at_suspects names nobody."""
-def open_for_author():
-    """Records the `at_suspects.old` of the last verify that are still old tests; returns them."""
-def refusal(old):
-    """What a stage's opening does with the record: any opening closes it, and `--old` opens it again. Why `--old`
-    cannot open, or None."""
-def forget():
-    """Closes them."""
+# .claude/bin/security_scan.py
+def without_secrets(result):
+    """run_logged's result with the lines that print the secret itself taken out of tail and scan."""
+def failing(lines):
+    """The finding lines of the phase, normalised, sorted, each once."""
+def is_new(line, new):
+    """Whether a line is of one of the new findings: every repeat of it."""
+def known(name, failures):
+    """A baseline's failures as they are read now."""
+def found(phases, scans):
+    """{"security": {"item", "lines"}} for verify's output; {} when the phase does not block or gave no answer."""
+def git_only_warnings(manifest):
+    """One warning for each verify command that runs a scanner over what git holds."""
+def reads_git(command):
+    """The command to use instead, or None."""
 
-# .claude/bin/verify_rest.py
-def rest(manifest):
-    """`verify --rest`: runs once what the last verify left out and prints {"ok", "phases", "note"}. Exit 0, or 3 when
-    one of them blocks."""
-
-# .claude/bin/verification.py
-def classifier(manifest, started):
-    """classify(phase) -> (phase, whether it blocks), against the baseline: verify's and --rest's."""
-REST = "verify-rest"  # who runs a command (`by`): acceptance_result writes nothing in the ledger for it
-def acceptance_phase(manifest, started, argv=None, by="verify"):
-
-# .claude/bin/pipeline_parts.py (JS: oldTestsNote; the pending items are built where they are listed)
-def old_tests_note(v):  # "" or "; tests of an earlier cycle that nobody owns in this plan: a, b"
-def changed_tests(old, changed):  # the pending items; changed: what the close said, None when it did not say
-
-# .claude/bin/pipeline_repair.py, RepairMixin (JS: runRest)
-def run_rest(self):  # old_tests_note, then the note of `verify --rest` when the last verification left something out
+# .claude/bin/pipeline_repair.py, RepairMixin (JS: noteSecurity, leaveSecurity, cleared)
+def note_security(self, v, triage):   # the item goes to pending; findings already left are cleared
+def leave_security(self, v, triage):  # ("post" | "again", steps) when only security is red; None otherwise
+def cleared(self, v):                 # what all_cleared does today
 ```
 
-**An old test** is a file of HEAD that still exists, matches `TEST_PATH_RE`, and is of no package and of no zone (acceptance, QA, docs), nor one of the files nobody writes (`flow_path_refused`, the plan, the archive). Without git there is none.
+**Secret lines.** A line that begins with `Finding:`, `Secret:` or `Match:` (any case, blanks before) holds the secret. `run_phase` takes them out of the security phase's result, the baseline's too, so they reach no file of the run's record, no prompt and no result. The command's own stored result is not changed.
 
-**Which ones a failure names.** For each phase `tests` or `acceptance` whose status is `regression` or `fails` and that was not cut by time, over every line that was read of it (`_scan`, before `_suspects` takes it; `failing_lines` keeps ten):
-1. the paths of its failing lines, read through `path_forms.whole`, and their bare file names;
-2. when they give no old test, the positions of its other lines: a bare name or a path before `:<line>`, or Python's `File "<path>", line <n>`; never of a line that says "warning". For `tests` only with a baseline: without one the lines may show what failed before the run. With a baseline that failed, `_classify` has left only the new failures there.
+**Finding lines.** `failing` is today's rule for security (`failure_lines` calls it) without the secret lines, and with `:<line>` removed at the end of a line too, so a fingerprint that only moved is the same finding. A line that repeats is counted (`x`, `x #2`): one more of the same kind in the same file is a new finding, not the old one. `is_new` then takes every repeat, since the count does not say which one is new. `_classify` reads the baseline's `failures` of this phase through `known`: one written by an earlier version is compared alike.
 
-`path_forms.whole` removes the root as the session names it and as it resolves: behind a symbolic link, or a short name of Windows, a tool prints the real folder.
+**verify.** `found` gives nothing when the phase did not block, was cut by time or could not run (exit 124, 126, 127): those stop the run as today. `findings` has the lines that name a file or an advisory id, and, when the phase had passed before, those that begin with a label (`RuleID:`, `Rule:`, `Issue:`, `Severity:`, `Line:`), in the tool's order; over a baseline that failed only the new findings' own lines are left. `problem` says that nobody in the run settled it, that a person fixes it or adds it to the scanner's own ignore list, and, when there is no finding line, that the command names none and must print its details. With more than 50 lines, `lines` has the first 50 and `"<n> findings"`.
 
-A bare name is a file when one file of the repository has that name; with several, the one whose folder ends the failing lines' package path (`example.com/x/web/pages` names `web/pages/`), if it is only one. A name that could be two files names none. When more than `OLD_TESTS_MAX` are named, the result is {}: so many old tests that fail at once are a broken change, not an outdated value, and the stop's own lines show it.
+**The engines.** `failed_verification` calls `note_security` right after QA's triage:
+- the item of this verification replaces the one before (none when security does not block); a verification that passes empties it;
+- `blocker` joins `"<WP>: <what it lacks>"` of the suspects in `stuck`; when there is none now, the one of the item before stays;
+- when every line of `lines` was in a verification the run already left behind, `security` is added to the triage's `cleared` and `all_cleared` is computed again: no package gets it a second time.
 
-`_print_verify` merges them into `at_suspects`: `phases`, `files` and `lines` joined without repeats, `old` with the list. When nobody else is named and acceptance fails, the files this run wrote are added with the line of design 0116 (`UNNAMED`, which leaves out those in `old`): the old test may be a guard that a file of this run breaks.
+`leave_security` applies when the blocking phases that are not cleared are `["security"]` and `security` is in the output. It remembers `lines` and returns `cleared(v)`: a scoped verification is confirmed by a full one or owed, as today, and otherwise the review opens. It is asked at the two ends of `failed_verification`: no defect and no repair left, and no eligible defect. So a package that owns the finding gets it first, and QA or the test-author theirs.
 
-**The opening.** `open-stage acceptance --old` calls `open_for_author`; with nothing to open it exits 3 and says so. Any other `open-stage` forgets the record first. `entities()["AT"]` and the owners of the acceptance stage have `opened()` added to `files`, without those that a package or a zone of the plan now owns: a record that a dead run left cannot make a plan invalid. `at_entity` does not change. `close-stage` forgets the record after `check_stage`. The rules on the content of a test (no new skip, no weaker configuration) and the quality limits of the test-author's stop gate (`zone_quality_lines`) hold for these files too.
+**The fix.** A verification defect whose phases include `security` gets `"fix": SECURITY_FIX`: remove the finding from its files; if it is a false positive, change nothing to silence the scanner and answer `BLOCKED`, with the rule, the file and the line in `missing`.
 
-**The repair**, both engines: when `at_suspects.old` is not empty the stage is opened with `--old`; the close is then `AT=done@1 --fix`, with no `--expect`: acceptance may be red for a package's own reasons, which this repair must not turn into a stop, and the full verification that follows judges everything. The rest is today's repair, once per run for both kinds together. `failing`, the JSON of the prompt, gains `old`. The prompt gains, before "Do not touch production code.": "The files in \"old\" are tests of an earlier cycle that nobody owns in this plan, open for you only in this repair: the same rule holds for them; run them with a command your brief allows, or leave it to the verification that follows.", and the last sentence asks for the acceptance command "on the others". `test-author.md` says the same of its zone. Each old file that the close says changed gives a pending item `changed test`, whatever the status; when the close does not say, each of `old`, only with `DONE`.
+**The hook.** `SHORTCUT_RES` gains the marks that silence a scanner: `gitleaks:allow`, `trufflehog:ignore`, `pragma: allowlist`, `nosec` and `nosemgrep`. It says "a mark that silences a security scanner". Only what a change adds counts.
 
-**The stop.** `verification_stop_detail(v, open_, rest="")` is `NO_OWNER` (or the timeout sentence), then `rest`, the note of `run_rest`, then the open defects' note.
+**validate.** `git_only_warnings` reads each command of `verify`:
 
-**The rest.** `run_rest` is asked at the two ends of `failed_verification` where the verification stops the run: no defect and no repair left, and no eligible defect. It gives `old_tests_note` first, and calls nothing when no phase has `cut_after`. Otherwise it runs `verify --rest` as a gate step, and sets `run["verification_rest"]`. The note goes to the end of the stop's detail at the first end, and, without its "; ", to `run["detail"]` at the second, which has none today. A step that gives no JSON gives the note "; the phases after the first red one could not be run".
+| Scanner | Reads git | Use |
+|---|---|---|
+| `gitleaks` | the subcommands `git`, `detect` and `protect`, but `detect --no-git` | `gitleaks dir . -v --redact` |
+| `trufflehog` | `git`, `github`, `gitlab` | `trufflehog filesystem .` |
+| `detect-secrets` | `scan` without `--all-files` (it reads the files git tracks: a new one is not) | `detect-secrets scan --all-files` |
+| `ggshield` | `secret scan` with `repo`, `commit-range`, `pre-commit`, `pre-push` or `ci` | `ggshield secret scan path -r .` |
 
-`rest` reads `runs/verify.json`. The phase that cut decides: after `build` nothing runs, and the note says "; the phases after build were not run: they need it"; after one cut by time nothing runs either, and the note is "". Otherwise the phases with `cut_after` run whole, in order, in the time of one Bash call, none cutting the next; the note is "; also failing after <phase>: <names>", or "; the phases after <phase> pass" when none blocks (with "but for what failed before the run (<names>)" when some did, and "" when none ran: a phase nobody configured is no pass), with "(cut by time)" beside a name that was. The files of the last verification are not touched, and nothing is written in the ledger (`by=REST`).
+The warning says that a run's code is not committed, nor its new files added, so the scan would pass without reading them. It is a warning: a plan approved before keeps running. `secret_warnings` keeps CI's command and ends with the same advice when that command reads git.
+
+**Quoted outputs.** The same rule in three places:
+- `/architect` (section 6 of the plan's structure): a text that existing code prints (a message, a format, a value) is copied from the code, with the `file:line` that prints it beside the quote; a text that does not exist yet says "new".
+- plan-reviewer: open the line of each quote; one that differs, or a quote of existing code with no line, is critical.
+- test-author (rule 8): a double that stands for existing code takes its text from the line the plan names, not from the quote; when they differ, `BLOCKER` with both.
 
 ## 7. Conventions
-The repository's own. `core.py` stays loadable by the hook: it imports `old_tests` lazily, and `old_tests` imports nothing heavy at its top. Both engines give the same texts.
+The repository's own. Both engines give the same texts. `security_scan` imports `verification` inside functions.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-013 · verify names an old test that nobody owns
-  - Scenario: `pages/pages_test.py` in HEAD, of no package or zone; the tests passed at the baseline and now fail naming it: whole, with `./`, or as a bare name in the console's tail under a failing line with its package path.
-  - Action: `agentic.py verify`.
-  - Expected: `at_suspects` has it in `files` and in `old`, with its phase and the failing lines.
-  - Must not: name a file that is not in HEAD, that a package or a zone owns, that is no test, or one of the flow's; pick one of two files with the same name; read a position over no baseline, or from a warning; name more than five, however many lines each gives.
-  - Check: `.claude/bin/test_cycle_zzza.py`
+- AC-013 · A finding is named, and the secret is not kept
+  - Scenario: a security command prints a detailed finding, with `Finding:` and `Secret:` lines.
+  - Action: `agentic.py baseline`; `agentic.py verify`.
+  - Expected: `security.item.findings` has the rule, the file and the line; the secret is in neither `runs/verify.json`, `baseline.json` nor the output; a finding of the baseline that only moved is pre-existing.
+  - Must not: give an item for a phase that passed, was cut by time or could not run; call a new finding pre-existing, one of the same rule in the same file included.
+  - Check: `.claude/bin/test_cycle_zzzb.py`
   - WP: WP-01
 
-- AC-014 · The test-author may write that file and no other
-  - Scenario: the verification of AC-013.
-  - Action: `open-stage acceptance --old`; writes through the hook as AT; `close-stage acceptance`.
-  - Expected: the write to the old test passes and the close is OK; after the close the same write is refused.
-  - Must not: open another old test; count the old test among the run's acceptance files; stay open after another `open-stage`; accept a new skip in it; make a plan that gives the file to a package invalid, when a run died with it open.
-  - Check: `.claude/bin/test_cycle_zzza.py`
+- AC-014 · The run goes on when only security is red
+  - Scenario: security fails, on a file nobody owns; on a package's file, which answers `BLOCKED`; naming nothing.
+  - Action: a run in both engines.
+  - Expected: the review and QA run; the result is `REVIEW`, with no failed stage and one `security finding`, with the package's reason in `blocker`; a later verification with the same finding launches nobody for it.
+  - Must not: end `OK`; go on when another phase is red, or when security could not run or was cut by time; launch the package twice for it; keep the item when a later verification passes.
+  - Check: `.claude/bin/test_cycle_zzzb.py`, and the comparison of the two engines.
   - WP: WP-01
 
-- AC-015 · One repair per run, in both engines
-  - Scenario: a verification that fails with `at_suspects.old`.
-  - Action: a run, with the test-author answering `DONE`, or `BLOCKER`.
-  - Expected: with `DONE`, the stage is opened with `--old`, a full verification follows, and the result has one pending `changed test` for each old file changed, which does not make it REVIEW. With `BLOCKER`, the run stops with `no-owner`, the detail names the file, and the record has the reason.
-  - Must not: stop because acceptance is red for a package's reasons; repair twice; repair while a package has a defect; open with `--old` when there is no old test.
-  - Check: `.claude/bin/test_cycle_zzza.py`, and the comparison of the two engines.
+- AC-015 · Nobody silences the scanner
+  - Action: the prompt of a package's fix; a write through the hook that adds each mark.
+  - Expected: the prompt has `SECURITY_FIX`; the hook refuses the write.
+  - Must not: refuse a file that already had the mark.
+  - Check: `.claude/bin/test_cycle_zzzb.py`
   - WP: WP-01
 
-- AC-016 · The rest of the phases, when the run stops
-  - Scenario: types fail with no owner, and tests and acceptance fail too.
-  - Action: `agentic.py verify`, `agentic.py verify --rest`; a run in both engines.
-  - Expected: `--rest` runs tests and acceptance, each once, and prints them with the note; the run's detail begins with `NO_OWNER` and ends with that note, before QA's open defects if there are any; `verification_rest` has them; at the fix limit the detail is the note; the kind of the stop is still `no-owner`.
-  - Must not: run after a failed build or a phase cut by time; run when nothing was cut, or when a fix cycle or a repair follows; change `runs/verify.json` or the ledger; hide that the step gave no answer.
-  - Check: `.claude/bin/test_cycle_zzza.py`, and the comparison of the two engines.
+- AC-016 · validate knows what a scanner reads
+  - Action: `validate` with each command of the table; with CI running `gitleaks git`.
+  - Expected: a warning that names the command to use; "Manifest valid".
+  - Must not: warn for the commands of the "Use" column, or for a word that only looks like one (`git` in a path).
+  - Check: `.claude/bin/test_cycle_zzzb.py`
   - WP: WP-01
 
-- AC-017 · A short old value can be declared
-  - Action: `validate` with `pins.literals: ["20"]`; read `/architect`.
-  - Expected: the error, and the command, say to write it with its context, such as `toHaveLength(20)`.
-  - Must not: accept a literal of fewer than 3 characters.
-  - Check: `.claude/bin/test_cycle_zzza.py`
+- AC-017 · Quoted outputs come from the code
+  - Action: read the three prompts.
+  - Expected: each has its part of the rule of section 6.
+  - Must not: raise section 3 of `/implement` over its limit.
+  - Check: `.claude/bin/test_cycle_zzzb.py`; the suite's budget test.
   - WP: WP-01
 
 - AC-018 · Release
   - Action: read the repository's files; `agentic.py version-check`.
-  - Expected: `NOTES["2.46.3"]` has a `fix:` note for `#361` and one for `#362`, and no `feat:`; every version has its notes; `plugin.json` says 2.46.3; `feedback.PENDING` has "changed test"; the guide and `/implement` name `verification_rest` and the changed test.
-  - Must not: raise section 3 of `/implement` over its limit.
-  - Check: `.claude/bin/test_cycle_zzza.py`, marked `FLOW_REPO_ONLY`; `version-check`; the suite's budget test.
+  - Expected: `NOTES["2.46.4"]` has a `fix:` note for `#364` and one for `#365`, and no `feat:`; `feedback.PENDING` has "security finding"; the guide and `/implement` name it.
+  - Must not: leave `plugin.json` at another version.
+  - Check: `.claude/bin/test_cycle_zzzb.py`, marked `FLOW_REPO_ONLY`; `version-check`.
   - WP: WP-01
 
 ### Work packages
 
-#### WP-01 · The old tests and the rest of the phases
+#### WP-01 · Security findings and quoted outputs
 - Wave: 1. Files: section 4. ACs: AC-013 to AC-018.
-- Patterns to mirror: `.claude/bin/scoping.py:84-95`, `.claude/bin/verification.py:782-800`, `.claude/bin/pipeline_repair.py:490-523`.
+- Patterns to mirror: `.claude/bin/pipeline_repair.py:385-393`, `.claude/bin/lint_scan.py:78-91`, `.claude/bin/old_tests.py:82-89`.
 - Gotchas:
-  - `_suspects` pops `_scan`: the lines are kept before it;
-  - `verification` and `stage` import each other lazily; the new modules import both inside functions;
-  - `stage.py`, `guardrail.py` and `launch.py` are at 800 lines, and the JS at 1630: what goes in is paid for there;
-  - a gate command of the engines must begin with a word of `SEQ_COMMANDS`: `verify` and `open-stage` do;
-  - `NO_OWNER` must stay at the start of the detail.
-- Validation: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`, `-s acceptance`, `-s qa`, `-s bench`, `-s bench/acceptance` (these two by hand and in CI: the manifest's phases are all taken), `node .claude/bin/test_workflow.mjs`, `python3 .claude/bin/agentic.py quality`, `python3 .claude/shared/shared_texts.py --check`.
+  - `forget_verified` drops the package's `blocked fix` of a verification: the reason must be in the item before;
+  - `verification.py` is at 800 lines and the JS at 1630: what goes in is paid for there;
+  - `NO_OWNER` stays the start of the detail when the run does stop;
+  - section 3 of `/implement` has 3 bytes left.
+- Validation: `python3 -m unittest discover -s .claude/bin -p "test_*.py"`, `-s acceptance`, `-s qa`, `-s bench`, `-s bench/acceptance` (these two by hand and in CI), `node .claude/bin/test_workflow.mjs`, `python3 .claude/bin/agentic.py quality`, `python3 .claude/shared/shared_texts.py --check`.
 
 ```json wp-manifest
 {
   "maintainer": true,
-  "flow_version": "2.46.2",
+  "flow_version": "2.46.3",
   "stack": ["python", "typescript"],
   "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(node .claude/bin/test_workflow.mjs:*)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_zzza.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zzza.py"},
+  "acceptance": {"files": [".claude/bin/test_cycle_zzzb.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zzzb.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": [], "codemap": null},
   "pins": {"literals": [], "untouched": [
@@ -237,41 +211,35 @@ The repository's own. `core.py` stays loadable by the hook: it imports `old_test
     {"file": "bench/test_bench.py", "reason": "it reads the version from plugin.json, whatever it is"}]},
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
-     "files": [".claude/bin/old_tests.py", ".claude/bin/path_forms.py", ".claude/bin/verify_rest.py", ".claude/bin/verification.py", ".claude/bin/core.py",
-               ".claude/bin/stage.py", ".claude/bin/launch.py", ".claude/bin/agentic.py", ".claude/bin/installer.py", ".claude/bin/pins_scan.py",
-               ".claude/bin/pipeline.py", ".claude/bin/pipeline_parts.py", ".claude/bin/pipeline_repair.py", ".claude/bin/feedback.py",
-               ".claude/workflows/agentic-implement.js", ".claude/workflows/pipeline-spec.json", ".claude/commands/architect.md",
-               ".claude/commands/implement.md", ".claude/agents/test-author.md", ".claude/bin/test_cycle_zzp.py", ".claude/bin/test_releases.py", ".claude/bin/test_cycle_zf.py", "docs/how-it-works.md", ".claude/bin/upgrade_notes.py", ".claude/bin/upgrade_notes_old.py",
+     "files": [".claude/bin/security_scan.py", ".claude/bin/verification.py", ".claude/bin/lint_scan.py", ".claude/bin/agentic.py",
+               ".claude/bin/core.py", ".claude/bin/installer.py", ".claude/bin/pipeline.py", ".claude/bin/pipeline_parts.py",
+               ".claude/bin/pipeline_repair.py", ".claude/bin/feedback.py", ".claude/workflows/agentic-implement.js",
+               ".claude/commands/architect.md", ".claude/agents/plan-reviewer.md", ".claude/agents/test-author.md",
+               ".claude/commands/implement.md", "docs/how-it-works.md", ".claude/bin/upgrade_notes.py",
                ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
      "acs": ["AC-013", "AC-014", "AC-015", "AC-016", "AC-017", "AC-018"],
-     "mirror": [".claude/bin/scoping.py:84-95", ".claude/bin/verification.py:782-800", ".claude/bin/pipeline_repair.py:490-523"]}
+     "mirror": [".claude/bin/pipeline_repair.py:385-393", ".claude/bin/lint_scan.py:78-91", ".claude/bin/old_tests.py:82-89"]}
   ]
 }
 ```
 
 ## 9. Test strategy
-The acceptance file first, red. A temporary repository (`test_agentic.Repo`) with real commands for `verify`, the stage and the hook; conformance scenarios for the repair and the stop in both engines. Then every suite as CI runs it.
+The acceptance file first, red. A temporary repository (`test_agentic.Repo`) whose security command prints a detailed finding; conformance scenarios for the engines. No scanner is installed here: their output and options come from their documentation. Then every suite as CI runs it.
 
 ## 10. Decisions
 | Decision | Discarded | Why |
 |---|---|---|
-| The test-author repairs an old test that nobody owns | Only naming it in the stop | The user's choice. The rule is the one it already has: change a test only where the plan changed what it reads, and name the section; otherwise `BLOCKER`. |
-| Each changed file is listed for a person | A second judge | The user's choice. A judge costs a call in each run; the diff is one file. |
-| The old tests open by a record that verify wrote | Paths as arguments of the gate command | No quoting in two engines, and the agent that asks cannot choose the file. |
-| The rest of the phases when the run stops | After every red phase; at the point of the cut when nobody answers | The user chose to pay only when nobody answers. The end is known only to the engine: a repair may still come, or QA's triage may clear the phase. |
-| The rest's failures name no package | Giving them to their owners | The run ends: nobody would fix them. After a red type check they may also be its consequence. |
-| No run of the older suite before the verification | The field project's first idea | See section 2. |
-| An old test is judged by the verification, not by the close | `--expect green`, as for the acceptance tests | When the tests phase failed, acceptance did not run: a package's failure there would end the run at the close, with no fix. |
-| No literal under 3 characters | 2 | "20" is in hundreds of lines; `toHaveLength(20)` is in the right one. |
-| One repair per run for the acceptance tests and the old ones | One for each | The same call takes both when they fail together. A second round is a sign that a person must look. |
+| The run goes on, and ends `REVIEW` | A stop that explains itself | The user's choice. A false positive is settled in the scanner's own list, and the review and QA are not lost. |
+| The scanner's own ignore list | An accepted finding in the plan | CI reads the scanner's list: another one would let the finding stop CI. |
+| A package may not add the inline mark | Letting the package decide | It is the one that wrote the line: it would be judge of its own finding. |
+| A warning in `validate` | An error | A plan approved before must keep running, and the scan may be meant for the history. |
+| Rules for the three agents on quotes | A field of the plan that `validate` checks | The user's choice: one case is known. |
+| The finding that moved is the same one | As today | A pre-existing finding that moved a line would block every run on that file. |
 
 ## 11. Risks and open questions
-- The test-author could bend an old test that was right. The change is listed for a person, and nothing else compares it.
-- An old test in a language whose runner prints neither the path nor the file name is not found: the stop is today's, with the rest of the phases.
-- The rest costs the time of the phases that were left out, once per stopped run.
-- The phases after a red type check may fail only because of it: the note says after which phase they ran.
-- When the test-author's repair was used and another old test fails later, the run stops and names it.
-- An old test whose name carries an `AC-NNN` that this plan also uses is given to the package of that criterion, as today, and this repair does not start.
-- A position in a line of the console may be of a helper, not of the test that failed: the test-author answers `BLOCKER`, or changes a file a person then sees.
-- Not measured: how many of the field's seven stops on old tests this would have solved. Their files are not known here.
+- A real secret now goes through the review and QA before a person sees it: it is in the working tree either way, and the item is `high`.
+- A finding that the run left behind and that a later fix moves to another file is a new one: its owner gets it.
+- A scanner without details names no file: the package that wrote the line is not found, and a person must run the scanner by hand.
+- `ggshield`'s and `gitleaks`'s options were written from memory and their README (`--no-git`, `--redact` and ggshield's subcommands are not stated there): the advice may not fit an old version.
+- The rule on quotes depends on the agents following it.
 - Rollback: revert the commit.

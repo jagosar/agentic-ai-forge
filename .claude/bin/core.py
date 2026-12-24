@@ -153,6 +153,9 @@ SHORTCUT_RES = [
     (re.compile(r"\bassert\s+True\b|\bassertTrue\(\s*True\s*\)|"
                 r"expect\(\s*true\s*\)\.(toBe|toEqual)\(\s*true\s*\)"), "an assertion that is always true", True),
     (re.compile(r"\[DEBUG-"), "a [DEBUG-] log left behind", False),
+    # design 0118: whoever wrote the line is not the judge of its finding
+    (re.compile(r"(?i)\bgitleaks:allow\b|\btrufflehog:ignore\b|\bpragma:\s*allowlist\b|\bnosec\b|\bnosemgrep\b"),
+     "a mark that silences a security scanner", False),
     # design 0054 (issue 67): a shortcut marker must say its limit and when to upgrade it
     (re.compile(r"(?:#|//|/\*|--)[ \t]*shortcut:(?![^\n,]+,[^\n]*\S)[^\n]*"),
      "a shortcut marker without its limit and when to upgrade", False),

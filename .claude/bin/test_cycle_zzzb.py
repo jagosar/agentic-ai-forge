@@ -1,0 +1,239 @@
+"""Acceptance tests of design 0118 (issues 364 and 365): a security finding nobody settles no longer costs the review
+and QA, a scanner that cannot see the run's code is told, and a quoted output comes from the code.
+Docs: docs/architecture/0118-security-and-quotes.md.
+
+Run: python3 -m unittest discover -s .claude/bin -p test_cycle_zzzb.py
+"""
+import json
+import sys
+import unittest
+from pathlib import Path
+
+BIN = Path(__file__).resolve().parent
+sys.path.insert(0, str(BIN))
+import core  # noqa: E402
+import feedback  # noqa: E402
+import pipeline_parts  # noqa: E402
+import security_scan  # noqa: E402
+import test_pipeline  # noqa: E402
+import upgrade_notes  # noqa: E402
+from test_agentic import MANIFEST, PY, Repo  # noqa: E402
+
+ROOT = BIN.parents[1]
+FLOW_REPO_ONLY = unittest.skipUnless(core.is_flow_repo(ROOT), "the flow's own repo")
+SECRET = "x-client-9f8a7b6c5d4e"
+NO_OWNER = "a verification phase fails and no work package owns the failure (see verification)"
+
+
+def finding(line=12, path="src/client.py", rule="generic-api-key"):
+    return (f'Finding:     HEADER = "{SECRET}"\nSecret:      {SECRET}\nRuleID:      {rule}\nEntropy:     3.92\n'
+            f"File:        {path}\nLine:        {line}\nFingerprint: {path}:{rule}:{line}\n")
+
+
+class PhaseTests(unittest.TestCase):
+    def repo(self, before="", code=1):
+        repo = Repo(dict(MANIFEST, verify={"security": f"{PY} scan.py"}))
+        self.addCleanup(repo.cleanup)
+        repo.write("acc.py", "")
+        repo.write("scan.py", "import pathlib, sys\nt = pathlib.Path('.agentic-tmp/out.txt').read_text()\nprint(t)\n"
+                              f"sys.exit({code} if t else 0)\n")
+        self.prints(repo, before)
+        repo.run("baseline")
+        return repo
+
+    def prints(self, repo, text):
+        repo.write(".agentic-tmp/out.txt", text)
+        repo.write("src/a.py", json.dumps(text))  # another tree: no stored result is reused
+
+    def verify(self, repo, text):
+        self.prints(repo, text)
+        r = repo.run("verify")
+        self.assertNotIn(SECRET, r.stdout + r.stderr)
+        return json.loads(r.stdout)
+
+    def test_ac_013_rule_file_and_line_and_never_the_secret(self):
+        repo = self.repo(finding(path="old.py"))
+        said = self.verify(repo, finding(path="old.py") + finding())
+        shown = "\n".join(said["security"]["item"]["findings"])
+        self.assertIn("src/client.py:generic-api-key:12", shown)
+        self.assertNotIn("old.py", shown, "only what is new")
+        self.assertEqual((said["security"]["item"]["type"], said["security"]["item"]["severity"]),
+                         ("security finding", "high"))
+        for name in ("runs/verify.json", "baseline.json"):
+            self.assertNotIn(SECRET, (repo.dir / ".claude/state" / name).read_text(encoding="utf-8"), name)
+
+    def test_ac_013_the_labels_of_a_first_failure(self):
+        shown = self.verify(self.repo(), finding())["security"]["item"]["findings"]
+        self.assertTrue(any(x.startswith("RuleID:") for x in shown), shown)
+        self.assertTrue(any(x.startswith("Line:") for x in shown), shown)
+
+    def test_ac_013_one_that_moved_is_the_same_and_one_more_is_new(self):
+        repo = self.repo(finding(12))
+        said = self.verify(repo, finding(40))
+        self.assertEqual((said["ok"], said["preexisting_failures"]), (True, ["security"]))
+        said = self.verify(repo, finding(12) + finding(40))
+        self.assertEqual((said["ok"], said["blocking"]), (False, ["security"]))
+        self.assertTrue(said["security"]["item"]["findings"])
+
+    def test_ac_013_a_baseline_of_an_earlier_version(self):
+        repo = self.repo(finding(12))
+        path = repo.dir / ".claude/state/baseline.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["phases"][0]["failures"] = ["File: src/client.py", "Fingerprint: src/client.py:generic-api-key:12"]
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertTrue(self.verify(repo, finding(12))["ok"])
+
+    def test_ac_013_nothing_without_an_answer(self):
+        self.assertNotIn("security", self.verify(self.repo(), ""))
+        self.assertNotIn("security", self.verify(self.repo(code=127), finding()))
+        phase = {"name": "security", "status": "fails", "exit": 1}
+        self.assertTrue(security_scan.found([phase], {"security": ["src/a.py:1"]}))
+        for more in ({"exit": 124}, {"timed_out": True}, {"status": "ok"}, {"status": "pre-existing failure"}):
+            self.assertEqual(security_scan.found([dict(phase, **more)], {"security": ["src/a.py:1"]}), {}, more)
+
+    def test_ac_013_a_quiet_scanner_and_many_findings(self):
+        said = self.verify(self.repo(), "WRN leaks found: 1")["security"]
+        self.assertEqual(said["lines"], [])
+        self.assertIn("names no finding", said["item"]["problem"])
+        scan = [f"src/f{i}.py:1: x" for i in range(60)]
+        said = security_scan.found([{"name": "security", "status": "fails", "exit": 1}], {"security": scan})["security"]
+        self.assertEqual((len(said["item"]["findings"]), len(said["lines"])), (10, 51))
+        self.assertEqual(said["lines"][-1], "60 findings")
+
+
+def run(name):
+    decls = {d["name"]: d for d in json.loads((BIN / "conformance.json").read_text(encoding="utf-8"))["scenarios"]}
+    return test_pipeline.run_scenario(decls[name])
+
+
+class RunTests(unittest.TestCase):
+    def went_on(self, s, cycles=0):
+        self.assertEqual((s["result"], s["failed_stage"], s["fix_cycles"]), ("REVIEW", None, cycles))
+        self.assertIn("qa:qa", s["agents"])
+        self.assertEqual(len(s["security"]), 1)
+        self.assertNotIn("open-stage docs", s["gates"])
+
+    def test_ac_014_nobody_owns_it_or_it_names_nothing(self):
+        self.went_on(run("a security finding nobody owns does not stop the run"))
+        self.went_on(run("a security command that names nothing does not stop the run"))
+
+    def test_ac_014_its_package_cannot_fix_it(self):
+        s = run("a security finding its package cannot fix does not stop the run")
+        self.went_on(s, 1)
+        self.assertEqual(s["pending"], ["security finding"])
+        self.assertEqual(s["security"][0]["blocker"], "WP-01: generic-api-key, src/a.py:12: a header's name")
+
+    def test_ac_014_nobody_gets_it_twice(self):
+        s = run("a security finding the run left behind is given to nobody again")
+        self.assertEqual(s["agents"].count("implementer:WP-01 (fix)"), 1)
+        self.assertEqual(s["agents"].count("implementer:WP-03 (fix)"), 1)
+        self.went_on(s, 2)
+        self.assertIn("a header's name", s["security"][0]["blocker"])
+
+    def test_ac_014_a_new_one_is_its_packages(self):
+        s = run("a new security finding goes to its package though another was left behind")
+        self.assertEqual(s["agents"].count("implementer:WP-01 (fix)"), 1)
+        self.went_on(s, 2)
+
+    def test_ac_014_a_verification_that_passes_empties_it(self):
+        s = run("a security finding that a later fix removes is not pending")
+        self.assertEqual((s["result"], s["security"], s["pending"]), ("OK", [], []))
+
+    def test_ac_014_a_scoped_one_is_confirmed(self):
+        s = run("a security finding in a scoped verification is confirmed by a full one")
+        self.went_on(s, 1)
+        self.assertIn("verify --scope WP-01", s["gates"])
+        self.assertGreater(s["gates"].index("open-stage review"), s["gates"].index("verify --scope WP-01"))
+
+    def test_ac_014_when_it_still_stops(self):
+        for name, items in (("a security finding beside another red phase stops the run", 1),
+                            ("a security phase that gave no answer stops the run", 0)):
+            with self.subTest(name=name):
+                s = run(name)
+                self.assertEqual((s["result"], s["failed_stage"], len(s["security"])),
+                                 ("REVIEW", "verification", items))
+                self.assertTrue(s["detail"].startswith(NO_OWNER))
+
+
+class MarkTests(unittest.TestCase):
+    def test_ac_015_the_fix_says_what_to_do_with_a_false_positive(self):
+        s = run("a security finding its package cannot fix does not stop the run")
+        self.assertIn(pipeline_parts.SECURITY_FIX, s["prompts"]["implementer:WP-01 (fix)#1"])
+
+    def test_ac_015_the_hook_refuses_a_mark(self):
+        for mark in ("#gitleaks:allow", "# trufflehog:ignore", "# pragma: allowlist secret", "# nosec B105",
+                     "# nosemgrep: x"):
+            with self.subTest(mark=mark):
+                new = f"KEY = 'a'  {mark}\n"
+                self.assertEqual(core.shortcut_problems("src/a.py", "KEY = 'a'\n", new),
+                                 ["a mark that silences a security scanner"])
+                self.assertEqual(core.shortcut_problems("src/a.py", new, new + "x = 1\n"), [])
+        repo = Repo()
+        self.addCleanup(repo.cleanup)
+        write = {"file_path": str(repo.dir / "src/a.py"), "content": "x = 1  # nosec\n"}
+        payload = {"tool_name": "Write", "tool_input": write}
+        self.assertNotEqual(repo.hook(payload, wp="WP-01"), 0)
+
+
+class ValidateTests(unittest.TestCase):
+    READ_GIT = ("gitleaks git .", "gitleaks git -v --redact", "gitleaks detect", "gitleaks -v detect --source .",
+                "gitleaks protect --staged", "trufflehog git file://.", "detect-secrets scan",
+                "ggshield secret scan repo .", "ggshield secret scan pre-commit")
+    READ_THE_TREE = ("gitleaks dir . -v --redact", "gitleaks detect --no-git", "trufflehog filesystem .",
+                     "detect-secrets scan --all-files", "ggshield secret scan path -r .", "bandit -r src",
+                     "gitleaks dir tools/git", "npm audit --audit-level=high", "gitleaks dir git")
+
+    def test_ac_016_what_each_command_reads(self):
+        for command in self.READ_GIT:
+            with self.subTest(command=command):
+                use = security_scan.reads_git(command)
+                self.assertIsNotNone(use)
+                self.assertIsNone(security_scan.reads_git(use), "the advice itself is fine")
+        for command in (*self.READ_THE_TREE, None, 3):
+            with self.subTest(command=command):
+                self.assertIsNone(security_scan.reads_git(command))
+
+    def warnings(self, verify, ci=None):
+        repo = Repo(dict(MANIFEST, verify=verify))
+        self.addCleanup(repo.cleanup)
+        if ci:
+            repo.write(".gitlab-ci.yml", ci)
+        r = repo.run("validate")
+        self.assertIn("Manifest valid", r.stdout, r.stderr)
+        return [x for x in r.stdout.splitlines() if "working tree" in x]
+
+    def test_ac_016_validate_warns(self):
+        found = self.warnings({"security": "gitleaks git ."})
+        self.assertEqual(len(found), 1)
+        self.assertIn("gitleaks dir . -v --redact", found[0])
+        self.assertEqual(self.warnings({"security": "gitleaks dir . -v"}), [])
+        ci = "scan:\n  script:\n    - gitleaks git --exit-code 1 .\n"
+        found = self.warnings({"tests": f"{PY} t.py"}, ci)
+        self.assertEqual(len(found), 1)
+        self.assertIn("gitleaks dir . -v --redact", found[0])
+
+
+class QuoteTests(unittest.TestCase):
+    def test_ac_017_the_three_agents(self):
+        def read(rel):
+            return (ROOT / ".claude" / rel).read_text(encoding="utf-8")
+        self.assertIn("with the `file:line` that prints it beside the quote", read("commands/architect.md"))
+        self.assertIn("**Quoted outputs:** open the line", read("agents/plan-reviewer.md"))
+        rule = next(x for x in read("agents/test-author.md").splitlines() if x.startswith("8. "))
+        self.assertIn("not from the plan's quote", rule)
+
+
+@FLOW_REPO_ONLY
+class ReleaseTests(unittest.TestCase):
+    def test_ac_018_the_notes_and_the_guide(self):
+        notes = upgrade_notes.NOTES["2.46.4"]
+        for issue in ("#364", "#365"):
+            self.assertTrue(any(n.startswith("fix: ") and issue in n for n in notes), issue)
+        self.assertFalse([n for n in notes if n.startswith("feat")])
+        self.assertIn("security finding", feedback.PENDING)
+        for rel in ("docs/how-it-works.md", ".claude/commands/implement.md"):
+            self.assertIn("security finding", (ROOT / rel).read_text(encoding="utf-8").lower(), rel)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -14,6 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import command_log  # noqa: E402
 import old_tests  # noqa: E402
+import security_scan  # noqa: E402
 import path_forms  # noqa: E402
 import compat  # noqa: E402  - the operating-system layer, next to this file
 from reports import (  # noqa: E402
@@ -61,7 +62,6 @@ MAX_TAIL_LINE = 300  # a failure line can be thousands of characters long; the J
 ORPHAN_GRACE_S = 5  # how long the output may stay open after the command ended (and after each attempt to end it)
 ORPHAN_NOTE = "the command ended, but a process it started kept its output open; "
 last_seconds = 0.0  # how long the last run_command took
-
 
 def run_command(cmd, timeout=None, scan=None):
     """Runs a manifest command (a string, or a list of arguments) without a shell. Returns (code, last lines of
@@ -147,7 +147,6 @@ def _end_leftovers(proc, readers):
 
 TESTS_TOKEN = "{tests}"
 
-
 def retry_flaky(manifest, phase, started):
     """The phase after one retry of its failing tests (design 0051, issue 168), or unchanged: only when the manifest
     declares `retry`, the phase failed, its report was read and every failing test's name matches retry["pattern"].
@@ -172,14 +171,12 @@ def retry_flaky(manifest, phase, started):
     passed = dict(phase, passed=True, flaky=names, status="ok")
     return (dict(passed, verdict="GREEN") if "verdict" in phase else passed) if code == 0 else phase
 
-
 def unowned(manifest, rel, phase):
     """Design 0076 (issue 241): no package owns any failing test: its name, file and message in the report, and the
     phase's failing lines with their positions."""
     tests = failed_tests(ROOT / rel) or []
     lines = [str(t.get(k) or "") for t in tests for k in ("name", "file", "message")] + list(phase.get("_scan") or [])
     return not attribute(manifest, lines)
-
 
 def acceptance_argv(manifest, files):
     """The scoped acceptance command for those files, or None: no files_command in the manifest, or no files."""
@@ -354,17 +351,16 @@ PATH_ONLY_PHASES = ("quality", "lint", "security")  # design 0087: their finding
 NO_CUT_PHASES = ("lint", SECURITY_PHASE)  # design 0093: no precondition of the phases after them
 FINDING_PATH_RE = re.compile(r"[\w.-]+(?:/[\w.-]+)*\.[A-Za-z]\w*")
 POSITION_RE = re.compile(r"(\.[A-Za-z]\w*):\d+(?::\d+)?")
-ADVISORY_RE = re.compile(r"\b(?:CVE-\d{4}-\d+|GHSA(?:-\w{4}){3}|RUSTSEC-\d{4}-\d+|GO-\d{4}-\d+|PYSEC-\d{4}-\d+)\b")
 
 def failure_lines(lines, phase=None):
     """The lines of an output that name a failure, normalised, without repeats. Security: the lines that name a file
     or an advisory id, position removed (a moved finding is the same one; design 0055). Lint: a file at a position,
     position removed, or a failure word: a linter's finding has no failure word (design 0093, issue 277)."""
+    if phase == SECURITY_PHASE:
+        return security_scan.failing(lines)
     if phase in NO_CUT_PHASES:
-        named, other = (FINDING_PATH_RE, ADVISORY_RE) if phase == SECURITY_PHASE else (POSITION_RE, FAILURE_LINE_RE)
-        found = {normal_failure(POSITION_RE.sub(r"\1", line)) for line in lines
-                 if named.search(line) or other.search(line)}
-        return sorted(found - {""})
+        return sorted({normal_failure(POSITION_RE.sub(r"\1", line)) for line in lines
+                       if POSITION_RE.search(line) or FAILURE_LINE_RE.search(line)} - {""})
     words = (line for line in lines if FAILURE_LINE_RE.search(line) and not AT_ONLY_RE.match(line))  # 0094: a path
     return sorted({normal_failure(line) for line in words} - {""})
 
@@ -383,6 +379,8 @@ def new_failure_scan(scan, new, phase):
 
 def _is_new(line, new, phase):
     """Whether an output line is one of a phase's new failures, read as failure_lines reads it."""
+    if phase == SECURITY_PHASE:
+        return security_scan.is_new(line, new)
     found = failure_lines([line], phase) if phase in NO_CUT_PHASES else [normal_failure(line)]
     return bool(found) and found[0] in new
 
@@ -438,6 +436,7 @@ def run_phase(manifest, name, cmd, by, started):
     """One verify phase, with the time left in the Bash call that started at `started`."""
     timeout = command_log.timeout_for(time.monotonic() - started)
     r = command_log.run_logged(manifest, name, cmd, by, timeout)
+    r = security_scan.without_secrets(r) if name == SECURITY_PHASE else r
     phase = {"name": name, "command": cmd, "exit": r["code"], "passed": r["code"] == 0, "tail": r["tail"],
              "_scan": r["scan"], "_names": r.get("names"), "seconds": r["seconds"], "cached": r["cached"]}
     phase = timed(phase, r["code"], timeout)
@@ -590,7 +589,6 @@ TRIMMED_TAIL = 3
 TRIMMED_SUSPECT_LINES = 5
 TRIMMED_STRING = 120
 
-
 def _trim_strings(value):
     if isinstance(value, str):
         return value[:TRIMMED_STRING]
@@ -724,7 +722,8 @@ def _print_verify(manifest, phases, scoped, tests, acceptance, head=False):
                    "zone_suspects": zone_suspects, "qa_suspects": qa_suspects, "at_suspects": at_suspects,
                    "timed_out": [p["name"] for p in phases if p.get("timed_out")],
                    "flaky": [{"phase": p["name"], "tests": p["flaky"]} for p in phases if p.get("flaky")],
-                   "phases": phases, **({"acceptance": "next"} if head else {}), **unrun}, "verify.json")
+                   "phases": phases, **({"acceptance": "next"} if head else {}), **unrun,
+                   **security_scan.found(phases, scans)}, "verify.json")
     sys.exit(0 if ok else 3)
 
 
@@ -740,6 +739,7 @@ def _classify(ph, base):
     if ph.get("report") == "read" and base.get(ph["name"], {}).get("message_form") != MESSAGE_FORM:
         known = None  # a baseline from before design 0097 kept each case's first line, not its informative one
     found = failure_lines(ph["_scan"], ph["name"])
+    known = security_scan.known(ph["name"], known)
     new = [f for f in found if f not in set(known)] if known is not None else []
     if ph["passed"]:
         ph["status"] = "ok"

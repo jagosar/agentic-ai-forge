@@ -522,6 +522,42 @@ class RepairMixin:
         tail = self.full_verify()
         return "again", (tail or {}).get("steps") or []
 
+    def note_security(self, triage):
+        """Design 0118 (issue 365): the security finding of this verification is pending, with why its package could not
+        fix it; one that the run already went on with is cleared, so nobody gets it twice."""
+        v = self.run["verification"] if isinstance(self.run["verification"], dict) else {}
+        found, before = v.get("security") or {}, self.security_pending
+        why = "; ".join(f"{wp}: {self.stuck[wp]}" for wp in sorted(v.get("suspects") or {}) if wp in self.stuck)
+        why = why or (before[0].get("blocker") if before else None)
+        self.security_pending = [{**found["item"], **({"blocker": why} if why else {})}] if found else []
+        self.run["pending"] = self.pending_now()
+        if found and self.security_left and set(found["lines"]) <= self.security_left:
+            triage["cleared"].append("security")
+            triage["all_cleared"] = all(b in triage["cleared"] for b in v.get("blocking") or [])
+
+    def leave_security(self, v, triage):
+        """With only the security phase red and nobody left to fix it, the run goes on to the review and QA: its item
+        keeps the result from OK. None when something else is red too."""
+        last = self.run["verification"] if isinstance(self.run["verification"], dict) else {}
+        red = [b for b in last.get("blocking") or [] if b not in triage["cleared"]]
+        if red != ["security"] or not last.get("security"):
+            return None
+        self.security_left |= {*last["security"]["lines"], ""}  # "": it named nothing
+        self.note_security(triage)
+        return self.cleared(v)
+
+    def cleared(self, v):
+        """A failed verification that holds no reason to stop: a scoped one is confirmed by a full one, or owes it
+        (designs 0063, 0097); then the review opens."""
+        if str(v.get("cmd")).startswith("verify --scope"):
+            if not self.plan.get("scoped_until_final"):
+                return "again", (self.full_verify() or {}).get("steps") or []
+            self.owes_full = True  # the full one runs at the end
+        res = self.seq(["open-stage review", "callers"], "open-stage review")
+        if not self.ok(self.step(res, 0)):
+            return "end", self.stop("verification", "the review stage could not be opened")
+        return "post", [v] + res["steps"]
+
     def run_rest(self):
         """Design 0117 (issue 362): the run ends at this verification, so what it left out runs once and the result
         says it. Returns the note for its detail: the old tests nobody owns, and what the rest gave."""
