@@ -16,13 +16,20 @@ LAST = "after-wave.json"
 NO_ANSWER = (124, 126, 127)  # cut by time, or the command could not run
 RED = ("regression", "fails")
 MAX_NOTED = 10
-BARE_FILE_RE = re.compile(r"(?<![\w./\\@+-])[\w@+-][\w.@+-]*\.[A-Za-z]\w*(?![\w/\\-])")
-# A warning where a tool writes the severity: at the start, after the position, before a code. Not a name or a value.
-WARNS_RE = re.compile(r"^\W*warn(?:ing)?\b|[\s:)]warn(?:ing)?\s*(?:\[|:|[A-Z]{1,4}\d)|^\s*\d+:\d+\s+warn(?:ing)?\b",
-                      re.I)
-ASIDE_RE = re.compile(r"\bnote:|^\s*(?::::|= |> |\$ )")  # where else to look, or the command a runner repeats
-UNUSED_RE = re.compile(r"\bnever (?:used|read|called|constructed)\b|\bunused\b|\bnot (?:used|accessed)\b", re.I)
-PATH_ONLY_RE = re.compile(r"(?:[A-Za-z]:)?[\w./\\@+ -]+\.[A-Za-z]\w*:?")
+MAX_LINES = 10  # of a package, for each phase
+# The forms of a finding. Only these blame a package: whatever else a red phase prints is noted.
+PATH = r"(?:file://)?((?:[A-Za-z]:)?[^\s:\"'<>|]*?\.[A-Za-z]\w*)"
+POSITION = r"(?::\d+(?::\d+)?|\(\d+(?:,\d+)*\)|:\[\d+,\d+\])"
+PLACED_RE = re.compile(rf"(\s*)(?:> |vet: |at |e: |\[?ERROR\]?:?\s+)?\[?{PATH}{POSITION}\]?(.*)")  # src/a.go:3:2: text
+POINTED_RE = re.compile(rf"\s*--> {PATH}{POSITION}")  # rustc, ruff: the finding is the line before
+ROW_RE = re.compile(r"\s+\d+:\d+\s+error\b(.*)")  # eslint: the file on a line, its findings under it
+ALONE_RE = re.compile(rf"{PATH}:?")
+NAMED_RE = re.compile(rf"\W*(?:FAILED|FAIL|ERROR|Error compiling)\s+\W*{PATH}(?!\S*/)(.*)")  # pytest, jest, compileall
+CYCLE_RE = re.compile(rf"\s+imports \S+ from {PATH}(.*)")  # go: a line for each step of an import cycle
+MILD_RE = re.compile(r"[\s:-]*(?:warn(?:ing)?|note|info|hint|help)(?:\s*[:\[]|\s+[A-Z]{1,4}\d|\s{2,})", re.I)
+MILD_HEAD_RE = re.compile(r"\W*(?:warn(?:ing)?|note|info|hint|help)\b", re.I)
+SEVERE_RE = re.compile(r"[\s:-]*(?:fatal )?error\b", re.I)
+UNUSED_RE = re.compile(r"\bnever (?:used|read|called|constructed)\b|\bis unused\b|\bimported but unused\b", re.I)
 PRE_EXISTING = "it failed before the run too, and no failure of it is recognised as new"
 SILENT = "it failed and printed nothing"
 
@@ -65,65 +72,71 @@ def _run(manifest, closed):
     return phases, []
 
 
-def _whole(line, owned):
-    """The line with its paths whole, a bare file name too when one file of the repository has it."""
-    index = path_forms._repo_index()
-
-    def resolve(match):
-        named = index.get(match.group(0), ())
-        return named[0] if len(named) == 1 else match.group(0)
-    return BARE_FILE_RE.sub(resolve, path_forms.whole(line, owned))
+def _whole(path, owned):
+    """The path from the repository's root; a bare file name too, when one file of the repository has it."""
+    path = path_forms.whole(path, owned)
+    path = path[2:] if path.startswith("./") else path
+    named = path_forms._repo_index().get(path, ()) if "/" not in path else ()
+    return named[0] if len(named) == 1 else path
 
 
-def _judged(manifest, closed, phase):
-    """The lines of a red phase that may blame a closed package. A line further in than the first of its diagnostic goes
-    with it, and these go: a diagnostic that names a file of a test zone or of a later wave, whose code may not be
-    written yet, a warning, a note and, of lint, code that nobody uses, since a later wave may."""
-    from verification import FINDING_PATH_RE
-    later = [f for wid, wp in wps(manifest).items() if wid not in closed for f in wp.get("files", [])]
-    waiting = [*later, *at_entity(manifest)["files"], *qa_entity(manifest)["files"]]
-    owned, kept, skipping = path_forms.owned(manifest), [], False
-    for raw in _with_headers(phase["_scan"]):
-        line = _whole(raw, owned)
-        names = [m.group(0) for m in FINDING_PATH_RE.finditer(line)]
-        waits = any(owns(w, f) for w in waiting for f in names)
-        inner = raw[:1].isspace()
-        if inner and skipping or ASIDE_RE.search(line):
-            continue
-        skipping = waits or bool(WARNS_RE.search(line)) or phase["name"] == "lint" and bool(UNUSED_RE.search(line))
-        if not skipping:
-            kept.append(line)
-    return kept
-
-
-def _with_headers(lines):
-    """The lines, without the ones that hold only a file's path when all of what is under them are warnings: some
-    linters print the file once and its findings below."""
-    out = []
+def _findings(phase):
+    """[(the file at fault, the finding's text)] of a red phase, one group for each diagnostic: a group blames nobody
+    when one of its files may wait for a later wave."""
+    lines, tests, groups, chain = phase["_scan"], phase["name"] == "tests", [], []
     for n, line in enumerate(lines):
-        under = list(itertools.takewhile(lambda x: x[:1].isspace() and x.strip(), lines[n + 1:]))
-        if not (under and PATH_ONLY_RE.fullmatch(line) and all(WARNS_RE.search(x) for x in under)):
-            out.append(line)
-    return out
+        before, step = lines[n - 1] if n else "", CYCLE_RE.match(line)
+        if step:
+            chain.append((step.group(1), line.strip()))
+            continue
+        if chain:
+            groups, chain = [*groups, chain], []
+        if (m := POINTED_RE.match(line)):
+            groups += [] if MILD_HEAD_RE.match(before) else [[(m.group(1), f"{before.strip()} {line.strip()}")]]
+        elif (m := PLACED_RE.match(line)):
+            sure = SEVERE_RE.match(m.group(3)) or tests or not m.group(1)  # one further in may only be related
+            groups += [[(m.group(2), line.strip())]] if sure and not MILD_RE.match(m.group(3)) else []
+        elif (m := ALONE_RE.fullmatch(line)):
+            under = list(itertools.takewhile(lambda x: x[:1].isspace() and x.strip(), lines[n + 1:]))
+            rows = [x for x in under if ROW_RE.match(x)]
+            groups += [[(m.group(1), f"{line.strip()} {x.strip()}")] for x in rows] if under else [[(m.group(1), line)]]
+        elif (m := NAMED_RE.match(line)):
+            groups.append([(m.group(1), line.strip())])
+    return groups + ([chain] if chain else [])
+
+
+def _blamed(manifest, closed, phase):
+    """{package: [(file, text)]} of the closed packages at fault. Lint's findings on code that nobody uses blame nobody:
+    a later wave may use it."""
+    table, owned, found = wps(manifest), path_forms.owned(manifest), {}
+    waiting = [f for wid, wp in table.items() if wid not in closed for f in wp.get("files", [])]
+    waiting += [*at_entity(manifest)["files"], *qa_entity(manifest)["files"]]
+    for group in _findings(phase):
+        group = [(_whole(path, owned), text) for path, text in group]
+        if any(owns(w, path) for w in waiting for path, _ in group) or \
+                phase["name"] == "lint" and any(UNUSED_RE.search(text) for _, text in group):
+            continue
+        for path, text in group:
+            for wid in (w for w in sorted(closed) if any(owns(f, path) for f in table[w].get("files", []))):
+                found.setdefault(wid, []).append((path, text))
+    return found
 
 
 def _suspects(manifest, closed, phases):
-    """({package: what it broke}, the blocking phases, the lines of red phases that name no closed package)."""
-    from verification import attribute, own_lines
+    """({package: what it broke}, the blocking phases, the lines of red phases that blame no closed package)."""
     suspects, blocking = {}, []
     noted = [f"{p['name']}: {PRE_EXISTING}" for p in phases if p["status"] == "pre-existing failure"]
     for phase in (p for p in phases if p["status"] in RED and p.get("exit") not in NO_ANSWER):
-        lines = _judged(manifest, closed, phase)
-        found = {wid: info for wid, info in attribute(manifest, lines, by_criteria=False).items() if wid in closed}
-        for wid, info in found.items():
-            entry = suspects.setdefault(wid, {"phases": [], "files": [], "acs": []})
-            entry["phases"].append(phase["name"])
-            entry["files"] = sorted({*entry["files"], *info["files"]})
-        own_lines(manifest, suspects, phase["name"], lines, False)
-        if found:
-            blocking.append(phase["name"])
+        name, blamed = phase["name"], _blamed(manifest, closed, phase)
+        for wid, its in blamed.items():
+            entry = suspects.setdefault(wid, {"phases": [], "files": [], "acs": [], "lines": []})
+            entry["phases"].append(name)
+            entry["files"] = sorted({*entry["files"], *(path for path, _ in its)})
+            entry["lines"] += [f"{name}: {text}" for text in dict.fromkeys(text for _, text in its)][:MAX_LINES]
+        if blamed:
+            blocking.append(name)
         else:
-            noted += [f"{phase['name']}: {x}" for x in phase["_scan"] if x.strip()] or [f"{phase['name']}: {SILENT}"]
+            noted += [f"{name}: {x}" for x in phase["_scan"] if x.strip()] or [f"{name}: {SILENT}"]
     return suspects, blocking, noted[:MAX_NOTED]
 
 

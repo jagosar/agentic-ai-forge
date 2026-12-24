@@ -7,6 +7,7 @@ import json
 import shutil
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -100,7 +101,10 @@ class CheckTests(unittest.TestCase):
                      "warning: unused variable\n  --> src/a.py:3:5",
                      "error[E1]: bad\n --> src/late.py:3:5\n ::: src/a.py:1:1",
                      "src/late.py(3,4): error TS1: x\n  src/a.py(1,1): declared here", "> cmd src/a.py",
-                     "src/a.py\n  3:5  warning  long line  max-len", "src/a.py(3,4): warning CS0168: x"):
+                     "src/a.py\n  3:5  warning  long line  max-len", "src/a.py(3,4): warning CS0168: x",
+                     "src/late.py:3:5 - error TS1: x\n\n3   x: 1\n\n  src/a.py:1:14", "src/a.py:3: note: here",
+                     "src/late.py(3,4): error TS1: see src/a.py", "# src/a.py was read",
+                     "error: x\nnote: y\n --> src/a.py:1:1"):
             with self.subTest(text=text):
                 self.assertTrue(self.check(repo, types=text)["ok"])
 
@@ -108,6 +112,10 @@ class CheckTests(unittest.TestCase):
         repo = self.repo()
         for text in ("src/a.py:12:6: l.Warn undefined", "FAILED src/a.py::test_x - assert 'info' == 'warning'",
                      "error[E1]: bad\n --> src/a.py:3:5", "src/a.py\n  3:5  warning  x\n  4:1  error  y",
+                     "src/a.py(3,4): error TS1: '{ warn: (m) => void; note: x }'", "ERROR src/a.py - SyntaxError: x",
+                     "Errors:\n  src/late.py(3,4): error TS1: x\n  src/a.py(5,6): error TS2: y", "src/a.py",
+                     " > src/a.py:3:5: error: x", "[ERROR] src/a.py:[3,4] x", "*** Error compiling 'src/a.py'...",
+                     "error[E1]: x\n --> src/a.py:3:5\nnote: y\n --> src/b/x.py:1:4", "vet: ./src/a.py:3:1: x",
                      "src/late.py:1: error\nsrc/a.py:2: error", "src/a.py:3: declared and not used: x"):
             with self.subTest(text=text):
                 self.assertEqual(list(self.check(repo, types=text)["suspects"]), ["WP-01"])
@@ -115,7 +123,25 @@ class CheckTests(unittest.TestCase):
     def test_ac_013_code_nobody_uses_yet(self):
         repo, text = self.repo(), "error: function `load` is never used\n --> src/a.py:3:15"
         self.assertTrue(self.check(repo, lint=text)["ok"])
+        row = "src/a.py\n  3:5  error  'x' is defined but never used  no-unused-vars"
+        self.assertTrue(self.check(repo, lint=row)["ok"])
         self.assertFalse(self.check(repo, types=text)["ok"], "a compiler that refuses it does")
+        for text in ("error: unused `Result` that must be used\n --> src/a.py:3:5",
+                     "src/a.py:3:2: result of x not used"):
+            self.assertFalse(self.check(repo, lint=text)["ok"], text)
+
+    def test_ac_013_paths_of_other_shapes(self):
+        repo = self.repo(packages=((1, ["app/", "warn/"]), (2, ["src/b/"])))
+        page = "app/(auth)/[slug]/page.tsx"
+        self.assertTrue(self.check(repo, wave=1, lint=f"{page}\n  3:5  warning  x  max-len")["ok"])
+        for text in (f"{page}(3,4): error TS1: x", f"{page}\n  3:5  error  x", "warn/x.ts(3,4): error TS1: x"):
+            self.assertEqual(list(self.check(repo, wave=1, lint=text)["suspects"]), ["WP-01"], text)
+
+    def test_ac_013_a_long_line_costs_nothing(self):
+        started = time.monotonic()
+        for line in ("a." * 50000, "x" * 100000, "a/" * 50000, " " * 100000, "FAILED " + "a." * 50000):
+            after_wave._findings({"name": "types", "_scan": [line, line]})
+        self.assertLess(time.monotonic() - started, 5)
 
     def test_ac_013_nothing_red_is_silent(self):
         repo = self.repo(before={"types": "no module yet"})

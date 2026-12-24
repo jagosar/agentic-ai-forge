@@ -87,14 +87,21 @@ def wave_checked(self, wave, following):
 
 **What runs.** `check` runs `build`, `types` and `lint`, in that order, those that the manifest has. Then, with `scoped_tests` and when `build` did not fail, that command over the test files that the packages of the waves up to N own (none: it does not run). That phase is named `tests`, so it is compared with the baseline's. Each is classified against the baseline, as `verify` does. No phase cuts the next one.
 
-**Whose it is.** Of each phase that is `regression` or `fails`, `check` reads the lines of `_scan` with their paths whole, a bare file name included when exactly one file of the repository has it. It leaves out:
-- each line that names a file of the acceptance or QA zones, or of a package of a later wave: those files may wait for code that is not written yet;
-- a warning, told by where a tool writes the severity and not by the word anywhere (`l.Warn undefined` is an error); a note (`note:`, ` ::: `) and the command a runner repeats (`> cmd`);
-- in `lint` only, code that nobody uses (`never used`, `unused`): a later wave may use it.
+**Whose it is.** Of each phase that is `regression` or `fails`, `check` reads in `_scan` only the lines that have the form of a finding, and takes from each the file at fault, whole (a bare name too when exactly one file of the repository has it):
 
-An indented line goes with the diagnostic before it, so the location under a warning blames nobody. A line that holds only a path goes when all the indented lines under it are warnings.
+| Form | Example |
+|---|---|
+| the file and its position first; one further in needs the word `error` after the position, but in `tests` | `src/a.go:3:2: undefined: x`, `src/a.ts(3,4): error TS1: x`, `vet: ./a.go:3:1: x`, `[ERROR] A.java:[3,4] x` |
+| ` --> file:line`, with the line before it, unless that one is a warning or a note | rustc, ruff |
+| a file alone on its line; with lines under it, one finding for each that says `line:column  error` | eslint, `gofmt -l` |
+| `FAILED`, `FAIL`, `ERROR` or `Error compiling` and the file | pytest, jest, compileall |
+| `imports x from file.go`, all the steps of a cycle together | `go vet` |
 
-A phase blocks when a line that is left names a file of a package of waves 1 to N (`attribute`, by path only). Those packages are its suspects, all of them, as in a verification; their `lines` are those lines, written `<phase>: <line>` as `own_lines` does, since `verification_evidence` reads no other form. A red phase that names none does not block: its lines, 10 at most, go to `noted`, the run goes on and the final verification decides. A phase cut by time, or whose command could not run (124, 126, 127), goes to `unchecked` and does not block, as do the tests that a failed build left out. Nothing red is silent: a phase that also failed at the baseline, with no failure recognised as new, and one that printed nothing, have a line of their own in `noted`.
+A warning, a note or a hint, told by the word right after the position, is no finding. A finding blames the packages of waves 1 to N that own its file, but:
+- none when the file, or one of the cycle's, is of the acceptance or QA zones or of a package of a later wave: that code may not be written yet;
+- none when, in `lint`, it is code that nobody uses (`never used`, `is unused`, `imported but unused`): a later wave may use it.
+
+A phase blocks when a finding blames somebody. Those packages are its suspects, all of them, as in a verification; their `lines` are the findings, written `<phase>: <text>` as `own_lines` does, since `verification_evidence` reads no other form, 10 at most for each phase. A red phase that blames none does not block: its lines, 10 at most, go to `noted`, the run goes on and the final verification decides. A phase cut by time, or whose command could not run (124, 126, 127), goes to `unchecked` and does not block, as do the tests that a failed build left out. Nothing red is silent: a phase that also failed at the baseline, with no failure recognised as new, and one that printed nothing, have a line of their own in `noted`.
 
 **The opening of a fix.** `build_output.stage_opened` takes the first wave a run opens for where the run starts. In a relaunch, the fix of a check opens an earlier one first: `is_fixing(wave)` tells it apart (the last check of this run was after that wave or a later one), and then nothing is recorded.
 
@@ -192,6 +199,7 @@ The acceptance file first, red: a temporary repository (`test_agentic.Repo`) who
 | Every package named gets it | Only the wave that has just closed | As in a verification. In the reported case the fix was in the earlier wave's test. |
 | A failure nobody of a closed wave is named in does not block | Blaming the wave that closed | Between two waves, code may wait for a later one: a wrong stop costs more than a late one. The final verification judges it. |
 | The check goes before the opening of the next wave, in its own call | In the call that closes the wave | A relaunch and a repaired wave get it too, and its commands have a whole Bash call. |
+| Only the known forms of a finding blame | Every line that names a file, but for exceptions | It was built first: two reviews found notes, warnings and locations that blamed a package that broke nothing, and each exception hid a real error. A miss costs what it costs today; a wrong blame can stop the run. |
 | A command of its own | `verify` with an option | Its answer has no acceptance and decides nothing about the end; the last verify's record stays as it is. |
 | Hypotheses tried | | (1) `go build` finds it: no, exit 0. (2) `go vet` finds it: yes, exit 1. (3) The files it prints name their owners: only once their bare names are looked up. |
 
@@ -202,7 +210,7 @@ The acceptance file first, red: a temporary repository (`test_agentic.Repo`) who
 - The time each check adds is not measured in a real project. `scoped_tests` grows with each wave.
 - A project without `build`, `types`, `lint` or `scoped_tests` has no check, and one whose types phase leaves the tests out does not see them.
 - A signature that wave 1 changes on purpose and wave 2 adapts is not blamed only when the tool names the file of wave 2. A test of wave 1 that goes through that file fails and blocks.
-- What each tool prints is told by its usual forms: one with another form can still blame a package that broke nothing, which then stops the run, or miss one that did, which the final verification finds.
+- A tool that prints its findings in another form blames nobody: the check notes it, and the final verification finds it, as before this change.
 - A phase that was red at the baseline hides a new failure whose line has no word of failure, such as a Go import cycle: as in `verify`.
 - An attempt spent here is one less after the final verification.
 - Several files with the same bare name (`main.go`) name nobody.
