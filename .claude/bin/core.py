@@ -125,9 +125,10 @@ PROTECTED_CONFIG_RE = re.compile(
     r"(jest|vitest|playwright)\.config\.[cm]?[jt]s|\.stylelintrc(\.\w+)?|\.golangci\.ya?ml|\.?rustfmt\.toml|"
     r"clippy\.toml|\.editorconfig|\.shellcheckrc|\.(eslint|prettier|stylelint)ignore)$", re.I)
 # A security scanner's: creating it is not allowed either (design 0118), since a new one can leave the code out.
-SCANNER_CONFIG_RE = re.compile(r"^(?!\.github/workflows/)(?:.*/)?trivy\.ya?ml$|"
+SCANNER_CONFIG_RE = re.compile(r"^trivy\.ya?ml$|"
                                r"(^|/)(\.gitleaks\.toml|\.bandit|\.semgrep\.ya?ml|\.checkov\.ya?ml|"
                                r"sonar-project\.properties|\.tfsec/config\.(ya?ml|json))$", re.I)
+CONFIG_OPTION_RE = re.compile(r"\s(?:-c|--config(?:-file|-path)?)(?:\s+|=)[\"']?([^\s\"']+)")
 # Unconditionally disabling tests to turn them green (conditional skipIf/skipUnless are allowed).
 SKIP_MARKER_RE = re.compile(
     r"@unittest\.skip\b(?!If|Unless)|\bunittest\.skip\(|@skip\(|\bexpectedFailure\b|"
@@ -194,8 +195,15 @@ def assertless_tests(text):
 
 
 def config_refused(path, existed):
-    """Whether a write there needs the package's config_edit."""
-    return bool(SCANNER_CONFIG_RE.search(path) or existed and PROTECTED_CONFIG_RE.match(Path(path).name))
+    """Whether a write there needs the package's config_edit. A file the security command names is its configuration."""
+    if SCANNER_CONFIG_RE.search(path) or existed and PROTECTED_CONFIG_RE.match(Path(path).name):
+        return True
+    try:
+        verify = load_manifest().get("verify")
+    except (ManifestError, OSError):
+        return False
+    command = verify.get("security") if isinstance(verify, dict) else None
+    return path in {x.removeprefix("./") for x in CONFIG_OPTION_RE.findall(command if isinstance(command, str) else "")}
 
 def shortcut_problems(path, old, new):
     """What a change to a code file adds of SHORTCUT_RES, plus a Python test without an assertion; and, in any file but

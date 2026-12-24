@@ -122,6 +122,7 @@ class PhaseTests(unittest.TestCase):
     def test_ac_013_two_findings_never_read_as_one(self):
         first = "src/a.py:3: weak hash"
         self.assertEqual(self.facts(first)[1], self.facts("src/a.py:9: weak hash")[1], "it only moved")
+        self.assertNotEqual(self.facts("src/a.py:3: weak md5")[1], self.facts("src/a.py:3: weak sha1")[1])
         for one, other in (("12\t  self.password = x in src/a.py", "13\t  self.password = x in src/a.py"),
                            ("[src/a.py:12-14] - G404", "[src/a.py:15-17] - G404"),
                            ("[gosec] 2026/12/24 10:01:02 Checking file: src/a.py",
@@ -155,10 +156,12 @@ class PhaseTests(unittest.TestCase):
         self.prints(repo, "src/a.py:12: B105\n14  if e.errno == errno.EACCES:")
         phase = next(p for p in json.loads(repo.run("verify").stdout)["phases"] if p["name"] == "security")
         self.assertFalse(verification.environment_failed(phase), "the word is the code's")
+        self.assertEqual(security_scan.environment("Error: EBUSY: locked, open 'src/a.py'"), "EBUSY")
+        self.assertIsNone(security_scan.environment("if (e.code === 'EACCES') {"))
 
     def test_ac_013_a_hostile_line_costs_nothing(self):
         started = time.monotonic()
-        self.facts('"' + r"\n" * 5000, "a/" * 5000, "x" * 20000, "[" * 5000, "a-" * 5000)
+        self.facts('"' + r"\n" * 5000, "a/" * 5000, "x" * 20000, "[" * 5000, "a-" * 5000, "src/a.py " + "x" * 200000)
         self.assertLess(time.monotonic() - started, 5)
 
     def test_ac_013_files_with_no_extension(self):
@@ -321,7 +324,7 @@ class RunTests(unittest.TestCase):
     def test_ac_014_the_fix_limit_of_a_verification_that_later_passes(self):
         s = run("a fix limit of a verification is not pending once one passes")
         self.assertEqual((s["result"], s["pending"]), ("OK", []))
-        s = run("a fix limit stays pending when the verification that passes is scoped")
+        s = run("scoped until final: a fix limit stays pending when a scoped verification passes")
         self.assertEqual(s["result"], "REVIEW")
         self.assertIn("fix limit reached", s["pending"])
 
@@ -366,11 +369,14 @@ class MarkTests(unittest.TestCase):
         old = "run(argv)  # nosec B603\n"
         self.assertEqual(core.shortcut_problems("src/a.py", old, "run(argv, cwd)  # nosec B603\n"), [], "edited")
         self.assertTrue(core.shortcut_problems("src/a.py", old, "PASSWORD = 'x'  # nosec\n"), "taken from another line")
-        for line, code in ((")  # nosec B603", True), ("run(x)  # nosec", True), ("# nosec", False), ("' nosec", False),
+        for line, code in ((")  # nosec B603", True), ('"""  # nosec B608', True), ("run(x)  # nosec", True),
+                           ("# nosec", False), ("' nosec", False),
                            ("{/* nosemgrep */}", False), ("{# nosec #}", False), ("(* nosec *)", False)):
             self.assertEqual(bool(security_scan._code(line)), code, line)
-        self.assertEqual([core.config_refused(x, True) for x in ("ci/trivy.yaml", ".github/workflows/trivy.yml")],
-                         [True, False])
+        self.assertEqual([core.config_refused(x, True) for x in ("trivy.yaml", "k8s/trivy.yaml")], [True, False])
+        plan = dict(MANIFEST, verify={"security": "trivy fs --config ./ci/scan.yaml ."})
+        with mock.patch.object(core, "load_manifest", lambda: plan):
+            self.assertEqual([core.config_refused(f"ci/{x}.yaml", False) for x in ("scan", "other")], [True, False])
         self.assertEqual([core.config_refused("ruff.toml", x) for x in (True, False)], [True, False])
         repo = Repo()
         self.addCleanup(repo.cleanup)
@@ -396,6 +402,8 @@ class ValidateTests(unittest.TestCase):
               "detect-secrets scan --all-files")
     FINE = ("gitleaks dir src -v --redact", "gitleaks detect --no-git", "trufflehog filesystem src --fail", "npm audit",
             "gitleaks dir ./src", "gitleaks dir .github", "gitleaks dir src -c cfg.toml",
+            "gitleaks dir src && npm audit",
+            "gitleaks dir src 2>&1", "gitleaks dir src | tee x",
             "trufflehog filesystem . --fail --exclude-paths x.txt", "trufflehog filesystem src lib --fail",
             "bandit -r src", "gitleaks dir tools/git", "gitleaks dir git",
             "detect-secrets-hook a.py", "tools/scan.sh", None, 3)
@@ -429,6 +437,10 @@ class ValidateTests(unittest.TestCase):
             config.write_text("[[allowlists]]\npaths = ['^\\.claude/state/']\n", encoding="utf-8")
             self.assertIsNone(security_scan.blind("gitleaks dir ."))
             self.assertTrue(security_scan.blind("gitleaks git ."))
+            self.assertTrue(security_scan.blind("gitleaks dir . -c other.toml"), "it reads another one")
+            for text in ("# .claude/state", "paths = ['.claude/agents/']"):
+                config.write_text(text, encoding="utf-8")
+                self.assertTrue(security_scan.blind("gitleaks dir ."), text)
 
     def test_ac_016_validate_warns(self):
         found = self.warnings({"security": "gitleaks git ."})

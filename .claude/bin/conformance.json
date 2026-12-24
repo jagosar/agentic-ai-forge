@@ -11516,7 +11516,7 @@
       ]
     },
     {
-      "name": "a fix limit stays pending when the verification that passes is scoped",
+      "name": "scoped until final: a fix limit stays pending when a scoped verification passes",
       "plan": {
         "max_fix_cycles": 1,
         "scoped_until_final": true,

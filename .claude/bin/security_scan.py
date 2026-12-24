@@ -17,7 +17,7 @@ CODE = r"[A-Z]{1,4}\d{2,5}|[A-Z]{2,5}(?:[-_][A-Z]{2,8}){0,2}[-_]\d{1,5}"  # B602
 FINGERPRINT_RE = re.compile(r":([A-Za-z][\w.-]{1,60}):\d+\s*$")  # path:generic-api-key:12, and what may precede it
 BEFORE_RE = re.compile(r"\W*(?:fingerprint\W+)?(?:[0-9a-f]{40}:)?", re.I)
 DIGEST_RE = re.compile(r" ~([0-9a-f]{4})$")  # what facts adds, of the line's words: two findings never read as one
-CHANGES_RE = re.compile(r"\w*\d\w*|[^\w]+")  # a position, a date, a count: a finding that moved is the same
+CHANGES_RE = re.compile(r"(?<!\w)L?\d\w*|\W+")  # a position, a date, a count: a finding that moved is the same
 SIMPLE_RE = re.compile(r"[\w./@+-]+")
 LABELLED_RE = re.compile(r"""\b(?:rule(?:[ _-]?id)?|check[ _-]?id|detector[ _-]?type)["']?\s*[:=]\s*["']?"""
                          r"""([A-Za-z][\w.-]{1,60})""", re.I)
@@ -43,6 +43,7 @@ TREE = "gitleaks dir src -v --redact"
 FILES = "trufflehog filesystem src --fail"
 RECORD = ("reads the whole repository, .claude/state included, where the flow keeps diffs with the lines that a fix "
           "removed, unless its configuration leaves that folder out")
+LEFT_OUT_RE = re.compile(r"\.claude(?:[\\/]+)?(?:state|['\"$)])")
 HOOK = "a script that runs detect-secrets-hook on the files of the working tree"
 
 
@@ -69,7 +70,8 @@ BLIND = (
     (_runs("detect-secrets", ("scan",), ("audit",)), None, SILENT, HOOK),
     (_whole_tree("gitleaks", "dir|directory|detect"), None, RECORD, TREE),
     (_whole_tree("trufflehog", "filesystem"), re.compile(r"\s(?:-x|--exclude-paths)(?=\s|=)"), RECORD, FILES),
-    (re.compile(r"(?<![\w-])gitleaks(?:\.exe)?\s(?:.*\s)?(?:dir|directory)(?:\s+[^-\s]\S*){2}"), None, RECORD, TREE),
+    (re.compile(r"(?<![\w-])gitleaks(?:\.exe)?\s(?:.*\s)?(?:dir|directory)(?:\s+[^-\s&|;<>\d]\S*){2}"), None, RECORD,
+     TREE),
 )
 
 
@@ -148,6 +150,13 @@ def facts(lines):
     return [x for x in (_fact(str(line), known_files)[1] for line in lines) if x]
 
 
+def environment(line):
+    """The words of a line that say the environment failed, or None. `errno.EACCES` or 'EACCES' is code it shows."""
+    from verification import ENVIRONMENT_RE
+    return next((m.group(0) for m in ENVIRONMENT_RE.finditer(str(line)) if line[:m.start()][-1:] not in tuple(".'\"`")),
+                None)
+
+
 def failing(lines):
     """The findings: the lines that name a file or an advisory, without their position, so one that moved is the same.
     A line that repeats is counted (`x`, `x #2`): one more of the same kind in the same file is a new one. Sorted."""
@@ -213,9 +222,9 @@ def _in_head(line):
 
 def _code(line):
     """What a marked line has before its mark: "" for a comment alone, whose mark is for the next line. Code has a
-    word, or closes what an earlier line opened."""
+    word, or closes what an earlier line opened, a long string included."""
     code = line[:MARK_RE.search(line).start()]
-    return code if re.search(r"[\w)\]}]", code) else ""
+    return code if re.search(r"[\w)\]}]|\"{3}|'{3}", code) else ""
 
 
 def silenced(path, old, new):
@@ -240,16 +249,18 @@ def blind(command):
     """(why, what to use) for a secret scanner's command that would pass whatever the run writes, or None."""
     text = command if isinstance(command, str) else ""
     said = next(((why, use) for rx, but, why, use in BLIND if rx.search(text) and not (but and but.search(text))), None)
-    return None if said == (RECORD, TREE) and _left_out() else said
+    return None if said == (RECORD, TREE) and _left_out(text) else said
 
 
-def _left_out():
-    """Whether the repository's gitleaks configuration names the flow's folder: a person left it out of the scan."""
-    from core import ROOT
+def _left_out(command):
+    """Whether the configuration that gitleaks reads names .claude or its state: a person left them out of the scan."""
+    from core import CONFIG_OPTION_RE, ROOT
+    named = CONFIG_OPTION_RE.search(command)
     try:
-        return ".claude" in (ROOT / ".gitleaks.toml").read_text(encoding="utf-8", errors="replace")
+        text = (ROOT / (named.group(1) if named else ".gitleaks.toml")).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return False
+    return any(LEFT_OUT_RE.search(x) for x in text.splitlines() if not x.lstrip().startswith("#"))
 
 
 def blind_warnings(manifest):
