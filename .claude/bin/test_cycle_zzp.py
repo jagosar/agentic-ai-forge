@@ -336,7 +336,7 @@ class ReleaseTests(unittest.TestCase):
     def test_ac_005_the_notes_are_all_there(self):
         import upgrade_notes_old
         old = ["1.1.0", "1.1.4", "2.3.0", "2.4.0", "2.4.1", "2.5.0", "2.6.0", "2.6.1", "2.7.0", "2.7.1", "2.8.0",
-               "2.8.1", "2.9.0", "2.10.0", "2.11.0", "2.12.0"]
+               "2.8.1", "2.9.0", "2.10.0", "2.11.0", "2.12.0", "2.13.0"]
         self.assertEqual(list(upgrade_notes_old.OLD), old)
         keys = list(upgrade_notes.NOTES)
         self.assertEqual(keys[:len(old)], old)
