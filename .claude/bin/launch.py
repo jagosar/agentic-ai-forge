@@ -525,7 +525,8 @@ def seq(steps):
     """seq CMD ARGS + CMD ARGS ...: runs several of the workflow's commands one after another and stops at the first
     that fails. One call, one JSON line: {"ok", "steps": [{"cmd", "exit_code", "output"}]}. It saves the workflow's
     gatekeeper round trips; each step still runs as its own process, exactly as if it had been called alone.
-    A leading `--tag N` is saved with the payload and the run id, for seq-result (design 0069)."""
+    A leading `--tag N` is saved with the payload and the run id, for seq-result (design 0069). It ends with 0 once it
+    answered: Claude Code cuts the middle of what a failed command prints (design 0121), and `ok` says the rest."""
     tag = int(steps[1]) if steps[:1] == ["--tag"] and len(steps) > 1 and steps[1].isdigit() else None
     steps = steps[2:] if tag is not None else steps
     groups, current = [], []
@@ -542,18 +543,15 @@ def seq(steps):
     payload = {"ok": ok, "steps": results}
     saved = dict(payload, tag=tag, run=command_log.run_id())  # after the steps: pipeline-plan writes a new run id
     print(bounded_seq(payload, save_run_json("seq.json", saved)))
-    sys.exit(seq_exit(payload))
-
-
-def seq_exit(payload):
-    return 0 if payload["ok"] else next(x["exit_code"] for x in payload["steps"] if x["exit_code"] != 0)
+    sys.exit(0)
 
 
 def seq_result(args):
-    """seq-result --tag N: the saved seq answer of this run's call N, printed as seq printed it, for a workflow whose
-    gatekeeper garbled the reply (design 0069, issue 247); exit 3 when the saved answer is another call's."""
-    if len(args) != 2 or args[0] != "--tag" or not args[1].isdigit():
-        die("Uso: seq-result --tag N")
+    """seq-result --tag N [--brief]: the saved seq answer of this run's call N, shorter than seq printed it, for a
+    workflow whose gatekeeper garbled the reply (designs 0069, 0121); exit 3 when the saved answer is another call's."""
+    brief = args[2:] == ["--brief"]
+    if len(args) != 2 + brief or args[0] != "--tag" or not args[1].isdigit():
+        die("Usage: seq-result --tag N [--brief]")
     path = STATE / "runs" / "seq.json"
     try:
         saved = json.loads(path.read_text(encoding="utf-8"))
@@ -563,9 +561,11 @@ def seq_result(args):
     if not isinstance(saved, dict) or saved.get("tag") != int(args[1]) or run is None or saved.get("run") != run:
         print(f"no saved seq result for tag {args[1]} in this run")
         sys.exit(3)
+    import seq_short
     payload = {"ok": saved.get("ok"), "steps": saved.get("steps") or []}
+    payload = seq_short.shorter(payload, seq_short.BRIEF if brief else seq_short.SHORT)
     print(bounded_seq(payload, str(path.relative_to(ROOT).as_posix())))
-    sys.exit(seq_exit(payload))
+    sys.exit(0)
 
 
 # ---------- the whole pipeline, without a workflow (fallback mode and CI) ----------

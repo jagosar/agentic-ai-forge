@@ -84,7 +84,6 @@ const RE_REVIEW_SCHEMA = obj(['status', 'verdicts', 'new_findings', 'not_checked
     tier: oneOf('floor', 'reflex', 'finish'), wp: TEXT, file: TEXT, problem: TEXT, evidence: TEXT })), not_checked: TEXTS })
 const DOCS_SCHEMA = obj(['status', 'files', 'changes', 'unverified', 'blocker'], { status: WRITTEN, files: TEXTS,
   changes: TEXTS, unverified: TEXTS, blocker: MAYBE_TEXT })
-// ---------- utilities ----------
 const safe = (p, label) => p.catch(err => { log(`${label} failed: ${String((err && err.message) || err)}`); return null })
 // The gatekeeper's Bash timeout: the plan's bash_timeout_ms once it is read (design 0042), 30 minutes before.
 let gateTimeoutMs = 1800000
@@ -106,22 +105,25 @@ const lastJson = out => {
   const lines = String(out || '').trim().split('\n').filter(l => l.trim().startsWith('{'))
   try { return lines.length ? JSON.parse(lines[lines.length - 1]) : null } catch (e) { return null }
 }
+const answer = res => { const a = res && lastJson(res.output); return a && Array.isArray(a.steps) ? a : null }
+const UNREAD = 'the saved one could not be read either: it is whole in .claude/state/runs/seq.json'
 // Several commands in one gatekeeper call: { steps: [{ cmd, exit_code, output }] } up to the first failure, or null.
-let seqTag = 0, lostWhy = null  // seq-result recovers a garbled reply by its tag; lost() says why it could not
+let seqTag = 0, lostWhy = null, saved = null  // seq-result recovers a garbled reply; lost() says why it could not
 const seq = async (cmds, label, keepMissing = false) => {
   lostWhy = null
-  const tag = cmds.length === 1 ? null : ++seqTag
+  const long = /^(?:verify|baseline|after-wave|at-lint)\b/.test(cmds[0])  // a long JSON: tagged when alone too (0121)
+  const tag = cmds.length > 1 || long ? ++seqTag : null
   const g = await gate(tag === null ? cmds[0] : `seq --tag ${tag} ${cmds.join(' + ')}`, label)
   if (g && g.refused) { lostWhy = REFUSED_TWICE; return null }
   if (tag === null) return g ? { steps: [{ cmd: cmds[0], exit_code: g.exit_code, output: g.output }] } : null
-  const parsed = g ? lastJson(g.output) : null
-  if (parsed && Array.isArray(parsed.steps)) return parsed
+  if (answer(g)) return answer(g)
   if (g && ANSWERED.includes(g.exit_code)) {  // an answer the gatekeeper copied badly: read the saved one (0069)
-    const saved = await gate(`seq-result --tag ${tag}`, `${label} (recovery)`)
-    const again = saved ? lastJson(saved.output) : null
-    if (again && Array.isArray(again.steps)) return again
+    for (const how of ['', ' --brief']) {  // each one shorter
+      saved = await gate(`seq-result --tag ${tag}${how}`, `${label} (recovery)`)
+      if (answer(saved)) return answer(saved)
+    }
     lostWhy = `the reply had exit ${g.exit_code} and ${String(g.output || '').length} characters but no JSON line ` +
-      "the workflow could read; the saved result was not this call's"
+      `the workflow could read; ${saved && saved.exit_code === 3 ? "the saved result was not this call's" : UNREAD}`
     return null
   }
   // A call that timed out is a step with exit 124, never retried (0043); so is one that found no agentic.py (0048).
@@ -411,8 +413,7 @@ const qaTriage = (v, qa) => {
   out.all_cleared = Array.isArray(blocking) && blocking.length > 0 && blocking.every(b => out.cleared.includes(b))
   return out
 }
-// Each agent reads the slice of architecture.md that `agentic.py briefs` wrote for it, not the whole document.
-const brief = id => `.claude/state/briefs/${id}.md`
+const brief = id => `.claude/state/briefs/${id}.md`  // the agent's slice of architecture.md, by `agentic.py briefs`
 // The writers' prompts carry no rules (they end their brief); this sentence asks for an acceptance repair.
 const ACCEPTANCE_BLOCKER = ' If your package is done and the acceptance tests themselves fail (an error inside a test or ' +
   'its doubles, not in your code), return BLOCKED with blocker.in "acceptance" and, in missing, each failing test, ' +

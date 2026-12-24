@@ -20,6 +20,7 @@ async function simulate(scenario = {}, args = {}) {
   const schemas = {}
   const executed = []
   let gateCalls = 0
+  let lostRecoveries = 0, garbled = 0
   const savedSeq = {}  // seq --tag N's answers, for seq-result (design 0069)
   let reviewRound = 0
   let standardsRound = 0
@@ -59,7 +60,8 @@ async function simulate(scenario = {}, args = {}) {
         if (raw.startsWith('seq-result --tag ')) {
           executed.push(raw)
           const kept = savedSeq[raw.split(' ')[2]]
-          if (scenario.garbleRecovery || !kept) return { exit_code: 3, output: 'Command: seq-result\nExit code: 3' }
+          lostRecoveries += 1  // garbleRecovery: true loses every one, a number that many
+          if (scenario.garbleRecovery === true || lostRecoveries <= (scenario.garbleRecovery || 0) || !kept) return { exit_code: kept ? 0 : 3, output: 'Command: seq-result' }
           return kept
         }
         const cmd = tagged ? `seq ${raw.slice(tagged[0].length)}` : raw
@@ -82,9 +84,11 @@ async function simulate(scenario = {}, args = {}) {
           if (r.exit_code !== 0) break
         }
         const failed = steps.find(x => x.exit_code !== 0)
-        const answer = { exit_code: failed ? failed.exit_code : 0, output: JSON.stringify({ ok: !failed, steps }) }
+        const answer = { exit_code: 0, output: JSON.stringify({ ok: !failed, steps }) }
         if (tagged) savedSeq[tagged[1]] = answer
         // The gatekeeper ran it but copied the answer badly (design 0069): a summary instead of the JSON line.
+        const first = scenario.garbleFirst && cmd.includes(scenario.garbleFirst) && (garbled += 1) === 1
+        if (first) return { exit_code: 0, output: '{"ok": false, "steps": [ ... [5021 characters truncated] ...' }
         if (scenario.garbleCopyOn && cmd.includes(scenario.garbleCopyOn)) return { exit_code: 3, output: `Command: ${cmd}\nExit code: 3\n{"ok": fal…` }
         return answer
       }
@@ -263,7 +267,7 @@ test('pipeline-plan and the briefs travel in one gatekeeper call; the baseline g
   const { calls } = await simulate()
   const [first, second] = calls.filter(c => c.type === 'gatekeeper')
   assert.ok(first.prompt.endsWith('agentic.py seq --tag 1 hooks-check + pipeline-plan + briefs'))
-  assert.ok(second.prompt.endsWith('agentic.py baseline'))
+  assert.ok(second.prompt.endsWith('agentic.py seq --tag 2 baseline'))
 })
 
 test('start_wave: skips the baseline, wave 0 and earlier waves', async () => {
@@ -392,8 +396,8 @@ test('baseline and verify run the whole suite: each travels without another long
   const prompts = calls.filter(c => c.type === 'gatekeeper').map(c => c.prompt.split('agentic.py ')[1].replace(/^seq --tag \d+ /, 'seq '))
   const withBaseline = prompts.filter(p => /(^|[ +])baseline( |$)/.test(p))
   const withVerify = prompts.filter(p => /(^|[ +])verify( |$)/.test(p))
-  assert.deepEqual(withBaseline, ['baseline'])
-  assert.deepEqual(withVerify, ['verify --no-acceptance', 'seq verify --acceptance-only + open-stage review + callers'])
+  assert.deepEqual(withBaseline, ['seq baseline'])
+  assert.deepEqual(withVerify, ['seq verify --no-acceptance', 'seq verify --acceptance-only + open-stage review + callers'])
 })
 
 test('briefs that cannot be written stop the run before anything starts', async () => {
@@ -433,7 +437,7 @@ test('a gatekeeper timeout is not retried', async () => {
 test('a garbled prepare reply is retried once, then stops the run', async () => {
   const { result, gateCalls } = await simulate({ garble: true })
   assert.equal(result.failed_stage, 'prepare')
-  assert.equal(gateCalls, 4, 'prepare can be repeated safely, once; each try makes one recovery call (design 0069)')
+  assert.equal(gateCalls, 6, 'prepare can be repeated safely, once; each try makes two recovery calls (designs 0069, 0121)')
   assert.equal(result.environment_retries.length, 1)
 })
 
@@ -457,6 +461,28 @@ test('an unrecoverable garbled reply names its cause', async () => {
   assert.ok(result.detail.startsWith('the gatekeeper returned no usable result'), result.detail)
   assert.ok(result.detail.includes('no JSON line the workflow could read'), result.detail)
   assert.equal(gates.filter(g => g.startsWith('close-stage 1 ')).length, 1)
+})
+
+// Design 0121 (#373): the answer of a red verification is lost and the saved one is read, whole or brief.
+const redOnce = () => {
+  let asked = 0
+  return cmd => (cmd === 'verify --no-acceptance' && (asked += 1) === 1
+    ? { exit_code: 3, output: JSON.stringify(suspectsOf('WP-01')) } : null)
+}
+test('a red verification whose answer is lost still goes to its fix', async () => {
+  for (const [garbleRecovery, asked] of [[0, ['']], [1, ['', ' --brief']]]) {
+    const { result, gates, calls } = await simulate({ gate: redOnce(), garbleFirst: 'verify --no-acceptance', garbleRecovery })
+    assert.equal(result.result, 'OK', result.detail)
+    assert.ok(calls.some(c => c.label === 'WP-01 (fix)'))
+    const recoveries = gates.filter(g => g.startsWith('seq-result'))
+    assert.deepEqual(recoveries.map(g => g.replace(/^seq-result --tag \d+/, '')), asked)
+  }
+})
+
+test('a red verification nobody can read says where it is', async () => {
+  const { result } = await simulate({ gate: redOnce(), garbleFirst: 'verify --no-acceptance', garbleRecovery: true })
+  assert.equal(result.failed_stage, 'verification')
+  assert.ok(result.detail.includes('could not be read either: it is whole in .claude/state/runs/seq.json'), result.detail)
 })
 
 test('a timed-out seq makes no recovery call', async () => {

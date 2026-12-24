@@ -4,6 +4,11 @@ from upgrade_notes_old import OLD
 
 NOTES = {
     **OLD,
+    "2.46.7": [
+        "fix: a red verification with a long answer no longer ends the run as gatekeeper-lost. `agentic.py seq` ends with "
+        "0 once it answered, since Claude Code cuts the middle of what a failed command prints: read `ok` and each "
+        "step's exit_code. An answer that is still lost is asked for shorter, twice (#373).",
+    ],
     "2.46.6": [
         "fix: before a wave opens, the flow runs build, types, lint and, with scoped_tests, the tests of the packages of "
         "the waves already closed. What broke there goes to its owners at once, in a fix cycle, instead of stopping a "
@@ -638,18 +643,6 @@ NOTES = {
         ".ps1, .psm1 and .psd1. The test-author tests its helpers and doubles, the test-auditor flags one no test "
         "runs, the plan-reviewer and /architect look for tests that pin what a plan changes. /implement warns that "
         "nobody may commit in the folder while the workflow runs.",
-    ],
-    "2.14.0": [
-        "The last allowed fix attempt of a package (attempt 2 or later) runs on Opus, the spec's escalation_model, "
-        "in both engines; escalation: false in .claude/agentic.json turns it off. The prompt does not change.",
-        "The fallback engine's other fix attempts continue the implementer's own session (claude -p --resume); a "
-        "resumed call that gives no report is retried once, fresh. The native workflow cannot resume and starts fresh.",
-        "Every finding gets a fingerprint, stable across reviews. After a fix, each axis runs a re-review of its open "
-        "findings only, against the fix's diffs: ADDRESSED or NOT_ADDRESSED per fingerprint (a missing verdict is "
-        "NOT_ADDRESSED), no verifier. Anything new goes to pending as a new finding and never starts a fix cycle.",
-        "max_agent_calls in .claude/agentic.json (default none) caps the model agent calls of a run: it is checked "
-        "before the run and before each fix cycle, with the review and QA after it reserved; the run records "
-        "agent_calls. The reviewers and the implementer gain a few lines (re-review, resumed attempts).",
     ],
     "2.2.0": [
         "The reviewer reads beyond the diff: a deterministic `callers` step lists, for every public symbol defined "
