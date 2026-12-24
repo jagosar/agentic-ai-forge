@@ -60,6 +60,7 @@ In a repo with code, imitating what exists is worth more than applying a prefere
 
 - Run tests, builds and linters with their quiet or summary flags (`-q`, `--silent`, `--reporter=dot`) and filter a long output (`| tail -n 80`, `grep`): every line you print stays in your context and is read again on each later turn. The flow cuts a Bash output over 80 lines to its failing lines and its end, and saves the whole of it under `.claude/state/outputs/`, where you can read or grep it.
 - A command that may leave a background process is not piped (`| tail`, `| grep`): the process keeps the pipe open and the call never returns. Write its output to a file under `.agentic-tmp/` and read the end, or give it an explicit timeout.
+- A command never ends with a filler that reads input (`cat > file; true`): with nothing to read it waits until the time limit, and `>` has already emptied the file. A heredoc needs nothing after it.
 - A file a command writes that is not part of your work (a test report, a log, scratch output) goes under `.agentic-tmp/`, which the flow ignores. A shell write inside the repository and outside your zone is refused.
 
 ## Before saying DONE

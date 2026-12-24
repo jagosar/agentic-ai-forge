@@ -582,9 +582,10 @@ def ledger_render():
         lines += ["## Waiting for you", ""] + [f"- {w}" for w in waits] + [""]
     try:  # the agents that have made no tool call for a while: a long command, or a hung agent (design 0043)
         idle = sibling("idle")
-        quiet = [idle.describe(q) for q in idle.quiet_agents(STATE, time.time())]
+        found = idle.quiet_agents(STATE, time.time())
+        quiet, marks = [idle.describe(q) for q in found], {q["id"]: idle.mark(q) for q in reversed(found)}
     except Exception:  # noqa: BLE001 - a missing or broken idle.py only hides this section
-        quiet = []
+        quiet, marks = [], {}
     if quiet:
         lines += ["## Quiet agents", ""] + [f"- {q}" for q in quiet] + [""]
     lines += ["## Stages", ""]
@@ -601,6 +602,8 @@ def ledger_render():
             parts.append(f"pid {e['pid']}")
         if e.get("note"):
             parts.append(e["note"])
+        if e.get("state") == "running" and jid in marks:
+            parts.append(marks[jid])
         lines.append(" — ".join(parts))
     if not agents:
         lines.append("- (none)")

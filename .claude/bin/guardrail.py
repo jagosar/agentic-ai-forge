@@ -24,6 +24,7 @@ import command_log  # noqa: E402
 import gate_guard  # noqa: E402
 from reports import report_paths  # noqa: E402
 from inline_code import inline_refusal  # noqa: E402
+from open_stdin import stdin_refusal  # noqa: E402
 from shell_writes import write_targets, writes_here  # noqa: E402
 from stage import DEFAULT_IGNORE, FLOW_BUILDS, build_refused, gate_check, gate_denials, zone_gate_check  # noqa: E402
 
@@ -35,8 +36,7 @@ AGENT_SEEN_KEEP_S = 86400  # an agent's last call older than a day belongs to an
 CLAIM_RE = re.compile(r"\s*(?:(?:python3?|sh)\s+)?(?:\"[^\"]*agentic(?:\.py)?\"|'[^']*agentic(?:\.py)?'|"
                       r"[\w./\\:-]*agentic(?:\.py)?)\s+claim\s+(WP-\d+|QA|AT|REVIEW|DOCS)\s*")
 
-# A write subcommand in the same command as `git`, even with options in front (`git -C . commit`)
-# or inside quotes (`sh -c "git commit"`). Requires a space before it so `src/add.py` is not mistaken.
+# A write subcommand after `git`, options or quotes between; the space before it leaves out `src/add.py`.
 COMMAND_END_RE = re.compile(r"[;&|\n]")
 
 
@@ -422,7 +422,7 @@ def bash_rules(owner_id, cmd, cwd=None):
             block(f"{owner_id}: command blocked, {why}: {cmd}")
     whole_suite_rule(owner_id, cmd)
     shell_write_rule(owner_id, cmd, cwd)
-    why = inline_refusal(owner_id, cmd)  # design 0047: inline code and in-place edits
+    why = inline_refusal(owner_id, cmd) or stdin_refusal(owner_id, cmd)  # designs 0047, 0119
     if why:
         block(why)
 

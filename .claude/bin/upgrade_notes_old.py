@@ -1,4 +1,4 @@
-"""The release notes of the versions before 2.12.0 (design 0105: moved out of upgrade_notes.py, which had reached
+"""The release notes of the versions up to 2.13.0 (design 0105: moved out of upgrade_notes.py, which had reached
 its limit of lines). upgrade_notes joins them to NOTES."""
 
 OLD = {
@@ -150,5 +150,18 @@ OLD = {
         "Fix: 2.11.0 blocked every file write of the Workflow tool's subagents until they claimed a zone, also in "
         "workflows that have nothing to do with the flow. They write freely again; a flow agent that skips its "
         "claim is still caught when its stage closes.",
+    ],
+    "2.13.0": [
+        "The review has two axes, in parallel and never reranked: reviewer.md is now the Spec axis (contracts, "
+        "correctness, security, callers) and a new standards-reviewer.md the Standards axis (section 7 and the rules). "
+        "install adds the new agent; if you edited reviewer.md, merge the new one from .claude/state/upgrade/.",
+        "Every judge's finding carries a tier: floor never ships, reflex (a broken written rule) blocks unless the "
+        "plan's waivers cover it, finish never blocks. A finding without a tier keeps the meaning its severity had.",
+        "waivers in the manifest accept a reflex finding: {rule, scope, reason}, with the narrowest scope inside one "
+        "package's files and a reason naming who decided. validate checks them.",
+        "Section 4b of a plan gains a Source column: read rows cite file:line and validate and pipeline-plan check "
+        "them; inferred rows are challenged first by the plan-reviewer. A plan without the column gets a warning.",
+        "The rules are printed into the agents' prompts instead of their paths; if the text arrives damaged the run "
+        "falls back to the paths and says so (rules: pointed). The implementer keeps its standards in this version.",
     ],
 }

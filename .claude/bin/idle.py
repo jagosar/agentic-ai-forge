@@ -13,6 +13,8 @@ import compat  # noqa: E402  - the operating-system layer, next to this file
 
 IDLE_AFTER_S = 900
 SECONDS_PER_HOUR = 3600
+MARK_CHARS = 80
+REPORT_TOOL = "StructuredOutput"  # an agent's last call when it ends
 
 
 def _read(path):
@@ -37,7 +39,8 @@ def _candidates(state_dir):
 
 
 def quiet_agents(state_dir, now):
-    """The candidates whose last recorded tool call is IDLE_AFTER_S old or more, oldest first."""
+    """The candidates whose last recorded tool call is IDLE_AFTER_S old or more, oldest first. One that gave its report
+    has ended: its claim stays until the next stage opens. In the fallback (key = zone) it may be the attempt before."""
     agents = _read(state_dir / "hook-seen.json").get("agents")
     if not isinstance(agents, dict):
         return []
@@ -46,6 +49,8 @@ def quiet_agents(state_dir, now):
         last = agents.get(key)
         ts = last.get("ts") if isinstance(last, dict) else None
         if not isinstance(ts, (int, float)) or now - ts < IDLE_AFTER_S:
+            continue
+        if key != zone and last.get("tool") == REPORT_TOOL:
             continue
         items.append({"id": zone, "agent": key, "idle_s": int(now - ts), "tool": str(last.get("tool") or ""),
                       "command": str(last.get("command") or "")})
@@ -63,3 +68,10 @@ def describe(item):
     last = f"{item['tool']} `{item['command']}`" if item["command"] else (item["tool"] or "?")
     return (f"{who}: no tool call for {_duration(item['idle_s'])}; last: {last}; a long command, or a hung agent "
             "(a suspended computer stops agents)")
+
+
+def mark(item):
+    """What the agent's own line of the ledger says, in one line: for how long, and what it ran last."""
+    command = " ".join(item["command"].split())
+    command = command if len(command) <= MARK_CHARS else command[:MARK_CHARS] + "…"
+    return f"quiet for {_duration(item['idle_s'])}, last: {item['tool'] or '?'}" + (f" `{command}`" if command else "")
