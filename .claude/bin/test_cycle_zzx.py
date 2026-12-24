@@ -184,6 +184,18 @@ class FixWaveTests(BuildCase):
                 self.py("import stage\nstage.note_owners('1')")  # its fix wave
                 self.assertEqual(self.record()["over"], "# A")
 
+    def test_ac_013_a_relaunch_from_the_verification_builds_in_its_fix_wave(self):
+        self.wave("2", "WP-03")
+        self.py("import command_log\ncommand_log.reset()")
+        self.repo.run("verify")
+        self.repo.run("open-stage", "1")
+        self.repo.as_agent("WP-01")
+        time.sleep(0.05)
+        self.repo.write("src/a.py", "fixed = 1\n")
+        ran = self.builds()
+        self.acceptance(0)
+        self.assertEqual(self.builds(), ran + 1)
+
     def test_ac_013_a_new_wave_0_waits_again(self):
         self.fix_wave()
         self.mode("red", "acc-mode")
@@ -507,6 +519,12 @@ class LaterWaveTests(BuildCase):
         r = self.report("WP-03")
         self.assertEqual(r.returncode, 2)
         self.assertIn("did not end well", r.stderr)
+        ends = ("import json, stage\nfrom unittest import mock\nsaid = iter(['STALE BUILD: x', None])\n"
+                "with mock.patch.object(stage, 'stale_build', lambda m: next(said)), \\\n"
+                "     mock.patch.object(stage, 'being_built', lambda: False), \\\n"
+                "     mock.patch.object(stage.command_log, 'run_logged', return_value={'code': 0}):\n"
+                "    print(stage.gate_check('WP-03', 'DONE'))")
+        self.assertEqual(self.py(ends).stdout.strip(), "None", "it ended between the two looks")
         self.acceptance(0)
         self.assertEqual(self.report("WP-03").returncode, 0)
 

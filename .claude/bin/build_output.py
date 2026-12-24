@@ -81,11 +81,12 @@ def _write(**fields):
 
 def stage_opened(manifest, label, owners):
     """Who may write now. The first wave a run opens says where it starts: at the builder's wave or before it, a
-    relaunch of the same plan too, the output waits for the builder again. A fix wave is never the first."""
+    relaunch of the same plan too, the output waits for the builder again. Not a fix wave: a verification of this run
+    came before it, and it is the first wave of a relaunch from the verification."""
     import command_log
     fields, run = {"open": sorted(owners)}, command_log.run_id()
     if label.isdigit() and _record().get("run", "") != run:
-        first = int(label) <= ((_builder(manifest) or {}).get("wave") or 0)
+        first = int(label) <= ((_builder(manifest) or {}).get("wave") or 0) and not command_log.verified()
         fields.update(run=run, **({"over": None} if first else {}))
     ORIGINALS.unlink(missing_ok=True)  # what the builder's files were in an earlier stage is no longer so
     _write(**fields)

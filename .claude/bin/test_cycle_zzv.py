@@ -104,7 +104,7 @@ class OtherFailureTests(Case):
     def test_ac_014_an_output_that_counts_a_test_keeps_the_red(self):
         for count in ("1 failed, 2 passed in 0.10s", "Ran 3 tests in 0.1s", "Tests Passed: 0, Failed: 2, Skipped: 0",
                       "--- FAIL: TestOpen (0.00s)", "Tests:       1 failed, 4 passed, 5 total",
-                      "# tests 3", "# fail 2", "not ok 1 - opens"):
+                      "Tests run: 3, Failures: 0", "# tests 3", "# fail 2", "not ok 1 - opens"):
             with self.subTest(count=count):
                 r = self.result([CATEGORY, ERROR_ID, count])
                 self.assertEqual((r["code"], r["ok"], r["verdict"]), (1, True, RED))
@@ -120,12 +120,19 @@ class OtherFailureTests(Case):
         short = "{} cannot be loaded. See about_Execution_Policies."  # PowerShell 7: one line for each error
         r = self.result([short.format("C:\\d\\Microsoft.PowerShell_profile.ps1"), short.format("C:\\p\\tests.ps1")])
         self.assertEqual(r["code"], 126)
+        module = ["Import-Module : File C:\\m\\posh-git.psm1 cannot be loaded. See about_Execution_Policies.",
+                  "At C:\\Users\\x\\Microsoft.PowerShell_profile.ps1:3 char:1", "+ Import-Module posh-git", CATEGORY,
+                  ERROR_ID]
+        self.assertEqual(self.result([*module, "error TS2322"])["code"], 1, "what the profile loads")
+        own = self.result(["File C:\\p\\tests\\UserProfile.ps1 cannot be loaded.", CATEGORY, ERROR_ID])
+        self.assertEqual(own["code"], 126, "a script of the project with a like name")
         r = self.result([*profile, "File C:\\p\\tests.ps1 cannot be loaded.", CATEGORY, ERROR_ID])
         self.assertEqual(r["code"], 126)
 
     def test_ac_014_a_runner_that_counted_nothing_was_refused(self):
         for count in ("Tests Passed: 0, Failed: 0, Skipped: 0 NotRun: 0", "Container failed: 1", "Found 0 tests",
-                      "    1 Error(s)", "> myapp@1.2.3 test"):
+                      "    1 Error(s)", "> myapp@1.2.3 test", "Total: 3 files",
+                      "Copied 4 specs", "Running 3 test files"):
             with self.subTest(count=count):
                 self.assertEqual(self.result([CATEGORY, ERROR_ID, count])["code"], 126)
 

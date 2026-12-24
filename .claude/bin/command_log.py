@@ -44,14 +44,15 @@ POLICY_RE = re.compile(r"\bPSSecurityException\b|\bFullyQualifiedErrorId\s*:\s*U
 POLICY_REFUSED = ("PowerShell's execution policy refused a script, so the command did not complete. An agent never "
                   "changes that policy: a person allows scripts for their user (Set-ExecutionPolicy -Scope CurrentUser "
                   "RemoteSigned).")
-PROFILE = "profile.ps1"  # refused at every start of PowerShell, and the command runs all the same
-SCRIPT_RE = re.compile(r"[^\\/\"':]+\.ps1")
-POLICY_BLOCK_LINES = 8  # what one error takes, the script's path wrapped included
-# A runner that counted a test did run: the text came from a test. Pester's "Container failed: 1" counts files, and
-# "Passed: 0" counts nothing; a count of errors is a compiler's too,
-# and npm's "> app@1.2.3 test" counts none.
-TESTS_RAN_RE = re.compile(r"(?i)(?<![\w.@-])[1-9]\d*\s+(?:tests?|specs?|passed|passing|failed|failing|failures?)\b"
-                          r"|(?<!container )\b(?:tests|passed|failed|failures|total)\s*:\s*[1-9]"
+# The user's profile is refused at every start of PowerShell, and the command runs all the same.
+SCRIPT_RE = re.compile(r"[^\\/\"':]+\.ps[md]?1")
+PROFILE_RE = re.compile(r"(?:microsoft\.\w+_)?profile\.ps1")
+POLICY_BLOCK_LINES = 12  # what one error takes, its wrapped lines included
+# A runner that counted a test did run: the text came from a test. Pester's "Container failed: 1" counts files, "Passed:
+# 0" counts nothing, and a count of errors, files or a bare total may be any tool's.
+TESTS_RAN_RE = re.compile(r"(?i)(?<![\w.@-])[1-9]\d*\s+(?:passed|passing|failed|failing|failures?)\b"
+                          r"|\bran\s+[1-9]\d*\s+tests?\b"
+                          r"|(?<!container )\b(?:tests|tests run|passed|failed|failures)\s*:\s*[1-9]"
                           r"|^\W*(?:tests|pass|fail)\s+[1-9]|^\s*(?:not )?ok\s+\d|^\s*--- (?:FAIL|PASS)\b")
 RERUN_COST_S = 600  # the seconds of whole acceptance runs, by agents and gates, that validate warns at; not measured
 NEAR_TIMEOUT_SHARE = 0.8  # the share of its limit a command may take before validate warns; not measured
@@ -311,16 +312,22 @@ def _shared(manifest, entry, asked, replay_failure):
 
 
 def _refusals(lines):
-    """How many of the policy's marks speak of a script other than the user's profile."""
+    """How many of the policy's marks speak of something other than the user's profile, or what the profile loads."""
     start, found = 0, 0
     for i, line in enumerate(lines):
-        if POLICY_RE.search(line):
-            block = "".join(lines[max(start, i + 1 - POLICY_BLOCK_LINES):i + 1])
-            named = SCRIPT_RE.findall(re.sub(r"\s+", "", block).lower())  # the last one: PowerShell 7 ends no error
-            found += not (named and named[-1].endswith(PROFILE))
-        if "FullyQualifiedErrorId" in line:  # the last line of an error
+        if "FullyQualifiedErrorId" in line:  # Windows PowerShell's error, whole: its position names who loaded it
+            block = lines[max(start, i + 1 - POLICY_BLOCK_LINES):i + 1]
+            found += any(map(POLICY_RE.search, block)) and not any(map(PROFILE_RE.fullmatch, _scripts(block)))
             start = i + 1
+    for i in (i for i in range(start, len(lines)) if POLICY_RE.search(lines[i])):  # PowerShell 7: one line each
+        named = _scripts(lines[max(start, i + 1 - POLICY_BLOCK_LINES):i + 1])
+        found += not (named and PROFILE_RE.fullmatch(named[-1]))
     return found
+
+
+def _scripts(lines):
+    """The scripts and modules those lines name, in order; a path may be wrapped."""
+    return SCRIPT_RE.findall(re.sub(r"\s+", "", "".join(lines)).lower())
 
 
 def policy_refused(code, lines, reported):
@@ -497,6 +504,11 @@ def _lines():
         if isinstance(line, dict):
             found.append(line)
     return found
+
+
+def verified():
+    """Whether this run has verified already: its log, which each run starts again, has a command of a verification."""
+    return any(line.get("by") == "verify" for line in _lines())
 
 
 def _by_seconds(rows):

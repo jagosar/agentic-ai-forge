@@ -743,7 +743,7 @@ def gate_check(owner_id, status):
         stale = stale_build(manifest)
         if stale and (build_waits(manifest, owner_id) or being_built()):  # 0074: not the builder's turn yet; 0114
             return None
-        if stale:  # design 0065: the tests would read an old build output
+        if stale and stale_build(manifest):  # 0065: the tests would read an old output; twice: a build ended just now
             gate_denials(lambda d: {**d, owner_id: {"denials": d.get(owner_id, {}).get("denials", 0) + 1,
                                                     "last": [stale]}})
             return [stale]
