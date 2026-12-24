@@ -23,7 +23,7 @@ Subcommands:
                       Runs several of the commands above in order, stopping at the first that fails; one JSON line out.
   seq-result --tag N  The saved answer of this run's `seq --tag N`, printed as seq printed it (a garbled reply).
   baseline            Baseline: the verify phases BEFORE touching anything (separates regressions from existing failures).
-  verify [--scope WP... | --no-acceptance | --acceptance-only]
+  verify [--scope WP... | --no-acceptance | --acceptance-only | --rest]
                       Build/types/lint/tests/security phases + green acceptance, compared with the baseline. JSON,
                       with the work packages that own what a failure mentions ("suspects"). --scope, with the
                       manifest's scoped_tests: only those packages' tests and this run's acceptance files (0063).
@@ -325,6 +325,8 @@ def cmd_quality(args):
 def cmd_open_stage(args):
     if not args:
         die("Uso: open-stage N|acceptance|review|qa [--only ID,ID]")
+    if args[1:] == ["--old"] and args[0] == "acceptance":  # design 0117
+        return open_stage(require_valid(), "acceptance", old=True)
     only = args[2].split(",") if args[1:2] == ["--only"] and len(args) == 3 and args[0].isdigit() else None
     if len(args) > 1 and only is None:
         die("Uso: open-stage N --only ID,ID (a wave number and the packages to relaunch)")
@@ -357,6 +359,8 @@ def cmd_run_pipeline(args):
 def cmd_verify(args):
     manifest = require_valid()
     scope = None
+    if args == ["--rest"]:  # design 0117
+        return sibling("verify_rest").rest(manifest)
     parts = {"--no-acceptance": "head", "--acceptance-only": "acceptance"}  # design 0080
     if args[:1] and args[0] in parts and len(args) == 1:
         verify(manifest, None, parts[args[0]])

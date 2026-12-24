@@ -219,6 +219,8 @@ OTHER_CLOSE_FAILURES = ("git state changed during the stage", "GUARDRAIL HOOK SA
 OUTSIDE_ZONE_PROBLEM = "QA wrote files outside its zone: move or delete them, then rerun QA"
 
 
+CHANGED_TEST = "a test of an earlier cycle was changed to match this plan: check what it still tests"
+NO_REST = "; the phases after the first red one could not be run"
 NO_OWNER = "a verification phase fails and no work package owns the failure (see verification)"
 TIMED_OUT_HINT = ("raise command_timeout_s in .claude/agentic.json, and BASH_MAX_TIMEOUT_MS in .claude/settings.json "
                   "if it does not fit")
@@ -241,13 +243,26 @@ def open_defects_note(open_):
         "{} ({})".format(d["id"], d["wp"] if isinstance(d["wp"], str) else "no WP") for d in open_)
 
 
-def verification_stop_detail(v, open_):
-    """Why a failed verification with no owner stops: the phases cut by time, by name, or NO_OWNER (design 0042)."""
+def old_tests_note(v):
+    """The old tests a failed verification names (design 0117, issue 361), for the stop's detail; "" for none."""
+    old = ((v.get("at_suspects") if isinstance(v, dict) else None) or {}).get("old")
+    return f"; tests of an earlier cycle that nobody owns in this plan: {', '.join(old)}" if old else ""
+
+
+def changed_tests(old, changed):
+    """A pending item for each old test the test-author changed; changed: what the close said, None when it did not."""
+    return [{"type": "changed test", "source": "test-author", "file": f, "problem": CHANGED_TEST} for f in old
+            if changed is None or f in changed]
+
+
+def verification_stop_detail(v, open_, rest=""):
+    """Why a failed verification with no owner stops: the phases cut by time, by name, or NO_OWNER (design 0042); then
+    the old tests nobody owns and what the phases left out say (design 0117)."""
     phases = (v.get("phases") if isinstance(v, dict) else None) or []
     timed = [f"{p.get('name')} after {p.get('timeout_s')} s" + (SHARED if p.get("budget_shared") else "")
              for p in phases if isinstance(p, dict) and p.get("timed_out")]
     head = f"verification timed out ({', '.join(timed)}): {TIMED_OUT_HINT}" if timed else NO_OWNER
-    return head + open_defects_note(open_)
+    return head + old_tests_note(v) + rest + open_defects_note(open_)
 
 
 def outside_zone_files(output):

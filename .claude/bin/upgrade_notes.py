@@ -4,6 +4,13 @@ from upgrade_notes_old import OLD
 
 NOTES = {
     **OLD,
+    "2.46.3": [
+        "fix: a test of an earlier cycle that no package or zone of the plan owns, and that fails at verification, goes "
+        "once to the test-author, who may change that file only where the plan changed what it reads. Each change is "
+        "pending as `changed test`; when the test stays, the stop names it (#361).",
+        "fix: a run that stops at a failed verification lists every phase that fails, not only the first red one: the "
+        "phases it left out run once, except after a failed build (#362).",
+    ],
     "2.46.2": [
         "fix: a package that cannot fix a finding from its own files no longer stops the fix wave: the run goes on and "
         "the finding is pending as `blocked fix`, with what the package lacks. A confirmed finding that names no "
@@ -641,18 +648,6 @@ NOTES = {
         "them; inferred rows are challenged first by the plan-reviewer. A plan without the column gets a warning.",
         "The rules are printed into the agents' prompts instead of their paths; if the text arrives damaged the run "
         "falls back to the paths and says so (rules: pointed). The implementer keeps its standards in this version.",
-    ],
-    "2.12.0": [
-        "agentic.py doctor [--fix] lists what the flow left stale in a project, each finding with a severity: auto "
-        "(--fix repairs it: a leftover .claude/state/guard/ folder, a retired permission), route (names the command "
-        "that repairs it) or mention. It reads only, unless --fix.",
-        "agentic.py plan-picture writes .claude/state/plan.html, the manifest's packages by wave with their "
-        "dependencies, files and criteria; /architect shows it at the approval gate (architect.md changes).",
-        "The test-auditor also flags expected values that contradict the plan, as critical or high "
-        "(test-auditor.md changes: merge it if you edited yours).",
-        "Fix: 2.11.0 blocked every file write of the Workflow tool's subagents until they claimed a zone, also in "
-        "workflows that have nothing to do with the flow. They write freely again; a flow agent that skips its "
-        "claim is still caught when its stage closes.",
     ],
     "2.2.0": [
         "The reviewer reads beyond the diff: a deterministic `callers` step lists, for every public symbol defined "

@@ -13,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import command_log  # noqa: E402
+import old_tests  # noqa: E402
 import path_forms  # noqa: E402
 import compat  # noqa: E402  - the operating-system layer, next to this file
 from reports import (  # noqa: E402
@@ -185,6 +186,8 @@ def acceptance_argv(manifest, files):
     template = at_entity(manifest).get("files_command")
     return _scope_argv(template, files) if template and files else None
 
+REST = "verify-rest"  # who runs the phases a stopped run left out (verify_rest)
+
 def acceptance_result(manifest, expect, argv=None, by="acceptance", timeout=None):
     """Runs the acceptance command (argv: the scoped one). red: it must fail (wave 0); green: it must pass. Returns
     run_logged's result plus "ok", "verdict" and "display" (the command as run)."""
@@ -203,7 +206,8 @@ def acceptance_result(manifest, expect, argv=None, by="acceptance", timeout=None
     else:
         ok = code == 0
         verdict = "GREEN" if ok else "STILL FAILING"
-    ledger_stage(f"acceptance ({expect})", "OK" if ok else "REVIEW")
+    if by != REST:  # `verify --rest` only informs
+        ledger_stage(f"acceptance ({expect})", "OK" if ok else "REVIEW")
     return dict(result, ok=ok, verdict=verdict, display=command_log.display(argv) if argv else cmd)
 
 def acceptance_check(manifest, expect, quiet=False, scan=None):
@@ -469,11 +473,11 @@ def timed(phase, code, timeout):
     shared = {"budget_shared": True} if timeout < command_log.command_timeout_s() else {}
     return dict(phase, timed_out=True, timeout_s=max(timeout, 0), **shared)
 
-def acceptance_phase(manifest, started, argv=None):
+def acceptance_phase(manifest, started, argv=None, by="verify"):
     """verify's green acceptance within the same Bash call: the whole command, or `argv` (a scoped verify's
     files_command on this run's files, design 0063)."""
     timeout = command_log.timeout_for(time.monotonic() - started)
-    r = acceptance_result(manifest, "green", argv=argv, by="verify", timeout=timeout)
+    r = acceptance_result(manifest, "green", argv=argv, by=by, timeout=timeout)
     phase = {"name": "acceptance", "command": r["display"], "passed": r["ok"],
              "verdict": r["verdict"], "status": "ok" if r["ok"] else "fails", "_scan": r["scan"],
              "_names": r.get("names"), "seconds": r["seconds"], "cached": r["cached"]}
@@ -660,6 +664,17 @@ def baseline(manifest):
     errored = [p["name"] for p in phases if p.get("exit") in (124, 126, 127)]
     sys.exit(1 if errored or environment else 0)
 
+def classifier(manifest, started):
+    """classify(phase) -> (phase, whether it blocks), against the baseline: verify's and `verify --rest`'s."""
+    saved = json.loads(BASELINE.read_text(encoding="utf-8")).get("phases", []) if BASELINE.exists() else []
+    base = {p["name"]: p for p in saved}
+
+    def classify(phase):
+        phase = retry_flaky(manifest, phase, started)
+        _classify(phase, base)
+        return phase, phase["status"] in ("regression", "fails")
+    return classify
+
 def verify(manifest, scope=None, part=None):
     """The verify phases and green acceptance. With a baseline, a phase that already failed is a 'pre-existing failure'
     (reported, does not block) and one that passed and now fails is a 'regression' (blocks). JSON output. scope: the
@@ -670,14 +685,7 @@ def verify(manifest, scope=None, part=None):
     scoped = scope_of(manifest, scope)  # design 0097: with scoped_until_final, their dependents too
     tests, acceptance = scoped_selection(manifest, scoped) if scoped else ([], [])
     overrides = {"tests": _scope_argv(manifest["scoped_tests"], tests)} if scoped and tests else {}
-    saved = json.loads(BASELINE.read_text(encoding="utf-8")).get("phases", []) if BASELINE.exists() else []
-    base = {p["name"]: p for p in saved}
-
-    def classify(phase):
-        phase = retry_flaky(manifest, phase, started)
-        _classify(phase, base)
-        return phase, phase["status"] in ("regression", "fails")
-
+    classify = classifier(manifest, started)
     phases = command_log.verify_head() if part == "acceptance" else None
     if phases is None:
         phases = run_phases(manifest, "verify", started, classify, overrides)
@@ -699,6 +707,7 @@ def _print_verify(manifest, phases, scoped, tests, acceptance, head=False):
     """Prints verify's JSON and exits: 0 when nothing blocks, else 3. A head that passed leaves the ledger alone."""
     blocking = [p["name"] for p in phases if p.get("status") in ("regression", "fails")]
     suspects, zone_suspects, qa_suspects, at_suspects = _suspects(manifest, phases)
+    at_suspects = old_tests.added(manifest, phases, at_suspects)  # design 0117
     if not (suspects or zone_suspects or qa_suspects or at_suspects or scoped):
         at_suspects = run_tests_suspected(manifest, phases)
     preexisting = [p["name"] for p in phases if p.get("status") == "pre-existing failure"]

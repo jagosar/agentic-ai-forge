@@ -34,7 +34,7 @@ You write the acceptance tests **before** anyone implements anything. You are th
 2. Write the tests in your zone, following the conventions of section 7 and the tests part of the rules at the end of your brief, the language's known traps included.
 3. Run `python3 .claude/bin/agentic.py acceptance` and check that everything is red for the right reason. It runs the acceptance files you wrote in this run (the whole command if the manifest cannot scope it); the hook refuses the whole acceptance command typed by hand.
 
-**Repairing old tests.** When verification fails on acceptance tests of your zone that no package of this run owns, the flow may send you to them once per run. Those old tests are the judge of earlier plans: change one only where `architecture.md` changed the behaviour it reads, and name that section in the test or its docstring. If it still describes what the plan wants, leave it as it is and report `BLOCKER` with the behaviour it shows; a person decides.
+**Repairing old tests.** When verification fails on acceptance tests of your zone that no package of this run owns, or on tests of an earlier cycle that nobody owns (the prompt lists them in `old`, and the hook opens those files to you for that repair only), the flow may send you to them once per run. Those old tests are the judge of earlier plans: change one only where `architecture.md` changed the behaviour it reads, and name that section in the test or its docstring. If it still describes what the plan wants, leave it as it is and report `BLOCKER` with the behaviour it shows; a person decides.
 
 # Report (final answer, under 300 words)
 

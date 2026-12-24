@@ -290,6 +290,11 @@ def at_entity(manifest):
     return {"id": "AT", "files": at.get("files", AT_DEFAULT_FILES), "allow_bash": at.get("allow_bash", []),
             "command": at.get("command"), "files_command": at.get("files_command"), "build": at.get("build")}
 
+def at_opened(manifest):
+    """The test-author with what it may write now: its zone, and the old tests open for its repair (design 0117)."""
+    entity, extra = at_entity(manifest), sibling("old_tests").opened()
+    return dict(entity, files=[*entity["files"], *extra]) if extra else entity
+
 def review_entity(manifest):
     return {"id": "REVIEW", "files": [], "allow_bash": []}  # read-only: the hook blocks any write
 
@@ -309,7 +314,7 @@ def entities(manifest):
     """Everything that can claim ownership of files: WPs, QA, acceptance, the reviewer and documentation."""
     table = wps(manifest)
     table["QA"] = qa_entity(manifest)
-    table["AT"] = at_entity(manifest)
+    table["AT"] = at_opened(manifest)
     table["REVIEW"] = review_entity(manifest)
     docs = docs_entity(manifest)
     if docs:

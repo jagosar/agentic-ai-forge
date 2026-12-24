@@ -203,6 +203,9 @@ def summarize(result, state):
             "handed_over": result.get("handed_over"), "review_cost": result.get("review_cost"),  # design 0099
             "blocked_fixes": [[p["wp"], p.get("file"), p["blocker"]] for p in result.get("pending", [])
                               if p.get("type") == "blocked fix"],  # design 0115
+            "verification_rest": result.get("verification_rest"),  # design 0117
+            "changed_tests": [[p["file"], p["source"], p["problem"]] for p in result.get("pending", [])
+                              if p.get("type") == "changed test"],
             "mechanical_closed": [p.get("type") for p in result.get("mechanical_closed") or []],
             "gate_timeouts": result.get("gate_timeouts") or [],
             "environment_retries": [{"cmd": r["cmd"], "exit_code": r["exit_code"]}
@@ -270,7 +273,8 @@ class ConformanceTests(unittest.TestCase):
                         "agent_calls", "models", "re_review", "qa_passes", "acceptance_repairs", "review_wps",
                         "test_file_repairs", "flaky_claims", "relaunch", "verifier_model",
                         "qa_test_repairs", "mechanical_closed", "at_test_repairs", "review_diffs_read",
-                        "docs_skipped", "verifications", "handed_over", "review_cost", "blocked_fixes")
+                        "docs_skipped", "verifications", "handed_over", "review_cost", "blocked_fixes",
+                        "verification_rest", "changed_tests")
                 for key in keys:
                     self.assertEqual(mine[key], theirs[key], key)
                 self.assertEqual(mine["prompts"], theirs["prompts"], "the agents must receive the same prompts")
