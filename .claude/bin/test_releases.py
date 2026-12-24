@@ -15,7 +15,7 @@ sys.path.insert(0, str(BIN))
 import core  # noqa: E402
 
 FLOW_REPO_ONLY = unittest.skipUnless(core.is_flow_repo(ROOT), "the flow's own repo")
-ADJACENT_FROM = (2, 15, 0)  # the version before 2.14.0 is in upgrade_notes_old, which test_cycle_zzp lists
+ADJACENT_FROM = (2, 15, 1)  # the version before 2.15.0 is in upgrade_notes_old, which test_cycle_zzp lists
 PINNED_FROM = (2, 12, 0)  # the docs may name older versions (1.1.4 names an old baseline format)
 PIN_RE = re.compile(r'"(\d+\.\d+\.\d+)"')
 

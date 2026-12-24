@@ -1,4 +1,4 @@
-"""The release notes of the versions up to 2.13.0 (design 0105: moved out of upgrade_notes.py, which had reached
+"""The release notes of the versions up to 2.14.0 (design 0105: moved out of upgrade_notes.py, which had reached
 its limit of lines). upgrade_notes joins them to NOTES."""
 
 OLD = {
@@ -163,5 +163,17 @@ OLD = {
         "them; inferred rows are challenged first by the plan-reviewer. A plan without the column gets a warning.",
         "The rules are printed into the agents' prompts instead of their paths; if the text arrives damaged the run "
         "falls back to the paths and says so (rules: pointed). The implementer keeps its standards in this version.",
+    ],
+    "2.14.0": [
+        "The last allowed fix attempt of a package (attempt 2 or later) runs on Opus, the spec's escalation_model, "
+        "in both engines; escalation: false in .claude/agentic.json turns it off. The prompt does not change.",
+        "The fallback engine's other fix attempts continue the implementer's own session (claude -p --resume); a "
+        "resumed call that gives no report is retried once, fresh. The native workflow cannot resume and starts fresh.",
+        "Every finding gets a fingerprint, stable across reviews. After a fix, each axis runs a re-review of its open "
+        "findings only, against the fix's diffs: ADDRESSED or NOT_ADDRESSED per fingerprint (a missing verdict is "
+        "NOT_ADDRESSED), no verifier. Anything new goes to pending as a new finding and never starts a fix cycle.",
+        "max_agent_calls in .claude/agentic.json (default none) caps the model agent calls of a run: it is checked "
+        "before the run and before each fix cycle, with the review and QA after it reserved; the run records "
+        "agent_calls. The reviewers and the implementer gain a few lines (re-review, resumed attempts).",
     ],
 }

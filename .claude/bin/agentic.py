@@ -20,8 +20,10 @@ Subcommands:
                       The whole pipeline (wave 0, waves, verification, review, QA, fixes, docs) with one `claude -p` per
                       agent: the fallback mode and CI. Same stages and limits as the native workflow.
   seq CMD [ARGS] + CMD [ARGS] ...
-                      Runs several of the commands above in order, stopping at the first that fails; one JSON line out.
-  seq-result --tag N  The saved answer of this run's `seq --tag N`, printed as seq printed it (a garbled reply).
+                      Runs several of the commands above in order, stopping at the first that fails; one JSON line out,
+                      with each exit code. Ends with 0 once it answered.
+  seq-result --tag N [--brief]
+                      The saved answer of this run's `seq --tag N`, shorter (a garbled reply).
   baseline            Baseline: the verify phases BEFORE touching anything (separates regressions from existing failures).
   verify [--scope WP... | --no-acceptance | --acceptance-only | --rest]
                       Build/types/lint/tests/security phases + green acceptance, compared with the baseline. JSON,

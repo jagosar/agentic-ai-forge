@@ -587,7 +587,7 @@ class AttributionTests(Base):
         out = json.loads(r.stdout)
         self.assertEqual([s["cmd"].split()[0] for s in out["steps"]], ["open-stage", "close-stage", "verify"])
         self.assertFalse(out["ok"])
-        self.assertEqual(r.returncode, 3)
+        self.assertEqual((r.returncode, out["steps"][2]["exit_code"]), (0, 3))  # design 0121
         self.assertEqual(out["steps"][1]["exit_code"], 0)
         r = self.repo.run("seq", "open-stage", "1", "+", "close-stage", "1", "WP-01=blocker", "+", "verify")
         out = json.loads(r.stdout)
