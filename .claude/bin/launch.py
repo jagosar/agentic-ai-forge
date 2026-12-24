@@ -19,9 +19,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compat  # noqa: E402  - the operating-system layer, next to this file
 from core import (  # noqa: E402
-    ARCH, BASE_TOOLS, ENTRY, READ_ONLY_AGENTS, ROOT, STATE, USAGE, WORKER_MODEL, at_entity, child_env, codemap_path,
-    die, docs_entity, entities, ledger_end, ledger_note, ledger_read, ledger_stage, ledger_stopped, ledger_update,
-    load_config, now_hm, qa_entity, sibling, stage_of, status_to_state, usage_records, usage_summary, wps
+    ARCH, BASE_TOOLS, ENTRY, NOT_STARTED, READ_ONLY_AGENTS, ROOT, STATE, USAGE, WORKER_MODEL, at_entity, child_env,
+    codemap_path, die, docs_entity, entities, ledger_end, ledger_note, ledger_read, ledger_stage, ledger_stopped,
+    ledger_update, load_config, now_hm, qa_entity, sibling, stage_of, status_to_state, usage_records, usage_summary,
+    wps
 )
 import command_log  # noqa: E402
 from stage import check_stage, snapshot, stage_owners  # noqa: E402
@@ -266,7 +267,7 @@ def run_agent(manifest, cfg, spec, agent_type, ident, label, prompt, out_path, f
     with open(USAGE, "a", encoding="utf-8") as f, compat.locked(f):  # agents finish in parallel threads
         f.write(json.dumps({"id": ident or agent_type, "agent": agent_type, "label": label, **usage}) + "\n")
     if final and tracked:
-        ledger_end(ident, proc and proc.pid, state=status_to_state(status), pid=None, note=status)
+        ledger_end(ident, proc.pid if proc else NOT_STARTED, state=status_to_state(status), pid=None, note=status)
     print(f"{label}: {status}", flush=True)
     return {"report": report, "status": status, "usage": usage, "session_id": session_of(out_path),
             "session_cost": (usage["cost_usd"] or 0.0) + (spent if resume else 0.0)}

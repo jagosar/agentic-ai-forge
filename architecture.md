@@ -50,12 +50,12 @@ docs/architecture/0116-status-and-guards.md   maintainer (archive copy), with it
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| The ledger is read and written | `.claude/bin/core.py:443-449`, `.claude/bin/core.py:486-493`, `.claude/bin/core.py:495-501` | one JSON object: an entry for each agent, and `_stages`; keys that begin with `_` are no agents | read |
-| It is shown | `.claude/bin/core.py:536-579`, `.claude/bin/agentic.py:204-206` | stages, agents, then every line of `usage.jsonl`, which nothing empties | read |
-| Who else reads it | `.claude/bin/stage.py:519-531`, `.claude/bin/stage.py:572-630`, `.claude/bin/launch.py:412-448`, `.claude/bin/core.py:581-595`, `.claude/bin/doctor.py:71-75` | the state `done` of a wave's other packages; the count of fixes; the running agents to stop | read |
+| The ledger is read and written | `.claude/bin/core.py:445-451`, `.claude/bin/core.py:490-497`, `.claude/bin/core.py:499-505` | one JSON object: an entry for each agent, and `_stages`; keys that begin with `_` are no agents | read |
+| It is shown | `.claude/bin/core.py:540-583`, `.claude/bin/agentic.py:204-206` | stages, agents, then every line of `usage.jsonl`, which nothing empties | read |
+| Who else reads it | `.claude/bin/stage.py:519-531`, `.claude/bin/stage.py:572-630`, `.claude/bin/launch.py:412-448`, `.claude/bin/core.py:585-599`, `.claude/bin/doctor.py:71-75` | the state `done` of a wave's other packages; the count of fixes; the running agents to stop | read |
 | The hook writes it | `.claude/bin/guardrail.py:185-200` | a claim: `core` is loaded on that path, `pins_scan` is not (`.claude/bin/test_hook_path.py`) | read |
 | Who reads the file itself | `.claude/bin/upgrade.py:87-101`, `.claude/bin/idle.py:30-36`, `.claude/bin/doctor.py:71-75` | an entry `running` refuses an install and is listed as quiet; `upgrade.py` and `idle.py` skip the keys that begin with `_`; `doctor.py` takes any object whose state is `running` | read |
-| Who notes a freed claim | `.claude/bin/agentic.py:226-239`, `.claude/bin/launch.py:664-671` | `ledger_update(jid, note=…)`, with no state | read |
+| Who notes a freed claim | `.claude/bin/agentic.py:226-239`, `.claude/bin/launch.py:664-671` | `ledger_update(jid, note=…)`, with no state, before this lot | read |
 | How an agent of the fallback ends | `.claude/bin/launch.py:250-271` | `stopped` in the ledger tells a stop from a missing report; then its final state is written | read |
 | The plan's identity | `.claude/bin/core.py:436-441` (moved from `pins_scan.py` by this lot) | the first line of `architecture.md`: an amended plan keeps it, a new plan has its own; three features use it | read |
 | The end of verify | `.claude/bin/verification.py:698-718`, `.claude/bin/verification.py:749-769` | the four suspects of the blocking phases, by the paths and criteria their lines name | read |
@@ -77,11 +77,12 @@ def ledger_read(any_plan=False):
     """The entries of the plan of now: none when `_plan` is another title. any_plan: whatever the file holds."""
 def ledger_update(jid, **fields):
     """Writes an entry of this plan: one an earlier plan left under the same id is replaced whole."""
+NOT_STARTED = 0  # no process has this pid
 def ledger_note(jid, note):
-    """Notes something on an entry there is, whichever plan's; with none, it writes nothing."""
+    """Notes something on an entry of this plan or on a running one of an earlier plan; with none, writes nothing."""
 def ledger_end(jid, ended, **fields):
-    """How the agent of the process `ended` did; None: it has none, or could not start. An earlier plan's entry stays
-    marked as its own, and one that another agent took since is left alone."""
+    """How the agent of the process `ended` did: None for a workflow's, which has none; NOT_STARTED when it could not
+    start. An earlier plan's entry stays marked as its own, and one that another agent holds is left alone."""
 def ledger_stopped(jid, pid):
     """Whether `stop` ended that agent, whichever plan is in force now."""
 ```
@@ -89,7 +90,7 @@ def ledger_stopped(jid, pid):
 - `ledger_read()` leaves out the entries marked `earlier`, so the lists of stages and agents of `status`, `--only` and the count of fixes never see them. "Quiet agents" of `status` comes from `idle.py`, and does name one that is running and quiet: somebody has to look at it. The readers of the file itself do: `upgrade.py` (it refuses to install over a live run), `doctor.running_ids` and `idle.py`, which do not change.
 - `ledger_render` shows `ledger_read()` and the usage lines from `_usage` on; all of them when the file has fewer.
 - `stop` reads `any_plan=True` and records `stopped` with `ledger_end`, so a second `stop` finds nothing and an install is not refused any more.
-- `launch.py` asks `ledger_stopped` with its process's pid, and records how it ended with `ledger_end` and that pid: under another title the entry stays `earlier` and is no `done` of the new plan; when the new plan's agent holds the id by then, nothing is written. An agent whose process could not start (`ended` None) writes its error unless an earlier plan's process holds the id.
+- `launch.py` asks `ledger_stopped` with its process's pid, and records how it ended with `ledger_end` and that pid: under another title the entry stays `earlier` and is no `done` of the new plan; when the new plan's agent holds the id by then, nothing is written. An agent that could not start (`NOT_STARTED`) writes its error unless an agent of an earlier plan, with a process or not, still runs under the id. With no entry under the id (the ledger was deleted meanwhile) the end is written as this plan's.
 - `release` and a resumed run note the freed claim with `ledger_note`: an entry of the earlier plan stays its own, and no entry appears for a package with none.
 
 ```python
@@ -148,7 +149,7 @@ The repository's own. `core.py` stays loadable by the hook: `plan_title` reads o
 
 #### WP-01 · The plan's ledger and the unnamed failure
 - Wave: 1. Files: section 4. ACs: AC-013 to AC-016.
-- Patterns to mirror: `.claude/bin/core.py:486-493`, `.claude/bin/verification.py:772-790`, `.claude/bin/core.py:436-441`.
+- Patterns to mirror: `.claude/bin/core.py:490-497`, `.claude/bin/verification.py:772-790`, `.claude/bin/core.py:436-441`.
 - Gotchas:
   - `locked_json` returns the previous data and saves what `fn` returns: a read must return None from it, and must not create the file;
   - `ledger_render` calls `ledger_read` after each write: it must see the new title;
@@ -177,7 +178,7 @@ The repository's own. `core.py` stays loadable by the hook: `plan_title` reads o
                ".claude/workflows/agentic-implement.js", "docs/how-it-works.md", ".claude/bin/upgrade_notes.py",
                ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
      "acs": ["AC-013", "AC-014", "AC-015", "AC-016"],
-     "mirror": [".claude/bin/core.py:486-493", ".claude/bin/verification.py:772-790", ".claude/bin/core.py:436-441"]}
+     "mirror": [".claude/bin/core.py:490-497", ".claude/bin/verification.py:772-790", ".claude/bin/core.py:436-441"]}
   ]
 }
 ```

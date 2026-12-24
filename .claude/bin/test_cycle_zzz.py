@@ -5,6 +5,7 @@ Docs: docs/architecture/0116-status-and-guards.md.
 Run: python3 -m unittest discover -s .claude/bin -p test_cycle_zzz.py
 """
 import json
+import os
 import subprocess
 import sys
 import unittest
@@ -179,22 +180,49 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual((core.ledger_stopped("WP-01", 1), core.ledger_stopped("WP-01", 2)), (False, True))
 
     def test_ac_014_an_agent_that_could_not_start_hides_no_live_one(self):
-        self.left_running(pid=1)
+        self.left_running(pid=None)
         self.in_process()
-        core.ledger_end("WP-01", None, state="error", pid=None)
-        entry = core.ledger_read(any_plan=True)["WP-01"]
-        self.assertEqual((entry["state"], entry["pid"]), ("running", 1))
-        core.ledger_end("WP-02", None, state="error", pid=None)
-        self.assertEqual(core.ledger_read()["WP-02"]["state"], "error")
+        for pid in (None, 1):  # a workflow's agent has no process
+            with self.subTest(pid=pid):
+                self.ledger.write_text(json.dumps({"_plan": "# A", "WP-01": {"state": "running", "pid": pid}}),
+                                       encoding="utf-8")
+                core.ledger_end("WP-01", core.NOT_STARTED, state="error", pid=None)
+                entry = core.ledger_read(any_plan=True)["WP-01"]
+                self.assertEqual((entry["state"], entry["pid"]), ("running", pid))
+        core.ledger_end("WP-01", 1, state="done", pid=None)
+        for jid in ("WP-01", "WP-02"):  # one that ended, and none
+            core.ledger_end(jid, core.NOT_STARTED, state="error", pid=None)
+            self.assertEqual(core.ledger_read()[jid]["state"], "error")
+
+    def test_ac_014_stop_marks_a_workflows_agent_of_the_earlier_plan(self):
+        self.left_running(pid=None)
+        self.assertIn("WP-01: marked as stopped", self.repo.run("stop").stdout)
+        self.assertEqual(self.read()["WP-01"]["state"], "stopped")
+        self.assertIn("No agents are running", self.repo.run("stop").stdout)
+
+    def test_ac_014_an_end_is_written_when_the_ledger_was_deleted(self):
+        self.in_process()
+        core.ledger_end("WP-01", 1, state="done", pid=None)
+        self.assertEqual(core.ledger_read()["WP-01"]["state"], "done")
 
     def test_ac_014_a_released_claim_is_noted_only_on_an_entry_there_is(self):
         self.left_running(pid=1)
-        self.in_process()
-        core.ledger_note("WP-01", "claim released by hand")
-        core.ledger_note("WP-02", "claim released by hand")
-        data = core.ledger_read(any_plan=True)
-        self.assertEqual((data["WP-01"]["state"], "WP-02" in data), ("running", False))
-        self.assertNotIn("WP-01", core.ledger_read())
+        claims = self.ledger.parent / "claims.json"
+        release = [sys.executable, "-c", "import launch; launch.release_on_resume(1)"]
+        for how in ("release", "resume"):
+            with self.subTest(how=how):
+                claims.write_text(json.dumps({"a1": "WP-01", "a2": "WP-02"}), encoding="utf-8")
+                if how == "release":
+                    r = self.repo.run("release", "WP-01", "WP-02")
+                else:
+                    r = subprocess.run(release, cwd=BIN, capture_output=True, text=True,
+                                       env=dict(os.environ, CLAUDE_PROJECT_DIR=str(self.repo.dir)))
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("Released WP-01", r.stdout)
+                data = self.read()
+                self.assertEqual((data["WP-01"]["state"], "WP-02" in data), ("running", False))
+                self.assertIn("claim released", data["WP-01"]["note"])
+                self.assertNotIn("WP-01", self.status())
 
 
 class GuardTests(unittest.TestCase):

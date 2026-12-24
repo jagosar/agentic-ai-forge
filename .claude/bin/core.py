@@ -440,6 +440,8 @@ def plan_title():
     except OSError:
         return None
 
+NOT_STARTED = 0  # no process has this pid
+
 def ledger_read(any_plan=False):
     """The entries of the plan of now: none when the ledger is another plan's (design 0116); any_plan: whatever it
     holds. One with no `_plan`, an earlier version's, is taken as this plan's."""
@@ -467,15 +469,17 @@ def ledger_update(jid, **fields):
     _ledger_write(jid, fields, lambda entry: {} if _earlier(entry) else entry)
 
 def ledger_note(jid, note):
-    """Notes something on an entry there is, whichever plan's; with none, it writes nothing."""
+    """Notes something on an entry of this plan or on a running one of an earlier plan; with none, writes nothing."""
     _ledger_write(jid, {"note": note}, lambda entry: entry or None)
 
 def ledger_end(jid, ended, **fields):
-    """How the agent of the process `ended` did; None: it has none, or could not start. An earlier plan's entry stays
-    marked as its own, and one that another agent took since is left alone: two plans use the same ids."""
+    """How the agent of the process `ended` did: None for a workflow's, which has none; NOT_STARTED when it could not
+    start. An earlier plan's entry stays marked as its own, and one that another agent holds is left alone: two plans
+    use the same ids."""
     def base(entry):
-        its_own = entry.get("pid") == ended or (ended is None and not _earlier(entry))
-        return entry if its_own else None
+        if ended == NOT_STARTED and _earlier(entry):
+            return None if entry.get("state") == "running" else {}
+        return entry if not entry or ended in (entry.get("pid"), NOT_STARTED) else None
     _ledger_write(jid, fields, base)
 
 def ledger_stopped(jid, pid):
