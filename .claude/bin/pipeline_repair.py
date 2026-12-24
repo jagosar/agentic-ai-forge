@@ -14,7 +14,8 @@ from pipeline_parts import (
     CALLERS_PROMPT, CALLERS_TRUNCATED, callers_of, close_refused, concern_ids, concern_verdicts, concerns_prompt,
     diffs_read, failure_path_item, group_suffix, merge_reviews, review_calls, review_groups, side_findings,
     AXES, AXIS_NAMES, LOST, RE_REVIEW_SCHEMA, REVIEW_SOURCES, WAVE_TAIL, VERIFY_HEAD, VERIFY_TAIL, repairable,
-    brief, compact, changed_tests, old_tests_note, NO_REST, SECURITY_FIX, WAVE_CHECK_FAILED, about_security,
+    brief, compact, changed_tests, old_tests_note, NO_REST, SECURITY_FIX, WAVE_CHECK_FAILED,
+    first_wave_only, about_security,
     lines_json, pending_key, render, qa_texts, NOT_VERIFIED_WHOLE,
     DONE_STATUSES, handed_over, repaired_item, still_open, stuck_fixes, tests_blocked,
 )
@@ -251,7 +252,9 @@ class RepairMixin:
         return needed <= most - self.run["agent_calls"]
 
     def packages_after(self, wave):
-        return sum(len(ids) for w, ids in self.plan["work_packages"].items() if int(w) > int(wave))
+        """The packages this run launches after that wave: a relaunch may run only some of its first one."""
+        by = {int(w): ids for w, ids in self.plan["work_packages"].items()}
+        return sum(len(ids) for w, ids in first_wave_only(by, self.start_wave, self.only_wps).items() if w > int(wave))
 
     def wave_check(self, wave):
         return self.seq_retry([f"after-wave {wave}"], f"after-wave {wave}")

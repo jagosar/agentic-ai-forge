@@ -79,10 +79,11 @@ def stage_opened(manifest, label):
     """What earlier builds wrote is part of the new stage's start. The first wave a run opens says where the run
     starts: at the builder's wave or before it, a relaunch of the same plan too, the output waits for the builder
     again. Not a fix wave: a verification of this run came before it, and it is the first wave of a relaunch from the
-    verification."""
+    verification; nor the fix of a check between waves, which says nothing of where the run starts (design 0120)."""
+    import after_wave
     import command_log
     fields, run = {"written": {}}, command_log.run_id()
-    if label.isdigit() and _record().get("run", "") != run:
+    if label.isdigit() and _record().get("run", "") != run and not after_wave.is_fixing(int(label)):
         first = int(label) <= ((_builder(manifest) or {}).get("wave") or 0) and not command_log.verified()
         fields.update(run=run, **({"over": None} if first else {}))
     _write(**fields)

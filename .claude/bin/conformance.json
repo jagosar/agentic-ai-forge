@@ -12012,6 +12012,85 @@
           "output": "WP-01: 1 file(s) changed: src/a.py\nWP-02: 0 file(s) changed\nRESULT: REVIEW"
         }
       ]
+    },
+    {
+      "name": "the budget of a fix between waves counts the relaunched packages only",
+      "plan": {
+        "after_wave": true,
+        "max_agent_calls": 7,
+        "waves": [
+          1,
+          2
+        ],
+        "work_packages": {
+          "1": [
+            "WP-01",
+            "WP-02"
+          ],
+          "2": [
+            "WP-03",
+            "WP-04",
+            "WP-05"
+          ]
+        },
+        "wave_of": {
+          "WP-01": 1,
+          "WP-02": 1,
+          "WP-03": 2,
+          "WP-04": 2,
+          "WP-05": 2
+        },
+        "agents": {}
+      },
+      "gate_fail": [
+        {
+          "prefix": "after-wave 1",
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "wave": 1,
+            "blocking": [
+              "types"
+            ],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "types"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": [],
+                "lines": [
+                  "types: src/a.py:3: broken"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "types",
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:3: broken"
+                ]
+              }
+            ],
+            "noted": [
+              "lint: x"
+            ],
+            "unchecked": [
+              "tests"
+            ]
+          },
+          "times": 1
+        }
+      ],
+      "args": {
+        "start_wave": 2,
+        "only_wps": [
+          "WP-03"
+        ]
+      }
     }
   ]
 }

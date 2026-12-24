@@ -35,6 +35,8 @@ Python 3.9+ standard library and `unittest`; the workflow script in JavaScript. 
 .claude/bin/pipeline.py                 WP-01  run_waves asks for the check
 .claude/bin/pipeline_repair.py          WP-01  wave_checked, forget_verified, verify_tail
 .claude/bin/pipeline_parts.py           WP-01  the texts
+.claude/bin/build_output.py             WP-01  stage_opened leaves out the fix of a check
+.claude/bin/test_definitions.py         maintainer (outside the run)  the number of commands; the form of the schemas
 .claude/bin/run_history.py              WP-01  STOP_TABLE knows the stop
 .claude/workflows/agentic-implement.js  WP-01  the same
 docs/how-it-works.md                    WP-01  the check between waves
@@ -59,9 +61,9 @@ docs/architecture/0120-after-wave.md    maintainer (archive copy), with its row 
 | A command without acceptance that reports phases | `.claude/bin/verify_rest.py:27-37`, `.claude/bin/verify_rest.py:50-65` | the module to mirror | read |
 | The tests of some packages | `.claude/bin/scoping.py:51-73`, `.claude/bin/scoping.py:76-81` | `previous={}` leaves out what the last verify named | read |
 | A failed verification becomes a fix cycle | `.claude/bin/pipeline.py:218-233`, `.claude/bin/pipeline.py:190-198`, `.claude/bin/pipeline.py:450-473` | one defect for each suspect; the limit, the stuck packages and the budget are already there | read |
-| What follows a fix cycle | `.claude/bin/pipeline_repair.py:673-685` | the verification, the review's opening behind it | read |
-| The calls a cycle needs | `.claude/bin/pipeline.py:512-519`, `.claude/bin/pipeline_repair.py:242-251` | the first does not count the waves still to come; the second does | read |
-| What a verification that passes clears | `.claude/bin/pipeline_repair.py:416-424` | the stuck packages and the items of a verification | read |
+| What follows a fix cycle | `.claude/bin/pipeline_repair.py:676-688` | the verification, the review's opening behind it | read |
+| The calls a cycle needs | `.claude/bin/pipeline.py:512-519`, `.claude/bin/pipeline_repair.py:243-252` | the first does not count the waves still to come; the second does | read |
+| What a verification that passes clears | `.claude/bin/pipeline_repair.py:419-427` | the stuck packages and the items of a verification | read |
 | Where a stopped run starts again | `.claude/commands/implement.md:35` | the wave after the last one the ledger shows as closed | read |
 
 ## 5. Data model
@@ -87,13 +89,18 @@ def wave_checked(self, wave, following):
 
 **Whose it is.** Of each phase that is `regression` or `fails`, `check` reads the lines of `_scan` with their paths whole, a bare file name included when exactly one file of the repository has it. It leaves out:
 - each line that names a file of the acceptance or QA zones, or of a package of a later wave: those files may wait for code that is not written yet;
-- each line with the word `warning` and without `error`.
+- a warning, told by where a tool writes the severity and not by the word anywhere (`l.Warn undefined` is an error); a note (`note:`, ` ::: `) and the command a runner repeats (`> cmd`);
+- in `lint` only, code that nobody uses (`never used`, `unused`): a later wave may use it.
 
-A phase blocks when a line that is left names a file of a package of waves 1 to N (`attribute`, by path only). Those packages are its suspects, all of them, as in a verification; their `lines` are those lines, written `<phase>: <line>` as `own_lines` does, since `verification_evidence` reads no other form. A red phase that names none does not block: its lines, 10 at most, go to `noted`, the run goes on and the final verification decides. A phase cut by time, or whose command could not run (124, 126, 127), goes to `unchecked` and does not block.
+An indented line goes with the diagnostic before it, so the location under a warning blames nobody. A line that holds only a path goes when all the indented lines under it are warnings.
+
+A phase blocks when a line that is left names a file of a package of waves 1 to N (`attribute`, by path only). Those packages are its suspects, all of them, as in a verification; their `lines` are those lines, written `<phase>: <line>` as `own_lines` does, since `verification_evidence` reads no other form. A red phase that names none does not block: its lines, 10 at most, go to `noted`, the run goes on and the final verification decides. A phase cut by time, or whose command could not run (124, 126, 127), goes to `unchecked` and does not block, as do the tests that a failed build left out. Nothing red is silent: a phase that also failed at the baseline, with no failure recognised as new, and one that printed nothing, have a line of their own in `noted`.
+
+**The opening of a fix.** `build_output.stage_opened` takes the first wave a run opens for where the run starts. In a relaunch, the fix of a check opens an earlier one first: `is_fixing(wave)` tells it apart (the last check of this run was after that wave or a later one), and then nothing is recorded.
 
 **The engines.** With `plan.after_wave`, and outside a fix cycle, each wave that has an earlier one in the plan is opened only after `wave_checked(<the wave before it>, <this wave>)`, a `seq` of its own (`after-wave N`), with a whole Bash call for its commands. The close of a wave then travels alone, without the next opening. So a repaired wave and a run relaunched with `start_wave` get the check too. Without `plan.after_wave` nothing changes.
 
-`wave_checked` records each answer in `wave_checks`. When the answer is lost or cannot be read, the run stops at `wave N+1` with `LOST`. When the check fails, the defects of `verification_defects` go through `split_by_limit`, and a `fix_cycle` runs. While it does, `self.checking` is N, and `verify_tail` runs `after-wave N` in place of the verification and forgets `scope_next`. `cycle_cost` adds the packages of the waves after `checking`. Each attempt counts for `max_fix_cycles`, as any other. It repeats with the new answer, and ends:
+`wave_checked` records each answer in `wave_checks`. When the answer is lost or cannot be read, the run stops at `wave N+1` with `LOST`. When the check fails, the defects of `verification_defects` go through `split_by_limit`, and a `fix_cycle` runs. While it does, `self.checking` is N, and `verify_tail` runs `after-wave N` in place of the verification and forgets `scope_next`. `cycle_cost` adds the packages this run launches after `checking` (`first_wave_only`). Each attempt counts for `max_fix_cycles`, as any other. It repeats with the new answer, and ends:
 - when the check passes after a fix: `forget_verified` clears what the failure left pending, the phase shown is "Waves" again, and the wave opens;
 - when no package is eligible: the run stops at `wave N+1` with `WAVE_CHECK_FAILED` (new): `the wave was not opened: after wave {n} these phases fail and nobody in the run could fix them: {phases}`, the phases joined by `, `. The findings are pending. A relaunch begins at N+1, and checks N first;
 - when the fix cycle stops: with its stop, as after a verification.
@@ -140,7 +147,7 @@ The repository's own. Both engines give the same texts.
 
 #### WP-01 · The check between two waves
 - Wave: 1. Files: section 4. ACs: AC-013 to AC-016.
-- Patterns to mirror: `.claude/bin/verify_rest.py:50-65`, `.claude/bin/pipeline_repair.py:168-198`.
+- Patterns to mirror: `.claude/bin/verify_rest.py:50-65`, `.claude/bin/pipeline_repair.py:169-199`.
 - Gotchas:
   - the JS is at its 1630 lines and 64 long ones: what goes in is paid for there; `pipeline.py` is at 798 of 800 and `verification.py` at 800;
   - `launch.py` is at 800 lines too;
@@ -164,12 +171,12 @@ The repository's own. Both engines give the same texts.
     {"file": "bench/test_bench.py", "reason": "it reads the version from plugin.json, whatever it is"}]},
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
-     "files": [".claude/bin/after_wave.py", ".claude/bin/agentic.py", ".claude/bin/launch.py", ".claude/bin/installer.py",
+     "files": [".claude/bin/after_wave.py", ".claude/bin/build_output.py", ".claude/bin/agentic.py", ".claude/bin/launch.py", ".claude/bin/installer.py",
                ".claude/bin/pipeline.py", ".claude/bin/pipeline_repair.py", ".claude/bin/pipeline_parts.py",
                ".claude/bin/run_history.py", ".claude/workflows/agentic-implement.js", "docs/how-it-works.md",
                ".claude/bin/upgrade_notes.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
      "acs": ["AC-013", "AC-014", "AC-015", "AC-016"],
-     "mirror": [".claude/bin/verify_rest.py:50-65", ".claude/bin/pipeline_repair.py:168-198"]}
+     "mirror": [".claude/bin/verify_rest.py:50-65", ".claude/bin/pipeline_repair.py:169-199"]}
   ]
 }
 ```
@@ -195,7 +202,8 @@ The acceptance file first, red: a temporary repository (`test_agentic.Repo`) who
 - The time each check adds is not measured in a real project. `scoped_tests` grows with each wave.
 - A project without `build`, `types`, `lint` or `scoped_tests` has no check, and one whose types phase leaves the tests out does not see them.
 - A signature that wave 1 changes on purpose and wave 2 adapts is not blamed only when the tool names the file of wave 2. A test of wave 1 that goes through that file fails and blocks.
-- A linter that prints a file's path on a line and its warnings on others can name a package for an error of another file.
+- What each tool prints is told by its usual forms: one with another form can still blame a package that broke nothing, which then stops the run, or miss one that did, which the final verification finds.
+- A phase that was red at the baseline hides a new failure whose line has no word of failure, such as a Go import cycle: as in `verify`.
 - An attempt spent here is one less after the final verification.
 - Several files with the same bare name (`main.go`) name nobody.
 - Rollback: revert the commit.

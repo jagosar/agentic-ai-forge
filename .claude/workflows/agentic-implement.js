@@ -846,7 +846,8 @@ const stillOpen = wps => '; the acceptance tests were repaired, and these packag
   .map(([wp, rep]) => `${wp} (${(rep.blocker || {}).in || rep.status || 'no report'})`).join(', ')
 // Whether the budget pays for the repair and the rest of the run, counted as budgetAtStart counts it.
 const affords = calls => plan.max_agent_calls == null || calls <= plan.max_agent_calls - run.agent_calls
-const packagesAfter = wave => Object.entries(plan.work_packages).reduce((n, [w, p]) => n + (w > wave && p.length), 0)
+const packagesAfter = wave =>  // of a relaunch's first wave, only the packages it runs
+  Object.entries(firstWaveOnly(plan.work_packages)).reduce((n, [w, wps]) => n + (w > wave && wps.length), 0)
 const fitsRepair = (wave, blocked, others) => {
   if (others.length) return affords(1 + blocked.length)  // the run stops after it
   return affords(2 + blocked.length + packagesAfter(wave) + reviewCalls(Object.keys(plan.wave_of).length) + (plan.docs ? 1 : 0))

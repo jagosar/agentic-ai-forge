@@ -5,6 +5,7 @@ Run: python3 -m unittest discover -s .claude/bin -p test_cycle_zzzd.py
 """
 import json
 import shutil
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -92,6 +93,46 @@ class CheckTests(unittest.TestCase):
                 said = self.check(repo, types=text)
                 self.assertEqual((said["ok"], said["suspects"]), (True, {}))
                 self.assertEqual(said["noted"], [f"types: {text}"], "it is not called a pass")
+
+    def test_ac_013_what_goes_with_a_diagnostic_that_does_not_count(self):
+        repo = self.repo()
+        for text in ('acceptance/test_x.py:5: error: bad argument\nsrc/a.py:3: note: "f" defined here',
+                     "warning: unused variable\n  --> src/a.py:3:5",
+                     "error[E1]: bad\n --> src/late.py:3:5\n ::: src/a.py:1:1",
+                     "src/late.py(3,4): error TS1: x\n  src/a.py(1,1): declared here", "> cmd src/a.py",
+                     "src/a.py\n  3:5  warning  long line  max-len", "src/a.py(3,4): warning CS0168: x"):
+            with self.subTest(text=text):
+                self.assertTrue(self.check(repo, types=text)["ok"])
+
+    def test_ac_013_a_word_is_not_a_severity(self):
+        repo = self.repo()
+        for text in ("src/a.py:12:6: l.Warn undefined", "FAILED src/a.py::test_x - assert 'info' == 'warning'",
+                     "error[E1]: bad\n --> src/a.py:3:5", "src/a.py\n  3:5  warning  x\n  4:1  error  y",
+                     "src/late.py:1: error\nsrc/a.py:2: error", "src/a.py:3: declared and not used: x"):
+            with self.subTest(text=text):
+                self.assertEqual(list(self.check(repo, types=text)["suspects"]), ["WP-01"])
+
+    def test_ac_013_code_nobody_uses_yet(self):
+        repo, text = self.repo(), "error: function `load` is never used\n --> src/a.py:3:15"
+        self.assertTrue(self.check(repo, lint=text)["ok"])
+        self.assertFalse(self.check(repo, types=text)["ok"], "a compiler that refuses it does")
+
+    def test_ac_013_nothing_red_is_silent(self):
+        repo = self.repo(before={"types": "no module yet"})
+        self.assertEqual(self.check(repo, types="other words")["noted"], [f"types: {after_wave.PRE_EXISTING}"])
+        self.assertEqual(self.check(self.repo(), types="exit 1")["noted"], ["types: exit 1"])
+        repo = self.repo(scoped_tests=f"{PY} say.py tests {{files}}")
+        self.assertEqual(self.check(repo, build="src/a.py:1: error")["unchecked"], ["tests"])
+
+    def test_ac_015_the_opening_of_a_fix_is_told_apart(self):
+        repo = self.repo()
+        self.check(repo, wave=2, types="src/a.py:3: error")
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); import after_wave as a; "
+                "print([a.is_fixing(n) for n in (1, 2, 3)])")
+        env = dict(repo.env, PYTHONDONTWRITEBYTECODE="1")
+        r = subprocess.run([sys.executable, "-c", code, str(BIN)], cwd=repo.dir, env=env,
+                           capture_output=True, text=True)
+        self.assertEqual(r.stdout.strip(), "[True, True, False]", r.stderr)
 
     def test_ac_013_the_same_line_blocks_once_its_wave_closed(self):
         self.assertFalse(self.check(self.repo(), wave=3, types="src/late.py:3: error")["ok"])
@@ -210,6 +251,8 @@ class RunTests(unittest.TestCase):
         s = run("a budget that cannot pay a fix between waves stops the run")
         self.assertEqual((s["failed_stage"], s["pending"]), ("budget", ["over budget"]))
         self.assertIn("5 needed, 4 left", s["detail"], "the wave still to come counts")
+        s = run("the budget of a fix between waves counts the relaunched packages only")
+        self.assertNotEqual(s["failed_stage"], "budget", s["detail"])
         s = run("scoped until final: a fix between waves is judged by the check")
         self.assertEqual(s["result"], "OK")
         self.assertFalse([g for g in s["gates"] if "--scope" in g])

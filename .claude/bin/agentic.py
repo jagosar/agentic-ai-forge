@@ -27,6 +27,7 @@ Subcommands:
                       Build/types/lint/tests/security phases + green acceptance, compared with the baseline. JSON,
                       with the work packages that own what a failure mentions ("suspects"). --scope, with the
                       manifest's scoped_tests: only those packages' tests and this run's acceptance files (0063).
+  after-wave N        Before the next wave opens: what the waves up to N broke, and whose it is (0120). JSON.
   sync-permissions    Adds to .claude/settings.local.json the permissions the agents need.
   save-result [FILE | --from TASK_OUTPUT] [--run RUN_ID]
                       Saves the workflow JSON in .claude/state/runs/workflow-result.json (from FILE, which it
