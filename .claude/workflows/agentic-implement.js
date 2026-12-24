@@ -1418,11 +1418,11 @@ const runRest = async () => {
 const securityLeft = new Set()
 const noteSecurity = t => {
   const v = run.verification || {}, found = v.security, before = securityPending[0] || {}
-  const why = Object.keys(v.suspects || {}).sort().filter(wp => wp in stuck).map(wp => `${wp}: ${stuck[wp]}`).join('; ')
+  const why = Object.keys(v.suspects || {}).sort().filter(wp => wp in stuck && (v.suspects[wp].phases || [])
+    .includes('security')).map(wp => `${wp}: ${stuck[wp]}`).join('; ')
   const blocker = why || (found && found.ids.some(x => securityIds.includes(x)) ? before.blocker : '')
-  securityIds = found ? found.ids : []
-  securityPending = found ? [{ ...found.item, type: 'security finding', ...(blocker ? { blocker } : {}) }] : []
-  run.pending = pendingNow()
+  securityIds = found ? found.ids : [], securityPending = found
+    ? [{ ...found.item, type: 'security finding', ...(blocker ? { blocker } : {}) }] : [], run.pending = pendingNow()
   if (!found || !securityLeft.size || !found.ids.every(x => securityLeft.has(x))) return
   t.cleared.push('security'), t.all_cleared = (v.blocking || []).every(b => t.cleared.includes(b))
 }

@@ -10229,6 +10229,82 @@
           ]
         }
       }
+    },
+    {
+      "name": "a reason a package gave for its tests is not said of a security finding",
+      "verify": [
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests",
+              "security"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "tests"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": []
+              }
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "FAILED src/a.py x"
+                ]
+              },
+              {
+                "name": "security",
+                "passed": false,
+                "status": "regression",
+                "failing_lines": [
+                  "src/a.py:generic-api-key"
+                ]
+              }
+            ],
+            "security": {
+              "item": {
+                "type": "security finding",
+                "severity": "high",
+                "source": "verification",
+                "problem": "nobody settled it",
+                "findings": [
+                  "RuleID: generic-api-key",
+                  "Fingerprint: src/a.py:generic-api-key:12"
+                ]
+              },
+              "ids": [
+                "src/a.py:generic-api-key"
+              ]
+            }
+          }
+        }
+      ],
+      "reports": {
+        "implementer": {
+          "WP-01": [
+            {},
+            {
+              "status": "BLOCKED",
+              "blocker": {
+                "missing": "generic-api-key, src/a.py:12: a header's name",
+                "section": "6",
+                "options": [],
+                "in": "design"
+              }
+            }
+          ]
+        }
+      }
     }
   ]
 }

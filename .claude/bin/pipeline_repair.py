@@ -527,7 +527,8 @@ class RepairMixin:
         fix it; one that the run already went on with is cleared, so nobody gets it twice."""
         v = self.run["verification"] if isinstance(self.run["verification"], dict) else {}
         found, before = v.get("security") or {}, self.security_pending
-        why = "; ".join(f"{wp}: {self.stuck[wp]}" for wp in sorted(v.get("suspects") or {}) if wp in self.stuck)
+        its = sorted(wp for wp, s in (v.get("suspects") or {}).items() if "security" in (s.get("phases") or []))
+        why = "; ".join(f"{wp}: {self.stuck[wp]}" for wp in its if wp in self.stuck)
         ids = set(found.get("ids") or [])
         why = why or (before[0].get("blocker") if before and ids & self.security_ids else None)  # of the same finding
         self.security_ids = ids

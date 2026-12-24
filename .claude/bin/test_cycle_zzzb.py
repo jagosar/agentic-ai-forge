@@ -8,6 +8,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 BIN = Path(__file__).resolve().parent
 sys.path.insert(0, str(BIN))
@@ -120,6 +121,14 @@ class PhaseTests(unittest.TestCase):
         repo = self.repo(said)
         self.assertEqual(self.verify(repo, said + "\n")["preexisting_failures"], ["security"])
 
+    def test_ac_013_a_retry_is_masked_too(self):
+        manifest = {"retry": {"pattern": "x", "command": "scan {tests}"}, "reports": {"security": "s.xml"}}
+        phase = {"name": "security", "passed": False, "report": "read"}
+        with mock.patch.object(verification, "failed_tests", lambda path: [{"name": "x"}]), \
+                mock.patch.object(verification, "run_command", lambda *a, **k: (1, [f"Secret: {SECRET}", "File: a.py"])):
+            said = verification.retry_flaky(manifest, phase, 0)
+        self.assertEqual(said["retry"]["tail"], ["File: a.py"])
+
     def test_ac_013_nothing_without_an_answer(self):
         self.assertNotIn("security", self.verify(self.repo(), ""))
         self.assertNotIn("security", self.verify(self.repo(code=127), finding()))
@@ -168,6 +177,9 @@ class RunTests(unittest.TestCase):
 
     def test_ac_014_a_reason_is_of_its_own_finding(self):
         s = run("a reason given for a security finding is not said of another one")
+        self.assertNotIn("blocker", s["security"][0])
+        s = run("a reason a package gave for its tests is not said of a security finding")
+        self.assertEqual(s["result"], "REVIEW")
         self.assertNotIn("blocker", s["security"][0])
 
     def test_ac_014_a_new_one_is_its_packages(self):

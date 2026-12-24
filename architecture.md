@@ -91,7 +91,7 @@ def is_new(line, new):
     """Whether a line is of one of the new findings: every repeat of it."""
 def known(name, failures, counted):
     """A baseline's failures as they are read now. counted: it is of this version, and stays as it is; otherwise the
-    security phase's are read again, and every repeat of one is known. Another phase's never change."""
+    security phase's are read again, and every repeat of one is known. Another phase's never change, and None (no list was kept) stays None."""
 def found(phases, scans):
     """{"security": {"item", "ids"}} for verify's output; {} when the phase does not block or gave no answer."""
 def blind(command):
@@ -106,7 +106,7 @@ def leave_security(self, v, triage):  # ("post" | "again" | "end", ...) when onl
 def cleared(self, v):                 # what all_cleared does today
 ```
 
-**Secrets.** `masked` drops a line that begins with `Finding:`, `Secret:`, `Match:` or `Raw result:` (any case, quoted as a JSON key too), and writes `***` for a quoted value and for a token of 20 characters or more that mixes letters and digits. A JSON key, a file's path (its extension has 10 characters at most, and it is no JSON web token) and an advisory id stay. A quote that the length limit of a line (300 characters, before any mask) left open is masked to the end. `retry_flaky` masks its own `tail`. `_run_once` applies it to the security command's `tail`, `lines` and `scan` before the result is stored, so the secret reaches no file of `.claude/state`, no prompt and no result.
+**Secrets.** `masked` drops a line that begins with `Finding:`, `Secret:`, `Match:`, `Raw:`, `RawV2:` or `Raw result:` (any case, quoted as a JSON key too), and writes `***` for a quoted value and for a token of 20 characters or more that mixes letters and digits. A JSON key, a file's path (its extension has 10 characters at most, and it is no JSON web token) and an advisory id stay. A quote that the length limit of a line (300 characters, before any mask) left open is masked to the end. `retry_flaky` masks its own `tail`. `_run_once` applies it to the security command's `tail`, `lines` and `scan` before the result is stored, so the secret reaches no file of `.claude/state`, no prompt and no result.
 
 **Finding lines.** `failing` is today's rule for security (`failure_lines` calls it) over the masked lines, and with `:<line>[:<column>]` removed at the end of a line too, so a fingerprint that only moved is the same finding. A line that repeats is counted (`x`, `x #2`): one more of the same kind in the same file is a new finding, not the old one. `is_new` then takes every repeat, since the count does not say which one is new. `_classify` reads the baseline's `failures` of this phase through `known`. One of this version is compared as it was written, never read twice: a line cut at its limit would not give itself back. One written by an earlier version kept the line of a fingerprint and no repeats, so every repeat of what it knew is known. The mark is `lint_form`, which the baseline now writes for both phases.
 
@@ -114,7 +114,7 @@ def cleared(self, v):                 # what all_cleared does today
 
 **The engines.** `failed_verification` calls `note_security` right after QA's triage:
 - the item of this verification replaces the one before (none when security does not block); a verification that passes empties it;
-- `blocker` joins `"<WP>: <what it lacks>"` of the suspects in `stuck`; when there is none now, the one of the item before stays if some finding is in both;
+- `blocker` joins `"<WP>: <what it lacks>"` of the suspects of the security phase in `stuck` (one reason for each package); when there is none now, the one of the item before stays if some finding is in both;
 - when every one of `ids` was in a verification the run already left behind, `security` is added to the triage's `cleared` and `all_cleared` is computed again: no package gets it a second time.
 
 `leave_security` applies when the blocking phases that are not cleared are `["security"]` and `security` is in the output. It remembers `ids` and returns `cleared(v)`: a scoped verification is confirmed by a full one or owed, as today, and otherwise the review opens. It is asked at the two ends of `failed_verification`: no defect and no repair left, and no eligible defect. So a package that owns the finding gets it first, and QA or the test-author theirs.
