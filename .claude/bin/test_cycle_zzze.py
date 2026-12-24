@@ -79,7 +79,7 @@ class ShorterTests(unittest.TestCase):
             out = seq_short.shorter(given, limit)
             self.assertEqual((out["ok"], out["steps"][0]["cmd"], out["steps"][0]["exit_code"]), (False, "verify", 3))
             text = out["steps"][0]["output"]
-            self.assertLessEqual(len(text), limit)
+            self.assertLessEqual(len(text), limit if limit == seq_short.BRIEF else len(json.dumps(whole)) / 2)
             said = json.loads(text)
             self.assertEqual((said["ok"], said["blocking"]), (False, whole["blocking"]))
             for wp, info in whole["suspects"].items():
@@ -135,6 +135,37 @@ class ShorterTests(unittest.TestCase):
         said = answer(whole, seq_short.BRIEF)
         self.assertEqual(said["suspects"]["WP-01"]["files"], whole["suspects"]["WP-01"]["files"])
 
+    def test_ac_014_windows_paths_and_missing_symbols(self):
+        files = [f"acceptance/t{n}.py" for n in range(8)]
+        lines = ["lint: " + f.replace("/", "\\") + ":1: unused" for f in files]
+        lines += [f"lint: {files[7]}:2: F821 undefined name X", f"lint: {files[7]}:3: other"]
+        whole = {**verification(), "at_suspects": {"phases": ["lint"], "files": files, "lines": lines}}
+        for limit in self.LIMITS:
+            said = answer(whole, limit)["at_suspects"]["lines"]
+            self.assertEqual(said[:9], lines[:9], "one for each file, and the symbol's apart")
+
+    def test_ac_014_a_name_far_in_the_line_is_still_read(self):
+        known = [f"FAILED {'deep/' * 40}qa/test_x.py::test_{n}" for n in range(9)]
+        whole = verification(("tests",))
+        whole["phases"][1].update(new_failures=known, failing_lines=known)
+        whole["suspects"].update({f"WP-1{n}": whole["suspects"]["WP-01"] for n in range(6)})
+        qa = {"red_tests": [{"test": "qa/test_x.py", "defect": "D1"}], "defects": []}
+        self.assertEqual(findings.qa_triage(answer(whole, seq_short.SHORT), qa)["cleared"], ["tests"])
+
+    def test_ac_014_what_nobody_decides_by_goes_first(self):
+        whole = verification(("tests",))
+        whole["phases"][1]["retry"] = {"passed": False, "tail": ["r" * 300] * 8}
+        whole["phases"].append({"name": "lint", "status": "pre-existing failure", "passed": False,
+                                "tail": ["t" * 300] * 8})
+        whole.update(noted=["n" * 300] * 10, security={"ids": ["a"], "by": {}, "item": {"findings": ["src/a.py"] * 20}})
+        said = answer(whole, seq_short.BRIEF)
+        self.assertEqual(said["phases"][1]["retry"], {"passed": False})
+        self.assertEqual(said["phases"][2], {"name": "lint", "status": "pre-existing failure", "passed": False})
+        self.assertLess(len(json.dumps(said)), seq_short.BRIEF)
+        self.assertEqual((said["security"]["ids"], len(said["security"]["item"]["findings"]) < 20), (["a"], True))
+        small = verification(("tests",))
+        self.assertLess(len(json.dumps(answer(small, seq_short.SHORT))), len(json.dumps(small)), "always shorter")
+
     def test_ac_014_rows(self):
         callers = {"changed": ["a"] * 200, "symbols": {f"s{n}": "x" * 50 for n in range(100)}, "truncated": False,
                    "callers": [{"symbol": "f", "file": f"src/{n}.py", "text": "x" * 160} for n in range(80)]}
@@ -152,7 +183,7 @@ class ShorterTests(unittest.TestCase):
     def test_ac_014_a_short_answer_a_plan_and_a_close_stay_whole(self):
         for output in (json.dumps({"waves": [1], "rules_text": "x" * 9000}),
                        "WP-01: 1 file(s) changed: a\nRESULT: OK" * 500,
-                       json.dumps({"ok": True, "phases": []}), "{broken", ""):
+                       "{broken", ""):
             given = {"ok": True, "steps": [{"cmd": "x", "exit_code": 0, "output": output}]}
             self.assertEqual(seq_short.shorter(given, seq_short.BRIEF), given)
 

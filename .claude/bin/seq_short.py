@@ -7,8 +7,9 @@ from collections import Counter
 
 SHORT, BRIEF = 9000, 2500  # characters each long JSON aims at; what decides stays, though it is longer
 EVERY = 1000
+WIDTH = 300  # a failing line's own limit (verification.MAX_TAIL_LINE): the triage looks for a test's name in it
 # What each one tries in turn: the failing lines of a phase, the lines of a package for each phase, their characters.
-CUTS = {SHORT: ((EVERY, 5, 300), (EVERY, 3, 160)), BRIEF: ((5, 3, 200), (3, 1, 200), (1, 1, 120))}
+CUTS = {SHORT: ((EVERY, 5, WIDTH), (EVERY, 2, WIDTH)), BRIEF: ((5, 3, 200), (3, 1, 200), (1, 1, 120))}
 TAIL = 3  # lines of a red phase that names no failure
 MIN_ROWS = 3  # of the callers, or of the lint findings of the acceptance files
 RED = ("regression", "fails")
@@ -40,9 +41,11 @@ def _phase(phase, keep, width, full):
     read no others then), or its end when it names none."""
     if not isinstance(phase, dict):
         return phase
-    if phase.get("status") not in RED and phase.get("passed") is not False:
+    if phase["status"] not in RED if phase.get("status") else phase.get("passed") is not False:  # none in a baseline
         return {k: phase[k] for k in KEPT if k in phase}
     out = {k: v for k, v in phase.items() if k not in ("tail", "failing_lines", "new_failures", "command")}
+    if isinstance(out.get("retry"), dict):
+        out["retry"] = {k: v for k, v in out["retry"].items() if k != "tail"}
     key = next((k for k in ("new_failures", "failing_lines") if phase.get(k)), None)
     if key:
         return {**out, key: _first(phase[key], keep, width, full)}
@@ -51,15 +54,17 @@ def _phase(phase, keep, width, full):
 
 def _owner(entry, keep, width, full):
     """A suspect, or a test zone, with some of its lines: the first ones of each phase and, of each phase, one for each
-    file. The engines choose by phase and by file."""
+    file, apart for a missing symbol. The engines choose by phase and by file, and leave those of a symbol out."""
+    from lint_scan import MISSING_SYMBOL_RE
     if not isinstance(entry, dict) or not isinstance(entry.get("lines"), list):
         return entry
     kept, count, seen, left = [], Counter(), set(), Counter()
     for line in map(str, entry["lines"]):
         phase = line.split(": ", 1)[0]
-        news = {(phase, f) for f in entry.get("files") or [] if f in line} - seen
+        plain, missing = line.replace("\\", "/"), bool(MISSING_SYMBOL_RE.search(line))
+        news = {(phase, f, missing) for f in entry.get("files") or [] if f in plain} - seen
         if count[phase] < keep or news:
-            kept.append(_short(line, max(width, line.find(": ") + 2, *(line.find(f) + len(f) for _, f in news), 0)))
+            kept.append(_short(line, max(width, line.find(": ") + 2, *(plain.find(f) + len(f) for _, f, _ in news), 0)))
             count[phase] += 1
             seen |= news
         else:
@@ -68,16 +73,22 @@ def _owner(entry, keep, width, full):
 
 
 def _phases(data, limit, full):
-    """The JSON of a verification or a wave's check, cut a little more each time until it fits."""
-    text = json.dumps(data, ensure_ascii=False)
+    """The JSON of a verification or a wave's check, cut a little more each time until it fits. The first cut is always
+    made: it was asked for because the whole one was lost."""
     for failures, lines, width in CUTS[limit]:
-        if len(text) <= limit:
-            break
         out = dict(data, phases=[_phase(p, failures, width, full) for p in data["phases"]], trimmed=True, full=full)
         if isinstance(data.get("suspects"), dict):
             out["suspects"] = {wp: _owner(e, lines, width, full) for wp, e in data["suspects"].items()}
         out.update({k: _owner(data[k], lines, width, full) for k in ZONES if k in data})
+        item = (data.get("security") or {}).get("item")
+        if isinstance(item, dict) and isinstance(item.get("findings"), list):
+            shown = _first(item["findings"], failures, width, full)
+            out["security"] = {**data["security"], "item": {**item, "findings": shown}}
+        if isinstance(data.get("noted"), list):
+            out["noted"] = _first(data["noted"], failures, width, full)
         text = json.dumps(out, ensure_ascii=False)
+        if len(text) <= limit:
+            break
     return text
 
 
