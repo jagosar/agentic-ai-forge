@@ -63,16 +63,17 @@ class HandOverTests(unittest.TestCase):
         self.assertIn("close-stage 1 WP-01=done@1 --fix", " ".join(s["gates"]))
 
     def test_ac_002_only_the_reviewer_closes_the_part(self):
-        s = run("a handed over part the reviewer keeps open stops the run")
-        self.assertEqual((s["result"], s["failed_stage"], s["fix_cycles"]), ("REVIEW", "fix wave 1", 2), s["detail"])
+        s = run("a handed over part the reviewer keeps open goes to a person")  # it stopped the run until design 0115
+        self.assertEqual((s["result"], s["fix_cycles"], s["pending"]), ("REVIEW", 2, ["blocked fix"]), s["detail"])
         self.assertEqual(len(s["handed_over"]), 1, "alone, it has no sibling")
 
-    def test_ac_002_what_is_not_a_part_with_a_sibling_stops_the_run_as_before(self):
-        for name, stage in (("a blocked split part whose sibling is blocked too stops the run", "fix wave 2"),
-                            ("a blocked package with a defect of its own is not handed over", "fix wave 1")):
+    def test_ac_002_what_is_not_a_part_with_a_sibling_is_not_handed_over(self):
+        for name, handed in (("a blocked split part whose sibling is blocked too goes to a person", 1),
+                             ("a blocked package with a defect of its own is not handed over", 0)):
             with self.subTest(name=name):
                 s = run(name)
-                self.assertEqual((s["result"], s["failed_stage"]), ("REVIEW", stage))
+                self.assertEqual((s["result"], len(s["handed_over"])), ("REVIEW", handed))
+                self.assertIn("blocked fix", s["pending"])
 
     def test_ac_002_the_rule(self):
         original, part = {"fingerprint": "F1"}, {"fingerprint": "F2", "split_from": "F1"}

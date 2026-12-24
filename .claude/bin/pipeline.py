@@ -24,7 +24,7 @@ from pipeline_parts import (  # noqa: F401 - re-exported: launch.py and the test
     open_command, first_wave_only, WP_WORD_RE, AC_WORD_RE, diffs_read, weak_test,
     HOOKS_DEAD, LOST, Halted, CALLERS_PROMPT, CALLERS_TRUNCATED, callers_of, CONCERNS_PROMPT, wave_states,
     failing_lines, gate_line, concern_item, untested_items, not_run, missing_context, pending_key, REVIEW_SOURCES,
-    AXES, AXIS_NAMES, NO_RE_REVIEW, RE_REVIEW_SCHEMA, POINTED_RULES, rules_of, acceptance_blocked,
+    AXES, AXIS_NAMES, NO_RE_REVIEW, RE_REVIEW_SCHEMA, POINTED_RULES, rules_of, repairable,
     OUTSIDE_ZONE_PROBLEM, outside_zone_files, only_outside_zone, NO_OWNER, open_defects_note, verification_stop_detail,
     gate_timeout_note, BASELINE_ERROR, FLAKY_PROBLEM, RETRIED_PROBLEM, is_flaky, guides_sentence, RELAUNCH,
     RELAUNCH_AMENDED, wave0_texts, concerns_prompt, concern_verdicts, review_calls,
@@ -59,6 +59,7 @@ class Pipeline(RepairMixin):
         self.plan = None
         self.rules = ""
         self.fix_count, self.fix_history, self.limit_pending, self.flaky_pending = {}, {}, [], []
+        self.stuck, self.stuck_pending = {}, []  # packages that cannot fix what they got, and those findings (0115)
         self.qa_pending = []  # the last QA's design and no-WP items: they stay listed whatever comes after
         self.outside_zone_pending = []  # files QA left outside its zone: kept across QA rounds (design 0041)
         self.conflict_pending = []  # Standards findings an acceptance test pins: listed, never fixed in this run
@@ -178,13 +179,15 @@ class Pipeline(RepairMixin):
         return claims_unseen(report["files"], seen, self.plan.get("root"))
 
     def pending_now(self):
-        return [*self.qa_pending, *self.outside_zone_pending, *self.limit_pending, *self.flaky_pending,
+        return [*self.qa_pending, *self.outside_zone_pending, *self.limit_pending, *self.stuck_pending,
+                *self.flaky_pending,
                 *self.conflict_pending, *concern_verdicts(self.concern_pending, []), *self.new_pending,
                 *self.audit_pending, *self.unread_pending, *self.unrun_pending]
 
-    def split_by_limit(self, defects):
+    def split_by_limit(self, defects, keep=False):
         eligible = []
-        for d in defects:
+        self.list_stuck([d for d in defects if d["wp"] in self.stuck], self.limit_pending if keep else None)
+        for d in (d for d in defects if d["wp"] not in self.stuck):
             if self.fix_count.get(d["wp"], 0) < self.plan["max_fix_cycles"]:
                 eligible.append(d)
             elif not any(pending_key(p) == pending_key(d) for p in self.limit_pending):
@@ -361,6 +364,7 @@ class Pipeline(RepairMixin):
         handed = ()
         if defects_by_wp:
             handed = [*self.hand_over(defects_by_wp, wp_ids, reports), *self.await_tests(wp_ids, reports)]
+            handed += self.note_stuck(defects_by_wp, wp_ids, reports, handed)
         marks = wave_states(wp_ids, reports, self.fix_count if defects_by_wp else None, handed)
         return f"close-stage {wave} {' '.join(marks)}{' --fix' if defects_by_wp else ''}"
 
@@ -682,6 +686,7 @@ class Pipeline(RepairMixin):
                 if kind == "again":
                     continue
 
+            self.forget_verified()
             reviewed = self.review_stage(post)
             if "stopped" in reviewed:
                 return reviewed["stopped"]
@@ -706,8 +711,8 @@ class Pipeline(RepairMixin):
                         + qa_not_run_items(qa) + red_test_items(qa) + guide_step_items(qa))
             close_qa = f"close-stage qa QA={'pass' if qa['status'] == 'PASS' else 'fail'}"
 
+            self.qa_pending, self.stuck_pending = baseline, []  # judged: the next line lists what is open
             eligible = self.split_by_limit(impl) if impl else []
-            self.qa_pending = baseline
             run["pending"] = self.pending_now()
             if not eligible:
                 kind, value = self.end_run(self.close_mechanical(impl), qa, close_qa)  # design 0062

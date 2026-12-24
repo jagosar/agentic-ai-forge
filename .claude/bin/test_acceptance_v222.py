@@ -160,9 +160,8 @@ class RepairTests(EngineCase):
     def test_ac_004_both_engines_repair_the_same_way(self):
         self.both_agree(REPAIRED)
 
-    def test_ac_005_no_repair_beside_a_design_blocker_or_after_writes_outside_ownership(self):
-        for name in ("a design blocker beside an acceptance blocker stops as before",
-                     "writes outside ownership are never repaired"):
+    def test_ac_005_no_repair_after_writes_outside_ownership(self):  # beside another blocker: design 0115
+        for name in ("writes outside ownership are never repaired",):
             with self.subTest(scenario=name):
                 s = self.fallback(name)
                 self.assertEqual((s["result"], s["failed_stage"]), ("REVIEW", "wave 1"))

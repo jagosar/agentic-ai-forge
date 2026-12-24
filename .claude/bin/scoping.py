@@ -10,6 +10,9 @@ import compat
 import path_forms
 from core import FILES_TOKEN, ROOT, STATE, TEST_PATH_RE, at_entity, owns, qa_entity, source_files, wps
 
+UNNAMED = ("acceptance: these lines name no file; the files listed are the ones this run wrote, one of which may break "
+           "what the failing test checks")
+
 
 def dependents(manifest, ids):
     """The ids and every package that depends on one of them, directly or not, sorted."""
@@ -76,3 +79,17 @@ def scope_argv(template, files):
     for token in compat.split(template):
         argv += list(files) if token == FILES_TOKEN else [token]
     return argv
+
+
+def run_tests_suspected(manifest, phases):
+    """at_suspects of an acceptance failure nobody was blamed for (design 0116, issue 359): the acceptance files this
+    run wrote, since an older test over every test file may fail because of one of them. {} when acceptance does not
+    block, was cut by time or names no failure, or the run wrote none."""
+    lines = next((p.get("failing_lines") for p in phases if p["name"] == "acceptance" and p.get("status") == "fails"
+                  and not p.get("timed_out")), None)
+    if not lines:
+        return {}
+    import stage  # stage imports verification: a lazy import breaks the cycle
+    files = stage.run_files(manifest)
+    return {"phases": ["acceptance"], "files": files, "lines": [f"acceptance: {x}" for x in lines] + [UNNAMED]} \
+        if files else {}

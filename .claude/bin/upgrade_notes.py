@@ -4,6 +4,14 @@ from upgrade_notes_old import OLD
 
 NOTES = {
     **OLD,
+    "2.46.2": [
+        "fix: a package that cannot fix a finding from its own files no longer stops the fix wave: the run goes on and "
+        "the finding is pending as `blocked fix`, with what the package lacks. A confirmed finding that names no "
+        "package's file goes to a person before anybody is launched (#355).",
+        "fix: a wave with a package blocked for another reason still gets its tests repaired, then stops (#358).",
+        "fix: `agentic.py status` shows the plan that is running, without what earlier plans left (#356).",
+        "fix: an acceptance failure that names no file goes once to the test-author when the run wrote tests (#359).",
+    ],
     "2.46.1": [
         "fix: with acceptance.build.by in the manifest, `agentic.py acceptance` builds a stale output itself once the "
         "builder's wave has closed, one package at a time: the packages of a fix wave no longer fix without "

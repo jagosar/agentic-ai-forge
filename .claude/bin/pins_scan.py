@@ -7,7 +7,7 @@ import json
 import re
 import subprocess
 
-from core import ARCH, OWN_TESTS, ROOT, TEST_PATH_RE, at_entity, owns, qa_entity, source_files
+from core import OWN_TESTS, ROOT, TEST_PATH_RE, at_entity, owns, plan_title, qa_entity, source_files
 from plan_rules import NO_VERSION, RULES_SINCE, version_errors, written_before  # noqa: F401 - version_errors
 
 PIN_CODE_SUFFIXES = (".py", ".pyi", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".svelte", ".vue", ".go", ".rs",
@@ -60,14 +60,6 @@ def in_head():
     except OSError:
         return None
     return set(r.stdout.decode("utf-8", "replace").split("\0")) - {""} if r.returncode == 0 else None
-
-
-def plan_title():
-    """The first line of architecture.md: an amended plan keeps it, a new plan has its own."""
-    try:
-        return ARCH.read_text(encoding="utf-8").split("\n", 1)[0].strip()
-    except OSError:
-        return None
 
 
 def own_tests():

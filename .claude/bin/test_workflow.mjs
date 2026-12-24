@@ -741,6 +741,7 @@ const summarize = ({ result, calls, gates, gateCalls }) => {
     docs_skipped: (result.docs || {}).skipped || null,  // design 0095
     verifications: result.verifications || null,  // design 0097
     handed_over: result.handed_over || null, review_cost: result.review_cost || null,  // design 0099
+    blocked_fixes: (result.pending || []).filter(p => p.type === 'blocked fix').map(p => [p.wp, p.file || null, p.blocker]),
     mechanical_closed: (result.mechanical_closed || []).map(p => p.type),
     qa_known_failures: result.qa_known_failures || [],
     gate_timeouts: result.gate_timeouts || [],
