@@ -4,7 +4,7 @@ After every saved run the flow leaves a report on your machine, in `.claude/stat
 
 ## What is sent
 
-A list of lines you see before you decide: the flow's version, the system, the languages of the plan, how the run ended and where it stopped, how the run before ended, and ranges for packages, waves, fix cycles, agent calls, minutes and tokens. Also which mechanisms of the flow acted and which kinds of items are pending.
+A list of lines you see before you decide: the flow's version, the system, the languages of the plan, how the run ended and where it stopped, how the run before ended, and ranges for packages, waves, fix cycles, agent calls, minutes and tokens. Also which mechanisms of the flow acted and which kinds of items are pending, and, when it stopped, why it was blocked: whether a package named a file of another one, of the tests or of nobody, or a command the hook refused, what the close of the stage refused, and how an answer was lost.
 
 It holds no name, path, command, test, message, date or id of your project. Only the flow's own words and ranges get in: a script builds it, not a model.
 

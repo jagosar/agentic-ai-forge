@@ -9,7 +9,7 @@ import re
 from upgrade import version_key
 
 # The validate rules that can refuse an older plan.
-RULES_SINCE = {"pins": "2.28.0", "reach": "2.29.0", "sections": "2.32.0"}
+RULES_SINCE = {"pins": "2.28.0", "reach": "2.29.0", "sections": "2.32.0", "commands": "2.47.0"}
 NO_VERSION = ("the plan has no flow_version: rules added since it was written only warn; /architect writes it from "
               "`agentic.py stack`")
 

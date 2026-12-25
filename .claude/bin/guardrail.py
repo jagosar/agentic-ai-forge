@@ -27,6 +27,7 @@ from inline_code import inline_refusal  # noqa: E402
 from open_stdin import stdin_refusal  # noqa: E402
 from shell_writes import write_targets, writes_here  # noqa: E402
 from stage import DEFAULT_IGNORE, FLOW_BUILDS, build_refused, gate_check, gate_denials, zone_gate_check  # noqa: E402
+from wave_commands import AGENT_ACCEPTANCE, head as command_head, is_whole, refused  # noqa: E402
 
 NOBODY_WRITES = ("is not written by any agent of the flow (plan, configuration, decision archive or generated map). "
                  "If it has to change, return the blocked status your schema allows (BLOCKED for an implementer, "
@@ -60,9 +61,7 @@ class InOrder:
         return True
 
 
-AGENT_ACCEPTANCE = "python3 .claude/bin/agentic.py acceptance"  # the run's acceptance tests, for the writers
 AGENT_SUITE = "python3 .claude/bin/agentic.py suite"  # the tests phase and the whole acceptance command, for QA
-HEAD_RE = re.compile(r"\s*(?:\d?[<>]|[|;&])")  # where a command line stops being one command
 
 GIT_WRITE_RE = re.compile(
     r"\bgit\b[^;&|\n]*?\s[\"']?(commit|push|pull|fetch|checkout|switch|reset|rebase|merge|stash|branch|tag|restore|"
@@ -378,7 +377,7 @@ def whole_commands(cmd):
     """(the command's arguments up to its first shell operator, the manifest, its verify commands by phase), or None
     when the command or the manifest cannot be read: then nothing is judged."""
     try:
-        head, manifest = compat.split(HEAD_RE.split(cmd, 1)[0]), load_manifest()
+        head, manifest = command_head(cmd), load_manifest()
         verify = manifest.get("verify", {})
         return head, manifest, verify if isinstance(verify, dict) else {}
     except (ManifestError, OSError, ValueError):
@@ -395,18 +394,16 @@ def whole_suite_rule(owner_id, cmd):
     acceptance = at_entity(manifest)["command"]
 
     def whole(command):
-        try:
-            return isinstance(command, str) and bool(command.strip()) and compat.split(command) == head
-        except ValueError:
-            return False
+        return is_whole(command, head)
     writer = owner_id == "AT" or bool(WP_ID_RE.fullmatch(owner_id))
+    why = refused(manifest, head) if writer else None
     if whole(verify.get("build")) and build_refused(manifest, owner_id):
         block(f"{owner_id}: command blocked, {at_entity(manifest)['build']['by']} builds the acceptance output "
               f"(acceptance.build.by) in a later or the same wave; once it closed, {FLOW_BUILDS}: {cmd}")
-    if writer and whole(verify.get("tests")):  # design 0044: never the whole suite in a wave
+    if why == "tests":  # design 0044: never the whole suite in a wave
         block(f"{owner_id}: command blocked, the whole suite runs at verification after the wave: run your own tests "
               f"(a file or a selection) or `{AGENT_ACCEPTANCE}`: {cmd}")
-    if writer and (whole(acceptance) or head == compat.split(AGENT_ACCEPTANCE) + ["--all"]):
+    if why == "acceptance":
         block(f"{owner_id}: command blocked, run the acceptance tests of this run with `{AGENT_ACCEPTANCE}` (it "
               f"reuses a result on unchanged code; the whole suite runs at verification): {cmd}")
     if owner_id == "QA" and (whole(acceptance) or whole(verify.get("tests"))):
