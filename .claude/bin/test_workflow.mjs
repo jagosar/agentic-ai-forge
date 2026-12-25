@@ -290,7 +290,7 @@ test('living documentation: after green QA, codemap, doc-updater within its zone
   const { result, calls, gates } = await simulate({ plan: DOCS_PLAN })
   assert.equal(result.result, 'OK')
   const order = ['codemap', 'open-stage docs', 'close-stage docs DOCS=done', 'docs-check'].map(g => gates.indexOf(g))
-  assert.ok(order.every(i => i > gates.indexOf('close-stage qa QA=pass')), 'documentation comes after QA')
+  assert.ok(order.every(i => i > gates.indexOf('close-stage qa QA=pass --end')), 'documentation comes after QA')
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'codemap, the stage with ownership, then the check, in that order')
   assert.equal(calls.filter(c => c.type === 'doc-updater').length, 1)
   assert.equal(result.docs.codemap.path, 'docs/CODEMAP.md')
@@ -386,7 +386,7 @@ test('gatekeeper calls are batched: close-stage travels with the next open-stage
     'hooks-check', 'pipeline-plan', 'briefs', 'baseline', 'open-stage acceptance', 'close-stage acceptance AT=done --expect red', 'open-stage 1',
     'close-stage 1 WP-01=done WP-02=done', 'open-stage 2',
     'close-stage 2 WP-03=done', 'verify --no-acceptance', 'verify --acceptance-only', 'open-stage review', 'callers',
-    'close-stage review REVIEW=pass', 'open-stage qa', 'close-stage qa QA=pass',
+    'close-stage review REVIEW=pass', 'open-stage qa', 'close-stage qa QA=pass --end',
   ])
 })
 

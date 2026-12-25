@@ -10,6 +10,7 @@ from findings import (
     QA_NOT_RUN_DETAIL, blocks, docs_safe, docs_skip_reason, mechanical_args, mechanical_key, owned,
     qa_environment_blocked, split_by_owner, waiver_for, with_fingerprints
 )
+from reuse import SUITE_OWED
 from pipeline_parts import (
     CALLERS_PROMPT, CALLERS_TRUNCATED, callers_of, close_refused, concern_ids, concern_verdicts, concerns_prompt,
     diffs_read, failure_path_item, group_suffix, merge_reviews, review_calls, review_groups, side_findings,
@@ -449,16 +450,24 @@ class RepairMixin:
                          or any(blocks(p, self.blocking) for p in run["pending"]) else "OK")
         return self.docs_now(impl, qa["status"])
 
+    def to_docs(self, docs):
+        return (["codemap"] if docs and self.plan.get("codemap") else []) + (["open-stage docs"] if docs else [])
+
     def end_run(self, impl, qa, close_qa):
         """The run's end, with nothing left to fix: ("end", result), or ("again", steps) when the full verification that
-        a scoped one left owed (design 0097, issue 326) fails, so the loop treats it as any failed one."""
-        run, plan = self.run, self.plan
-        docs = self.outcome(impl, qa)
-        wrote = "files changed during the QA stage outside its zone"
-        verified = self.owes_full and (run["result"] == "OK" or docs)
-        if verified:
-            if not self.ok(self.step(self.close_seq([close_qa], "close-stage qa"), 0)):
-                return "end", self.stop("qa", wrote)
+        a scoped one left owed (design 0097, issue 326), or QA's partial suite (0123), fails: the loop treats it as any
+        failed one."""
+        run, docs = self.run, self.outcome(impl, qa)
+        decides = run["result"] == "OK" or docs
+        cmds = [f"{close_qa} --end" if decides else close_qa]
+        cmds += [] if decides and self.owes_full else self.to_docs(docs)
+        steps = (self.close_seq(cmds, "close-stage qa") or {}).get("steps") or []
+        first = steps[0] if steps else None
+        partial = decides and not self.ok(first) and SUITE_OWED in str((first or {}).get("output"))
+        if not self.ok(first) and not partial:
+            return "end", self.stop("qa", "files changed during the QA stage outside its zone")
+        if partial or decides and self.owes_full:
+            self.owes_full = True
             run["result"], run["docs"] = "REVIEW", None  # until this verification passes
             tail = self.full_verify(review=False)
             if self.owes_full:
@@ -466,16 +475,13 @@ class RepairMixin:
             run["verification"] = self.note_retried(lines_json(self.step(tail, 0)["output"]))
             run["pending"] = self.pending_now()
             docs = self.outcome(impl, qa)
+            opened = self.close_seq(self.to_docs(docs), "open-stage docs") if docs else None
+            steps = [None, *((opened or {}).get("steps") or [])]
         notes = ([QA_NOT_RUN_DETAIL] if qa_environment_blocked(qa) else []) + ([NOT_VERIFIED_WHOLE] if self.owes_full
                                                                                else [])
         run["detail"] = "; ".join(notes) or run.get("detail")
-        cmds = ([] if verified else [close_qa]) + (["codemap"] if docs and plan.get("codemap") else [])
-        cmds += ["open-stage docs"] if docs else []
-        fin = self.close_seq(cmds, "open-stage docs" if verified else "close-stage qa") if cmds else None
-        if not verified and not self.ok(self.step(fin, 0)):
-            return "end", self.stop("qa", wrote)
         if docs:
-            self.document((fin or {}).get("steps", [])[0 if verified else 1:])
+            self.document(steps[1:])
             if any(blocks(p, self.blocking) for p in run["pending"]):
                 run["result"] = "REVIEW"
         return "end", run

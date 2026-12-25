@@ -1,6 +1,7 @@
 """What a green spares (design 0123, issues 379 and 250): `suite` runs only the test files that changed since a whole
 green of this run, and a baseline takes a recent green of an earlier one. Neither is stored as a result of the whole
-command, so a verification always runs it. In doubt, the whole command runs. Deterministic; no model.
+command, so a verification always runs it, and a run
+whose last suite was partial owes a whole one. In doubt, the whole command runs. Deterministic; no model.
 """
 import hashlib
 import json
@@ -16,6 +17,8 @@ from core import ARCHIVE_DIR, ROOT, at_entity, owns, qa_entity
 PLAN = "architecture.md"
 PASS_MAX_AGE_S = 24 * 3600  # what git does not see, a dependency or a service, changes with time
 PASSES_KEPT = 40
+PARTIAL_MARK = "partial"  # in the run's cache: some suite of it was partial
+SUITE_OWED = "WHOLE SUITE OWED"  # what the engines look for
 MAX_PARTIAL_FILES = 10  # each one starts the runner again: with more, the whole suite may be faster (not measured)
 PASS_KEYS = ("types", "lint", "tests")  # not the build, which runs for what it writes, nor the security scan
 # Files that use another one only by naming it. Not those of Go, Java, Kotlin or C#, whose types are the package's, nor
@@ -213,6 +216,19 @@ def _took(commands):
     return sum(_read(_green(key, command_log._argv(cmd))).get("seconds") or 0 for key, cmd in commands.items())
 
 
+def whole_owed(manifest):
+    """Whether a partial suite of this run stands for a whole one that no command has run on these files since: the run
+    may not end OK by it. Says so, for the engines."""
+    if not (command_log.CACHE_DIR / PARTIAL_MARK).exists():
+        return False
+    files = _digest()
+    greens = [_read(_green(key, command_log._argv(cmd))).get("files") for key, cmd in _commands(manifest).items()]
+    if files is not None and all(green == files for green in greens):
+        return False
+    print(f"{SUITE_OWED}: QA ran only the test files that changed; the whole suite runs before the run ends")
+    return True
+
+
 def agent_suite(manifest):
     """`suite`: the tests phase and the whole acceptance command. On an unchanged tree each replays; when only test
     files changed since their whole green, only those run. 0 only if both pass."""
@@ -226,6 +242,7 @@ def agent_suite(manifest):
                                       command_log.timeout_for(time.monotonic() - start))
     plan, took = None if command_log.cache_off() else partial_plan(manifest), _took(commands)
     if plan and _run_partial(manifest, plan, run):
+        (command_log.CACHE_DIR / PARTIAL_MARK).touch()
         for key, cmd in commands.items():
             command_log.log_partial(command_log._argv(cmd), len(plan[key]))
             print(f"$ {cmd}  ->  exit 0 (reused: a whole green of this run; {len(plan[key])} changed test file(s) ran)")

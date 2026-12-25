@@ -56,7 +56,7 @@ class ScopedUntilFinalTests(unittest.TestCase):
         i = gates.index("verify --scope WP-02")
         self.assertEqual(gates[i + 1:i + 3], ["open-stage review", "callers"], gates)
         self.assertEqual(gates[i + 3:i + 10], ["close-stage review REVIEW=pass", "open-stage qa",
-                                               "close-stage qa QA=pass", "verify --no-acceptance",
+                                               "close-stage qa QA=pass --end", "verify --no-acceptance",
                                                "verify --acceptance-only", "codemap", "open-stage docs"], gates)
         self.assertEqual((s["result"], s["fix_cycles"]), ("OK", 1))
         self.assertEqual(s["verifications"], {"mode": "scoped-until-final", "full": 2, "scoped": 1})

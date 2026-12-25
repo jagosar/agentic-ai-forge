@@ -12091,6 +12091,108 @@
           "WP-03"
         ]
       }
+    },
+    {
+      "name": "partial suite: the whole suite runs once after QA",
+      "plan": {
+        "docs": true,
+        "codemap": "docs/CODEMAP.md"
+      },
+      "gate_fail": [
+        {
+          "prefix": "close-stage qa QA=pass --end",
+          "exit_code": 3,
+          "output": "QA: 1 file(s) changed: qa/test_new.py\nWHOLE SUITE OWED: QA ran only the test files that changed\nRESULT: OK",
+          "times": 1
+        }
+      ]
+    },
+    {
+      "name": "partial suite: a whole suite that fails goes to a fix cycle",
+      "plan": {
+        "docs": true,
+        "codemap": "docs/CODEMAP.md"
+      },
+      "gate_fail": [
+        {
+          "prefix": "close-stage qa QA=pass --end",
+          "exit_code": 3,
+          "output": "QA: 1 file(s) changed: qa/test_new.py\nWHOLE SUITE OWED: QA ran only the test files that changed\nRESULT: OK",
+          "times": 1
+        }
+      ],
+      "verify": [
+        null,
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-02": {
+                "phases": [
+                  "tests"
+                ],
+                "files": [
+                  "src/b/x.py"
+                ],
+                "acs": [
+                  "AC-002"
+                ]
+              }
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "fails",
+                "tail": [
+                  "FAILED src/b/x.py test_ac_002"
+                ]
+              }
+            ]
+          }
+        },
+        null
+      ]
+    },
+    {
+      "name": "partial suite: a whole suite that nobody owns stops the run",
+      "gate_fail": [
+        {
+          "prefix": "close-stage qa QA=pass --end",
+          "exit_code": 3,
+          "output": "QA: 1 file(s) changed: qa/test_new.py\nWHOLE SUITE OWED: QA ran only the test files that changed\nRESULT: OK",
+          "times": 1
+        }
+      ],
+      "verify": [
+        null,
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {},
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "fails",
+                "tail": [
+                  "FAILED src/b/x.py test_ac_002"
+                ]
+              }
+            ]
+          }
+        }
+      ]
     }
   ]
 }

@@ -20,6 +20,7 @@ import installer  # noqa: E402
 import reuse  # noqa: E402
 import upgrade_notes  # noqa: E402
 from test_agentic import MANIFEST, PY, Repo  # noqa: E402
+from test_cycle_zzk import run  # noqa: E402
 
 ROOT = BIN.parents[1]
 FLOW_REPO_ONLY = unittest.skipUnless(core.is_flow_repo(ROOT), "the flow's own repo")
@@ -234,6 +235,43 @@ class SuiteTests(ReuseCase):
         self.suite()
         self.assertEqual(self.verify(), WHOLE)
         self.assertEqual(self.verify(), [], "a whole green of this run on the same tree, as before")
+
+
+    def test_ac_018_the_last_close_of_qa_says_what_is_owed(self):
+        def close(*flags):
+            self.repo.run("open-stage", "qa")
+            r = self.repo.run("close-stage", "qa", "QA=pass", *flags)
+            return r.returncode, reuse.SUITE_OWED in r.stdout, "RESULT: OK" in r.stdout
+        self.assertEqual(close("--end"), (0, False, True), "no partial suite")
+        self.repo.write("qa/test_new.py", "new")
+        self.suite()
+        self.assertEqual(close(), (0, False, True), "a fix cycle follows")
+        self.assertEqual(close("--end"), (3, True, True))
+        self.verify()
+        self.assertEqual(close("--end"), (0, False, True), "a whole green on these files")
+        self.repo.write("qa/test_more.py", "more")
+        self.assertEqual(close("--end"), (3, True, True), "a change after it")
+
+
+class EngineTests(unittest.TestCase):
+    def run_both(self, name):
+        """The fallback's run; test_pipeline and test_workflow.mjs hold both engines to the same scenarios."""
+        return run("partial suite: " + name)
+
+    def test_ac_018_the_whole_suite_runs_before_ok(self):
+        s = self.run_both("the whole suite runs once after QA")
+        i = s["gates"].index("close-stage qa QA=pass --end")
+        self.assertEqual(s["gates"][i + 1:], [g for g in s["gates"][i + 1:] if not g.startswith("close-stage qa")])
+        whole = [g for g in s["gates"][i + 1:] if g.startswith("verify")]
+        self.assertEqual((s["result"], whole), ("OK", ["verify --no-acceptance", "verify --acceptance-only"]))
+        self.assertEqual(s["gates"].count("open-stage docs"), 1)
+        self.assertGreater(s["gates"].index("open-stage docs"), s["gates"].index(whole[1], i))
+
+    def test_ac_018_a_red_whole_suite_never_ends_ok_by_itself(self):
+        s = self.run_both("a whole suite that fails goes to a fix cycle")
+        self.assertEqual((s["result"], s["fix_cycles"]), ("OK", 1), s["detail"])
+        s = self.run_both("a whole suite that nobody owns stops the run")
+        self.assertEqual((s["result"], s["failed_stage"]), ("REVIEW", "verification"))
 
 
 class BuildTests(ReuseCase):

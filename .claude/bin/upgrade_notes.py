@@ -7,7 +7,7 @@ NOTES = {
     "2.48.0": [
         "feat: `agentic.py suite`, where QA starts, no longer runs the whole suite again when only test files changed "
         "since a whole green of the run: with scoped_tests and acceptance.files_command, those files run. A changed "
-        "fixture or helper, or any doubt, still runs it whole (#379).",
+        "fixture or helper, or any doubt, still runs it whole, and so does the flow once before the run ends (#379).",
         "feat: a baseline takes a green that a verification or a baseline of the last 24 hours left on the same files. "
         "A verification never does. `timings` counts both, as `partial` and `earlier` (#250).",
     ],

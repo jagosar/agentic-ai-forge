@@ -15,6 +15,7 @@ Neither may let a run end `OK` on a result it did not run: the flow's verificati
 - `agentic.py suite`: the partial run.
 - `baseline`: a green of an earlier run, of the last 24 hours.
 - `timings`: what each of them spared.
+- Both engines: one full verification after a QA that ended on a partial suite.
 
 ### Excluded (non-goals)
 - `verify`, `acceptance`, the closes and the stop gate: they reuse what they reuse today, and never one of the new results.
@@ -29,7 +30,13 @@ Python 3.9+ standard library and `unittest`; the prompt of one agent and of `/im
 ```
 .claude/bin/reuse.py                    WP-01  new: the two reuses and `suite`
 .claude/bin/command_log.py              WP-01  run_logged and _run_once ask it; timings
-.claude/bin/stage.py                    WP-01  loses agent_suite
+.claude/bin/stage.py                    WP-01  loses agent_suite; close-stage --end
+.claude/bin/pipeline_repair.py          WP-01  end_run
+.claude/workflows/agentic-implement.js  WP-01  endRun
+.claude/bin/conformance.json            WP-01  three scenarios
+.claude/bin/test_workflow.mjs           WP-01  the last close of QA has --end
+.claude/bin/test_cycle_zzi.py           WP-01  the same
+.claude/bin/test_qa_recheck.py          WP-01  the same
 .claude/bin/agentic.py                  WP-01  cmd_suite
 .claude/bin/installer.py                WP-01  INSTALL_BIN
 .claude/agents/qa.md                    WP-02  what `suite` does
@@ -62,6 +69,7 @@ The sizes are those of main 00b86b4, and `suite` is cited where it was there; th
 | The baseline | `.claude/bin/verification.py:436-443`, `.claude/bin/verification.py:636-662`, `.claude/workflows/agentic-implement.js:1527-1533` | the verify phases, no acceptance; only with no `start_wave`; `verification.py` is at 800 lines | read |
 | The names of a test, the archive, the count of tests | `.claude/bin/unrun_scan.py:35`, `.claude/bin/core.py:71`, `.claude/bin/command_log.py:54-57` | `TEST_NAME_RE` holds languages that are left out here | read |
 | The zones of the tests | `.claude/bin/core.py:306-309`, `.claude/bin/core.py:274-276`, `.claude/bin/core.py:142-143` | `TEST_PATH_RE` takes any file under a tests folder, a fixture too: it is not enough here | read |
+| The end of a run | `.claude/workflows/agentic-implement.js:1500-1526`, `.claude/bin/pipeline_repair.py:456-487` | with `scoped_until_final`, QA closes, the full verification owed runs, and then the documentation; one that fails goes back to the loop; the workflow is at 1630 lines and 64 long ones, its limits | read |
 | Tests of the reuse with a fixed tree | `.claude/bin/test_cycle_zzj.py:142-184` | `tree_key` is a double there | read |
 | The old notes | `.claude/bin/test_cycle_zzp.py:336-349`, `.claude/bin/test_releases.py:18` | `upgrade_notes.py` has 697 lines of 700 | read |
 
@@ -90,6 +98,8 @@ def earlier_pass(manifest, key, argv):
 def partial_plan(manifest):
     """{key: the test files to run through that command's {files} form}, for every command of `suite`; None when the whole commands must run."""
 def agent_suite(manifest):  # moved from stage
+def whole_owed(manifest):
+    """Whether a partial suite of this run stands for a whole one that nothing has run on these files since."""
 ```
 
 **The green kept.** `_run_once` calls `note_green` where it stores a green in the cache, so the tree stood still and no build ran meanwhile. `note_green` reads the digest and does nothing when its `key_of` is not `tree`. It keeps the `.green` when `argv` is the whole `verify.tests` or `acceptance.command`, whoever ran it, and the pass when `by` is `verify` or `baseline` and the key is `types`, `lint` or `tests`: a build runs for what it writes. When git lists a folder (a submodule, another repository, a link to one), nothing is kept or reused: the digest does not hold its files.
@@ -118,6 +128,11 @@ A partial is never stored as a green of the whole command, nor as a `.green`: a 
 **The baseline.** `run_logged` asks `earlier_pass` only when `by` is `baseline`, the cache is on and this run has stored no result of its own, green or red. Once a phase of that baseline failed it is not asked: what broke it, a dependency for one, may break the others. It gives a pass of `types`, `lint` or `tests` with the same key, words and files that is at most 24 hours old and has the same build output. `architecture.md` and `docs/architecture/` are left out of those files: `/architect` writes both for each plan, and they do not change what the project's commands do. For `lint` they stay in: a linter of documents reads them. The name also holds the Python version, the system and the path of the command's program. The result has `code` 0, `seconds` 0.0, `cached` true, `lines` and `scan` empty, `report` and `names` None, and a tail that says `reused: an earlier run passed this on the same files, <N> h ago`. It is not stored in this run's cache, so the first verification runs, and its age does not start again.
 
 `AGENTIC_NO_CACHE=1` turns both off.
+
+**The end of the run.** A test that depends on which test files there are, or on what another one leaves in the process, is not seen by a partial. So a run whose QA ended on one owes a whole verification:
+- a partial `suite` that settles leaves a mark in the run's cache;
+- the engines' last close of QA, the one with no fix cycle after it, has `--end` when the run would end `OK` or write its documentation. With the mark, and unless both whole commands are green on the files as they are, `close-stage` closes the stage as always, prints `WHOLE SUITE OWED: ...` before `RESULT: OK`, and ends with 3, so that `seq` does not open the documentation;
+- the engines then do as with the verification that `scoped_until_final` leaves for the end: a full `verify`, then the documentation, or the usual path of a failed one. Without that text, a 3 is still a file outside QA's zone.
 
 ## 7. Conventions
 The repository's own. When in doubt, the whole command runs.
@@ -163,10 +178,17 @@ The repository's own. When in doubt, the whole command runs.
   - Check: `.claude/bin/test_cycle_zzzg.py`, marked `FLOW_REPO_ONLY`; `version-check`.
   - WP: WP-02
 
+- AC-018 · A run does not end on a partial
+  - Action: `close-stage qa QA=pass --end` with no partial, after one, after a `verify` that followed it, and after one more change; the two engines with that close owing the whole, and the verification then green, red with an owner, and red with none.
+  - Expected: 0, 3 with `WHOLE SUITE OWED`, 0, 3; the full verification runs once, after QA and before the documentation; `OK`, a fix cycle, and a stop at `verification`.
+  - Must not: owe it without `--end`; add a gatekeeper call to a run with no partial; differ between engines.
+  - Check: `.claude/bin/test_cycle_zzzg.py`; `test_pipeline.py`; `node .claude/bin/test_workflow.mjs`
+  - WP: WP-01
+
 ### Work packages
 
 #### WP-01 · The reuse
-- Wave: 1. Files: section 4. ACs: AC-013 to AC-016.
+- Wave: 1. Files: section 4. ACs: AC-013 to AC-016, AC-018.
 - Patterns to mirror: `.claude/bin/command_log.py:201-209`, and `agent_suite` as main 00b86b4 has it in `stage.py`.
 - Gotchas:
   - `command_log` imports `reuse` inside its functions, and `reuse` reads `command_log.STATE` and `CACHE_DIR` when called: the tests replace them;
@@ -174,7 +196,7 @@ The repository's own. When in doubt, the whole command runs.
   - `_run_once` has a variable `kept` in its security branch;
   - the docstring of `command_log.reset` says that no result outlives its run;
   - `tree_key` is a double in `test_cycle_zzj.py`: `note_green` then keeps nothing, which is right.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzzg.py -k SuiteTests -k BuildTests -k BaselineTests`. AC-013 to AC-015 are in the first two, AC-016 and the baseline of AC-015 in `BaselineTests`, and AC-017 `ReleaseTests`.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzzg.py -k SuiteTests -k EngineTests -k BuildTests -k BaselineTests`. AC-013 to AC-015 are in the first two, AC-016 and the baseline of AC-015 in `BaselineTests`, and AC-017 `ReleaseTests`.
 
 #### WP-02 · Texts and release
 - Wave: 1. Files: section 4. ACs: AC-017. It uses no code of WP-01; the budget is measured last, with both in place.
@@ -199,8 +221,9 @@ The repository's own. When in doubt, the whole command runs.
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
      "files": [".claude/bin/reuse.py", ".claude/bin/command_log.py", ".claude/bin/stage.py", ".claude/bin/agentic.py",
-               ".claude/bin/installer.py"],
-     "acs": ["AC-013", "AC-014", "AC-015", "AC-016"],
+               ".claude/bin/installer.py", ".claude/bin/pipeline_repair.py", ".claude/workflows/agentic-implement.js",
+               ".claude/bin/conformance.json", ".claude/bin/test_workflow.mjs", ".claude/bin/test_cycle_zzi.py", ".claude/bin/test_qa_recheck.py"],
+     "acs": ["AC-013", "AC-014", "AC-015", "AC-016", "AC-018"],
      "mirror": [".claude/bin/command_log.py:201-209"]},
     {"id": "WP-02", "wave": 1, "depends_on": [],
      "files": [".claude/agents/qa.md", ".claude/commands/implement.md", "docs/how-it-works.md", ".claude/bin/upgrade_notes.py",
@@ -222,6 +245,7 @@ The acceptance file first, red: a temporary repository (`test_agentic.Repo`) who
 | Only files with the name of a test | The whole test zone | The user's choice: a changed fixture may break tests that would not run again. |
 | Never for a verification | There too | The user's choice: a run may not end `OK` on tests it did not run. |
 | A partial that is not green runs the whole | Reporting the partial's failure | A `{files}` command may fail because it does not collect that file; the whole answers for sure, at today's cost. |
+| A whole verification at the end of the run | Leaving it to the next run or CI | A run could end `OK` with the whole suite red. It costs one whole run, so what is spared is each `suite` of QA but one. |
 | One plan for the two commands, all or nothing | Each command by itself | A red QA test could be left to a command that does not take it, and `suite` would give 0. |
 | At most 10 changed files | No limit | Each one starts the runner again. The number is not measured. |
 | 24 hours | No limit | What git does not see (a dependency, a service) changes with time. |
@@ -233,7 +257,7 @@ The acceptance file first, red: a temporary repository (`test_agentic.Repo`) who
 - A baseline that is green only because the earlier one was blames the packages for what the environment broke since. The first verification runs for real, so it is seen, and never hidden.
 - A changed acceptance test runs only with the acceptance command. When the whole `tests` command takes that file too, with another configuration, a failure there is not seen by `suite`.
 - A project whose commands read `architecture.md` or its archive may get a baseline that they would change.
-- **A partial `suite` does not see a test that depends on which test files there are**: one that lists the folder, or counts names. When QA passes and no full verification is owed, nothing runs the whole after it, so such a failure shows up in the next run or in CI. A whole run at the end would cost what the partial spares. What the user asked holds for the flow's verifications: they never take a partial.
+- **The saving of #379 is one whole run for each `suite` of QA, less the one at the end.** With a single `suite`, nothing is spared, but the time moves from QA to the flow.
 - Python and JavaScript runners may load every file in one process too. They are taken because a file uses another one by its name, which is searched.
 - A test file that changes the process (a global it sets) may break others that do not run again: the order of tests in one process is not checked.
 - QA's red tests that show a defect make the partial fail, so the whole suite runs, as today.

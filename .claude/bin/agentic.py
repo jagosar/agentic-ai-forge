@@ -344,7 +344,7 @@ def cmd_open_stage(args):
 
 def cmd_close_stage(args):
     if not args:
-        die("Usage: close-stage N|acceptance|review|qa ID=state[@N]... [--expect red|green] [--fix]")
+        die("Usage: close-stage N|acceptance|review|qa ID=state[@N]... [--expect red|green] [--fix] [--end]")
     close_stage(require_valid(), stage_label(args[0]), args[1:])
 
 

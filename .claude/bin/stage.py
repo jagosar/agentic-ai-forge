@@ -556,8 +556,9 @@ def note_build(manifest, label, ok, new_run):
         build_output.run_started()
 
 def close_stage(manifest, label, items):
-    """close-stage L ID=state[@N]... [--expect red|green] [--fix] [--amended]: ownership, states, acceptance and fix
-    cycles. --amended (design 0091): wave 0 of a relaunch for amended criteria; the run keeps no acceptance files."""
+    """close-stage L ID=state[@N]... [--expect red|green] [--fix] [--amended] [--end]: ownership, states, acceptance and
+    fix cycles. --amended (design 0091): wave 0 of a relaunch for amended criteria; the run keeps no acceptance files.
+    --end (0123): QA's last close, which ends with 3 too when a partial suite still owes a whole one."""
     expect = None
     if "--expect" in items:
         i = items.index("--expect")
@@ -565,10 +566,9 @@ def close_stage(manifest, label, items):
         if expect not in ("red", "green"):
             die("close-stage: --expect necesita red o green")
         items = items[:i] + items[i + 2:]
-    fix, amended = "--fix" in items, "--amended" in items
-    items = [x for x in items if x not in ("--fix", "--amended")]
-    known = entities(manifest)
-    marks, numbers = [], {}
+    fix, amended, end = (flag in items for flag in ("--fix", "--amended", "--end"))
+    items = [x for x in items if x not in ("--fix", "--amended", "--end")]
+    known, marks, numbers = entities(manifest), [], {}
     for item in items:
         jid, _, state = item.partition("=")
         state, at, n = state.partition("@")
@@ -577,8 +577,7 @@ def close_stage(manifest, label, items):
             die(f"close-stage: invalid entry '{item}' (a manifest ID and a state in {', '.join(LEDGER_STATES)},"
                 " and @N with --fix only)")
         marks.append((jid, state))
-        if at:
-            numbers[jid] = int(n)
+        numbers.update({jid: int(n)} if at else {})
     ledger = ledger_read()
     # The engine's attempt number (@N) names the diff it will read; without it, the ledger counts as before.
     attempts = [(jid, numbers.get(jid) or ledger.get(jid, {}).get("fix_count", 0) + 1) for jid, _ in marks]
@@ -613,8 +612,9 @@ def close_stage(manifest, label, items):
         if line:  # the stop gate's denials, for the engines' run record; what was not done, for the report (0122)
             print(f"{name}: {line}")
     ledger_stage(label, "OK" if ok else "REVIEW")
+    owed = ok and end and sibling("reuse").whole_owed(manifest)
     print("RESULT:", "OK" if ok else "REVIEW")
-    sys.exit(0 if ok else 3)
+    sys.exit(0 if ok and not owed else 3)
 
 def gate_line(marks):
     """The stop gate's denials of the closed stage: every package marked (0 included), then each zone ("AT", "QA")
