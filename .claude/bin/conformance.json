@@ -13476,6 +13476,181 @@
       ]
     },
     {
+      "name": "scoped until final: red tests: with no report nobody can tell what else fails",
+      "plan": {
+        "scoped_until_final": true,
+        "verify_scoped": true
+      },
+      "qa": [
+        {
+          "status": "FAIL",
+          "plan": [],
+          "defects": [
+            {
+              "id": "D1",
+              "tier": "floor",
+              "severity": "high",
+              "wp": "WP-02",
+              "kind": "implementation",
+              "section": "6",
+              "repro": "x"
+            },
+            {
+              "id": "D2",
+              "tier": "finish",
+              "severity": "low",
+              "wp": "WP-01",
+              "kind": "design",
+              "section": "6",
+              "repro": "x"
+            }
+          ],
+          "gaps": [],
+          "red_tests": [
+            {
+              "test": "qa/test_d2.py::test_d2",
+              "defect": "D2"
+            }
+          ]
+        },
+        {
+          "status": "PASS",
+          "plan": [],
+          "defects": [
+            {
+              "id": "D2",
+              "tier": "finish",
+              "severity": "low",
+              "wp": "WP-01",
+              "kind": "design",
+              "section": "6",
+              "repro": "x"
+            }
+          ],
+          "gaps": [],
+          "red_tests": [
+            {
+              "test": "qa/test_d2.py::test_d2",
+              "defect": "D2"
+            }
+          ]
+        }
+      ],
+      "verify": [
+        null,
+        null,
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {
+              "WP-01": {
+                "phases": [
+                  "tests"
+                ],
+                "files": [
+                  "src/a.py"
+                ],
+                "acs": []
+              }
+            },
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "fails",
+                "failing_lines": [
+                  "= FAILURES =",
+                  "FAILED qa/test_d2.py::test_d2",
+                  "src/a.py:3: AssertionError",
+                  "1 failed, 20 passed"
+                ]
+              },
+              {
+                "name": "acceptance",
+                "skipped": true,
+                "cut_after": "tests"
+              }
+            ]
+          }
+        }
+      ],
+      "gate_fail": [
+        {
+          "prefix": "verify --rest",
+          "exit_code": 0,
+          "output": {
+            "ok": true,
+            "phases": [
+              {
+                "name": "acceptance",
+                "status": "ok"
+              }
+            ],
+            "note": "; the phases after tests pass"
+          }
+        }
+      ]
+    },
+    {
+      "name": "red tests: a minor defect takes no attempt from a serious one",
+      "plan": {
+        "max_fix_cycles": 1
+      },
+      "qa": [
+        {
+          "status": "PASS",
+          "plan": [],
+          "defects": [
+            {
+              "id": "D2",
+              "tier": "finish",
+              "severity": "low",
+              "wp": "WP-02",
+              "kind": "implementation",
+              "section": "6",
+              "repro": "x"
+            }
+          ],
+          "gaps": [],
+          "red_tests": [
+            {
+              "test": "qa/test_d2.py::test_d2",
+              "defect": "D2"
+            }
+          ]
+        },
+        {
+          "status": "FAIL",
+          "plan": [],
+          "defects": [
+            {
+              "id": "D9",
+              "tier": "floor",
+              "severity": "high",
+              "wp": "WP-02",
+              "kind": "implementation",
+              "section": "6",
+              "repro": "x"
+            }
+          ],
+          "gaps": [],
+          "red_tests": []
+        },
+        {
+          "status": "PASS",
+          "plan": [],
+          "defects": [],
+          "gaps": [],
+          "red_tests": []
+        }
+      ]
+    },
+    {
       "name": "scoped until final: red tests: the whole verification fails on a package too",
       "plan": {
         "scoped_until_final": true,
@@ -13566,7 +13741,8 @@
                 "failing_lines": [
                   "FAILED qa/test_d2.py::test_d2",
                   "FAILED tests/test_a.py"
-                ]
+                ],
+                "report": "read"
               },
               {
                 "name": "acceptance",

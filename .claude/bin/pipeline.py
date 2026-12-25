@@ -193,7 +193,7 @@ class Pipeline(RepairMixin):
         eligible = []
         self.list_stuck([d for d in defects if d["wp"] in self.stuck], self.limit_pending if keep else None)
         for d in (d for d in defects if d["wp"] not in self.stuck):
-            if self.fix_count.get(d["wp"], 0) < self.plan["max_fix_cycles"]:
+            if self.fix_count.get(d["wp"], 0) < self.fix_limit(d["wp"]):
                 eligible.append(d)
             elif not any(pending_key(p) == pending_key(d) for p in self.limit_pending):
                 self.limit_pending.append({"type": "fix limit reached", **d})
@@ -348,11 +348,10 @@ class Pipeline(RepairMixin):
                 else:
                     attempt = self.fix_count.get(wp, 0) + 1
                     retry = ""
-                    if attempt > 1:
-                        history = self.fix_history.get(wp, [])
-                        previous = history[-2] if len(history) >= 2 else None
-                        retry = render(self.prompts["fix_retry"], attempt=attempt, max=plan["max_fix_cycles"],
-                                       previous=compact(previous),
+                    previous = (self.fix_history.get(wp) or [])[-2:-1]
+                    if attempt > 1 and not (previous and self.only_minor(previous[0])):
+                        retry = render(self.prompts["fix_retry"], attempt=attempt, max=self.fix_limit(wp),
+                                       previous=compact(previous[0] if previous else None),
                                        diff=f".claude/state/runs/{wp}.fix-{attempt - 1}.diff")
                     prompt = render(self.prompts["fix"], wp=wp, brief=brief(wp), defects=compact(defects_by_wp[wp]),
                                     retry=retry)
@@ -380,7 +379,7 @@ class Pipeline(RepairMixin):
         """The last allowed fix attempt (2 or later) runs on the escalation model, fresh; any other continues the
         package's session. The prompt is the same either way."""
         attempt, model = self.fix_count.get(wp, 0) + 1, self.plan.get("escalation_model")
-        if attempt >= 2 and attempt == self.plan["max_fix_cycles"] and model:
+        if attempt >= 2 and attempt == self.fix_limit(wp) and model:
             return {"model": model}
         return {"resume": True}
 
@@ -495,7 +494,7 @@ class Pipeline(RepairMixin):
         self.flaky_pending.append({"type": "flaky test", "severity": "medium", "tier": "floor", "wp": wp,
                                    "problem": FLAKY_PROBLEM, "tests": blocker.get("missing"),
                                    "evidence": blocker.get("options")})
-        self.fix_count[wp] = self.plan["max_fix_cycles"]
+        self.fix_count[wp] = self.fix_limit(wp)
 
     # ---------- the budget, in model agent calls ----------
     def budget_at_start(self):

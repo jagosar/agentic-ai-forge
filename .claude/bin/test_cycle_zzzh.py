@@ -48,6 +48,8 @@ class WaveTests(unittest.TestCase):
         s = handed("the owner of an earlier wave makes it")
         self.assertEqual((s["result"], s["fix_cycles"], fixes(s)), ("OK", 1, ["implementer:WP-01 (fix)"]), s["detail"])
         self.assertIn(ASKED, s["prompts"]["implementer:WP-01 (fix)#1"])
+        self.assertNotIn('blocker.in "package"', s["prompts"]["implementer:WP-01 (fix)#1"])
+        self.assertIn('blocker.in "package"', s["prompts"]["implementer:WP-03#1"])
         i = s["gates"].index("open-stage 2 --only WP-03")
         self.assertEqual(s["gates"][i - 2:i + 2], ["open-stage 1", "close-stage 1 WP-01=done@1 --fix",
                                                    "open-stage 2 --only WP-03", "close-stage 2 WP-03=done"])
@@ -189,6 +191,11 @@ class RedTests(unittest.TestCase):
         s = red("a package that could not fix a minor defect still fixes a serious one")
         self.assertEqual((s["result"], fixes(s), s["blocked_fixes"]), ("OK", [FIXED] * 2, []), s["detail"])
 
+    def test_ac_015_it_takes_no_attempt_from_a_serious_one(self):
+        s = red("a minor defect takes no attempt from a serious one")
+        self.assertEqual((s["result"], fixes(s)), ("OK", [FIXED] * 2), s["detail"])
+        self.assertNotIn("This is attempt", s["prompts"]["implementer:WP-02 (fix)#2"])
+
     def test_ac_015_the_others_get_no_fix(self):
         for name in ("a design defect gets no fix", "a minor defect with no red test gets no fix",
                      "a minor defect of no package gets no fix", "a minor defect does not break the budget"):
@@ -210,6 +217,12 @@ class RedTests(unittest.TestCase):
         self.assertEqual([k["line"] for k in s["qa_known_failures"]], ["FAILED qa/test_d2.py::test_d2"])
         self.assertNotIn("no full verification", s["detail"] or "")
         self.assertIn("acceptance passes", s["detail"])
+
+    def test_ac_016_with_no_report_it_ends_and_says_so(self):
+        s = red("with no report nobody can tell what else fails", UNTIL)
+        self.assertEqual((s["result"], s["failed_stage"], fixes(s)), ("REVIEW", None, [FIXED]))
+        self.assertEqual(s["agents"].count("qa:qa (test repair)"), 0)
+        self.assertIn("no full verification", s["detail"])
 
     def test_ac_016_what_they_cut_is_looked_at_too(self):
         for name, whole in (("what they cut fails too", False), ("what they cut passes", True),

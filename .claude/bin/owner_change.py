@@ -43,6 +43,13 @@ def only_red_tests(impl, qa, pending, blocking):
         and any(p["type"] == "red test" for p in pending) and all(p["type"] == "red test" for p in held)
 
 
+def explains(triage, verification):
+    """Whether QA's red tests are what a full verification fails on: they are all of it, or one is there and no red
+    phase has a report, so the lines of its output (a count, a trace) cannot tell what else fails."""
+    red = [p for p in verification.get("phases") or [] if p.get("status") in ("regression", "fails")]
+    return triage["all_cleared"] or bool(triage["known"]) and not any(p.get("report") == "read" for p in red)
+
+
 def whole_but_red(verification, rest):
     """Whether a full verification that QA's red tests explain did look at everything, with the `rest` it cut: nothing
     ran out of time, was lost or fails there (a failure there is not triaged), and it was not the build that failed,
@@ -115,7 +122,7 @@ class OwnerMixin:
             return None
         defects = self.owner_defects(wave, wps)
         takes = wps == open_ and {wp for wp, _ in defects} == set(wps) and all(
-            d["wp"] not in self.stuck and self.fix_count.get(d["wp"], 0) < self.plan["max_fix_cycles"]
+            d["wp"] not in self.stuck and self.fix_count.get(d["wp"], 0) < self.fix_limit(d["wp"])
             for _, d in defects)
         if wave in self.handed_waves or not takes:
             return {"stopped": self.stop(where, WAVE_STOPPED + self.asked(wave, wps))}
@@ -154,7 +161,7 @@ class OwnerMixin:
         red = {t.get("defect") for t in qa.get("red_tests") or [] if isinstance(t, dict)}
         found = [{"source": "qa", **d} for d in qa["defects"] if d["kind"] == "implementation"
                  and not blocks(d, self.blocking) and d["id"] in red and d["wp"] in self.plan["wave_of"]
-                 and d["wp"] not in self.stuck and self.fix_count.get(d["wp"], 0) < self.plan["max_fix_cycles"]
+                 and d["wp"] not in self.stuck and self.fix_count.get(d["wp"], 0) < self.fix_limit(d["wp"])
                  and red_key(d) not in self.red_tried]
         most = self.plan.get("max_agent_calls")
         if not found or most is not None and self.cycle_cost([*taken, *found]) > most - self.run["agent_calls"]:
@@ -162,10 +169,17 @@ class OwnerMixin:
         self.red_tried.update({red_key(d): None for d in found})
         return found
 
+    def only_minor(self, defects):
+        return all(red_key(d) in self.red_tried and not blocks(d, self.blocking) for d in defects)
+
+    def fix_limit(self, wp):
+        """The fix attempts of a package: a cycle that gave it only minor defects takes none from the others."""
+        return self.plan["max_fix_cycles"] + sum(map(self.only_minor, self.fix_history.get(wp, [])))
+
     def minor_blocked(self, defects, why):
         """Whether a package that cannot fix what it got only had minor defects with a red test: then their reason is
         kept for `red_left`, and the package still takes a fix of something else."""
-        if any(red_key(d) not in self.red_tried or blocks(d, self.blocking) for d in defects):
+        if not self.only_minor(defects):
             return False
         self.red_tried.update({red_key(d): why for d in defects})
         return True
