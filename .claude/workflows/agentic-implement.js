@@ -520,9 +520,8 @@ const untestedItems = (wp, rep) =>
 // Close-stage marks: DONE and DONE_WITH_CONCERNS are done, no report is error, anything else is a blocker.
 const DONE_STATUSES = new Set(['DONE', 'DONE_WITH_CONCERNS'])
 // In a fix wave (counts given) each mark carries the attempt in this run, @N: it names the diff the next attempt reads.
-const waveStates = (wpIds, reports, counts, handed) => wpIds.map((wp, i) => `${wp}=${!reports[i] ? 'error'
-  : DONE_STATUSES.has(reports[i].status) || handed[wp] || (counts && isFlaky(reports[i])) ? 'done' : 'blocker'}${counts
-  ? `@${(counts[wp] || 0) + 1}` : ''}`)
+const waveStates = (wpIds, reps, counts, handed) => wpIds.map((wp, i) => `${wp}=${handed[wp] || isDone(reps[i]) ||
+  (counts && isFlaky(reps[i])) ? 'done' : reps[i] ? 'blocker' : 'error'}${counts ? `@${(counts[wp] || 0) + 1}` : ''}`)
 // pipeline_parts.handed_over (0099, #332): a BLOCKED part whose sibling part is with another package does not stop.
 const isDone = rep => DONE_STATUSES.has((rep || {}).status)
 let notDone = new Set()  // the packages of this fix cycle whose report was not DONE
@@ -591,10 +590,10 @@ const noteSecurity = () => {
 }
 const noteStuck = (byWp, wpIds, reports, closed) => wpIds.forEach((wp, i) => {
   const rep = reports[i] || {}, blocker = rep.blocker && typeof rep.blocker === 'object' ? rep.blocker : {}
+  if (!isDone(rep) && !closed[wp] && onlyMinor(byWp[wp])) return byWp[wp].forEach(d => redTried.set(redKey(d),
+    str(blocker.missing).trim() || `its fix gave ${rep.status || 'no report'}`)), (closed[wp] = [])  // minor_blocked
   if (rep.status !== 'BLOCKED' || closed[wp] || ['acceptance', 'flaky'].includes(blocker.in) ||
     !str(blocker.missing).trim()) return
-  if (onlyMinor(byWp[wp]))  // OwnerMixin.minor_blocked: not stuck
-    return byWp[wp].forEach(d => redTried.set(redKey(d), blocker.missing)), (closed[wp] = [])
   const asked = byWp[wp].map(d => d.fix === SECURITY_FIX), all = asked.every(Boolean)  // pipeline_parts.about_security
   const own = asked.some(Boolean) && (all || /^\W*security\s*:/i.test(blocker.missing))
   if (own) securityWhy[wp] = [blocker.missing, securityBy(run.verification)[wp] || []]
@@ -1041,7 +1040,7 @@ const redMinor = (qa, taken) => {  // OwnerMixin.red_minor (0124, #378): it does
   const red = (Array.isArray(qa.red_tests) ? qa.red_tests : []).map(t => t && t.defect)
   const found = qa.defects.filter(d => d.kind === 'implementation' && !blocks(d) && red.includes(d.id) && isWp(d.wp) &&
     !(d.wp in stuck) && (fixCount[d.wp] || 0) < fixLimit(d.wp) && !redTried.has(redKey(d)))
-  if (!found.length || !affords(cycleCost([...taken, ...found]))) return []
+  if (!found.length || !hasReport('tests') || !affords(cycleCost([...taken, ...found]))) return []
   return found.map(d => (redTried.set(redKey(d), null), { source: 'qa', ...d }))
 }
 async function fixCycle(defects, opened) {
@@ -1560,12 +1559,13 @@ const NOT_VERIFIED_WHOLE = 'no full verification has passed on the final files: 
 const onlyRedTests = (open, qa) => qa.status !== 'BLOCKER' && !open.some(d => blocks(d)) &&  // 0124, #378
   run.pending.some(p => p.type === 'red test') && run.pending.every(p => p.type === 'red test' || !blocks(p))
 const isRed = p => ['regression', 'fails'].includes(p.status)
+const hasReport = name => ((run.verification || {}).phases || []).some(p => p.name === name && p.report === 'read')
 const wholeButRed = () => {  // owner_change.whole_but_red: that verification, with what it cut, looked at everything
   const rest = run.verification_rest, lost = p => p.timed_out || p.cut_after === 'build' || (!rest && p.cut_after)
   return !(run.verification.phases || []).some(lost) && !(rest || []).some(p => p.timed_out || isRed(p))
 }
-const explains = t => t.all_cleared || (t.known.length > 0 && !(run.verification.phases || [])
-  .some(p => isRed(p) && p.report === 'read'))  // owner_change.explains: no report cannot tell
+const explains = (t, { blocking = [] } = run.verification || {}) => blocking.length > 0 &&  // owner_change.explains
+  blocking.every(b => t.cleared.includes(b) || (t.known.some(k => k.phase === b) && !hasReport(b)))
 const SUITE_OWED = 'WHOLE SUITE OWED'  // close-stage --end, closed: QA ran only the tests that changed (0123)
 const endRun = async (open, qa, closeQa) => {
   let docs = outcome(open, qa), rest = ''

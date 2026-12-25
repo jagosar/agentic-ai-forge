@@ -43,11 +43,17 @@ def only_red_tests(impl, qa, pending, blocking):
         and any(p["type"] == "red test" for p in pending) and all(p["type"] == "red test" for p in held)
 
 
+def has_report(verification, name):
+    """Whether that phase was read from its report, so each of its lines is a test."""
+    return any(p.get("name") == name and p.get("report") == "read" for p in (verification or {}).get("phases") or [])
+
+
 def explains(triage, verification):
-    """Whether QA's red tests are what a full verification fails on: they are all of it, or one is there and no red
-    phase has a report, so the lines of its output (a count, a trace) cannot tell what else fails."""
-    red = [p for p in verification.get("phases") or [] if p.get("status") in ("regression", "fails")]
-    return triage["all_cleared"] or bool(triage["known"]) and not any(p.get("report") == "read" for p in red)
+    """Whether QA's red tests are what a full verification fails on: each phase that blocks is cleared by them, or has
+    one of them and no report, so the lines of its output (a count, a trace) cannot tell what else fails in it."""
+    blocking, known = (verification or {}).get("blocking") or [], {k["phase"] for k in triage["known"]}
+    return bool(blocking) and all(b in triage["cleared"] or b in known and not has_report(verification, b)
+                                  for b in blocking)
 
 
 def whole_but_red(verification, rest):
@@ -157,14 +163,17 @@ class OwnerMixin:
 
     def red_minor(self, qa, taken):
         """QA's implementation defects that do not block and left a test red (issue 378): each goes to its package once
-        in a run, when the budget pays for the cycle with them."""
+        in a run, when the budget pays for the cycle with them and the tests have a report: without one, a test that
+        stays red could not be told from a new failure."""
         red = {t.get("defect") for t in qa.get("red_tests") or [] if isinstance(t, dict)}
         found = [{"source": "qa", **d} for d in qa["defects"] if d["kind"] == "implementation"
                  and not blocks(d, self.blocking) and d["id"] in red and d["wp"] in self.plan["wave_of"]
                  and d["wp"] not in self.stuck and self.fix_count.get(d["wp"], 0) < self.fix_limit(d["wp"])
                  and red_key(d) not in self.red_tried]
         most = self.plan.get("max_agent_calls")
-        if not found or most is not None and self.cycle_cost([*taken, *found]) > most - self.run["agent_calls"]:
+        if not found or not has_report(self.run["verification"], "tests"):
+            return []
+        if most is not None and self.cycle_cost([*taken, *found]) > most - self.run["agent_calls"]:
             return []
         self.red_tried.update({red_key(d): None for d in found})
         return found
@@ -176,13 +185,19 @@ class OwnerMixin:
         """The fix attempts of a package: a cycle that gave it only minor defects takes none from the others."""
         return self.plan["max_fix_cycles"] + sum(map(self.only_minor, self.fix_history.get(wp, [])))
 
-    def minor_blocked(self, defects, why):
-        """Whether a package that cannot fix what it got only had minor defects with a red test: then their reason is
-        kept for `red_left`, and the package still takes a fix of something else."""
-        if not self.only_minor(defects):
-            return False
-        self.red_tried.update({red_key(d): why for d in defects})
-        return True
+    def minor_blocked(self, by_wp, wp_ids, reports, closed):
+        """The packages that only had minor defects with a red test and did not fix them: none stops the run nor is
+        stuck, and what each one said is kept for `red_left`."""
+        found = [wp for wp, rep in zip(wp_ids, reports) if not is_done(rep) and wp not in closed
+                 and self.only_minor(by_wp[wp])]
+        for wp, rep in zip(wp_ids, reports):
+            if wp in found:
+                blocker = (rep or {}).get("blocker")
+                missing = blocker.get("missing") if isinstance(blocker, dict) else None
+                why = missing if isinstance(missing, str) and missing.strip() else \
+                    f"its fix gave {(rep or {}).get('status') or 'no report'}"
+                self.red_tried.update({red_key(d): why for d in by_wp[wp]})
+        return found
 
     def red_left(self, qa):
         """The minor defects that QA still reports and whose package said why it cannot fix them, for a person."""

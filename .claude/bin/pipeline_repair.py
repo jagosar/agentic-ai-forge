@@ -411,8 +411,8 @@ class RepairMixin(OwnerMixin):
     def note_stuck(self, by_wp, wp_ids, reports, closed):
         """Design 0115 (issue 355): the packages of this fix wave that cannot fix what they got. They are not launched
         again, a person gets their findings with the reason, and the run goes on. Returns their ids."""
-        found = stuck_fixes(wp_ids, reports, closed)
-        stuck = {wp: why for wp, why in found.items() if not self.minor_blocked(by_wp[wp], why)}
+        minor = self.minor_blocked(by_wp, wp_ids, reports, closed)
+        stuck = stuck_fixes(wp_ids, reports, [*closed, *minor])
         by = ((self.run["verification"] or {}).get("security") or {}).get("by") or {}
         for wp, why in stuck.items():  # design 0118: one that is only on the security finding leaves the rest open
             security = about_security(by_wp[wp], why)
@@ -423,7 +423,7 @@ class RepairMixin(OwnerMixin):
         self.list_stuck([d for wp in stuck if wp in self.stuck for d in by_wp[wp]])
         if stuck:
             self.note_security()
-        return list(found)
+        return [*stuck, *minor]
 
     def outcome(self, impl, qa):
         """Sets the run's result from what is left, and says whether the docs stage runs."""

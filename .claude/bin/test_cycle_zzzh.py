@@ -16,6 +16,7 @@ sys.path.insert(0, str(BIN))
 import core  # noqa: E402
 import installer  # noqa: E402
 import owner_change  # noqa: E402
+import pipeline_parts  # noqa: E402
 import run_history  # noqa: E402
 import stop_reasons  # noqa: E402
 import upgrade_notes  # noqa: E402
@@ -196,8 +197,16 @@ class RedTests(unittest.TestCase):
         self.assertEqual((s["result"], fixes(s)), ("OK", [FIXED] * 2), s["detail"])
         self.assertNotIn("This is attempt", s["prompts"]["implementer:WP-02 (fix)#2"])
 
+    def test_ac_015_a_fix_that_fails_does_not_stop_the_run(self):
+        s = red("a package whose fix of a minor defect lacks context does not stop the run")
+        self.assertEqual((s["result"], s["failed_stage"], fixes(s)), ("REVIEW", None, [FIXED]), s["detail"])
+        self.assertEqual([b[2] for b in s["blocked_fixes"]], ["its fix gave NEEDS_CONTEXT"])
+        self.assertEqual(pipeline_parts.wave_states(["WP-01", "WP-02"], [None, None], {}, ["WP-01"]),
+                         ["WP-01=done@1", "WP-02=error@1"])
+
     def test_ac_015_the_others_get_no_fix(self):
         for name in ("a design defect gets no fix", "a minor defect with no red test gets no fix",
+                     "a minor defect with no report of the tests gets no fix",
                      "a minor defect of no package gets no fix", "a minor defect does not break the budget"):
             with self.subTest(name):
                 s = red(name)
@@ -223,6 +232,12 @@ class RedTests(unittest.TestCase):
         self.assertEqual((s["result"], s["failed_stage"], fixes(s)), ("REVIEW", None, [FIXED]))
         self.assertEqual(s["agents"].count("qa:qa (test repair)"), 0)
         self.assertIn("no full verification", s["detail"])
+
+    def test_ac_016_another_phase_or_no_answer(self):
+        s = red("another phase that fails goes to its package", UNTIL)
+        self.assertEqual(fixes(s), ["implementer:WP-01 (fix)", FIXED])
+        s = red("a whole verification that gives no answer stops the run", UNTIL)
+        self.assertEqual((s["result"], s["failed_stage"]), ("REVIEW", "verification"))
 
     def test_ac_016_what_they_cut_is_looked_at_too(self):
         for name, whole in (("what they cut fails too", False), ("what they cut passes", True),

@@ -57,7 +57,7 @@ The sizes are those of main 99d562a, and so is what each row says; the lines are
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| A wave blocked by the acceptance tests | `.claude/bin/pipeline_repair.py:171-180`, `.claude/bin/pipeline_repair.py:182-199`, `.claude/bin/owner_change.py:69-87` | repaired once per wave, then the wave reopens with `--only` and only the blocked packages run again; with others not done it stops | read |
+| A wave blocked by the acceptance tests | `.claude/bin/pipeline_repair.py:171-180`, `.claude/bin/pipeline_repair.py:182-199`, `.claude/bin/owner_change.py:75-93` | repaired once per wave, then the wave reopens with `--only` and only the blocked packages run again; with others not done it stops | read |
 | The waves | `.claude/bin/pipeline.py:405-449` | a red close of an implementation wave asks for a repair, else the run stops; `pipeline.py` is at 799 lines | read |
 | The check between waves and its fixes | `.claude/bin/pipeline_repair.py:248-275`, `.claude/bin/pipeline_repair.py:672-684` | `checking` makes the check of that wave the verification of a fix cycle | read |
 | A fix cycle | `.claude/bin/pipeline.py:451-474`, `.claude/bin/pipeline.py:192-200` | defects by package, in wave order; the budget is asked first; a package has `max_fix_cycles` | read |
@@ -86,7 +86,7 @@ def finished_owners(wp, wave, reports, plan, before=()):
 def whole_but_red(verification, rest):
     """Whether a full verification that QA's red tests explain looked at everything, with the `rest` it cut."""
 def explains(triage, verification):
-    """Whether QA's red tests are what a failed full verification fails on, as far as can be told."""
+    """Whether QA's red tests are what a failed full verification fails on, as far as can be told. False with no verification."""
 def only_red_tests(impl, qa, pending, blocking):
     """Whether nothing but tests QA left red keeps the run from OK."""
 class OwnerMixin:  # RepairMixin extends it. The first three give {"ok": True}, {"stopped": result} or None
@@ -95,7 +95,7 @@ class OwnerMixin:  # RepairMixin extends it. The first three give {"ok": True}, 
     def resume_wave(self, wave, blocked, others=()):  # the second half of repair_acceptance; never None
     def red_minor(self, qa, taken):  # [defects], those to fix beside `taken`
     def fix_limit(self, wp):  # max_fix_cycles, and one more for each cycle of minor defects only
-    def minor_blocked(self, defects, why):  # whether they were all such defects; keeps why
+    def minor_blocked(self, by_wp, wp_ids, reports, closed):  # [wp] of those; keeps what each said
     def red_left(self, qa):  # their `blocked fix` items
     def triaged(self):  # qa_triage of the last verification; records the known lines
 
@@ -121,9 +121,9 @@ It then:
 
 **The ledger and the build.** A fix of a sibling closes the wave of the package that still waits. So `close-stage N ... --fix` leaves the wave as `REVIEW` in the ledger while a package of it is a blocker, an error, stopped or out of time, since a relaunch starts where the ledger says; its answer does not change. And `wave_closed` says that the output may be built only when the builder is done, or the ledger has no entry for it.
 
-**Defects with a red test.** Beside the blocking ones, `judge` sends to a fix the defects of `red_minor`, each once in a run (by package and id), when the package is neither stuck nor at its limit and the budget pays for the cycle with them. One that stays red after it is left to a person, as today. A package that answers `BLOCKED` to nothing but such defects is not stuck (`minor_blocked`): it still takes a fix of something else, and its reason is a `blocked fix` in `pending` while QA reports the defect (`red_left`). A cycle that gave a package only such defects takes no attempt from the others (`fix_limit`), and is not told to the next one as a failed attempt. A defect is known by its package and id, which QA keeps between passes.
+**Defects with a red test.** Beside the blocking ones, `judge` sends to a fix the defects of `red_minor`, each once in a run (by package and id), when the package is neither stuck nor at its limit the budget pays for the cycle with them, and the last verification read its tests from a report. Without one, a test that stays red could not be told from a new failure, and the verification after the fix would stop the run: those projects stay as today. One that stays red after it is left to a person, as today. A package that got nothing but such defects and is not done, with a `BLOCKED`, another status or no report, does not stop the fix wave and is not stuck (`minor_blocked`): its mark is `done` (`wave_states`), it still takes a fix of something else, and what it said, or its status, is a `blocked fix` in `pending` while QA reports the defect (`red_left`). A cycle that gave a package only such defects takes no attempt from the others (`fix_limit`), and is not told to the next one as a failed attempt. A defect is known by its package and id, which QA keeps between passes.
 
-**The verification owed.** `end_run` also decides, with `--end` in QA's close, when only red tests keep the run from `OK`: QA is not `BLOCKER`, no open defect blocks, and every pending item that blocks is a `red test`. If the full verification fails and QA's red tests explain it (`explains`): `qa_triage` clears every phase, or it knows a line and no red phase has a report (`reports` in the manifest). Without one, the output also has counts and traces, which cannot tell what else fails; going back to the loop would ask QA and the packages about a test that is red on purpose. Then:
+**The verification owed.** `end_run` also decides, with `--end` in QA's close, when only red tests keep the run from `OK`: QA is not `BLOCKER`, no open defect blocks, and every pending item that blocks is a `red test`. If the full verification fails and QA's red tests explain it (`explains`): `qa_triage` clears each phase of `blocking`, or knows a line of it and the phase was not read from a report (`report` is not `read`). Without one, the output also has counts and traces, which cannot tell what else fails in that phase; going back to the loop would ask QA and the packages about a test that is red on purpose. Another phase that fails, `lint` or `security` for one, goes back to the loop. Then:
 - those lines go to `qa_known_failures`, and the verification is no longer owed;
 - `run_rest` runs what the red phase left out, and its note goes to the detail. The verification stays owed, and the detail says so, when it did not look at everything (`whole_but_red`): a phase ran out of time, the answer of `--rest` was lost, `qa_triage` did not clear everything, something in the rest fails, which is not triaged, or the phase that failed is `build`, since nothing runs after it. It does not run again;
 - the run ends `REVIEW`, by its red tests.
@@ -132,7 +132,7 @@ Any other failure goes back to the loop, as today.
 
 **Scenarios that change.** In five scenarios of `conformance.json` a red test hangs from an implementation defect that does not block, and they test something else: that defect becomes one of `design`, and their outcome is the same. They are `a QA test left red on purpose does not block the verification after a fix`, `a test QA leaves red keeps the run from OK`, `a scoped failure that QA's triage clears is confirmed by a full one`, `scoped until final: a scoped failure that QA's red tests explain still owes the full one` and `a security finding left behind beside a test QA left red opens the review`.
 
-**The size of the workflow.** It has no modules to split into, and grows by some 65 lines. The baseline of its lines goes from 1600 to 1670 (30 more are allowed), as designs 0091, 0094 and 0095 did. Its long lines do not grow. The user decided it.
+**The size of the workflow.** It has no modules to split into, and grows by 70 lines. The baseline of its lines goes from 1600 to 1670 (30 more are allowed), as designs 0091, 0094 and 0095 did. Its long lines do not grow. The user decided it.
 
 ## 7. Conventions
 The repository's own. Both engines do the same, and `conformance.json` holds them to it.
@@ -158,15 +158,15 @@ The repository's own. Both engines do the same, and `conformance.json` holds the
   - WP: WP-01
 
 - AC-015 · A minor defect with a red test goes to its package once
-  - Action: QA gives a `finish` implementation defect of WP-02 with a red test; then, after the fix, a report without it, and one with it still red; the package answers `BLOCKED` to it, and then gets a serious defect, with `max_fix_cycles` 1 too. The same with `design`, with no red test, and with no package.
+  - Action: QA gives a `finish` implementation defect of WP-02 with a red test; then, after the fix, a report without it, and one with it still red; the package answers `BLOCKED` to it, and then gets a serious defect, with `max_fix_cycles` 1 too. The same with `design`, with no red test, with no package, and with no report of the tests; and a package that asks for context.
   - Expected: a fix of WP-02 and `OK`; one fix and `REVIEW` with the `red test` item, and with its reason as a `blocked fix` when it gave one; the serious defect gets its fix. The others get no fix.
-  - Must not: launch it twice; stop the run for budget because of it.
+  - Must not: launch it twice; stop the run for budget because of it, or for a fix of it that fails.
   - Check: as AC-013
   - WP: WP-01
 
 - AC-016 · The whole verification runs with red tests
-  - Action: with `scoped_until_final`, a scoped verification left one owed and QA ends with a red test of a `design` defect; the full one passes, fails only on that test, runs out of time after it, or fails on something else too; with `--rest` failing, passing, or lost; with that test failing in `build`; and with no report, beside a count and a trace that names a package's file.
-  - Expected: one full verification after QA. `REVIEW` without `no full verification has passed on the final files` in the first two; the known line in `qa_known_failures` and `verify --rest` when a phase was cut, in the second; the text, and no second try, in the third; a fix cycle in the fourth. The text also when `--rest` is lost or fails, after `build`, and with no report, where no package and no QA is asked.
+  - Action: with `scoped_until_final`, a scoped verification left one owed and QA ends with a red test of a `design` defect; the full one passes, fails only on that test, runs out of time after it, or fails on something else too; with `--rest` failing, passing, or lost; with that test failing in `build`; and with no report, beside a count and a trace that names a package's file; the same with `lint` failing too; and with no answer.
+  - Expected: one full verification after QA. `REVIEW` without `no full verification has passed on the final files` in the first two; the known line in `qa_known_failures` and `verify --rest` when a phase was cut, in the second; the text, and no second try, in the third; a fix cycle in the fourth, whose tests have a report, and when `lint` fails too. With no answer, a stop at `verification`. The text also when `--rest` is lost or fails, after `build`, and with no report, where no package and no QA is asked.
   - Must not: end `OK`; loop; run it when another item keeps the run from `OK`.
   - Check: as AC-013
   - WP: WP-01
@@ -246,6 +246,7 @@ The acceptance file first, red: scenarios in `conformance.json`, which `test_pip
 - An agent that does not mark its blocker stops the run, as today: `why` in the feedback report will tell how often.
 - An agent that marks a defect of the plan costs a fix of the owner, which can answer `BLOCKED`.
 - The owner's change is not reviewed until the review of the whole run.
+- A serious fix that failed, then a cycle of minor defects, then another serious one: the last is not told of the first.
 - What `--rest` finds red at the end is told and not fixed, and so is what else fails beside a red test in a project with no report.
 - Rollback: revert the commit.
 
