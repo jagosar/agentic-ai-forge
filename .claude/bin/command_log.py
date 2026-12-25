@@ -156,6 +156,11 @@ def tree_key():
         files = stage.digest()
     except (subprocess.CalledProcessError, OSError):
         return None
+    return key_of(files)
+
+
+def key_of(files):
+    """tree_key's hash, of a {path: sha1}."""
     sha = hashlib.sha256()
     for path in sorted(files):
         sha.update(f"{path}\0{files[path]}\n".encode("utf-8"))
@@ -179,6 +184,10 @@ def _argv(cmd):
 def _entry(key, argv, tree):
     name = hashlib.sha256(json.dumps([key, argv, tree]).encode("utf-8")).hexdigest()
     return CACHE_DIR / f"{name}.json"
+
+
+def cache_off():
+    return os.environ.get("AGENTIC_NO_CACHE") == "1"
 
 
 def _stored(entry):
@@ -260,13 +269,19 @@ def run_logged(manifest, key, cmd, by, timeout=None, replay_failure=False):
         return _cut(NO_TIME_LEFT)
     argv = _argv(cmd)
     tree = tree_key()
-    cached = argv is not None and tree is not None and os.environ.get("AGENTIC_NO_CACHE") != "1"
+    cached = argv is not None and tree is not None and not cache_off()
     entry = _entry(key, argv, tree) if cached else None
     line = {"command": display(argv) if argv is not None else str(cmd), "tree": tree, "by": by}
     hit = _replayable(entry, replay_failure, _outputs_now(manifest)) if entry else None
     if hit is not None:
         _append({**line, "seconds": 0.0, "exit": hit["code"], "cached": True})
         return dict(hit, seconds=0.0, cached=True)
+    if by == "baseline" and entry and _stored(entry) is None:  # design 0123: only a baseline takes an earlier run's
+        import reuse
+        found = reuse.earlier_pass(manifest, key, argv)
+        if found:
+            _append({**line, "seconds": 0.0, "exit": 0, "cached": True, "earlier": found["earlier"]})
+            return found
 
     def run(seconds, last=None):
         return _run_once(manifest, key, cmd, seconds, entry, last, line)
@@ -342,15 +357,17 @@ def policy_refused(code, lines, reported):
 def _run_once(manifest, key, cmd, timeout, entry, last, line):
     """Runs the command, keeps its result (in `last` for the callers that wait, whatever the tree did meanwhile; in the
     cache when the tree stood still) and logs it."""
+    import reuse
     import security_scan
     import verification
     clear_report(manifest, key)
-    lines, start = [], time.time()
+    lines, start, argv = [], time.time(), _argv(cmd)
+    passed = reuse.pass_now(manifest, key)
     code, tail = verification.run_command(cmd, timeout=timeout, scan=lines)
     ended, seconds = time.time(), round(verification.last_seconds, 2)
     scan, report = verification.scan_lines(manifest, key, lines)
     result = {"code": code, "tail": tail, "lines": lines, "scan": scan, "report": report,
-              "names": ran_names(manifest, key)}
+              "names": ran_names(manifest, key), "ran": reuse.tests_ran(manifest, key, lines)}
     if policy_refused(code, lines, ran_any(manifest, key)):  # it blames nobody, as one that never started
         code = 126
         result.update(code=code, tail=[*tail, POLICY_REFUSED], scan=[])
@@ -364,6 +381,10 @@ def _run_once(manifest, key, cmd, timeout, entry, last, line):
         _store(last, dict(result, ended=ended))
     if entry and code not in NOT_STORED and "rebuilt" not in result and tree_key() == line["tree"]:  # its own tree
         _store(entry, result)
+        if code == 0:
+            reuse.note_green(manifest, key, argv, line["by"], line["tree"], dict(result, seconds=seconds))
+    if code:
+        reuse.forget_green(manifest, key, passed)
     before = {"passed_before": True} if line["by"] in VERIFIED_BY and _passed_key(line) in _passed_before() else {}
     _append({**line, "seconds": seconds, "exit": code, "cached": False, **before})
     return dict(result, seconds=seconds, cached=False)
@@ -419,12 +440,18 @@ def log_raw(argv, owner):
              "by": f"raw:{owner}"})
 
 
+def log_partial(argv, files):
+    """A whole command that a green of this run and its changed test files stood for (design 0123)."""
+    _append({"command": display(argv), "tree": tree_key(), "seconds": 0.0, "exit": 0, "cached": True, "by": SHARED_BY,
+             "partial": files})
+
+
 def log_step(step, seconds):
     _append({"step": step, "seconds": round(seconds, 2)})
 
 
 def reset():
-    """A run starts with no log and no cache: a result never outlives the run that produced it."""
+    """A run starts with no log and no cache. Of an earlier run only its greens are left, for a baseline (reuse)."""
     _keep_passed()
     try:
         COMMAND_LOG.unlink(missing_ok=True)
@@ -555,6 +582,12 @@ def timings():
     if shared:
         waited = round(sum(x["waited"] for x in shared if isinstance(x.get("waited"), (int, float))), 1)
         result["shared"] = {"runs": len(shared), "waited": waited}
+    partial = [x["partial"] for x in lines if isinstance(x.get("partial"), int)]
+    if partial:
+        result["partial"] = {"runs": len(partial), "files": sum(partial)}
+    earlier = [x["earlier"] for x in lines if isinstance(x.get("earlier"), (int, float))]
+    if earlier:
+        result["earlier"] = {"runs": len(earlier), "seconds": round(sum(earlier), 2)}
     if PASSED_BEFORE.exists():
         again = [x for x in lines if x.get("passed_before")]
         result["passed_before"] = {

@@ -151,7 +151,7 @@ from security_scan import blind_warnings  # noqa: E402
 from wave_commands import plan_findings  # noqa: E402
 from scoping import until_final_warnings  # noqa: E402
 from stage import (  # noqa: E402
-    STAGE_LABELS, agent_acceptance, agent_suite, check_stage, close_stage, open_stage, snapshot, stage_label
+    STAGE_LABELS, agent_acceptance, check_stage, close_stage, open_stage, snapshot, stage_label
 )
 from installer import (  # noqa: E402
     RESULT_FILE, flow_history, flow_history_check, flow_version, install, merge_settings, sync_permissions, update,
@@ -720,7 +720,7 @@ def cmd_acceptance(args):
 def cmd_suite(args):
     if args:
         die("Uso: suite")
-    return agent_suite(require_valid())
+    return sibling("reuse").agent_suite(require_valid())
 
 
 def stage_arg(cmd, args):

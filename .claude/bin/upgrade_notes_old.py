@@ -1,4 +1,4 @@
-"""The release notes of the versions up to 2.14.0 (design 0105: moved out of upgrade_notes.py, which had reached
+"""The release notes of the versions up to 2.15.0 (design 0105: moved out of upgrade_notes.py, which had reached
 its limit of lines). upgrade_notes joins them to NOTES."""
 
 OLD = {
@@ -175,5 +175,23 @@ OLD = {
         "max_agent_calls in .claude/agentic.json (default none) caps the model agent calls of a run: it is checked "
         "before the run and before each fix cycle, with the review and QA after it reserved; the run records "
         "agent_calls. The reviewers and the implementer gain a few lines (re-review, resumed attempts).",
+    ],
+    "2.15.0": [
+        "reports in the manifest (optional) names the JUnit or NUnit 2/3 XML report a verify phase or the "
+        "acceptance command writes, e.g. {\"tests\": \"test-results.xml\"}. Verification, the baseline and the "
+        "stop gate then read the failing tests by name: a failure is blamed only on the package that owns it. The "
+        "flow deletes a declared report before its command runs, and close-stage never counts it as a change.",
+        "Without a report, attribution and the gate skip the console lines of passing tests (PASSED, [+], "
+        "\u2713, --- PASS). A runner's summary counts no longer read as new failures; Pester's [-] marks a failure.",
+        "Prepare and a lone open-stage are retried once when the reply is lost or the interpreter crashed before "
+        "agentic.py answered (an exit other than 0, 1 and 3, with no JSON); the run lists them in "
+        "environment_retries. Nothing else is retried. A lost or empty pipeline-plan reply no longer reads as an "
+        "invalid manifest.",
+        "A check the implementer could not run (passed false, detail \"not run: ...\") becomes a needs-validation "
+        "pending item of kind \"tests not run\", never a blocker.",
+        "PowerShell: a rules pack (.claude/rules-library/powershell.md, Pester 3.4 traps) and stack detection for "
+        ".ps1, .psm1 and .psd1. The test-author tests its helpers and doubles, the test-auditor flags one no test "
+        "runs, the plan-reviewer and /architect look for tests that pin what a plan changes. /implement warns that "
+        "nobody may commit in the folder while the workflow runs.",
     ],
 }

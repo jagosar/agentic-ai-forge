@@ -502,19 +502,6 @@ def agent_acceptance(manifest, whole=False):
         print(f"Scope: {len(files)} acceptance file(s) of this run; the whole suite runs at verification.")
     return result["code"]
 
-def agent_suite(manifest):
-    """`suite`: the tests phase and the whole acceptance command, reused on an unchanged tree. 0 only if both pass."""
-    commands = [("tests", manifest.get("verify", {}).get("tests")), ("acceptance", at_entity(manifest)["command"])]
-    commands = [(key, cmd) for key, cmd in commands if cmd]
-    if not commands:
-        die("The manifest has no 'acceptance' section.")
-    codes = []
-    for key, cmd in commands:
-        result = command_log.run_logged(manifest, key, cmd, "agent")
-        show_run(cmd, result)
-        codes.append(result["code"])
-    return 0 if not any(codes) else 1
-
 def only_refusal(manifest, label, only):
     """Design 0077 (issue 239): why `open-stage N --only` cannot open, or None: an id outside wave N, or another
     package of wave N that the ledger does not show as done."""

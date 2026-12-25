@@ -1,205 +1,195 @@
-# Architecture: a plan that asks a package for a command the hook refuses is told before the run, and the feedback report says why a run was blocked (issues 375 and 376; agentic-flow 2.47.0)
+# Architecture: QA's suite runs only the test files that changed since a whole green, and a baseline takes a recent green of an earlier run (issues 379 and 250; agentic-flow 2.48.0)
 Type: change · Size: standard
 
-Executed by hand by the maintainer, tests first: each test of `.claude/bin/test_cycle_zzzf.py` that tells the new behaviour fails on main 97c73f8. Written with Opus 5.6, the model the user confirmed.
+Executed by hand by the maintainer, tests first: each test of `.claude/bin/test_cycle_zzzg.py` that tells the new behaviour fails on main 00b86b4. Written with Opus 5.6, the model the user confirmed.
 
 ## 1. Goal
-- **#375:** the hook refuses a package the whole test command and the whole acceptance command (designs 0037 and 0044). A plan can still ask for them: `validate` accepts it, the plan-reviewer does not look, and the package ends `BLOCKED` after a whole wave was paid. The plan must be refused before the run, with what to write in its place.
-- **#376:** the local feedback report and the public issue made from it carry the code of a stop (`wave-blocked`, `gatekeeper-lost`) and not why. Seven reports of one project needed a question to the project. The reason must be in both, in words of a closed list, and never in the agent's.
+- **#379:** QA starts from `agentic.py suite`, which takes the flow's green when the whole tree is the same. Any changed file voids it, so a repaired test, or QA's own new one, costs the whole suite again: 1046 s and 984 s in two runs of one project. When only test files changed since a whole green, those must run and the rest be taken from it.
+- **#250:** a result never outlives its run. A baseline over the files that an earlier run left green measures again what is known.
+
+Neither may let a run end `OK` on a result it did not run: the flow's verifications do not change.
 
 ## 2. Scope
 
 ### Included
-- `validate`: a package's validation command that the hook refuses in a wave is an error; the same command elsewhere in the package's block is a warning.
-- One place that says what the hook refuses, for the hook and for `validate`.
-- plan-reviewer: a step that needs those commands without writing them.
-- The feedback report: why each package was not done, what the close of the wave refused, and how a gatekeeper's answer was lost.
-- The public issue: the same three.
-- `close-stage`: a line with what was not done.
+- `agentic.py suite`: the partial run.
+- `baseline`: a green of an earlier run, of the last 24 hours.
+- `timings`: what each of them spared.
 
 ### Excluded (non-goals)
-- What the hook refuses: it does not change.
-- The criteria's `Check` lines: the test-author and the flow run them.
-- Free text of an agent, a path, a package's id or a criterion in a report.
-- Issues sent by an earlier version: they are read as before.
-- #250, the cost of acceptance: the next package of the roadmap.
+- `verify`, `acceptance`, the closes and the stop gate: they reuse what they reuse today, and never one of the new results.
+- A changed fixture, double, helper, or anything that is not a test file: the whole suite runs, as today.
+- A relaunch with `start_wave`: it has no baseline, so nothing of an earlier run is taken there.
+- Fewer gatekeeper calls (the other half of #250).
 
 ## 3. Stack
-Python 3.9+ standard library and `unittest`; the prompt of one agent.
+Python 3.9+ standard library and `unittest`; the prompt of one agent and of `/implement`.
 
 ## 4. Repository structure
 ```
-.claude/bin/wave_commands.py            WP-01  new: what the hook refuses a package, in a command and in a plan
-.claude/bin/guardrail.py                WP-01  whole_suite_rule asks it
-.claude/bin/plan_rules.py               WP-01  RULES_SINCE gains "commands"
-.claude/bin/agentic.py                  WP-01  validate
+.claude/bin/reuse.py                    WP-01  new: the two reuses and `suite`
+.claude/bin/command_log.py              WP-01  run_logged and _run_once ask it; timings
+.claude/bin/stage.py                    WP-01  loses agent_suite
+.claude/bin/agentic.py                  WP-01  cmd_suite
 .claude/bin/installer.py                WP-01  INSTALL_BIN
-.claude/agents/plan-reviewer.md         WP-01  item 7
-.claude/bin/stop_reasons.py             WP-02  new: why, in closed words
-.claude/bin/stage.py                    WP-02  close-stage says what was not done
-.claude/bin/feedback.py                 WP-02  "why" in the report
-.claude/bin/feedback_issue.py           WP-02  three fields more
-docs/how-it-works.md                    WP-02  both
-docs/how-to/feedback.md                 WP-02  what is sent
-.claude/bin/upgrade_notes.py            WP-02  notes of 2.47.0
-.claude-plugin/plugin.json              WP-02  2.47.0
-.claude/flow-budget.json                WP-02  measured
-.claude/bin/test_cycle_zzzf.py          AT
+.claude/agents/qa.md                    WP-02  what `suite` does
+.claude/commands/implement.md           WP-02  the two new counts
+docs/how-it-works.md                    WP-02
+.claude/bin/upgrade_notes.py            WP-02  notes of 2.48.0; loses 2.15.0
+.claude/bin/upgrade_notes_old.py        WP-02  gains 2.15.0
+.claude/bin/test_cycle_zzp.py           WP-02  the list of the old notes
+.claude/bin/test_releases.py            WP-02  ADJACENT_FROM
+.claude-plugin/plugin.json              WP-02  2.48.0
+.claude/flow-budget.json                WP-02  measured last
+.claude/bin/test_cycle_zzzg.py          AT
 .claude/flow-history.json               maintainer (last commit)
-docs/architecture/0122-plan-and-reasons.md   maintainer (archive copy), with its row in docs/architecture/README.md
+docs/architecture/0123-reused-greens.md      maintainer (archive copy), with its row in docs/architecture/README.md
 ```
 
 ## 4b. Existing code context
 
-The sizes are those of main 97c73f8; the lines, those of the finished change.
+The sizes are those of main 00b86b4, and `suite` is cited where it was there; the other lines are those of the finished change.
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| What the hook refuses | `.claude/bin/guardrail.py:376-384`, `.claude/bin/guardrail.py:386-413` | the words up to the first shell operator are compared whole with `verify.tests`, `acceptance.command` and `agentic.py acceptance --all`; a selection is never judged; the file is at 800 lines | read |
-| Who may not build | `.claude/bin/stage.py:458-467` | with `acceptance.build.by`, a package of the builder's wave or before | read |
-| A package's validation commands | `.claude/bin/plan_text.py:111-125`, `.claude/bin/plan_text.py:128-130` | the commands in backticks on its `Validation:` lines, in section 8 | read |
-| A rule that binds only new plans | `.claude/bin/plan_rules.py:12-24`, `.claude/bin/plan_rules.py:82-84`, `.claude/bin/agentic.py:270-285` | an error, but a warning for a plan written before it; a finished plan's are warnings | read |
-| The closed words of a report | `.claude/bin/feedback.py:26-62`, `.claude/bin/feedback.py:247-255` | a report with any other word is not written | read |
-| A stop is known by its opening words | `.claude/bin/run_history.py:20-52` | a table of the engines' own texts | read |
-| Why an answer was lost | `.claude/workflows/agentic-implement.js:445-447`, `.claude/workflows/agentic-implement.js:95`, `.claude/workflows/agentic-implement.js:109`, `.claude/workflows/agentic-implement.js:124-127` | `LOST (<cause>)`; the causes have `the gatekeeper refused the command twice`, `the saved result was not this call's` or `the saved one could not be read either`; the fallback gives none | read |
-| How the hook refuses a command | `.claude/bin/guardrail.py:32-34`, `.claude/bin/guardrail.py:386-413`, `.claude/bin/guardrail.py:415-424`, `.claude/bin/guardrail.py:426-449`, `.claude/bin/guardrail.py:297-314`, `.claude/bin/core.py:279-280`, `.claude/bin/gate_guard.py:22`, `.claude/bin/gate_guard.py:77` | `command blocked,`; `this command writes <path>, which is outside your zone` or `is not written by any agent`; `characters cannot be checked: split it`; `bypassing git hooks (`; `freeing a claim is for the main thread`; `run the flow's commands (agentic.py) in the foreground`; `this exact command already ran in this call`; `Your shell is in <folder>, not the repository root` | read |
-| What a stage leaves in the result | `.claude/workflows/agentic-implement.js:823`, `.claude/workflows/agentic-implement.js:902`, `.claude/bin/pipeline.py:425-426` | `{stage, ok, check}`: `check` is the output of its close, or null; a repaired close adds an entry that is ok after the red one | read |
-| What the flow prints at a close | `.claude/bin/stage.py:267`, `.claude/bin/stage.py:276`, `.claude/bin/stage.py:280`, `.claude/bin/stage.py:288`, `.claude/bin/stage.py:610` | the five marks of section 6 | read |
-| The public form | `.claude/bin/feedback_issue.py:113-133`, `.claude/bin/feedback_issue.py:140-154` | every key once and in order, each value checked | read |
-| Tests that pin what changes | `.claude/bin/test_cycle_zzn.py:36-50`, `.claude/bin/test_cycle_zzn.py:77-86` | the fields are those of `FIELDS`, and read back | read |
+| How a command is run or replayed | `.claude/bin/command_log.py:260-304`, `.claude/bin/command_log.py:357-390` | the cache is keyed by the report key, the words and the tree; only a green is replayed; `by` says who asks | read |
+| The identity of the tree | `.claude/bin/command_log.py:151-159`, `.claude/bin/stage.py:63-69` | a hash over `{path: sha1}`; None with no git | read |
+| The build output of a result | `.claude/bin/command_log.py:221-227`, `.claude/bin/command_log.py:393-400` | git ignores it, so a result keeps its signature | read |
+| A run starts with no cache | `.claude/bin/command_log.py:453-467` | the cache folder is removed | read |
+| What is measured across runs | `.claude/bin/command_log.py:425-434`, `.claude/bin/command_log.py:553-597`, `.claude/bin/test_cycle_zzj.py:381-421` | `passed_before` counts what ran again; it stays | read |
+| `suite` | `.claude/bin/stage.py:505-516`, `.claude/bin/stage.py:390-398`, `.claude/bin/agentic.py:720-723` | the tests command and the whole acceptance command, by `agent`; `stage.py` is at 800 lines | read |
+| The commands with `{files}` | `.claude/bin/scoping.py:76-81`, `.claude/bin/verification.py:182-185` | `scoped_tests` for the tests, `acceptance.files_command` for the acceptance | read |
+| The baseline | `.claude/bin/verification.py:436-443`, `.claude/bin/verification.py:636-662`, `.claude/workflows/agentic-implement.js:1527-1533` | the verify phases, no acceptance; only with no `start_wave`; `verification.py` is at 800 lines | read |
+| The names of a test, the archive, the count of tests | `.claude/bin/unrun_scan.py:35`, `.claude/bin/core.py:71`, `.claude/bin/command_log.py:54-57` | `TEST_NAME_RE` holds languages that are left out here | read |
+| The zones of the tests | `.claude/bin/core.py:306-309`, `.claude/bin/core.py:274-276`, `.claude/bin/core.py:142-143` | `TEST_PATH_RE` takes any file under a tests folder, a fixture too: it is not enough here | read |
+| Tests of the reuse with a fixed tree | `.claude/bin/test_cycle_zzj.py:142-184` | `tree_key` is a double there | read |
+| The old notes | `.claude/bin/test_cycle_zzp.py:336-349`, `.claude/bin/test_releases.py:18` | `upgrade_notes.py` has 697 lines of 700 | read |
 
 ## 5. Data model
-The feedback report gains `why`, null for a run that ended `OK`:
-```
-{"blocked": {<said>: {<about>: n}} or null, "close": [<word>] or null, "lost": <word> or null}
-```
-- `said`: `acceptance`, `design`, `flaky` (the blocker's `in`), `unsaid` (it has none of them), `missing context` (`NEEDS_CONTEXT`), `no report` (null, or no object). `blocked` is null when no package is a reason (section 6).
-- `about`: `refused command`, `another package`, `test zone`, `nobody`, `own files`, `no file`, `other`: the first that applies, in the order of section 6.
-- `close`: `outside zone`, `git changed`, `hook silent`, `content not allowed`, `no state`, `no answer`.
-- `lost`: `refused`, `not saved`, `unreadable`, `timed out`, `no reply`.
+- `.claude/state/cache/<sha>.green`: the last whole green of the tests or the acceptance command in this run: `{"files": {path: sha1}, "outputs", "seconds", "counted"}`, `counted` being whether its output showed that tests ran. It goes with the cache, or as soon as that command, or a part of it, ends with another code.
+- `.claude/state/passed/<sha>.json`: a green of a verification or a baseline: `{"at", "seconds", "outputs"}`. It outlives the run, until that command ends with another code on the same files; the newest 40 are kept.
+- A log line may have `partial` (how many test files stood for the whole command) or `earlier` (the seconds the earlier run took).
+- `timings` gains `partial: {"runs", "files"}` and `earlier: {"runs", "seconds"}`, each only when there is one. A command with nothing to run counts as a run of 0 files.
 
 ## 6. Contracts between modules
 ```python
-# .claude/bin/wave_commands.py
-AGENT_ACCEPTANCE = "python3 .claude/bin/agentic.py acceptance"   # moved from guardrail
-def head(command):
-    """The words of a command up to its first shell operator. ValueError when it cannot be split."""
-def refused(manifest, words):
-    """"tests" or "acceptance" when a package may not run those words in a wave, else None."""
-def plan_findings(manifest, text):
-    """(errors, warnings) of a plan: each package's commands in backticks that the hook would refuse it."""
+# .claude/bin/command_log.py
+def key_of(files):  """tree_key's hash, of a {path: sha1}."""
 
-# .claude/bin/stop_reasons.py
-def not_done(marks):
-    """The line of close-stage, from its [(id, state)]: "WP-01=blocker"."""
-def why(result, manifest):
-    """Section 5's object, or None for a run that ended OK. The manifest may be None. Never raises."""
+# .claude/bin/reuse.py
+def note_green(manifest, key, argv, by, tree, result):
+    """Keeps a green for the two reuses; `result` has its `seconds`. A file that cannot be written or a git that fails costs nothing."""
+def pass_now(manifest, key):
+    """Where the pass of the whole command of that key would be, or None; asked before it or a part of it runs."""
+def forget_green(manifest, key, passed=None):
+    """Removes the `.green` of the whole command of that key, after any command of it that did not end with 0, and the pass that pass_now gave before it ran."""
+def tests_ran(manifest, key, lines):
+    """Whether a command that just ran shows that a test did."""
+def earlier_pass(manifest, key, argv):
+    """run_logged's result from an earlier run's green, or None."""
+def partial_plan(manifest):
+    """{key: the test files to run through that command's {files} form}, for every command of `suite`; None when the whole commands must run."""
+def agent_suite(manifest):  # moved from stage
 ```
 
-**What is refused.** `refused` gives `tests` for the words of `verify.tests`, and `acceptance` for those of `acceptance.command` or `agentic.py acceptance --all`. `whole_suite_rule` uses it for the packages and the test-author; its texts do not change.
+**The green kept.** `_run_once` calls `note_green` where it stores a green in the cache, so the tree stood still and no build ran meanwhile. `note_green` reads the digest and does nothing when its `key_of` is not `tree`. It keeps the `.green` when `argv` is the whole `verify.tests` or `acceptance.command`, whoever ran it, and the pass when `by` is `verify` or `baseline` and the key is `types`, `lint` or `tests`: a build runs for what it writes. When git lists a folder (a submodule, another repository, a link to one), nothing is kept or reused: the digest does not hold its files.
 
-A command that `head` cannot split is skipped, as the hook does.
+**`partial_plan`** compares the tree with the `.green` of each command. It gives None when a command has no `.green`, when the build output is another one, when that green was not `counted`, when both trees are the same (the cache replays then), or when any file that differs from either:
+- was deleted;
+- is outside the acceptance and QA zones;
+- has no name of a test file: `test_*.py`, `*_test.py`, `*.test.*` and `*.spec.*` of JavaScript and TypeScript, and `*.Tests.ps1`. In Go, Java, Kotlin and C# the files of a package share their names without an import, and the runners of Ruby and PHP load every file in one process: there, the whole runs;
+- has a word of shared code in its name: `helper`, `util`, `fixture`, `double`, `fake`, `mock`, `stub`, `support`, `common`, `shared`, `base`, `setup`, `conftest`;
+- is named, without its last extension, in a file that did not change, or has the name of another one: that one may use it, and a runner may refuse two files of one name. The case does not matter, nor the encoding. Markdown and `.claude/` do not count;
+- is one of more than 10: each starts the runner again;
+- has no command to run it: a file of the acceptance zone needs `acceptance.files_command`; one of QA's, `verify.tests` and `scoped_tests`.
 
-**The plan.** For each package's block of section 8, `plan_findings` reads the commands in backticks, and each line of a fence that is under a `Validation:` line or comes right after it. Any other fence is left out, the manifest's too. One that `refused` names, or that is `verify.build` when `build_waits` holds for the package, gives a finding (new):
-- `<WP>'s validation asks for `<command>`, which the hook refuses in a wave: <instead>`, on a `Validation:` line or on the lines under it that are indented further;
-- `<WP> names `<command>`, which the hook refuses in a wave: if it is a step of the package, <instead>`, in any other line, once for each command.
+Else each file goes to its command, `acceptance` or `tests`; a command with none has `[]`.
 
-`<instead>` is `name its own tests (a file or a selection); the whole suite runs at verification` for `tests`, `name `python3 .claude/bin/agentic.py acceptance`, which runs the acceptance tests of this run` for `acceptance`, and `leave it out: <builder> builds the output, and the flow after it` for `build`.
+**`suite`** asks `partial_plan` once, for its two commands together:
+- None: both whole commands run or replay, as today;
+- a plan: each file runs by itself through its `{files}` form, since a runner may take only the first of a list. When every one ends with 0 and shows that tests ran, both commands count as passed. The output says, for each, `reused: a whole green of this run; N changed test file(s) ran`, and the log gets a line of the whole command with `cached` and `partial: N`, 0 included. When any does not, both whole commands run, as today: a red test of QA must meet the whole `tests` command, not only the acceptance one.
 
-The first ones are errors, by the dated rule `commands` of 2.47.0: a plan written before only gets a warning. A finished plan too. The others are warnings. A plan with `"maintainer": true` gets none: a person runs it by hand, with no hook.
+"Tests ran" is a line of the result that `command_log.TESTS_RAN_RE` finds, read without its colours (`COLOUR_RE`), or a test case in the report that the command just wrote (`reports.has_cases`). `_run_once` keeps it in the result as `ran`: some runners end with 0 when they take none of the files.
 
-**plan-reviewer, item 7** gains: a package's step that needs the whole test suite or all the acceptance tests to finish, also when it names no command, is critical: the hook refuses both in a wave; its own tests and `agentic.py acceptance` are what it can run.
+A command that does not end with 0, the whole one or a part of it (`acceptance` of the run's files, a scoped verify), removes the `.green` and the pass of its whole one on those files (`_run_once` calls `forget_green`): tests may fail only together, and a failure already seen must not be a green of the next run. The partial runs, and the whole ones after them, share one Bash call's time; with no partial, a whole command keeps the time it has today. After a partial that is not enough, when the seconds of the two greens no longer fit in the Bash call, `suite` runs nothing more: it removes both `.green`, says to run it again, and ends with 1.
 
-**What was not done.** `close-stage` prints, before `RESULT:`, `NOT DONE: <ID>=<state> ...` with each mark that is neither `done` nor `pass`, and nothing when there is none (new).
+A partial is never stored as a green of the whole command, nor as a `.green`: a verification on the same tree runs, and a second change is compared with the last whole run. It runs with the command's own report key, so it replaces the report on the disk, which each command writes again.
 
-**Why a package was not done.** The last report of a package stays in the result when the run went on without it (a flaky claim, a part handed over, repaired tests, a blocked fix), so a report alone is no reason. `why` counts the packages that are not done and that:
-- in a `wave-blocked` or a `fix-blocked`, the `NOT DONE` line of the last close names. When that close is green, the stop is a repair of the acceptance tests that the budget cannot pay: then those blocked by them and in no `acceptance_repairs` row, or all of them when each has one;
-- in an `acceptance-not-repaired`, the last row of `acceptance_repairs` names;
-- in any run, have a `blocked fix` in `pending`.
+**The baseline.** `run_logged` asks `earlier_pass` only when `by` is `baseline`, the cache is on and this run has stored no result of its own, green or red. Once a phase of that baseline failed it is not asked: what broke it, a dependency for one, may break the others. It gives a pass of `types`, `lint` or `tests` with the same key, words and files that is at most 24 hours old and has the same build output. `architecture.md` and `docs/architecture/` are left out of those files: `/architect` writes both for each plan, and they do not change what the project's commands do. For `lint` they stay in: a linter of documents reads them. The name also holds the Python version, the system and the path of the command's program. The result has `code` 0, `seconds` 0.0, `cached` true, `lines` and `scan` empty, `report` and `names` None, and a tail that says `reused: an earlier run passed this on the same files, <N> h ago`. It is not stored in this run's cache, so the first verification runs, and its age does not start again.
 
-`about` reads the text of the blocker (`missing` and `options`), and of `missing_context`:
-- `refused command` when it has the hook's own words for a command it refuses, not only the suite: `command blocked,`, `this command writes <path>, which is outside your zone`, and the others that section 4b lists. It needs no plan;
-- `other` when the plan cannot be read, since nobody knows whose a file is;
-- else by the files it names, whole paths of the repository or of the plan: one that another package owns; one of the acceptance or QA zones; one of the repository in no zone at all (what git ignores, such as an installed dependency, is not one), or a missing one in a folder at the root that exists; one of its own;
-- `no file` when it names none. `architecture.md` and `.claude/bin/agentic.py` do not count, since a blocker only cites them; only files of the documentation give `other`.
-
-`close` reads the `check` of the last entry of `stages`, and only when that entry is not ok: a red close that a repair fixed is followed by a green one, and is no reason. It looks for the flow's own marks: `OUTSIDE OWNERSHIP`, `git state changed during the stage`, `GUARDRAIL HOOK SAW NO FLOW AGENT`, `CONTENT NOT ALLOWED` and `no state given`. An output with none of them and no `RESULT:` is `no answer`: the close timed out or died, or its reply was lost. The baseline is no close. `lost` is only for the stop `gatekeeper-lost`: `refused`, `not saved` or `unreadable` by the three texts of section 4b in the detail, else `timed out` when the last entry of `gate_timeouts` is `prepare` or an `after-wave`, whose timeout ends the run, else `no reply`.
-
-**The public issue** gains, after `pending`: `blocked` (`<said>/<about>`, sorted, joined by `, `), `close` and `lost`, `none` when there is nothing. A text without those three last lines is of an earlier version: it is read, and they are `none`. A text with only some of them is refused.
+`AGENTIC_NO_CACHE=1` turns both off.
 
 ## 7. Conventions
-The repository's own. Only words of section 5 leave `stop_reasons`: what an agent wrote is read there and dropped.
+The repository's own. When in doubt, the whole command runs.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-013 · The plan is refused before the run
-  - Scenario: a plan of 2.47.0 whose WP-01 has `Validation: ` and the whole test command.
-  - Action: `agentic.py validate`; the same with the whole acceptance command, `python3 .claude/bin/agentic.py acceptance --all`, and the build of a package that waits for its builder; in backticks, and in a fence under the line or right after it.
-  - Expected: exit 1, with the package, the command and what to write instead.
-  - Must not: refuse a file or a selection of the tests, `agentic.py acceptance`, a plan with `flow_version` 2.46.7 (a warning), a finished plan or one of the maintainer; warn of a criterion's `Check`.
-  - Check: `.claude/bin/test_cycle_zzzf.py`
+- AC-013 · Only the changed tests run
+  - Scenario: a repository with `scoped_tests` and `files_command`; `verify` green; then QA adds `qa/test_new.py`, and the test-author changes `acceptance/test_a.py`.
+  - Action: `agentic.py suite`.
+  - Expected: a second QA file, after it, runs both QA files, each in a call of its own. For the first `suite`, exit 0; the tests command runs once with `qa/test_new.py` and the acceptance one with `acceptance/test_a.py`; the output says what was reused; `timings.partial` is `{"runs": 2, "files": 2}`. With only the QA file, the acceptance runs nothing and `partial` is `{"runs": 2, "files": 1}`.
+  - Must not: run either whole command.
+  - Check: `.claude/bin/test_cycle_zzzg.py`
   - WP: WP-01
 
-- AC-014 · The hook and validate agree
-  - Action: each command of a table (the tests, the acceptance, the build, and selections of them), to the hook as WP-01 and to `validate` in its plan.
-  - Expected: with no build recorded, the hook refuses exactly those that `validate` refuses.
-  - Must not: change a text of the hook; fail on a command with an unbalanced quote; leave either new module out of `INSTALL_BIN`.
-  - Check: `.claude/bin/test_cycle_zzzf.py`; `test_faster_runs.py` and `test_cycle_d.py` as they are.
+- AC-014 · In doubt, the whole suite
+  - Action: the same after changing: production code; a fixture, a data file or a helper of a zone; a test outside the zones; a test that another file names, or whose name another has; a deleted test; a test in a language left out; 11 tests; a test that a part of the command already showed red; the build output; and with no `{files}` command, with no green, with a changed test that fails, after a whole run that ended red since, and with a runner that takes none of the files and ends with 0, or whose output counts nothing; and with no time left for the whole.
+  - Expected: the whole commands run, and their result is the answer. With no time left, that call runs neither, says to run `suite` again and ends with 1, and the next one runs both.
+  - Must not: give 0 when a whole command fails; take the acceptance command alone for a red test of QA.
+  - Check: `.claude/bin/test_cycle_zzzg.py`
   - WP: WP-01
 
-- AC-015 · The report says why
-  - Action: the report of a result with: a package blocked by a file of another one, by the acceptance tests, with no reason, with the hook's refusal; one without a report; a close that found files outside; each cause of a lost answer; a close with no answer; tests that could not be repaired, or that the budget cannot pay; a `blocked fix` in a run that stopped for something else.
-  - Expected: the words of section 5.
-  - And: `close-stage` with a package that is not done prints its `NOT DONE` line.
-  - Must not: hold a path, an id or a word of the agent; fail on an ill-typed result or with no plan; give `close` for a red close that was repaired before a later stop, or `blocked` for a package that the run went on without; have a `why` when the run ended `OK`.
-  - Check: `.claude/bin/test_cycle_zzzf.py`
-  - WP: WP-02
+- AC-015 · A verification is never spared by them
+  - Action: `verify` after a partial `suite` on the same tree; `verify` after a baseline that took an earlier green.
+  - Expected: the whole commands run.
+  - And: a `security` command that ends with 1 is a failed phase, as today.
+  - Must not: change what a verification replays today: a whole green of this run on the same tree.
+  - Check: `.claude/bin/test_cycle_zzzg.py`
+  - WP: WP-01
 
-- AC-016 · The public issue too
-  - Action: `public`, `render`, `read_issue` of that report; `read_issue` of a text of 2.46.7.
-  - Expected: the three fields, and they read back; the old text is `ok`, with the three as `none`.
-  - Must not: accept a word outside the lists, or a text that lacks only one or two of the three; make a link over `URL_MAX`, even with every word of the `stack`, `acted`, `pending`, `blocked` and `close` lists.
-  - Check: `.claude/bin/test_cycle_zzzf.py`
-  - WP: WP-02
+- AC-016 · A baseline takes a recent green
+  - Action: `pipeline-plan`, `verify`, `pipeline-plan` with another plan, archived too under `docs/architecture/`, `baseline`; then the same with a changed file, a pass of 25 hours ago, one with a date to come, a broken one, one whose command, or a part of it, was red since on the same files, another build output, a repository inside, a build that failed before it, the build phase, and `AGENTIC_NO_CACHE=1`.
+  - Expected: `INSTALL_BIN` has the new module. The first runs no command, gives `passed` and `cached`, and `timings.earlier` counts it; each of the others runs.
+  - Must not: make an old pass younger by using it; spare `verify`.
+  - Check: `.claude/bin/test_cycle_zzzg.py`
+  - WP: WP-01
 
 - AC-017 · Release
   - Action: read the repository's files; `agentic.py version-check`.
-  - Expected: `NOTES["2.47.0"]` has a `feat:` note for `#375` and one for `#376`; `docs/how-it-works.md` says both; `docs/how-to/feedback.md` says that the reason is sent, and in what words.
-  - Must not: leave `plugin.json` at another version.
-  - Check: `.claude/bin/test_cycle_zzzf.py`, marked `FLOW_REPO_ONLY`; `version-check`.
+  - Expected: `NOTES["2.48.0"]` has a `feat:` note for `#379` and one for `#250`; the guide has `only the changed test files` and `24 hours`, `qa.md` has `only those test files run`, and `implement.md` names `partial`.
+  - Must not: lose the note of 2.15.0; leave `plugin.json` at another version.
+  - Check: `.claude/bin/test_cycle_zzzg.py`, marked `FLOW_REPO_ONLY`; `version-check`.
   - WP: WP-02
 
 ### Work packages
 
-#### WP-01 · The commands of a plan
-- Wave: 1. Files: section 4. ACs: AC-013, AC-014.
-- Patterns to mirror: `.claude/bin/plan_text.py:111-125`, `.claude/bin/plan_rules.py:82-84`.
+#### WP-01 · The reuse
+- Wave: 1. Files: section 4. ACs: AC-013 to AC-016.
+- Patterns to mirror: `.claude/bin/command_log.py:201-209`, and `agent_suite` as main 00b86b4 has it in `stage.py`.
 - Gotchas:
-  - `guardrail.py` is at 800 lines, and the hook must not load `brief` or `plan_text`: `plan_findings` imports them inside;
-  - `agentic.py` is at 795 lines of 800: only an import and `dated_plan_findings` change;
-  - a validation line may hold several commands, and one with an operator is judged by its first part, as the hook does.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzzf.py`.
+  - `command_log` imports `reuse` inside its functions, and `reuse` reads `command_log.STATE` and `CACHE_DIR` when called: the tests replace them;
+  - `agentic.py` is at 799 lines of 800: `cmd_suite` calls `sibling("reuse")`, and `agent_suite` leaves the import of `stage`;
+  - `_run_once` has a variable `kept` in its security branch;
+  - the docstring of `command_log.reset` says that no result outlives its run;
+  - `tree_key` is a double in `test_cycle_zzj.py`: `note_green` then keeps nothing, which is right.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzzg.py -k SuiteTests -k BuildTests -k BaselineTests`. AC-013 to AC-015 are in the first two, AC-016 and the baseline of AC-015 in `BaselineTests`, and AC-017 `ReleaseTests`.
 
-#### WP-02 · Why
-- Wave: 1. Files: section 4. ACs: AC-015 to AC-017. It uses no code of WP-01; the budget is measured last, with both in place.
-- Patterns to mirror: `.claude/bin/run_history.py:20-52`, `.claude/bin/feedback.py:162-165`.
+#### WP-02 · Texts and release
+- Wave: 1. Files: section 4. ACs: AC-017. It uses no code of WP-01; the budget is measured last, with both in place.
+- Patterns to mirror: `.claude/bin/upgrade_notes.py:7-14`.
 - Gotchas:
-  - `problems` refuses a key that is no known word: the new words go in `WORDS`;
-  - `stage.py` is at 800 lines, and `close_stage` at its 60;
-  - `upgrade_notes.py` is at 690 lines, and `.claude/bin/test_cycle_zzp.py:349` allows 700: the two notes take 8;
-  - the tests build `stages` with `check`, as the engines do;
-  - a result saved by hand may have any type anywhere.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzzf.py`.
+  - `architect.md` and `implement.md` together are at 48605 bytes of 48610: what `implement.md` gains, it must lose.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzzg.py -k ReleaseTests`.
 
 ```json wp-manifest
 {
   "maintainer": true,
-  "flow_version": "2.46.7",
+  "flow_version": "2.47.0",
   "stack": ["python"],
   "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(node .claude/bin/test_workflow.mjs:*)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_zzzf.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zzzf.py"},
+  "acceptance": {"files": [".claude/bin/test_cycle_zzzg.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zzzg.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": [], "codemap": null},
   "pins": {"literals": [], "untouched": [
@@ -208,52 +198,52 @@ The repository's own. Only words of section 5 leave `stop_reasons`: what an agen
     {"file": "bench/test_bench.py", "reason": "it reads the version from plugin.json, whatever it is"}]},
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
-     "files": [".claude/bin/wave_commands.py", ".claude/bin/guardrail.py", ".claude/bin/plan_rules.py", ".claude/bin/agentic.py",
-               ".claude/bin/installer.py", ".claude/agents/plan-reviewer.md"],
-     "acs": ["AC-013", "AC-014"],
-     "mirror": [".claude/bin/plan_text.py:111-125", ".claude/bin/plan_rules.py:82-84"]},
+     "files": [".claude/bin/reuse.py", ".claude/bin/command_log.py", ".claude/bin/stage.py", ".claude/bin/agentic.py",
+               ".claude/bin/installer.py"],
+     "acs": ["AC-013", "AC-014", "AC-015", "AC-016"],
+     "mirror": [".claude/bin/command_log.py:201-209"]},
     {"id": "WP-02", "wave": 1, "depends_on": [],
-     "files": [".claude/bin/stop_reasons.py", ".claude/bin/stage.py", ".claude/bin/feedback.py", ".claude/bin/feedback_issue.py", "docs/how-it-works.md",
-               "docs/how-to/feedback.md",
-               ".claude/bin/upgrade_notes.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
-     "acs": ["AC-015", "AC-016", "AC-017"],
-     "mirror": [".claude/bin/run_history.py:20-52", ".claude/bin/feedback.py:162-165"]}
+     "files": [".claude/agents/qa.md", ".claude/commands/implement.md", "docs/how-it-works.md", ".claude/bin/upgrade_notes.py",
+               ".claude/bin/upgrade_notes_old.py", ".claude/bin/test_cycle_zzp.py", ".claude/bin/test_releases.py",
+               ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
+     "acs": ["AC-017"],
+     "mirror": [".claude/bin/upgrade_notes.py:7-14"]}
   ]
 }
 ```
 
 ## 9. Test strategy
-The acceptance file first, red: `validate` and the hook in a temporary repository (`test_agentic.Repo`), and built results for the report. Then every suite as CI runs it.
+The acceptance file first, red: a temporary repository (`test_agentic.Repo`) whose commands write down how they were called, driven through the command line. Then every suite as CI runs it.
 
 ## 10. Decisions
 | Decision | Discarded | Why |
 |---|---|---|
-| An error on a validation line, a warning elsewhere | A warning for both | The user's choice: a warning can be missed, and it costs a wave. Elsewhere the plan may be saying not to run it. |
-| The hook and `validate` ask the same function | A copy of the rule in `validate` | Two copies drift, and the plan would again pass what the hook refuses. |
-| The reason in the public issue too | Only in the local report | The user's choice: the maintainers read the issue. |
-| Optional last lines, with the schema at 1 | A schema 2 | Issues already sent stay readable with one rule. |
-| The files that a blocker names decide `about` | Asking the agent for a field more | The prompts and both engines stay as they are, and past results can be read too. |
-| `close-stage` says what was not done | Working out from the reports which ones the run settled | The reports cannot tell it: the engines close a package as done for four reasons, and leave its report as it was. |
-| `feat:`, 2.47.0 | 2.46.8 | The criterion of design 0096: a dated rule and a new field are MINOR. |
+| Both issues | #379 alone | The user's choice, knowing that the saving across runs is not measured. |
+| Only files with the name of a test | The whole test zone | The user's choice: a changed fixture may break tests that would not run again. |
+| Never for a verification | There too | The user's choice: a run may not end `OK` on tests it did not run. |
+| A partial that is not green runs the whole | Reporting the partial's failure | A `{files}` command may fail because it does not collect that file; the whole answers for sure, at today's cost. |
+| One plan for the two commands, all or nothing | Each command by itself | A red QA test could be left to a command that does not take it, and `suite` would give 0. |
+| At most 10 changed files | No limit | Each one starts the runner again. The number is not measured. |
+| 24 hours | No limit | What git does not see (a dependency, a service) changes with time. |
+| The plan and its archive out of the key across runs | The whole tree | Each cycle writes another plan, so no baseline would ever match. |
+| `feat:`, 2.48.0 | 2.47.1 | A new behaviour: MINOR, by design 0096. |
 
 ## 11. Risks and open questions
-- The hook also refuses a build while the flow makes one of its own (`.claude/bin/stage.py:469-473`): that depends on the run, and `validate` cannot know it.
-- A step that needs the whole suite and names no command depends on the plan-reviewer.
-- A validation command that the plan writes in another form (`make test`) is not recognised, by the hook either.
-- `about` says what the blocker names, not whose fault it is. An agent that names no file gives `no file`.
-- An agent that quotes the hook in its own words is not told as `refused command`; nor are the two refusals that ask for a claim or tell an error of the hook.
-- A result saved by an earlier version has no `NOT DONE` line: with a red close, its `blocked` only has the blocked fixes.
-- When the budget cannot pay a repair and other tests were repaired before, which packages wait is approximate: those with no repair yet, or all.
-- A root file whose name is a plain lowercase word (`build`) is not taken for a file.
-- An older flow cannot read an issue with the new lines: only the maintainers read them, with the current one.
-- A validation line that names the whole suite only to forbid it is refused too.
-- The plans of `bench/` ask for the whole suite and have no `flow_version`: they get the warning.
+- **The saving of #250 is small.** A relaunch with `start_wave` has no baseline, and no baseline runs the acceptance. It helps when a cycle starts on the very files that the last one verified, and the docs written after that verification void it. `timings.earlier` will tell.
+- A baseline that is green only because the earlier one was blames the packages for what the environment broke since. The first verification runs for real, so it is seen, and never hidden.
+- A changed acceptance test runs only with the acceptance command. When the whole `tests` command takes that file too, with another configuration, a failure there is not seen by `suite`.
+- A project whose commands read `architecture.md` or its archive may get a baseline that they would change.
+- **A partial `suite` does not see a test that depends on which test files there are**: one that lists the folder, or counts names. When QA passes and no full verification is owed, nothing runs the whole after it, so such a failure shows up in the next run or in CI. A whole run at the end would cost what the partial spares. What the user asked holds for the flow's verifications: they never take a partial.
+- Python and JavaScript runners may load every file in one process too. They are taken because a file uses another one by its name, which is searched.
+- A test file that changes the process (a global it sets) may break others that do not run again: the order of tests in one process is not checked.
+- QA's red tests that show a defect make the partial fail, so the whole suite runs, as today.
+- In the fallback mode QA writes `qa/report.md`: a `suite` after it runs whole.
+- A test whose name is mentioned in a comment of another one runs the whole suite too.
 - Rollback: revert the commit.
 
 ## Annex A · Conflict scan
 | Pair or package | What each assumes | Ruling |
 |---|---|---|
-| WP-01 · WP-02 | WP-02 owns the notes and the guide of both | WP-01 writes none of them |
-| WP-01 · WP-02 | both add a module to `INSTALL_BIN` | WP-01 owns `installer.py` and adds both |
-| WP-01 | its tests run `validate` on plans of 2.47.0 | `flow_version` is only a version: it may be newer than `plugin.json` |
-| WP-02 | its tests build results by hand | the shapes are those of `run` in both engines |
+| WP-01 · WP-02 | the guide and `qa.md` describe `suite` | section 6 is the text they follow |
+| WP-01 | `stage.agent_suite` moves | only `agentic.py` calls it |
+| WP-02 | `test_cycle_zzp.py` pins the keys of the old notes | it owns that test, and adds 2.15.0 |
