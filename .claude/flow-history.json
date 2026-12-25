@@ -1786,6 +1786,7 @@
    "38b8bfcfe23a7894fde6f058352808c2da1a2be7fa09f5732ebf3c0627c062c9"
   ],
   ".claude/bin/test_cycle_zzzf.py": [
+   "059c5a69f144782c275dead5a4f31a442f41b62afab2c87a7551fc53b1df8d74",
    "686278a90b2cadf231b53d1825cbd037ae02df082c03d8bd39bdfb29a063c869"
   ],
   ".claude/bin/test_definitions.py": [
@@ -2825,5 +2826,5 @@
    "3f89e6998f224d177ff301cf1c430250a1cf8cb73db672cecf8c882c9b57e5f7"
   ]
  },
- "generated_from": "774f8ea0ee00737565d9e08525b3de11cdfa861b"
+ "generated_from": "b1e58b024a7ab13d111d4e3fa5af5630136a9d00"
 }
