@@ -4,6 +4,13 @@ from upgrade_notes_old import OLD
 
 NOTES = {
     **OLD,
+    "2.48.0": [
+        "feat: `agentic.py suite`, where QA starts, no longer runs the whole suite again when only test files changed "
+        "since a whole green of the run: with scoped_tests and acceptance.files_command, those files run. A changed "
+        "fixture or helper, or any doubt, still runs it whole, and so does the flow once before the run ends (#379).",
+        "feat: a baseline takes a green that a verification or a baseline of the last 24 hours left on the same files. "
+        "A verification never does. `timings` counts both, as `partial` and `earlier` (#250).",
+    ],
     "2.47.0": [
         "feat: `validate` refuses a plan whose package validates with a command the hook refuses in a wave (the whole "
         "tests or acceptance command, or a build it must wait for), and says what to write. Plans of earlier versions "
@@ -632,24 +639,6 @@ NOTES = {
         "reports no login stops with exit 1, listing the inherited CLAUDE_*/ANTHROPIC_* names (no values); an "
         "unreadable status warns and goes on. The agents' environment drops CLAUDE_CODE_SIMPLE, which stops the "
         "saved login from being read; nothing else is removed. AGENTIC_CLAUDE names the CLI to use.",
-    ],
-    "2.15.0": [
-        "reports in the manifest (optional) names the JUnit or NUnit 2/3 XML report a verify phase or the "
-        "acceptance command writes, e.g. {\"tests\": \"test-results.xml\"}. Verification, the baseline and the "
-        "stop gate then read the failing tests by name: a failure is blamed only on the package that owns it. The "
-        "flow deletes a declared report before its command runs, and close-stage never counts it as a change.",
-        "Without a report, attribution and the gate skip the console lines of passing tests (PASSED, [+], "
-        "\u2713, --- PASS). A runner's summary counts no longer read as new failures; Pester's [-] marks a failure.",
-        "Prepare and a lone open-stage are retried once when the reply is lost or the interpreter crashed before "
-        "agentic.py answered (an exit other than 0, 1 and 3, with no JSON); the run lists them in "
-        "environment_retries. Nothing else is retried. A lost or empty pipeline-plan reply no longer reads as an "
-        "invalid manifest.",
-        "A check the implementer could not run (passed false, detail \"not run: ...\") becomes a needs-validation "
-        "pending item of kind \"tests not run\", never a blocker.",
-        "PowerShell: a rules pack (.claude/rules-library/powershell.md, Pester 3.4 traps) and stack detection for "
-        ".ps1, .psm1 and .psd1. The test-author tests its helpers and doubles, the test-auditor flags one no test "
-        "runs, the plan-reviewer and /architect look for tests that pin what a plan changes. /implement warns that "
-        "nobody may commit in the folder while the workflow runs.",
     ],
     "2.2.0": [
         "The reviewer reads beyond the diff: a deterministic `callers` step lists, for every public symbol defined "

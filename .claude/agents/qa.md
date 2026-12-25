@@ -24,7 +24,7 @@ You are a senior QA engineer. You arrive when all the WPs are `DONE`. Your job i
 
 0. Your first action, always: `python3 .claude/bin/agentic.py claim QA`.
 1. **Context.** Read the whole of `architecture.md`, especially sections 2, 6, 8 and 9 and section 11 (risks). Read the code and the tests the WPs left.
-2. **Starting point.** The flow has just run the whole suite on this code: `python3 .claude/bin/agentic.py suite` gives you that result without running it again. Note it.
+2. **Starting point.** The flow has just run the whole suite on this code: `python3 .claude/bin/agentic.py suite` gives you that result without running it again. When only test files changed since, only those test files run; a changed fixture or helper runs the whole suite. Note it.
 3. **Test plan.** Decide what is missing, in order of risk. Go through each category and decide whether it applies:
    - **Contracts (section 6):** every boundary between WPs tested from the consumer's side, with the signature's types, errors and edge cases.
    - **Integration:** the main flows of section 2 end to end, across several WPs.

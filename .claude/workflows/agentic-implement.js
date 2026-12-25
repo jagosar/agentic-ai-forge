@@ -1499,27 +1499,27 @@ const outcome = (open, qa) => {
   run.result = open.length || qa.status === 'BLOCKER' || run.pending.some(p => blocks(p)) ? 'REVIEW' : 'OK'
   return docsNow(open, qa.status)
 }
-const NOT_VERIFIED_WHOLE = 'the last fix was verified in scope only: the full verification did not run'
+const NOT_VERIFIED_WHOLE = 'no full verification has passed on the final files: the last one was partial, or failed'
+const SUITE_OWED = 'WHOLE SUITE OWED'  // close-stage --end, closed: QA ran only the tests that changed (0123)
 const endRun = async (open, qa, closeQa) => {
   let docs = outcome(open, qa)
-  const wrote = 'files changed during the QA stage outside its zone', whole = owesFull && (run.result === 'OK' || docs)
-  if (whole) {
-    if (!ok(step(await closeSeq([closeQa], 'close-stage qa'), 0))) return { end: stop('qa', wrote) }
-    Object.assign(run, { result: 'REVIEW', docs: null })  // until this verification passes
+  const wrote = 'files changed during the QA stage outside its zone', decides = run.result === 'OK' || docs
+  const toDocs = () => [docs && plan.codemap && 'codemap', docs && 'open-stage docs'].filter(Boolean)
+  const cmds = [decides ? `${closeQa} --end` : closeQa, ...(decides && owesFull ? [] : toDocs())]
+  let steps = ((await closeSeq(cmds, 'close-stage qa')) || {}).steps || []
+  const closed = ok(steps[0]), partial = decides && !closed && String((steps[0] || {}).output).includes(SUITE_OWED)
+  if (!closed && !partial) return { end: stop('qa', wrote) }
+  if (partial || (decides && owesFull)) {
+    owesFull = true, Object.assign(run, { result: 'REVIEW', docs: null })  // until this verification passes
     const tail = await fullVerify(false)
     if (owesFull) return { post: (tail && tail.steps) || [] }
-    run.verification = noteRetried(lastJson(step(tail, 0).output)), run.pending = pendingNow()
-    docs = outcome(open, qa)
+    run.verification = noteRetried(lastJson(step(tail, 0).output)), run.pending = pendingNow(), docs = outcome(open, qa)
+    steps = [null, ...(docs ? ((await closeSeq(toDocs(), 'open-stage docs')) || {}).steps || [] : [])]
   }
   const notes = [...(qaEnvironmentBlocked(qa) ? [QA_NOT_RUN_DETAIL] : []), ...(owesFull ? [NOT_VERIFIED_WHOLE] : [])]
   if (notes.length) run.detail = notes.join('; ')
-  const cmds = [!whole && closeQa, docs && plan.codemap && 'codemap', docs && 'open-stage docs'].filter(Boolean)
-  const fin = cmds.length ? await closeSeq(cmds, whole ? 'open-stage docs' : 'close-stage qa') : null
-  if (!whole && !ok(step(fin, 0))) return { end: stop('qa', wrote) }
-  if (docs) {
-    await documentStage(((fin && fin.steps) || []).slice(whole ? 0 : 1))
-    if (run.pending.some(p => blocks(p))) run.result = 'REVIEW'
-  }
+  if (docs) await documentStage(steps.slice(1))
+  if (docs && run.pending.some(p => blocks(p))) run.result = 'REVIEW'
   return { end: run }
 }
 const runAfterPlan = async () => {

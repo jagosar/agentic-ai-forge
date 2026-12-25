@@ -43,7 +43,7 @@ def guides_sentence(paths):
 SUITE_AGAIN = " and the full suite again"
 QA_AT_END = (" This run verifies the whole project once, at its end: do not run the full suite now, whatever your "
              "instructions say. Run the tests in your zone and those of the packages named above, if any.")
-NOT_VERIFIED_WHOLE = "the last fix was verified in scope only: the full verification did not run"
+NOT_VERIFIED_WHOLE = "no full verification has passed on the final files: the last one was partial, or failed"
 
 
 def qa_texts(template, owed):

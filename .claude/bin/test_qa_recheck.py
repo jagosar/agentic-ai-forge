@@ -94,7 +94,7 @@ class QaAfterAFixTests(unittest.TestCase):
         self.assertEqual(result["qa_passes"][1], {"mode": "kept", "status": "PASS", "defects": 1})
         self.assertEqual((result["result"], result["fix_cycles"]), ("OK", 1))
         closes = [g for g in state["gates"] if g.startswith("close-stage qa")]
-        self.assertEqual(closes, ["close-stage qa QA=pass", "close-stage qa QA=pass"], "the stage still closes")
+        self.assertEqual(closes, ["close-stage qa QA=pass", "close-stage qa QA=pass --end"], "the stage still closes")
         self.assertEqual(len([g for g in state["gates"] if g == "open-stage qa"]), 2)
 
     def test_ac_003_a_verification_fix_is_rechecked(self):

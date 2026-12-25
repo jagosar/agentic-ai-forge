@@ -56,7 +56,7 @@ class ScopedUntilFinalTests(unittest.TestCase):
         i = gates.index("verify --scope WP-02")
         self.assertEqual(gates[i + 1:i + 3], ["open-stage review", "callers"], gates)
         self.assertEqual(gates[i + 3:i + 10], ["close-stage review REVIEW=pass", "open-stage qa",
-                                               "close-stage qa QA=pass", "verify --no-acceptance",
+                                               "close-stage qa QA=pass --end", "verify --no-acceptance",
                                                "verify --acceptance-only", "codemap", "open-stage docs"], gates)
         self.assertEqual((s["result"], s["fix_cycles"]), ("OK", 1))
         self.assertEqual(s["verifications"], {"mode": "scoped-until-final", "full": 2, "scoped": 1})
@@ -92,7 +92,7 @@ class ScopedUntilFinalTests(unittest.TestCase):
     def test_ac_001_a_run_held_by_a_defect_does_not_pay_for_the_full_verification_and_says_so(self):
         s = run(UNTIL + "a run held by a defect does not pay for the full one")
         self.assertEqual((s["result"], s["verifications"]["full"]), ("REVIEW", 1))
-        self.assertIn("the full verification did not run", s["detail"])
+        self.assertIn("no full verification has passed on the final files", s["detail"])
 
     def test_ac_001_a_verification_fix_goes_to_the_review_after_its_scoped_verify(self):
         s = run(UNTIL + "a verification fix goes to the review after its scoped verify")
