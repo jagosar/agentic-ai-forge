@@ -180,7 +180,7 @@ def partial_plan(manifest):
     for path in sorted(changed):
         runner = _runner(manifest, path, forms)
         if path not in files or runner not in plan or not TEST_FILE_RE.search(path) \
-                or SHARED_NAME_RE.search(path.rsplit("/", 1)[-1]):
+                or SHARED_NAME_RE.search(path):
             return None
         plan[runner].append(path)
     return plan if 0 < len(changed) <= MAX_PARTIAL_FILES and not _used(changed, files) else None
@@ -222,8 +222,9 @@ def whole_owed(manifest):
     if not (command_log.CACHE_DIR / PARTIAL_MARK).exists():
         return False
     files = _digest()
-    greens = [_read(_green(key, command_log._argv(cmd))).get("files") for key, cmd in _commands(manifest).items()]
-    if files is not None and all(green == files for green in greens):
+    now = (files, command_log._outputs_now(manifest))
+    greens = [_read(_green(key, command_log._argv(cmd))) for key, cmd in _commands(manifest).items()]
+    if files is not None and all((green.get("files"), green.get("outputs")) == now for green in greens):
         return False
     print(f"{SUITE_OWED}: QA ran only the test files that changed; the whole suite runs before the run ends")
     return True

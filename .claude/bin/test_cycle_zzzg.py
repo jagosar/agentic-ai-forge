@@ -1,5 +1,5 @@
 """Acceptance tests of design 0123 (issues 379 and 250): `suite` runs only the test files that changed since a whole
-green, and a baseline takes a recent green of an earlier run. AC-013 to AC-017 of
+green, and a baseline takes a recent green of an earlier run. AC-013 to AC-018 of
 docs/architecture/0123-reused-greens.md.
 
 Run: python3 -m unittest discover -s .claude/bin -p test_cycle_zzzg.py
@@ -115,7 +115,8 @@ class SuiteTests(ReuseCase):
 
     def test_ac_014_any_other_change_runs_the_whole(self):
         for path, text in (("src/a.py", "a = 2\n"), ("qa/data.json", "[]"), ("acceptance/helpers.py", "h2"),
-                           ("qa/test_helpers.py", "x"), ("acceptance/conftest.py", "x"), ("tests/test_old.py", "older"),
+                           ("qa/test_helpers.py", "x"), ("qa/fixtures/test_sample.py", "x"),
+                           ("acceptance/conftest.py", "x"), ("tests/test_old.py", "older"),
                            ("qa/a_test.go", "package a"), ("qa/notes.md", "x"), ("qa/test_data.json", "{}"),
                            ("qa/OrderTests.cs", "x"), ("qa/order_spec.rb", "x")):
             with self.subTest(path=path):
@@ -398,7 +399,7 @@ class ReleaseTests(unittest.TestCase):
             self.assertTrue(any(n.startswith("feat:") and issue in n for n in notes), issue)
         self.assertIn("2.15.0", upgrade_notes.NOTES)
         guide = (ROOT / "docs/how-it-works.md").read_text(encoding="utf-8")
-        for text in ("only the changed test files", "24 hours"):
+        for text in ("only the changed test files", "24 hours", "`close-stage qa ... --end`"):
             self.assertIn(text, guide)
         self.assertIn("only those test files run", (ROOT / ".claude/agents/qa.md").read_text(encoding="utf-8"))
         self.assertIn("`partial`", (ROOT / ".claude/commands/implement.md").read_text(encoding="utf-8"))

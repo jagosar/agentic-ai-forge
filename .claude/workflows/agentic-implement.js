@@ -1499,7 +1499,7 @@ const outcome = (open, qa) => {
   run.result = open.length || qa.status === 'BLOCKER' || run.pending.some(p => blocks(p)) ? 'REVIEW' : 'OK'
   return docsNow(open, qa.status)
 }
-const NOT_VERIFIED_WHOLE = 'the last fix was verified in scope only: the full verification did not run'
+const NOT_VERIFIED_WHOLE = 'no full verification has passed on the final files: the last one was partial, or failed'
 const SUITE_OWED = 'WHOLE SUITE OWED'  // close-stage --end, closed: QA ran only the tests that changed (0123)
 const endRun = async (open, qa, closeQa) => {
   let docs = outcome(open, qa)

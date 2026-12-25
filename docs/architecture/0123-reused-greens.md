@@ -33,6 +33,7 @@ Python 3.9+ standard library and `unittest`; the prompt of one agent and of `/im
 .claude/bin/stage.py                    WP-01  loses agent_suite; close-stage --end
 .claude/bin/pipeline_repair.py          WP-01  end_run
 .claude/workflows/agentic-implement.js  WP-01  endRun
+.claude/bin/pipeline_parts.py           WP-01  NOT_VERIFIED_WHOLE
 .claude/bin/conformance.json            WP-01  three scenarios
 .claude/bin/test_workflow.mjs           WP-01  the last close of QA has --end
 .claude/bin/test_cycle_zzi.py           WP-01  the same
@@ -108,7 +109,7 @@ def whole_owed(manifest):
 - was deleted;
 - is outside the acceptance and QA zones;
 - has no name of a test file: `test_*.py`, `*_test.py`, `*.test.*` and `*.spec.*` of JavaScript and TypeScript, and `*.Tests.ps1`. In Go, Java, Kotlin and C# the files of a package share their names without an import, and the runners of Ruby and PHP load every file in one process: there, the whole runs;
-- has a word of shared code in its name: `helper`, `util`, `fixture`, `double`, `fake`, `mock`, `stub`, `support`, `common`, `shared`, `base`, `setup`, `conftest`;
+- has a word of shared code in its path: `helper`, `util`, `fixture`, `double`, `fake`, `mock`, `stub`, `support`, `common`, `shared`, `base`, `setup`, `conftest`;
 - is named, without its last extension, in a file that did not change, or has the name of another one: that one may use it, and a runner may refuse two files of one name. The case does not matter, nor the encoding. Markdown and `.claude/` do not count;
 - is one of more than 10: each starts the runner again;
 - has no command to run it: a file of the acceptance zone needs `acceptance.files_command`; one of QA's, `verify.tests` and `scoped_tests`.
@@ -129,10 +130,10 @@ A partial is never stored as a green of the whole command, nor as a `.green`: a 
 
 `AGENTIC_NO_CACHE=1` turns both off.
 
-**The end of the run.** A test that depends on which test files there are, or on what another one leaves in the process, is not seen by a partial. So a run whose QA ended on one owes a whole verification:
+**The end of the run.** A test that depends on which test files there are, or on what another one leaves in the process, is not seen by a partial. So a run that would end `OK`, or write its documentation, after a QA that ended on one owes a whole verification; one that ends `REVIEW` with no documentation does not pay for it, and its findings are open anyway:
 - a partial `suite` that settles leaves a mark in the run's cache;
-- the engines' last close of QA, the one with no fix cycle after it, has `--end` when the run would end `OK` or write its documentation. With the mark, and unless both whole commands are green on the files as they are, `close-stage` closes the stage as always, prints `WHOLE SUITE OWED: ...` before `RESULT: OK`, and ends with 3, so that `seq` does not open the documentation;
-- the engines then do as with the verification that `scoped_until_final` leaves for the end: a full `verify`, then the documentation, or the usual path of a failed one. Without that text, a 3 is still a file outside QA's zone.
+- the engines' last close of QA, the one with no fix cycle after it, has `--end` when the run would end `OK` or write its documentation. With the mark, and unless both whole commands are green on the files and the build output as they are, `close-stage` closes the stage as always, prints `WHOLE SUITE OWED: ...` before `RESULT: OK`, and ends with 3, so that `seq` does not open the documentation;
+- the engines then do as with the verification that `scoped_until_final` leaves for the end: a full `verify`, then the documentation, or the usual path of a failed one. A result that ends with it still owed says that no full verification has passed on the final files (`NOT_VERIFIED_WHOLE`, reworded). Without that text, a 3 is still a file outside QA's zone.
 
 ## 7. Conventions
 The repository's own. When in doubt, the whole command runs.
@@ -173,12 +174,12 @@ The repository's own. When in doubt, the whole command runs.
 
 - AC-017 · Release
   - Action: read the repository's files; `agentic.py version-check`.
-  - Expected: `NOTES["2.48.0"]` has a `feat:` note for `#379` and one for `#250`; the guide has `only the changed test files` and `24 hours`, `qa.md` has `only those test files run`, and `implement.md` names `partial`.
+  - Expected: `NOTES["2.48.0"]` has a `feat:` note for `#379` and one for `#250`; the guide has `only the changed test files`, `24 hours` and `close-stage qa ... --end`, `qa.md` has `only those test files run`, and `implement.md` names `partial`.
   - Must not: lose the note of 2.15.0; leave `plugin.json` at another version.
   - Check: `.claude/bin/test_cycle_zzzg.py`, marked `FLOW_REPO_ONLY`; `version-check`.
   - WP: WP-02
 
-- AC-018 · A run does not end on a partial
+- AC-018 · A run does not end OK on a partial
   - Action: `close-stage qa QA=pass --end` with no partial, after one, after a `verify` that followed it, and after one more change; the two engines with that close owing the whole, and the verification then green, red with an owner, and red with none.
   - Expected: 0, 3 with `WHOLE SUITE OWED`, 0, 3; the full verification runs once, after QA and before the documentation; `OK`, a fix cycle, and a stop at `verification`.
   - Must not: owe it without `--end`; add a gatekeeper call to a run with no partial; differ between engines.
@@ -196,7 +197,7 @@ The repository's own. When in doubt, the whole command runs.
   - `_run_once` has a variable `kept` in its security branch;
   - the docstring of `command_log.reset` says that no result outlives its run;
   - `tree_key` is a double in `test_cycle_zzj.py`: `note_green` then keeps nothing, which is right.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzzg.py -k SuiteTests -k EngineTests -k BuildTests -k BaselineTests`. AC-013 to AC-015 are in the first two, AC-016 and the baseline of AC-015 in `BaselineTests`, and AC-017 `ReleaseTests`.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzzg.py -k SuiteTests -k EngineTests -k BuildTests -k BaselineTests`. AC-013 to AC-015 are in `SuiteTests`, with one case in `BuildTests` and one in `BaselineTests`, AC-018 in `SuiteTests` and `EngineTests`, AC-016 in `BaselineTests` and AC-017 `ReleaseTests`.
 
 #### WP-02 · Texts and release
 - Wave: 1. Files: section 4. ACs: AC-017. It uses no code of WP-01; the budget is measured last, with both in place.
@@ -221,7 +222,7 @@ The repository's own. When in doubt, the whole command runs.
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
      "files": [".claude/bin/reuse.py", ".claude/bin/command_log.py", ".claude/bin/stage.py", ".claude/bin/agentic.py",
-               ".claude/bin/installer.py", ".claude/bin/pipeline_repair.py", ".claude/workflows/agentic-implement.js",
+               ".claude/bin/installer.py", ".claude/bin/pipeline_repair.py", ".claude/bin/pipeline_parts.py", ".claude/workflows/agentic-implement.js",
                ".claude/bin/conformance.json", ".claude/bin/test_workflow.mjs", ".claude/bin/test_cycle_zzi.py", ".claude/bin/test_qa_recheck.py"],
      "acs": ["AC-013", "AC-014", "AC-015", "AC-016", "AC-018"],
      "mirror": [".claude/bin/command_log.py:201-209"]},
