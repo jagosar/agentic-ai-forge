@@ -622,9 +622,9 @@ def close_stage(manifest, label, items):
     if amended:  # design 0091: the rewritten files were judged; the gate goes back to the whole acceptance command
         RUN_FILES.unlink(missing_ok=True)
     sibling("old_tests").forget()
-    gate = gate_line(marks)
-    if gate:  # the stop gate's denials, for the engines' run record
-        print("GATE: " + gate)
+    for name, line in (("GATE", gate_line(marks)), ("NOT DONE", sibling("stop_reasons").not_done(marks))):
+        if line:  # the stop gate's denials, for the engines' run record; what was not done, for the report (0122)
+            print(f"{name}: {line}")
     ledger_stage(label, "OK" if ok else "REVIEW")
     print("RESULT:", "OK" if ok else "REVIEW")
     sys.exit(0 if ok else 3)

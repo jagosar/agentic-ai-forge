@@ -9,6 +9,7 @@ import sys
 
 import command_log
 import run_history
+import stop_reasons
 from core import STATE, VERIFY_PHASES, ManifestError, load_manifest
 from launch import SEQ_COMMANDS
 from repo_scan import STACK_SIGNALS
@@ -51,10 +52,11 @@ KEYS = ("schema", "flow_version", "engine", "os", "python", "stack", "other_lang
         "stop_class", "stop_code", "kind", "previous", "same_plan", "plan", "packages", "waves", "criteria",
         "statuses", "fix_cycles", "agent_calls", "verifications", "mode", "full", "scoped", "phases", "review",
         "groups", "calls", "qa", "status", "defects", "acted", "gate_denials", "pending", "seconds", "total",
-        "steps", "commands", "tokens")
+        "steps", "commands", "tokens", "why", "blocked", "close", "lost")
 WORDS = frozenset((*KEYS, *SYSTEMS.values(), *ENGINES, *RESULTS, "unfinished", *STAGES, *run_history.STOP_CLASSES,
                    *CODES, *STATUSES, *QA_STATUSES, *PHASES, *PHASE_STATUSES, *MODES, *AXES, *VERDICTS, *STEPS, *AGENTS,
-                   *PENDING, *ACTED, *RUNS, *TOKENS, *STACK_SIGNALS, "shared", "dev", "other"))
+                   *PENDING, *ACTED, *RUNS, *TOKENS, *STACK_SIGNALS, "shared", "dev", "other",
+                   *stop_reasons.SAID, *stop_reasons.ABOUT, *stop_reasons.CLOSE, *stop_reasons.LOST))
 
 
 def _dict(value):
@@ -213,7 +215,8 @@ def build_report(result, engine, previous):
         "schema": SCHEMA, **_environment(result, engine, manifest),
         "result": _word(result.get("result"), RESULTS), "stage": stage,
         "stop_class": _word(run_history.stop_class(result), run_history.STOP_CLASSES), "stop_code": code,
-        "kind": _kind(result, stage, code), "previous": _previous(previous), "plan": _plan(manifest),
+        "kind": _kind(result, stage, code), "why": stop_reasons.why(result, manifest),
+        "previous": _previous(previous), "plan": _plan(manifest),
         "statuses": _tally([_word(_dict(r).get("status"), STATUSES) or "other" for r in packages.values()])
         if isinstance(packages, dict) else None,
         "fix_cycles": _number(result.get("fix_cycles")), "agent_calls": _number(result.get("agent_calls")),

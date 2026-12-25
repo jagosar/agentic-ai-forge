@@ -4,6 +4,13 @@ from upgrade_notes_old import OLD
 
 NOTES = {
     **OLD,
+    "2.47.0": [
+        "feat: `validate` refuses a plan whose package validates with a command the hook refuses in a wave (the whole "
+        "tests or acceptance command, or a build it must wait for), and says what to write. Plans of earlier versions "
+        "only get a warning (#375).",
+        "feat: the feedback report and its public issue say why a run was blocked, in words of a closed list: what "
+        "each package said, what the close of the stage refused and how a gatekeeper's answer was lost (#376).",
+    ],
     "2.46.7": [
         "fix: a red verification with a long answer no longer ends the run as gatekeeper-lost. `agentic.py seq` ends with "
         "0 once it answered, since Claude Code cuts the middle of what a failed command prints: read `ok` and each "

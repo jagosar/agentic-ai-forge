@@ -148,6 +148,7 @@ from plan_text import (  # noqa: E402
 )
 from lint_scan import at_lint_findings, lint_warnings, secret_warnings, toolchain_warnings  # noqa: E402
 from security_scan import blind_warnings  # noqa: E402
+from wave_commands import plan_findings  # noqa: E402
 from scoping import until_final_warnings  # noqa: E402
 from stage import (  # noqa: E402
     STAGE_LABELS, agent_acceptance, agent_suite, check_stage, close_stage, open_stage, snapshot, stage_label
@@ -267,12 +268,15 @@ def finished_warnings(dirty):
 
 
 def dated_plan_findings(manifest, text, finished):
-    """(errors, warnings) of the dated plan rules: wave reach (design 0083) and cited sections (design 0088). A
-    finished plan's are history: warnings. A reach finding adds the entries to paste (issue 281)."""
+    """(errors, warnings) of the dated plan rules: wave reach (design 0083), cited sections (0088) and refused
+    commands (0122). A finished plan's are history: warnings. A reach finding adds the entries to paste (issue 281)."""
     reach = wave_reach_warnings(manifest, text)
     reach_errors, reach_warnings = reach_findings(manifest, reach)
     section_errors, section_warnings = dated_findings(manifest, "sections", missing_sections(text))
-    errors, warnings = reach_errors + section_errors, reach_warnings + section_warnings
+    asked, named = plan_findings(manifest, text)
+    asked_errors, asked_warnings = dated_findings(manifest, "commands", asked)
+    errors = reach_errors + section_errors + asked_errors
+    warnings = reach_warnings + section_warnings + asked_warnings + named
     paste = reach_entries([f for f in reach if f in reach_warnings or any(e.startswith(f) for e in reach_errors)])
     if finished:
         return [], warnings + [f"finished plan: {e}" for e in errors]

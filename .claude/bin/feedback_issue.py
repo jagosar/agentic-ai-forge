@@ -13,6 +13,7 @@ from core import CONFIG, STATE
 from feedback import (
     ACTED, CODES, ENGINES, PENDING, PHASES, RESULTS, STAGES, SYSTEMS, STACK_SIGNALS, _dict, _number, last_report)
 from run_history import STOP_CLASSES
+from stop_reasons import ABOUT, CLOSE, LOST, SAID
 
 REPOSITORY = "jagosar/agentic-ai-forge"
 ISSUES = f"https://github.com/{REPOSITORY}/issues/new"
@@ -77,7 +78,10 @@ FIELDS = {
     "previous_stop": _one((*CODES, "other")), "same_plan": _one(("yes", "no")), "packages": _texts(COUNTS),
     "waves": _texts(COUNTS), "fix_cycles": _texts(FIXES), "agent_calls": _texts(CALLS), "minutes": _texts(MINUTES),
     "tokens": _texts(TOKENS), "acted": _many((*ACTED, "gate_denials")), "pending": _many((*PENDING, "other")),
+    "blocked": _many([f"{said}/{about}" for said in SAID for about in ABOUT]), "close": _many(CLOSE),
+    "lost": _one(LOST),
 }
+ADDED = ("blocked", "close", "lost")  # design 0122: the last ones; an issue of an earlier version has none of them
 
 
 def _good(key, value):
@@ -101,10 +105,16 @@ def _tokens(report):
     return sum(_number(_dict(row).get(name)) or 0 for row in rows.values() for name in ("input", "output"))
 
 
+def _pairs(blocked):
+    """"said/about" of each reason a package was not done."""
+    return [f"{said}/{about}" for said, row in _dict(blocked).items() for about in _dict(row)]
+
+
 def public(report):
     """{key: text} of a report: every key of FIELDS, rounded. An ill-typed value reads as none."""
     report = _dict(report)
-    plan, previous, seconds = (_dict(report.get(key)) for key in ("plan", "previous", "seconds"))
+    plan, previous, seconds, why = (_dict(report.get(key)) for key in ("plan", "previous", "seconds", "why"))
+    close = why.get("close") if isinstance(why.get("close"), list) else []
     stack = [s for s in report["stack"] if isinstance(s, str)] if isinstance(report.get("stack"), list) else []
     total, same, version = _number(seconds.get("total")), previous.get("same_plan"), report.get("flow_version")
     found = {
@@ -116,7 +126,9 @@ def public(report):
         "minutes": _range(None if total is None else total // 60, MINUTES), "tokens": _range(_tokens(report), TOKENS),
         "acted": _joined(k for k, n in _dict(report.get("acted")).items() if isinstance(k, str) and _number(n)),
         "pending": _joined(k for k in _dict(report.get("pending")) if isinstance(k, str)),
-        "schema": "1", "flow_version": version if isinstance(version, str) and _is_version(version) else "other",
+        "blocked": _joined(_pairs(why.get("blocked"))), "close": _joined(w for w in close if isinstance(w, str)),
+        "lost": why.get("lost"), "schema": "1",
+        "flow_version": version if isinstance(version, str) and _is_version(version) else "other",
     }
     return {key: _good(key, found.get(key, report.get(key))) for key in FIELDS}
 
@@ -126,8 +138,11 @@ def render(fields):
 
 
 def read_fields(text):
-    """The fields of a report's text, or None: each key once and in order, each value good, and nothing else."""
+    """The fields of a report's text, or None: each key once and in order, each value good, and nothing else. All
+    of ADDED may be missing: they read as none."""
     lines = [line for line in text.split("\n") if line]
+    if len(lines) == len(FIELDS) - len(ADDED):
+        lines += [f"{key}: {NONE}" for key in ADDED]
     if len(lines) != len(FIELDS):
         return None
     fields = {}
