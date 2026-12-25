@@ -74,7 +74,7 @@ class Pipeline(RepairMixin):
         self.qa_tests_repaired = False  # the QA test repair runs once per run (design 0062)
         self.at_tests_repaired = False  # the repair of old acceptance tests, once per run (design 0064)
         self.side_repaired = set()  # the zones whose lint findings were repaired beside a fix cycle (design 0095)
-        self.red_tried = set()  # the minor defects with a red test that had their fix (design 0124)
+        self.red_tried = {}  # {(wp, id): why not} of the minor defects with a red test that had their fix (0124)
         self.scope_next = None  # the packages the next post-fix verify is scoped to (design 0063)
         self.owes_full = False  # a scoped verify passed after the last full one (design 0097, issue 326)
         self.unrun_pending = []  # the last full verify's test files no suite runs (design 0097, issue 312)
@@ -716,7 +716,7 @@ class Pipeline(RepairMixin):
             unassigned = [d for d in confirmed + [d for d in qa["defects"] if blocking_impl(d)] if d["wp"] not in plan["wave_of"]]
             baseline = ([{"type": "design", **d} for d in design] + [{"type": "no WP", **d} for d in unassigned]
                         + self.needs_review + [self.needs_item("qa", i) for i in qa.get("needs_validation") or []]
-                        + qa_not_run_items(qa) + red_test_items(qa) + guide_step_items(qa))
+                        + qa_not_run_items(qa) + red_test_items(qa) + self.red_left(qa) + guide_step_items(qa))
             close_qa = f"close-stage qa QA={'pass' if qa['status'] == 'PASS' else 'fail'}"
 
             self.qa_pending, self.stuck_pending = baseline, []  # judged: the next line lists what is open

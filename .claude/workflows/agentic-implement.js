@@ -479,7 +479,8 @@ const concernPending = []  // DONE_WITH_CONCERNS doubts, kept across cycles and 
 const unreadPending = []  // package diffs a reviewer left unread twice: high, never a clean OK (design 0090, #249)
 const auditPending = []  // weak-test findings left after the revision: a person checks them (design 0088, #283)
 const contextGiven = new Set()  // packages already re-dispatched once with the whole document
-const repairedWaves = new Set(), handedWaves = new Set(), redTried = new Set()  // done once: 0032, 0082, 0124
+const repairedWaves = new Set(), handedWaves = new Set()  // once per wave: 0032 and 0082; 0124
+const redTried = new Map(), redKey = d => `${d.wp}|${d.id}`  // why each minor defect tried was not fixed (0124)
 let testFilesRepaired = false  // the test-file repair runs once per run (design 0046)
 // A pending item for a DONE_WITH_CONCERNS doubt: no severity, so it never blocks; the reviewer weighs it.
 const concernItem = (wp, text) => ({ type: 'concern', source: wp, wp, problem: text })
@@ -591,6 +592,8 @@ const noteStuck = (byWp, wpIds, reports, closed) => wpIds.forEach((wp, i) => {
   const rep = reports[i] || {}, blocker = rep.blocker && typeof rep.blocker === 'object' ? rep.blocker : {}
   if (rep.status !== 'BLOCKED' || closed[wp] || ['acceptance', 'flaky'].includes(blocker.in) ||
     !str(blocker.missing).trim()) return
+  if (byWp[wp].every(d => redTried.has(redKey(d)) && !blocks(d)))  // OwnerMixin.minor_blocked: not stuck
+    return byWp[wp].forEach(d => redTried.set(redKey(d), blocker.missing)), (closed[wp] = [])
   const asked = byWp[wp].map(d => d.fix === SECURITY_FIX), all = asked.every(Boolean)  // pipeline_parts.about_security
   const own = asked.some(Boolean) && (all || /^\W*security\s*:/i.test(blocker.missing))
   if (own) securityWhy[wp] = [blocker.missing, securityBy(run.verification)[wp] || []]
@@ -1036,14 +1039,12 @@ const recordFlaky = (wp, blocker) => {
     tests: blocker.missing, evidence: blocker.options })
   fixCount[wp] = plan.max_fix_cycles
 }
-// OwnerMixin.red_minor (0124, #378): a defect that does not block but left a test red goes to its package once.
-const redMinor = (qa, taken) => {
-  const red = (Array.isArray(qa.red_tests) ? qa.red_tests : []).map(t => t && t.defect), key = d => `${d.wp}|${d.id}`
+const redMinor = (qa, taken) => {  // OwnerMixin.red_minor (0124, #378): it does not block, but left a test red
+  const red = (Array.isArray(qa.red_tests) ? qa.red_tests : []).map(t => t && t.defect)
   const found = qa.defects.filter(d => d.kind === 'implementation' && !blocks(d) && red.includes(d.id) && isWp(d.wp) &&
-    !(d.wp in stuck) && (fixCount[d.wp] || 0) < plan.max_fix_cycles && !redTried.has(key(d)))
+    !(d.wp in stuck) && (fixCount[d.wp] || 0) < plan.max_fix_cycles && !redTried.has(redKey(d)))
   if (!found.length || !affords(cycleCost([...taken, ...found]))) return []
-  found.forEach(d => redTried.add(key(d)))
-  return found.map(d => ({ source: 'qa', ...d }))
+  return found.map(d => (redTried.set(redKey(d), null), { source: 'qa', ...d }))
 }
 async function fixCycle(defects, opened) {
   const short = budgetForCycle(defects)
@@ -1558,13 +1559,12 @@ const outcome = (open, qa) => {
   return docsNow(open, qa.status)
 }
 const NOT_VERIFIED_WHOLE = 'no full verification has passed on the final files: the last one was partial, or failed'
-// owner_change.only_red_tests (0124, #378): nothing but tests QA left red keeps the run from OK.
-const onlyRedTests = (open, qa) => qa.status !== 'BLOCKER' && !open.some(d => blocks(d)) &&
+const onlyRedTests = (open, qa) => qa.status !== 'BLOCKER' && !open.some(d => blocks(d)) &&  // 0124, #378
   run.pending.some(p => p.type === 'red test') && run.pending.every(p => p.type === 'red test' || !blocks(p))
 const wholeButRed = () => {  // owner_change.whole_but_red: that verification, with what it cut, looked at everything
   const phases = run.verification.phases || [], rest = run.verification_rest, after = rest || []
-  return !(!rest && phases.some(p => p.cut_after)) && ![...phases, ...after].some(p => p.timed_out) &&
-    !after.some(p => ['regression', 'fails'].includes(p.status))
+  const cut = phases.some(p => p.cut_after === 'build' || (!rest && p.cut_after))
+  return !cut && ![...phases, ...after].some(p => p.timed_out) && !after.some(p => /^(reg|fail)/.test(p.status))
 }
 const SUITE_OWED = 'WHOLE SUITE OWED'  // close-stage --end, closed: QA ran only the tests that changed (0123)
 const endRun = async (open, qa, closeQa) => {
@@ -1675,7 +1675,8 @@ while (true) {
   implDefects.push(...redMinor(qa, implDefects))
   const baseline = [...qa.defects.filter(d => d.kind === 'design').map(d => ({ type: 'design', ...d })),
     ...[...confirmed, ...broken].filter(d => !isWp(d.wp)).map(d => ({ type: 'no WP', ...d })), ...needsReview, ...(qa.needs_validation || []).map(i => needsItem('qa', i)), ...qaNotRunItems(qa), ...redTestItems(qa),
-    ...guideStepItems(qa)]
+    ...qa.defects.filter(d => redTried.get(redKey(d)))  // OwnerMixin.red_left
+      .map(d => ({ type: 'blocked fix', source: 'qa', ...d, blocker: redTried.get(redKey(d)) })), ...guideStepItems(qa)]
   const closeQa = `close-stage qa QA=${qa.status === 'PASS' ? 'pass' : 'fail'}`
   qaPending = baseline, stuckPending = []  // judged: the next line lists what is open
   const eligible = implDefects.length ? splitByLimit(implDefects) : []

@@ -182,6 +182,13 @@ class RedTests(unittest.TestCase):
         self.assertEqual((s["result"], fixes(s)), ("REVIEW", ["implementer:WP-02 (fix)"]))
         self.assertIn("red test", s["pending"])
 
+    def test_ac_015_a_package_that_cannot_fix_it_says_why_and_takes_others(self):
+        s = red("a package says why it cannot fix a minor defect")
+        self.assertEqual((s["result"], fixes(s)), ("REVIEW", [FIXED]))
+        self.assertEqual([b[2] for b in s["blocked_fixes"]], ["src/x.py must change, and nobody owns it"])
+        s = red("a package that could not fix a minor defect still fixes a serious one")
+        self.assertEqual((s["result"], fixes(s), s["blocked_fixes"]), ("OK", [FIXED] * 2, []), s["detail"])
+
     def test_ac_015_the_others_get_no_fix(self):
         for name in ("a design defect gets no fix", "a minor defect with no red test gets no fix",
                      "a minor defect of no package gets no fix", "a minor defect does not break the budget"):
@@ -206,7 +213,8 @@ class RedTests(unittest.TestCase):
 
     def test_ac_016_what_they_cut_is_looked_at_too(self):
         for name, whole in (("what they cut fails too", False), ("what they cut passes", True),
-                            ("what they cut is lost", False)):
+                            ("what they cut is lost", False),
+                            ("the build that fails on them runs nothing else", False)):
             with self.subTest(name):
                 s = red(name, UNTIL)
                 self.assertEqual((s["result"], s["failed_stage"], fixes(s)), ("REVIEW", None, [FIXED]))

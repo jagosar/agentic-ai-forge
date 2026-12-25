@@ -8,6 +8,10 @@ from pipeline_parts import DONE_STATUSES, LOST, close_refused, is_flaky, still_o
 WAVE_STOPPED = "the wave ended with blockers, missing reports or writes outside ownership"
 
 
+def red_key(defect):
+    return defect.get("wp"), defect.get("id")
+
+
 def is_done(report):
     return (report or {}).get("status") in DONE_STATUSES
 
@@ -41,9 +45,10 @@ def only_red_tests(impl, qa, pending, blocking):
 
 def whole_but_red(verification, rest):
     """Whether a full verification that QA's red tests explain did look at everything, with the `rest` it cut: nothing
-    ran out of time, was lost or fails there. Those phases never run QA's tests (findings.TRIAGED)."""
+    ran out of time, was lost or fails there (a failure there is not triaged), and it was not the build that failed,
+    since nothing runs after it."""
     phases, after = verification.get("phases") or [], rest or []
-    lost = rest is None and any(p.get("cut_after") for p in phases)
+    lost = any(p.get("cut_after") == "build" or rest is None and p.get("cut_after") for p in phases)
     return not lost and not any(p.get("timed_out") for p in [*phases, *after]) \
         and not any(p.get("status") in ("regression", "fails") for p in after)
 
@@ -150,12 +155,25 @@ class OwnerMixin:
         found = [{"source": "qa", **d} for d in qa["defects"] if d["kind"] == "implementation"
                  and not blocks(d, self.blocking) and d["id"] in red and d["wp"] in self.plan["wave_of"]
                  and d["wp"] not in self.stuck and self.fix_count.get(d["wp"], 0) < self.plan["max_fix_cycles"]
-                 and (d["wp"], d["id"]) not in self.red_tried]
+                 and red_key(d) not in self.red_tried]
         most = self.plan.get("max_agent_calls")
         if not found or most is not None and self.cycle_cost([*taken, *found]) > most - self.run["agent_calls"]:
             return []
-        self.red_tried |= {(d["wp"], d["id"]) for d in found}
+        self.red_tried.update({red_key(d): None for d in found})
         return found
+
+    def minor_blocked(self, defects, why):
+        """Whether a package that cannot fix what it got only had minor defects with a red test: then their reason is
+        kept for `red_left`, and the package still takes a fix of something else."""
+        if any(red_key(d) not in self.red_tried or blocks(d, self.blocking) for d in defects):
+            return False
+        self.red_tried.update({red_key(d): why for d in defects})
+        return True
+
+    def red_left(self, qa):
+        """The minor defects that QA still reports and whose package said why it cannot fix them, for a person."""
+        return [{"type": "blocked fix", "source": "qa", **d, "blocker": self.red_tried[red_key(d)]}
+                for d in qa["defects"] if self.red_tried.get(red_key(d))]
 
     def triaged(self):
         """qa_triage of the last verification; the lines QA's red tests explain are recorded once."""
