@@ -5,10 +5,10 @@ engines to the same answer.
 
 Run: python3 -m unittest discover -s .claude/bin -p test_cycle_zzzh.py
 """
-import json
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 BIN = Path(__file__).resolve().parent
 sys.path.insert(0, str(BIN))
@@ -24,15 +24,16 @@ ROOT = BIN.parents[1]
 FLOW_REPO_ONLY = unittest.skipUnless(core.is_flow_repo(ROOT), "the flow's own repo")
 ASKED = "src/a.py must export split()"
 STOPPED = "the wave ended with blockers, missing reports or writes outside ownership"
+UNTIL = "scoped until final: "
 FULL = ["verify --no-acceptance", "verify --acceptance-only"]
 
 
-def handed(name):
-    return run("change in another package: " + name)
+def handed(name, before=""):
+    return run(before + "change in another package: " + name)
 
 
-def red(name):
-    return run("red tests: " + name)
+def red(name, before=""):
+    return run(before + "red tests: " + name)
 
 
 def fixes(s):
@@ -68,8 +69,26 @@ class WaveTests(unittest.TestCase):
         self.assertEqual(s["agents"].count("implementer:WP-01"), 1, "not implemented again")
 
     def test_ac_013_the_first_verification_after_the_waves_is_whole(self):
-        s = handed("scoped until final, the first verification is whole")
+        s = handed("scoped until final, the first verification is whole", UNTIL)
         self.assertEqual([g for g in s["gates"] if g.startswith("verify")][:2], FULL)
+
+    def test_ac_013_what_the_owner_did_is_no_failed_attempt(self):
+        s = handed("a later fix of the owner is its first attempt")
+        self.assertEqual((s["result"], s["fix_cycles"]), ("OK", 2), s["detail"])
+        self.assertNotIn("This is attempt", s["prompts"]["implementer:WP-01 (fix)#2"])
+        s = handed("an owner whose acceptance tests were repaired made it")
+        self.assertEqual((s["result"], len(s["acceptance_repairs"])), ("OK", 1), s["detail"])
+        self.assertEqual(handed("a path written with a dot finds its owner")["result"], "OK")
+
+    def test_ac_013_the_builder_that_waits_keeps_its_output_closed(self):
+        import build_output
+        manifest = {"acceptance": {"build": {"by": "WP-02", "outputs": ["dist/"], "sources": ["src/"]}},
+                    "work_packages": [{"id": "WP-01", "wave": 1}, {"id": "WP-02", "wave": 1}]}
+        for state, writes in (("blocker", 0), ("done", 1)):
+            with mock.patch.object(core, "ledger_read", lambda: {"WP-02": {"state": state}}), \
+                    mock.patch.object(build_output, "_write") as write:
+                build_output.wave_closed(manifest, "1")
+                self.assertEqual(write.call_count, writes, state)
 
     def test_ac_014_a_blocker_that_nobody_can_settle_stops(self):
         nobody = "; WP-03 asks for a change in a file of no finished package"
@@ -123,6 +142,8 @@ class WaveTests(unittest.TestCase):
             return owner_change.finished_owners(wp, 2, {**reports, wp: asks}, plan)
         self.assertEqual(owners("/r/SRC/a.py and src/c.py"), {"WP-01": ["src/a.py"]})
         self.assertEqual(owners("src/a.py and src/b/x.py"), {}, "WP-02 has no report")
+        asks = {"WP-03": {"status": "BLOCKED", "blocker": {"in": "package", "missing": "src/b/x.py"}}}
+        self.assertEqual(owner_change.finished_owners("WP-03", 2, asks, plan, before=["WP-02"]), {"WP-02": ["src/b/"]})
         self.assertEqual(owners("src/a.py, src/b/x.py", **{"WP-02": {"status": "DONE"}}),
                          {"WP-01": ["src/a.py"], "WP-02": ["src/b/"]})
         for odd in (None, {}, {"status": "BLOCKED"}, {"status": "BLOCKED", "blocker": "x"},
@@ -150,25 +171,30 @@ class RedTests(unittest.TestCase):
                 self.assertNotEqual(s["failed_stage"], "budget")
 
     def test_ac_016_the_whole_verification_owed_runs(self):
-        s = red("the whole verification owed runs and passes")
+        s = red("the whole verification owed runs and passes", UNTIL)
         i = max(n for n, g in enumerate(s["gates"]) if g.startswith("close-stage qa"))
         self.assertEqual(s["gates"][i:], ["close-stage qa QA=pass --end", *FULL])
         self.assertEqual((s["result"], s["failed_stage"], s["detail"]), ("REVIEW", None, None))
 
     def test_ac_016_it_fails_only_on_the_red_test(self):
-        s = red("the whole verification fails only on them")
+        s = red("the whole verification fails only on them", UNTIL)
         self.assertEqual((s["result"], s["failed_stage"]), ("REVIEW", None))
         self.assertEqual(s["gates"][-2:], ["verify --no-acceptance", "verify --rest"], "and QA does not run again")
         self.assertEqual([k["line"] for k in s["qa_known_failures"]], ["FAILED qa/test_d2.py::test_d2"])
         self.assertNotIn("no full verification", s["detail"] or "")
         self.assertIn("acceptance passes", s["detail"])
 
+    def test_ac_016_it_runs_out_of_time(self):
+        s = red("the whole verification runs out of time after them", UNTIL)
+        self.assertEqual((s["result"], s["failed_stage"], s["verifications"]["full"]), ("REVIEW", None, 2))
+        self.assertIn("no full verification", s["detail"])
+
     def test_ac_016_it_fails_on_something_else(self):
-        s = red("the whole verification fails on a package too")
+        s = red("the whole verification fails on a package too", UNTIL)
         self.assertEqual((s["result"], fixes(s)), ("REVIEW", ["implementer:WP-01 (fix)", "implementer:WP-02 (fix)"]))
 
     def test_ac_016_not_when_something_else_holds_the_run(self):
-        s = red("another open item does not pay for it")
+        s = red("another open item does not pay for it", UNTIL)
         self.assertEqual(s["verifications"]["full"], 1)
         self.assertIn("no full verification", s["detail"])
 

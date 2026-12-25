@@ -90,9 +90,13 @@ def stage_opened(manifest, label):
 
 
 def wave_closed(manifest, label):
-    """After the good close of a wave: when it is the builder's, its output may be built from now on."""
+    """After the good close of a wave: when it is the builder's and the builder is done, its output may be built from
+    now on. A sibling's fix closes that wave too while the builder still waits for it (design 0124)."""
+    from core import ledger_read
     from pins_scan import plan_title
-    if str((_builder(manifest) or {}).get("wave")) == label:
+    builder = _builder(manifest) or {}
+    waits = (ledger_read().get(builder.get("id")) or {}).get("state", "done") != "done"
+    if str(builder.get("wave")) == label and not waits:
         _write(over=plan_title())
 
 

@@ -8,8 +8,8 @@ NOTES = {
         "feat: a package of a wave that cannot finish without a change in a file of a finished package says so with "
         "`blocker.in: \"package\"`. The owner makes the change in a fix, once per wave, and the package resumes, where "
         "the run stopped before (#377).",
-        "fix: a minor implementation defect with a test QA left red goes to its package, once. When only red tests keep "
-        "the run from `OK`, the full verification it owed runs instead of being skipped (#378).",
+        "fix: a minor implementation defect with a test QA left red goes to its package, once. When only red tests "
+        "keep the run from `OK`, the full verification it owed runs instead of being skipped (#378).",
     ],
     "2.48.0": [
         "feat: `agentic.py suite`, where QA starts, no longer runs the whole suite again when only test files changed "

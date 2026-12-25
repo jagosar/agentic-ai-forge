@@ -201,7 +201,7 @@ def summarize(result, state):
             "at_test_repairs": result.get("at_test_repairs") or [],
             "docs_skipped": (result.get("docs") or {}).get("skipped"),  # design 0095
             "verifications": result.get("verifications"),  # design 0097
-            "qa_known_failures": result.get("qa_known_failures") or [],
+            "qa_known_failures": result.get("qa_known_failures") or [],  # design 0124
             "handed_over": result.get("handed_over"), "review_cost": result.get("review_cost"),  # design 0099
             "blocked_fixes": [[p["wp"], p.get("file"), p["blocker"]] for p in result.get("pending", [])
                               if p.get("type") == "blocked fix"],  # design 0115
@@ -277,8 +277,9 @@ class ConformanceTests(unittest.TestCase):
                         "agent_calls", "models", "re_review", "qa_passes", "acceptance_repairs", "review_wps",
                         "test_file_repairs", "flaky_claims", "relaunch", "verifier_model",
                         "qa_test_repairs", "mechanical_closed", "at_test_repairs", "review_diffs_read",
-                        "docs_skipped", "verifications", "handed_over", "qa_known_failures", "review_cost", "blocked_fixes",
-                        "verification_rest", "changed_tests", "security", "wave_checks")
+                        "docs_skipped", "verifications", "handed_over", "review_cost", "blocked_fixes",
+                        "verification_rest", "changed_tests", "security", "wave_checks",
+                        "qa_known_failures")
                 for key in keys:
                     self.assertEqual(mine[key], theirs[key], key)
                 self.assertEqual(mine["prompts"], theirs["prompts"], "the agents must receive the same prompts")

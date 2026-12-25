@@ -24,7 +24,7 @@ NO_OWNER = "a verification phase fails and no work package owns the failure (see
 HOOKS_DEAD = "the guardrail hook is not running: x"
 FIX_BLOCKED = "the fix ended with blockers or writes outside ownership"
 MARK = "secretmark"
-ENGINES = ("pipeline.py", "pipeline_parts.py", "pipeline_repair.py")
+ENGINES = ("pipeline.py", "pipeline_parts.py", "pipeline_repair.py", "owner_change.py")
 FULL = {
     "result": "REVIEW", "failed_stage": "verification", "detail": NO_OWNER, "flow_version": "2.44.0",
     "stop_class": "project", "fix_cycles": 1, "agent_calls": 12,

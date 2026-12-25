@@ -454,9 +454,11 @@ class RepairMixin(OwnerMixin):
             answer = self.step(tail, 0)
             if answer:
                 run["verification"] = self.note_retried(lines_json(answer["output"]))
-            if self.owes_full and answer and self.triaged()["all_cleared"]:  # design 0124: only QA's red tests fail
-                self.owes_full, rest = False, self.run_rest()[2:]
-            if self.owes_full:
+            explained = self.owes_full and answer and self.triaged()["all_cleared"]  # design 0124: only red tests fail
+            if explained:  # one that ran out of time did not run whole, and is not asked for again
+                self.owes_full = any(p.get("timed_out") for p in run["verification"].get("phases") or [])
+                rest = self.run_rest()[2:]
+            if self.owes_full and not explained:
                 return "again", (tail or {}).get("steps") or []
             run["pending"] = self.pending_now()
             docs = self.outcome(impl, qa)

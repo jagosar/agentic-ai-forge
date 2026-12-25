@@ -33,6 +33,9 @@ The native workflow (JavaScript), the fallback engine (Python 3.9+, standard lib
 .claude/bin/installer.py                WP-01  INSTALL_BIN
 .claude/bin/stop_reasons.py             WP-01  the word `package`
 .claude/bin/conformance.json            WP-01  the scenarios, new and changed
+.claude/bin/build_output.py             WP-01  a wave closes for its builder when the builder is done
+.claude/bin/test_cycle_zzm.py           WP-01  the new engine file
+.claude/bin/test_cycle_ze.py            WP-01  the same
 .claude/bin/test_pipeline.py            WP-01  compares qa_known_failures too
 .claude/bin/test_acceptance_v222.py     WP-01  the list of a blocker's `in`
 .claude/agents/implementer.md           WP-02  the mark
@@ -53,16 +56,18 @@ The sizes are those of main 99d562a, and so is what each row says; the lines are
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| A wave blocked by the acceptance tests | `.claude/bin/pipeline_repair.py:171-180`, `.claude/bin/pipeline_repair.py:182-199`, `.claude/bin/owner_change.py:46-64` | repaired once per wave, then the wave reopens with `--only` and only the blocked packages run again; with others not done it stops | read |
-| The waves | `.claude/bin/pipeline.py:405-449` | a red close of an implementation wave asks for a repair, else the run stops; `pipeline.py` is at 799 lines | read |
-| The check between waves and its fixes | `.claude/bin/pipeline_repair.py:248-275`, `.claude/bin/pipeline_repair.py:667-679` | `checking` makes the check of that wave the verification of a fix cycle | read |
-| A fix cycle | `.claude/bin/pipeline.py:451-474`, `.claude/bin/pipeline.py:191-199` | defects by package, in wave order; the budget is asked first; a package has `max_fix_cycles` | read |
-| Who owns what a text names | `.claude/bin/findings.py:193-196`, `.claude/bin/pipeline_parts.py:172-192` | whole paths, with no case, over `plan.owners` | read |
+| A wave blocked by the acceptance tests | `.claude/bin/pipeline_repair.py:171-180`, `.claude/bin/pipeline_repair.py:182-199`, `.claude/bin/owner_change.py:48-66` | repaired once per wave, then the wave reopens with `--only` and only the blocked packages run again; with others not done it stops | read |
+| The waves | `.claude/bin/pipeline.py:406-450` | a red close of an implementation wave asks for a repair, else the run stops; `pipeline.py` is at 799 lines | read |
+| The check between waves and its fixes | `.claude/bin/pipeline_repair.py:248-275`, `.claude/bin/pipeline_repair.py:669-681` | `checking` makes the check of that wave the verification of a fix cycle | read |
+| A fix cycle | `.claude/bin/pipeline.py:452-475`, `.claude/bin/pipeline.py:192-200` | defects by package, in wave order; the budget is asked first; a package has `max_fix_cycles` | read |
+| Who owns what a text names | `.claude/bin/findings.py:177-190`, `.claude/bin/findings.py:193-196`, `.claude/bin/findings.py:27` | whole paths, with no case and no `./`, over `plan.owners` | read |
 | A blocker's `in` | `.claude/workflows/pipeline-spec.json:250-265`, `.claude/bin/stop_reasons.py:10` | a closed list, in the schema of both engines and in the feedback report | read |
 | A failed verification that QA explains | `.claude/bin/findings.py:585-607` | a phase whose every failing line is a test QA left red is cleared | read |
-| The end of a run | `.claude/bin/pipeline_repair.py:437-472`, `.claude/bin/pipeline_repair.py:614-625` | the full verification owed runs when the run would end `OK` or write its documentation; `--rest` runs what a red phase left out, and only informs | read |
+| The end of a run | `.claude/bin/pipeline_repair.py:437-474`, `.claude/bin/pipeline_repair.py:616-627` | the full verification owed runs when the run would end `OK` or write its documentation; `--rest` runs what a red phase left out, and only informs | read |
 | The red tests of QA | `.claude/bin/findings.py:432-448` | each is a pending item that blocks | read |
-| Tests that pin what changes | `.claude/bin/test_acceptance_v222.py:207`, `.claude/bin/test_cycle_j.py:42` | the first has the list of a blocker's `in`; the second, 0 fixes for a scenario whose red test is of a `finish` implementation defect | read |
+| Tests that pin what changes | `.claude/bin/test_acceptance_v222.py:207`, `.claude/bin/test_cycle_zzm.py:27`, `.claude/bin/test_cycle_ze.py:30` | the list of a blocker's `in`; the files of the fallback engine whose stops need a code | read |
+| Tests that read the five scenarios of section 6, and do not change | `.claude/bin/test_cycle_j.py:42`, `.claude/bin/test_qa_baseline.py:24`, `.claude/bin/test_cycle_x.py:25`, `.claude/bin/test_cycle_zzi.py:82`, `.claude/bin/test_cycle_zzzb.py:293` | by name | read |
+| The output that a package builds | `.claude/bin/build_output.py:92-100` | the good close of the builder's wave says that the output may be built; the fix of a sibling closes that wave too | read |
 | The workflow's size | `.claude/quality-baseline.json:58-61` | the file is at 1630 lines and 64 long ones, its limits | read |
 
 ## 5. Data model
@@ -72,11 +77,11 @@ The sizes are those of main 99d562a, and so is what each row says; the lines are
 
 ## 6. Contracts between modules
 ```python
-# .claude/bin/owner_change.py; the native engine has the same functions, in camel case, with the same answers
+# .claude/bin/owner_change.py; the native engine does the same, with its names in camel case; `runWaves` does what `unblock` does
 def asks_package(report):
     """Whether a report is BLOCKED with blocker.in "package" and a text in `missing`."""
-def finished_owners(wp, wave, reports, plan):
-    """{package: [files]} that the `missing` of wp's report names, when all of them finished; {} otherwise."""
+def finished_owners(wp, wave, reports, plan, before=()):
+    """{package: [files]} that the `missing` of wp's report names, when all of them finished; {} otherwise. before: the packages that a relaunch with only_wps leaves out, which are done."""
 def only_red_tests(impl, qa, pending, blocking):
     """Whether nothing but tests QA left red keeps the run from OK."""
 class OwnerMixin:  # RepairMixin extends it. The first three give {"ok": True}, {"stopped": result} or None
@@ -90,19 +95,19 @@ class OwnerMixin:  # RepairMixin extends it. The first three give {"ok": True}, 
 def wave_checked(self, wave, following, first=None):  # first: the answer of a check that already ran
 ```
 
-**The mark.** The implementation prompt and `implementer.md` say: when the package cannot finish without a change in a file of another package, return `BLOCKED` with `blocker.in` `"package"` and, in `missing`, that file's path and the exact change. When the plan itself is wrong, `"design"`, as always. The prompt of a fix does not say it.
+**The mark.** The implementation prompt and `implementer.md` say: when the package cannot finish without a change in a file of another package, return `BLOCKED` with `blocker.in` `"package"` and, in `missing`, only the files that must change and the exact change. When the plan itself is wrong, `"design"`, as always. The prompt of a fix does not say it.
 
-**`unblock`** is `repair_acceptance` first and, when that does not apply, `hand_to_owners`. When neither does, the run stops with today's text. After it, for each package with the mark, comes `; <WP> asks for a change in <files>, of <owner>`, or `; <WP> asks for a change in a file of no finished package` (new).
+**`unblock`** is `repair_acceptance` first and, when that does not apply, `hand_to_owners`. When neither does, the run stops with today's text. After it, unless the close was refused, comes for each package with the mark `; <WP> asks for a change in <files>, of <owner>`, or `; <WP> asks for a change in a file of no finished package` (new).
 
 **`hand_to_owners`** applies once per wave, and only when all of this holds:
 - the close was not refused for another reason (`close_refused`);
-- every package of the wave that is not done has the mark, and `finished_owners` gives somebody for each. A package finished when it is of an earlier wave, or of this one and its report is done. The asking package's own files do not count;
+- every package of the wave that is not done has the mark, and `finished_owners` gives somebody for each. A package finished when it is of an earlier wave, or of this one and its report is done, or a relaunch with `only_wps` left it out, which is only possible when it is done. The asking package's own files do not count;
 - no owner is at its fix limit or already stuck.
 
 It then:
 1. runs a fix cycle with one defect for each asking package and owner: `source` `package`, tier `floor`, severity `high`, the first file, the problem `<WP> cannot finish without a change in this package` and the blocker's text as `evidence` and `fix`. The budget rules it as any other: `launches`, the packages that asked and those of later waves, is what `cycle_cost` counts as still to come;
 2. records `handed_over`;
-3. stops the wave, as today, when an owner's report is not done: `; <owner> did not make the change <WP> asked for`;
+3. stops the wave, as today, when an owner did not settle it: `; <owner> did not make the change <WP> asked for`. A `BLOCKED` that the cycle itself settled counts as made: by the acceptance tests, which were repaired, or a flaky claim. The attempt of an owner that made it is not counted, so a later fix of that package is its first and is not told that this one failed;
 4. with `after_wave` and an earlier wave, takes the check of that wave as the cycle's verification (`checking` is that wave), and `wave_checked` goes on from it, with its own fixes or its stop. With none, `checking` is 0, `verify_tail` answers nothing and nothing is verified here: the wave's own close and the verification after the last wave judge it;
 5. resumes the wave with the packages that asked (`resume_wave`). If one is still not done, the run stops.
 
@@ -110,7 +115,7 @@ It then:
 
 **The verification owed.** `end_run` also decides, with `--end` in QA's close, when only red tests keep the run from `OK`: QA is not `BLOCKER`, no open defect blocks, and every pending item that blocks is a `red test`. If the full verification fails and `qa_triage` clears every phase with QA's red tests:
 - those lines go to `qa_known_failures`, and the verification is no longer owed;
-- `run_rest` runs what the red phase left out, and its note goes to the detail;
+- `run_rest` runs what the red phase left out, and its note goes to the detail. When a phase ran out of time, the verification stays owed, the detail says so, and it does not run again;
 - the run ends `REVIEW`, by its red tests.
 
 Any other failure goes back to the loop, as today.
@@ -135,7 +140,7 @@ The repository's own. Both engines do the same, and `conformance.json` holds the
   - WP: WP-01
 
 - AC-014 · A blocker that is not that stops the run
-  - Action: the same with `in: "design"`; with a file nobody owns, of a later wave, or its own; with another package blocked by something else; with an owner that answers `BLOCKED`; with the package blocked again; with `max_fix_cycles` 0; with a close refused for a file outside the zone.
+  - Action: the same with `in: "design"`; with a file nobody owns, of a later wave, or its own; with a path written `./src/a.py`, which does find its owner; with another package blocked by something else; with an owner that answers `BLOCKED`; with the package blocked again; with `max_fix_cycles` 0; with a close refused for a file outside the zone.
   - Expected: `REVIEW` at `wave 2`, with `wave-blocked` as its code, and the detail is today's, with `; WP-03 asks for a change in src/a.py, of WP-01` when a finished package owns it and cannot take a fix, `; WP-03 asks for a change in a file of no finished package` when nobody finished does, `; WP-01 did not make the change WP-03 asked for`, or nothing more for `design` and the refused close.
   - Must not: launch a fix, but where the owner or the second answer is what fails.
   - And: `SAID` has the word, and `INSTALL_BIN` the new module.
@@ -150,8 +155,8 @@ The repository's own. Both engines do the same, and `conformance.json` holds the
   - WP: WP-01
 
 - AC-016 · The whole verification runs with red tests
-  - Action: with `scoped_until_final`, a scoped verification left one owed and QA ends with a red test of a `design` defect; the full one passes, fails only on that test, or fails on something else too.
-  - Expected: one full verification after QA. `REVIEW` with no text that says that it did not run, in the first two; the known line in `qa_known_failures` and `verify --rest` when a phase was cut, in the second; a fix cycle in the third.
+  - Action: with `scoped_until_final`, a scoped verification left one owed and QA ends with a red test of a `design` defect; the full one passes, fails only on that test, runs out of time after it, or fails on something else too.
+  - Expected: one full verification after QA. `REVIEW` with no text that says that it did not run, in the first two; the known line in `qa_known_failures` and `verify --rest` when a phase was cut, in the second; the text, and no second try, in the third; a fix cycle in the fourth.
   - Must not: end `OK`; loop; run it when another item keeps the run from `OK`.
   - Check: as AC-013
   - WP: WP-01
@@ -199,7 +204,8 @@ The repository's own. Both engines do the same, and `conformance.json` holds the
      "files": [".claude/workflows/agentic-implement.js", ".claude/workflows/pipeline-spec.json", ".claude/bin/pipeline.py",
                ".claude/bin/pipeline_repair.py", ".claude/bin/owner_change.py", ".claude/bin/installer.py",
                ".claude/bin/stop_reasons.py", ".claude/bin/conformance.json", ".claude/bin/test_pipeline.py",
-               ".claude/bin/test_acceptance_v222.py"],
+               ".claude/bin/test_acceptance_v222.py", ".claude/bin/build_output.py", ".claude/bin/test_cycle_zzm.py",
+               ".claude/bin/test_cycle_ze.py"],
      "acs": ["AC-013", "AC-014", "AC-015", "AC-016"],
      "mirror": [".claude/bin/pipeline_repair.py:171-180", ".claude/bin/pipeline_repair.py:248-275"]},
     {"id": "WP-02", "wave": 1, "depends_on": [],

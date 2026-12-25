@@ -2,8 +2,8 @@
 that a blocked package needs in a file of a finished one (issue 377), and a minor defect with a test QA left red (378).
 The native workflow has the same functions; conformance.json holds both to it. No model decides here.
 """
-from findings import ASCII_LOWER, _named, _without_root, blocks, qa_triage
-from pipeline_parts import DONE_STATUSES, LOST, close_refused, still_open
+from findings import ASCII_LOWER, HERE_RE, _named, _without_root, blocks, qa_triage
+from pipeline_parts import DONE_STATUSES, LOST, close_refused, is_flaky, still_open, tests_blocked
 
 WAVE_STOPPED = "the wave ended with blockers, missing reports or writes outside ownership"
 
@@ -19,14 +19,16 @@ def asks_package(report):
         and isinstance(blocker.get("missing"), str) and bool(blocker["missing"].strip())
 
 
-def finished_owners(wp, wave, reports, plan):
+def finished_owners(wp, wave, reports, plan, before=()):
     """{package: [files]} that the `missing` of wp's report names, when all of them finished: of an earlier wave, or of
-    this one and done. {} otherwise."""
+    this one and done, in this run or (`before`) in the one it relaunches. {} otherwise."""
     owners, wave_of = plan.get("owners") or {}, plan["wave_of"]
-    low = _without_root(reports[wp]["blocker"]["missing"], plan.get("root") or "").translate(ASCII_LOWER)
+    text = _without_root(reports[wp]["blocker"]["missing"], plan.get("root") or "")
+    low = HERE_RE.sub("", text).translate(ASCII_LOWER)
     found = {o: _named(owners[o], low) for o in sorted(owners) if o != wp and o in wave_of}
     found = {o: files for o, files in found.items() if files}
-    ended = all(wave_of[o] < wave or wave_of[o] == wave and is_done(reports.get(o)) for o in found)
+    ended = all(wave_of[o] < wave or wave_of[o] == wave and (o in before or is_done(reports.get(o)))
+                for o in found)
     return found if ended else {}
 
 
@@ -63,11 +65,17 @@ class OwnerMixin:
             return {"stopped": self.stop(where, WAVE_STOPPED + left)}
         return {"ok": True}
 
+    def owners(self, wp, wave):
+        """finished_owners of a package of this run. A relaunch with only_wps leaves out only packages that are done."""
+        before = [o for o, w in self.plan["wave_of"].items() if self.only_wps and w == self.start_wave
+                  and o not in self.only_wps]
+        return finished_owners(wp, wave, self.run["work_packages"], self.plan, before)
+
     def asked(self, wave, wps):
         """The end of a stop's detail: what each package asks for, and of whom."""
         out = ""
         for wp in wps:
-            to = finished_owners(wp, wave, self.run["work_packages"], self.plan)
+            to = self.owners(wp, wave)
             whose = " and ".join(f"{', '.join(files)}, of {o}" for o, files in to.items())
             out += f"; {wp} asks for a change in {whose or 'a file of no finished package'}"
         return out
@@ -77,7 +85,7 @@ class OwnerMixin:
         out = []
         for wp in wps:
             text = self.run["work_packages"][wp]["blocker"]["missing"]
-            for o, files in finished_owners(wp, wave, self.run["work_packages"], self.plan).items():
+            for o, files in self.owners(wp, wave).items():
                 out.append((wp, {"source": "package", "tier": "floor", "severity": "high", "wp": o, "file": files[0],
                                  "problem": f"{wp} cannot finish without a change in this package", "evidence": text,
                                  "fix": text}))
@@ -106,6 +114,8 @@ class OwnerMixin:
     def change_owners(self, wave, wps, defects):
         """The fix cycle of the owners and, with after_wave, the check of the wave before: None, or the stop."""
         earlier = [w for w in self.plan["waves"] if w < wave] if self.plan.get("after_wave") else []
+        owners = {d["wp"] for _, d in defects}
+        counts, history = dict(self.fix_count), {wp: list(self.fix_history.get(wp, [])) for wp in owners}
         blockers = {wp: self.run["work_packages"][wp]["blocker"] for wp in wps}
         self.checking, self.launches = earlier[-1] if earlier else 0, len(wps) + self.packages_after(wave)
         out = self.fix_cycle([d for _, d in defects], False)
@@ -115,8 +125,11 @@ class OwnerMixin:
                                     for wp in wps]
         if out.get("stopped"):
             return out["stopped"]
-        left = [f"; {d['wp']} did not make the change {wp} asked for" for wp, d in defects
-                if not is_done(self.run["work_packages"].get(d["wp"]))]
+        reports = {wp: self.run["work_packages"].get(wp) for wp in owners}  # the cycle settled these two (0104, 0049)
+        made = {wp for wp, rep in reports.items() if is_done(rep) or tests_blocked([wp], [rep]) or is_flaky(rep)}
+        for wp in (wp for wp in made if not is_flaky(reports[wp])):  # no failed attempt: a later fix is not told so
+            self.fix_count[wp], self.fix_history[wp] = counts.get(wp, 0), history[wp]
+        left = [f"; {d['wp']} did not make the change {wp} asked for" for wp, d in defects if d["wp"] not in made]
         if left:
             return self.stop(f"wave {wave}", WAVE_STOPPED + "".join(left))
         return self.wave_checked(earlier[-1], wave, out["post"][0] if out["post"] else None) if earlier else None
