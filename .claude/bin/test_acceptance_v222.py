@@ -204,7 +204,7 @@ class DefinitionTests(unittest.TestCase):
     def test_ac_007_the_spec_asks_for_the_repair_and_leaves_the_rules_to_the_brief(self):
         spec = json.loads((CLAUDE / "workflows/pipeline-spec.json").read_text(encoding="utf-8"))
         blocker = spec["schemas"]["implementer"]["properties"]["blocker"]["properties"]
-        self.assertEqual(blocker["in"]["enum"], ["design", "acceptance", "flaky"])
+        self.assertEqual(blocker["in"]["enum"], ["design", "acceptance", "flaky", "package"])
         for name in ("implement", "fix"):
             self.assertIn('blocker.in "acceptance"', spec["prompts"][name], name)
         for name in self.WRITERS:

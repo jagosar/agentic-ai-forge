@@ -27,7 +27,7 @@ HISTORY = [
 ]
 EXPECTED = {"runs": 4, "plans": 3, "first_run_ok": 1, "first_run_ok_rate": 0.33,
             "stops": {"project": 1, "environment": 1}}
-PYTHON_TEXTS = ("pipeline.py", "pipeline_parts.py", "pipeline_repair.py", "findings.py")
+PYTHON_TEXTS = ("pipeline.py", "pipeline_parts.py", "pipeline_repair.py", "owner_change.py", "findings.py")
 FALLBACK_ONLY = ("the run was stopped with `agentic.py stop`",)
 NATIVE_ONLY = ("the gatekeeper could not find .claude/bin/agentic.py",)
 

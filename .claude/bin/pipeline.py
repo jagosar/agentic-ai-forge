@@ -69,11 +69,12 @@ class Pipeline(RepairMixin):
         self.concern_pending = []  # DONE_WITH_CONCERNS doubts, kept across cycles and handed to every review
         self.audit_pending, self.unread_pending = [], []  # weak tests (design 0088); unread review diffs (0090)
         self.context_given = set()  # packages already re-dispatched once with the whole document
-        self.repaired_waves = set()  # the acceptance repair runs once per wave (designs 0032, 0082)
+        self.repaired_waves, self.handed_waves = set(), set()  # once per wave: designs 0032 and 0082; 0124
         self.test_files_repaired = False  # the test-file repair runs once per run (design 0046)
         self.qa_tests_repaired = False  # the QA test repair runs once per run (design 0062)
         self.at_tests_repaired = False  # the repair of old acceptance tests, once per run (design 0064)
         self.side_repaired = set()  # the zones whose lint findings were repaired beside a fix cycle (design 0095)
+        self.red_tried = {}  # {(wp, id): why not} of the minor defects with a red test that had their fix (0124)
         self.scope_next = None  # the packages the next post-fix verify is scoped to (design 0063)
         self.owes_full = False  # a scoped verify passed after the last full one (design 0097, issue 326)
         self.unrun_pending = []  # the last full verify's test files no suite runs (design 0097, issue 312)
@@ -91,6 +92,7 @@ class Pipeline(RepairMixin):
                     "qa_test_repairs": [], "mechanical_closed": [], "at_test_repairs": [], "verification_rest": None,
                     "wave_checks": [], "verifications": {"mode": "full", "full": 0, "scoped": 0},
                     "handed_over": [], "review_cost": {"groups": [], "calls": 0}}
+        self.launches = None  # implementations still to come after a fix cycle inside a wave (design 0124)
         self.not_done, self.checking = set(), None  # this fix cycle's packages not DONE (0099); the wave checked (0120)
 
     # ---------- utilities ----------
@@ -191,7 +193,7 @@ class Pipeline(RepairMixin):
         eligible = []
         self.list_stuck([d for d in defects if d["wp"] in self.stuck], self.limit_pending if keep else None)
         for d in (d for d in defects if d["wp"] not in self.stuck):
-            if self.fix_count.get(d["wp"], 0) < self.plan["max_fix_cycles"]:
+            if self.fix_count.get(d["wp"], 0) < self.fix_limit(d["wp"]):
                 eligible.append(d)
             elif not any(pending_key(p) == pending_key(d) for p in self.limit_pending):
                 self.limit_pending.append({"type": "fix limit reached", **d})
@@ -346,11 +348,10 @@ class Pipeline(RepairMixin):
                 else:
                     attempt = self.fix_count.get(wp, 0) + 1
                     retry = ""
-                    if attempt > 1:
-                        history = self.fix_history.get(wp, [])
-                        previous = history[-2] if len(history) >= 2 else None
-                        retry = render(self.prompts["fix_retry"], attempt=attempt, max=plan["max_fix_cycles"],
-                                       previous=compact(previous),
+                    previous = (self.fix_history.get(wp) or [])[-2:-1]
+                    if attempt > 1 and not (previous and self.only_minor(previous[0])):
+                        retry = render(self.prompts["fix_retry"], attempt=attempt, max=self.fix_limit(wp),
+                                       previous=compact(previous[0] if previous else None),
                                        diff=f".claude/state/runs/{wp}.fix-{attempt - 1}.diff")
                     prompt = render(self.prompts["fix"], wp=wp, brief=brief(wp), defects=compact(defects_by_wp[wp]),
                                     retry=retry)
@@ -378,7 +379,7 @@ class Pipeline(RepairMixin):
         """The last allowed fix attempt (2 or later) runs on the escalation model, fresh; any other continues the
         package's session. The prompt is the same either way."""
         attempt, model = self.fix_count.get(wp, 0) + 1, self.plan.get("escalation_model")
-        if attempt >= 2 and attempt == self.plan["max_fix_cycles"] and model:
+        if attempt >= 2 and attempt == self.fix_limit(wp) and model:
             return {"model": model}
         return {"resume": True}
 
@@ -427,7 +428,7 @@ class Pipeline(RepairMixin):
             self.add_gate_denials(close["output"])
             repaired = False
             if not good and not fixing:
-                out = self.repair_acceptance(wave, by_wave[wave], close["output"])
+                out = self.unblock(wave, by_wave[wave], close["output"])
                 if out and out.get("stopped"):
                     return out
                 repaired = good = bool(out)
@@ -493,7 +494,7 @@ class Pipeline(RepairMixin):
         self.flaky_pending.append({"type": "flaky test", "severity": "medium", "tier": "floor", "wp": wp,
                                    "problem": FLAKY_PROBLEM, "tests": blocker.get("missing"),
                                    "evidence": blocker.get("options")})
-        self.fix_count[wp] = self.plan["max_fix_cycles"]
+        self.fix_count[wp] = self.fix_limit(wp)
 
     # ---------- the budget, in model agent calls ----------
     def budget_at_start(self):
@@ -515,7 +516,7 @@ class Pipeline(RepairMixin):
         scope = packages | self.fixed_since_review
         reviewers = (review_calls(len(self.plan["wave_of"])) if not self.reviewed else
                      sum(1 for axis in AXES if any(f.get("wp") in scope for f in self.last_confirmed[axis])))
-        later = 0 if self.checking is None else self.packages_after(self.checking)
+        later = self.launches or (0 if self.checking is None else self.packages_after(self.checking))
         return len(packages) + later + reviewers + 1 + (1 if self.plan.get("docs") else 0)
 
     def budget_for_cycle(self, defects):
@@ -641,10 +642,7 @@ class Pipeline(RepairMixin):
         nobody owns it, a person decides."""
         run = self.run
         self.record_verification_failure(run["verification"])
-        triage = qa_triage(run["verification"], run["qa"])
-        for k in triage["known"]:
-            if not any(x["phase"] == k["phase"] and x["line"] == k["line"] for x in run["qa_known_failures"]):
-                run["qa_known_failures"].append({"fix_cycle": run["fix_cycles"], **k})
+        triage = self.triaged()
         self.note_security()
         if triage["all_cleared"]:
             return self.cleared(v)
@@ -712,11 +710,12 @@ class Pipeline(RepairMixin):
             impl = ([{"source": REVIEW_SOURCES[f["axis"]], **f} for f in confirmed]
                     + [{"source": "qa", **d} for d in qa["defects"] if blocking_impl(d)])
             impl = [d for d in impl if d["wp"] in plan["wave_of"]]
+            impl += self.red_minor(qa, impl)
             design = [d for d in qa["defects"] if d["kind"] == "design"]
             unassigned = [d for d in confirmed + [d for d in qa["defects"] if blocking_impl(d)] if d["wp"] not in plan["wave_of"]]
             baseline = ([{"type": "design", **d} for d in design] + [{"type": "no WP", **d} for d in unassigned]
                         + self.needs_review + [self.needs_item("qa", i) for i in qa.get("needs_validation") or []]
-                        + qa_not_run_items(qa) + red_test_items(qa) + guide_step_items(qa))
+                        + qa_not_run_items(qa) + red_test_items(qa) + self.red_left(qa) + guide_step_items(qa))
             close_qa = f"close-stage qa QA={'pass' if qa['status'] == 'PASS' else 'fail'}"
 
             self.qa_pending, self.stuck_pending = baseline, []  # judged: the next line lists what is open

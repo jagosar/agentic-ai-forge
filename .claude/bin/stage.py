@@ -611,10 +611,17 @@ def close_stage(manifest, label, items):
     for name, line in (("GATE", gate_line(marks)), ("NOT DONE", sibling("stop_reasons").not_done(marks))):
         if line:  # the stop gate's denials, for the engines' run record; what was not done, for the report (0122)
             print(f"{name}: {line}")
-    ledger_stage(label, "OK" if ok else "REVIEW")
+    ledger_stage(label, "OK" if ok and not (fix and still_waits(manifest, label)) else "REVIEW")
     owed = ok and end and sibling("reuse").whole_owed(manifest)
     print("RESULT:", "OK" if ok else "REVIEW")
     sys.exit(0 if ok and not owed else 3)
+
+def still_waits(manifest, label):
+    """Whether a package of that wave did not finish: the fix of a sibling (design 0124) does not close it for them,
+    and a relaunch starts where the ledger says."""
+    ledger = ledger_read()
+    return any((ledger.get(wid) or {}).get("state") in ("blocker", "error", "timeout", "stopped")
+               for wid, wp in wps(manifest).items() if str(wp.get("wave")) == label)
 
 def gate_line(marks):
     """The stop gate's denials of the closed stage: every package marked (0 included), then each zone ("AT", "QA")

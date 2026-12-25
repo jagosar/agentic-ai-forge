@@ -1,274 +1,260 @@
-# Architecture: QA's suite runs only the test files that changed since a whole green, and a baseline takes a recent green of an earlier run (issues 379 and 250; agentic-flow 2.48.0)
+# Architecture: a package blocked by a file of a finished one gets it changed and resumes, and red tests no longer skip the whole verification a run owes (issues 377 and 378; agentic-flow 2.49.0)
 Type: change · Size: standard
 
-Executed by hand by the maintainer, tests first: each test of `.claude/bin/test_cycle_zzzg.py` that tells the new behaviour fails on main 00b86b4. Written with Opus 5.6, the model the user confirmed.
+Executed by hand by the maintainer, tests first: each test of `.claude/bin/test_cycle_zzzh.py` that tells the new behaviour fails on main 99d562a. It must not go through `/implement`: the scenarios of `conformance.json` are part of the tests, and one file cannot have two owners. Written with Opus 5.6, the model the user confirmed.
 
 ## 1. Goal
-- **#379:** QA starts from `agentic.py suite`, which takes the flow's green when the whole tree is the same. Any changed file voids it, so a repaired test, or QA's own new one, costs the whole suite again: 1046 s and 984 s in two runs of one project. When only test files changed since a whole green, those must run and the rest be taken from it.
-- **#250:** a result never outlives its run. A baseline over the files that an earlier run left green measures again what is known.
-
-Neither may let a run end `OK` on a result it did not run: the flow's verifications do not change.
+- **#377:** in an implementation wave, a package that needs a small change in a file of a package that already finished ends `BLOCKED`, and the run stops with no verification, review or QA. Its owner must make the change as a fix, and the blocked package must resume.
+- **#378:** a test that QA leaves red keeps the run from `OK`, on purpose. Two things go wrong around it: an implementation defect of the `finish` tier with a red test never goes to its package; and the full verification that `scoped_until_final` or a partial `suite` left owed is skipped, so the run ends without its whole check.
 
 ## 2. Scope
 
 ### Included
-- `agentic.py suite`: the partial run.
-- `baseline`: a green of an earlier run, of the last 24 hours.
-- `timings`: what each of them spared.
-- Both engines: one full verification after a QA that ended on a partial suite.
+- A blocker that the package itself marks as a change needed in another package (`blocker.in: "package"`), in both engines.
+- An implementation defect with a red test and an owner goes to a fix, whatever its tier.
+- The full verification owed runs when only red tests keep the run from `OK`.
 
 ### Excluded (non-goals)
-- `verify`, `acceptance`, the closes and the stop gate: they reuse what they reuse today, and never one of the new results.
-- A changed fixture, double, helper, or anything that is not a test file: the whole suite runs, as today.
-- A relaunch with `start_wave`: it has no baseline, so nothing of an earlier run is taken there.
-- Fewer gatekeeper calls (the other half of #250).
+- A blocker without that mark: the run stops, as today. So does one on a file of a package that has not finished, or of nobody.
+- Defects of kind `design` with a red test: a person decides, since the contract or the criterion is wrong.
+- A red test still keeps the run from `OK` (design 0050).
+- A fix wave: designs 0099 and 0115 rule there, but for a package blocked only on minor defects with a red test.
 
 ## 3. Stack
-Python 3.9+ standard library and `unittest`; the prompt of one agent and of `/implement`.
+The native workflow (JavaScript), the fallback engine (Python 3.9+, standard library) and `unittest`; the prompt of one agent.
 
 ## 4. Repository structure
 ```
-.claude/bin/reuse.py                    WP-01  new: the two reuses and `suite`
-.claude/bin/command_log.py              WP-01  run_logged and _run_once ask it; timings
-.claude/bin/stage.py                    WP-01  loses agent_suite; close-stage --end
-.claude/bin/pipeline_repair.py          WP-01  end_run
-.claude/workflows/agentic-implement.js  WP-01  endRun
-.claude/bin/pipeline_parts.py           WP-01  NOT_VERIFIED_WHOLE
-.claude/bin/conformance.json            WP-01  three scenarios
-.claude/bin/test_workflow.mjs           WP-01  the last close of QA has --end
-.claude/bin/test_cycle_zzi.py           WP-01  the same
-.claude/bin/test_qa_recheck.py          WP-01  the same
-.claude/bin/agentic.py                  WP-01  cmd_suite
+.claude/workflows/agentic-implement.js  WP-01  both changes
+.claude/workflows/pipeline-spec.json    WP-01  the schema and the prompt, shared by both engines' tests
+.claude/bin/pipeline.py                 WP-01  run_waves and judge call the mixin
+.claude/bin/owner_change.py             WP-01  new: OwnerMixin and its pure functions
+.claude/bin/seq_short.py                WP-01  the short form keeps `report`
+.claude/bin/pipeline_repair.py          WP-01  end_run, wave_checked, verify_tail; repair_acceptance is cut in two
 .claude/bin/installer.py                WP-01  INSTALL_BIN
-.claude/agents/qa.md                    WP-02  what `suite` does
-.claude/commands/implement.md           WP-02  the two new counts
+.claude/bin/stop_reasons.py             WP-01  the word `package`
+.claude/bin/conformance.json            WP-01  the scenarios, new and changed
+.claude/bin/stage.py                    WP-01  the ledger at the close of a fix
+.claude/bin/build_output.py             WP-01  a wave closes for its builder when the builder is done
+.claude/bin/test_cycle_zzm.py           WP-01  owner_change.py in ENGINES
+.claude/bin/test_cycle_ze.py            WP-01  owner_change.py in PYTHON_TEXTS
+.claude/bin/test_pipeline.py            WP-01  compares qa_known_failures too
+.claude/bin/test_acceptance_v222.py     WP-01  the list of a blocker's `in`
+.claude/agents/implementer.md           WP-02  the mark
+.claude/commands/implement.md           WP-02  handed_over
 docs/how-it-works.md                    WP-02
-.claude/bin/upgrade_notes.py            WP-02  notes of 2.48.0; loses 2.15.0
-.claude/bin/upgrade_notes_old.py        WP-02  gains 2.15.0
-.claude/bin/test_cycle_zzp.py           WP-02  the list of the old notes
-.claude/bin/test_releases.py            WP-02  ADJACENT_FROM
-.claude-plugin/plugin.json              WP-02  2.48.0
+.claude/bin/upgrade_notes.py            WP-02  notes of 2.49.0
+.claude-plugin/plugin.json              WP-02  2.49.0
 .claude/flow-budget.json                WP-02  measured last
-.claude/bin/test_cycle_zzzg.py          AT
+.claude/bin/test_cycle_zzzh.py          AT
+.claude/quality-baseline.json           maintainer (nobody may own it)  the lines of the workflow
 .claude/flow-history.json               maintainer (last commit)
-docs/architecture/0123-reused-greens.md      maintainer (archive copy), with its row in docs/architecture/README.md
+docs/architecture/0124-hand-to-owner.md      maintainer (archive copy), with its row in docs/architecture/README.md
 ```
 
 ## 4b. Existing code context
 
-The sizes are those of main 00b86b4, and `suite` is cited where it was there; the other lines are those of the finished change.
+The sizes are those of main 99d562a, and so is what each row says; the lines are those of the finished change.
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| How a command is run or replayed | `.claude/bin/command_log.py:260-304`, `.claude/bin/command_log.py:357-390` | the cache is keyed by the report key, the words and the tree; only a green is replayed; `by` says who asks | read |
-| The identity of the tree | `.claude/bin/command_log.py:151-159`, `.claude/bin/stage.py:63-69` | a hash over `{path: sha1}`; None with no git | read |
-| The build output of a result | `.claude/bin/command_log.py:221-227`, `.claude/bin/command_log.py:393-400` | git ignores it, so a result keeps its signature | read |
-| A run starts with no cache | `.claude/bin/command_log.py:453-467` | the cache folder is removed | read |
-| What is measured across runs | `.claude/bin/command_log.py:425-434`, `.claude/bin/command_log.py:553-597`, `.claude/bin/test_cycle_zzj.py:381-421` | `passed_before` counts what ran again; it stays | read |
-| `suite` | `.claude/bin/stage.py:505-516`, `.claude/bin/stage.py:390-398`, `.claude/bin/agentic.py:720-723` | the tests command and the whole acceptance command, by `agent`; `stage.py` is at 800 lines | read |
-| The commands with `{files}` | `.claude/bin/scoping.py:76-81`, `.claude/bin/verification.py:182-185` | `scoped_tests` for the tests, `acceptance.files_command` for the acceptance | read |
-| The baseline | `.claude/bin/verification.py:436-443`, `.claude/bin/verification.py:636-662`, `.claude/workflows/agentic-implement.js:1527-1533` | the verify phases, no acceptance; only with no `start_wave`; `verification.py` is at 800 lines | read |
-| The names of a test, the archive, the count of tests | `.claude/bin/unrun_scan.py:35`, `.claude/bin/core.py:71`, `.claude/bin/command_log.py:54-57` | `TEST_NAME_RE` holds languages that are left out here | read |
-| The zones of the tests | `.claude/bin/core.py:306-309`, `.claude/bin/core.py:274-276`, `.claude/bin/core.py:142-143` | `TEST_PATH_RE` takes any file under a tests folder, a fixture too: it is not enough here | read |
-| The end of a run | `.claude/workflows/agentic-implement.js:1500-1526`, `.claude/bin/pipeline_repair.py:456-487` | with `scoped_until_final`, QA closes, the full verification owed runs, and then the documentation; one that fails goes back to the loop; the workflow is at 1630 lines and 64 long ones, its limits | read |
-| Tests of the reuse with a fixed tree | `.claude/bin/test_cycle_zzj.py:142-184` | `tree_key` is a double there | read |
-| The old notes | `.claude/bin/test_cycle_zzp.py:336-349`, `.claude/bin/test_releases.py:18` | `upgrade_notes.py` has 697 lines of 700 | read |
+| A wave blocked by the acceptance tests | `.claude/bin/pipeline_repair.py:171-180`, `.claude/bin/pipeline_repair.py:182-199`, `.claude/bin/owner_change.py:75-93` | repaired once per wave, then the wave reopens with `--only` and only the blocked packages run again; with others not done it stops | read |
+| The waves | `.claude/bin/pipeline.py:405-449` | a red close of an implementation wave asks for a repair, else the run stops; `pipeline.py` is at 799 lines | read |
+| The check between waves and its fixes | `.claude/bin/pipeline_repair.py:248-275`, `.claude/bin/pipeline_repair.py:672-684` | `checking` makes the check of that wave the verification of a fix cycle | read |
+| A fix cycle | `.claude/bin/pipeline.py:451-474`, `.claude/bin/pipeline.py:192-200` | defects by package, in wave order; the budget is asked first; a package has `max_fix_cycles` | read |
+| Who owns what a text names | `.claude/bin/findings.py:177-190`, `.claude/bin/findings.py:193-196`, `.claude/bin/findings.py:27` | whole paths, with no case and no `./`, over `plan.owners` | read |
+| A blocker's `in` | `.claude/workflows/pipeline-spec.json:250-265`, `.claude/bin/stop_reasons.py:10` | a closed list, in the schema of both engines and in the feedback report | read |
+| A failed verification that QA explains | `.claude/bin/findings.py:585-607` | a phase whose every failing line is a test QA left red is cleared | read |
+| The end of a run | `.claude/bin/pipeline_repair.py:438-477`, `.claude/bin/pipeline_repair.py:619-630` | the full verification owed runs when the run would end `OK` or write its documentation; `--rest` runs what a red phase left out, and only informs | read |
+| The red tests of QA | `.claude/bin/findings.py:432-448` | each is a pending item that blocks | read |
+| Tests that pin what changes | `.claude/bin/test_acceptance_v222.py:207`, `.claude/bin/test_cycle_zzm.py:27`, `.claude/bin/test_cycle_ze.py:30` | the list of a blocker's `in`; the files of the fallback engine whose stops need a code | read |
+| Tests that read the five scenarios of section 6, and do not change | `.claude/bin/test_cycle_j.py:42`, `.claude/bin/test_qa_baseline.py:24`, `.claude/bin/test_cycle_x.py:25`, `.claude/bin/test_cycle_zzi.py:82`, `.claude/bin/test_cycle_zzzb.py:293` | by name | read |
+| The output that a package builds | `.claude/bin/build_output.py:92-100` | the good close of the builder's wave says that the output may be built; the fix of a sibling closes that wave too | read |
+| The workflow's size | `.claude/quality-baseline.json:58-61` | the file is at 1630 lines and 64 long ones, its limits | read |
 
 ## 5. Data model
-- `.claude/state/cache/<sha>.green`: the last whole green of the tests or the acceptance command in this run: `{"files": {path: sha1}, "outputs", "seconds", "counted"}`, `counted` being whether its output showed that tests ran. It goes with the cache, or as soon as that command, or a part of it, ends with another code.
-- `.claude/state/passed/<sha>.json`: a green of a verification or a baseline: `{"at", "seconds", "outputs"}`. It outlives the run, until that command ends with another code on the same files; the newest 40 are kept.
-- A log line may have `partial` (how many test files stood for the whole command) or `earlier` (the seconds the earlier run took).
-- `timings` gains `partial: {"runs", "files"}` and `earlier: {"runs", "seconds"}`, each only when there is one. A command with nothing to run counts as a run of 0 files.
+- A blocker's `in` gains `package`: "I cannot finish without a change in a file of another package". `missing` names the file and the change.
+- `handed_over` gains an entry for each: `{"wp", "to": [owners], "wave", "fix_cycle", "findings": [], "blocker"}`. Those of design 0099 have no `wave`.
+- `SAID`, the feedback report's word for a blocker's `in`, gains `package`.
 
 ## 6. Contracts between modules
 ```python
-# .claude/bin/command_log.py
-def key_of(files):  """tree_key's hash, of a {path: sha1}."""
+# .claude/bin/owner_change.py; the native engine does the same, with its names in camel case; `runWaves` does what `unblock` does
+def asks_package(report):
+    """Whether a report is BLOCKED with blocker.in "package" and a text in `missing`."""
+def finished_owners(wp, wave, reports, plan, before=()):
+    """{package: [files]} that the `missing` of wp's report names, when all of them finished; {} otherwise. before: the packages that a relaunch with only_wps leaves out, which are done."""
+def whole_but_red(verification, rest):
+    """Whether a full verification that QA's red tests explain looked at everything, with the `rest` it cut."""
+def explains(triage, verification):
+    """Whether QA's red tests are what a failed full verification fails on, as far as can be told. False with no verification."""
+def only_red_tests(impl, qa, pending, blocking):
+    """Whether nothing but tests QA left red keeps the run from OK."""
+class OwnerMixin:  # RepairMixin extends it. The first three give {"ok": True}, {"stopped": result} or None
+    def unblock(self, wave, wp_ids, output):  # what run_waves calls when an implementation wave closes red
+    def hand_to_owners(self, wave, wp_ids, output):
+    def resume_wave(self, wave, blocked, others=()):  # the second half of repair_acceptance; never None
+    def red_minor(self, qa, taken):  # [defects], those to fix beside `taken`
+    def fix_limit(self, wp):  # max_fix_cycles, and one more for each cycle of minor defects only
+    def minor_blocked(self, by_wp, wp_ids, reports, closed):  # [wp] of those; keeps what each said
+    def red_left(self, qa):  # their `blocked fix` items
+    def triaged(self):  # qa_triage of the last verification; records the known lines
 
-# .claude/bin/reuse.py
-def note_green(manifest, key, argv, by, tree, result):
-    """Keeps a green for the two reuses; `result` has its `seconds`. A file that cannot be written or a git that fails costs nothing."""
-def pass_now(manifest, key):
-    """Where the pass of the whole command of that key would be, or None; asked before it or a part of it runs."""
-def forget_green(manifest, key, passed=None):
-    """Removes the `.green` of the whole command of that key, after any command of it that did not end with 0, and the pass that pass_now gave before it ran."""
-def tests_ran(manifest, key, lines):
-    """Whether a command that just ran shows that a test did."""
-def earlier_pass(manifest, key, argv):
-    """run_logged's result from an earlier run's green, or None."""
-def partial_plan(manifest):
-    """{key: the test files to run through that command's {files} form}, for every command of `suite`; None when the whole commands must run."""
-def agent_suite(manifest):  # moved from stage
-def whole_owed(manifest):
-    """Whether a partial suite of this run stands for a whole one that nothing has run on these files since."""
+# .claude/bin/pipeline_repair.py
+def wave_checked(self, wave, following, first=None):  # first: the answer of a check that already ran; a lost one is asked for again
 ```
 
-**The green kept.** `_run_once` calls `note_green` where it stores a green in the cache, so the tree stood still and no build ran meanwhile. `note_green` reads the digest and does nothing when its `key_of` is not `tree`. It keeps the `.green` when `argv` is the whole `verify.tests` or `acceptance.command`, whoever ran it, and the pass when `by` is `verify` or `baseline` and the key is `types`, `lint` or `tests`: a build runs for what it writes. When git lists a folder (a submodule, another repository, a link to one), nothing is kept or reused: the digest does not hold its files.
+**The mark.** The implementation prompt and `implementer.md` say: when the package cannot finish without a change in a file of another package, return `BLOCKED` with `blocker.in` `"package"` and, in `missing`, only the files that must change and the exact change. When the plan itself is wrong, `"design"`, as always. The prompt of a fix does not say it.
 
-**`partial_plan`** compares the tree with the `.green` of each command. It gives None when a command has no `.green`, when the build output is another one, when that green was not `counted`, when both trees are the same (the cache replays then), or when any file that differs from either:
-- was deleted;
-- is outside the acceptance and QA zones;
-- has no name of a test file: `test_*.py`, `*_test.py`, `*.test.*` and `*.spec.*` of JavaScript and TypeScript, and `*.Tests.ps1`. In Go, Java, Kotlin and C# the files of a package share their names without an import, and the runners of Ruby and PHP load every file in one process: there, the whole runs;
-- has a word of shared code in its path: `helper`, `util`, `fixture`, `double`, `fake`, `mock`, `stub`, `support`, `common`, `shared`, `base`, `setup`, `conftest`;
-- is named, without its last extension, in a file that did not change, or has the name of another one: that one may use it, and a runner may refuse two files of one name. The case does not matter, nor the encoding. Markdown and `.claude/` do not count;
-- is one of more than 10: each starts the runner again;
-- has no command to run it: a file of the acceptance zone needs `acceptance.files_command`; one of QA's, `verify.tests` and `scoped_tests`.
+**`unblock`** is `repair_acceptance` first and, when that does not apply, `hand_to_owners`. When neither does, the run stops with today's text. After it, unless the close was refused, comes for each package with the mark `; <WP> asks for a change in <files>, of <owner>`, or `; <WP> asks for a change in a file of no finished package` (new).
 
-Else each file goes to its command, `acceptance` or `tests`; a command with none has `[]`.
+**`hand_to_owners`** applies once per wave, and only when all of this holds:
+- the close was not refused for another reason (`close_refused`);
+- every package of the wave that is not done has the mark, and `finished_owners` gives somebody for each. A package finished when it is of an earlier wave, or of this one and its report is done, or a relaunch with `only_wps` left it out, which is only possible when it is done. The asking package's own files do not count;
+- no owner is at its fix limit or already stuck.
 
-**`suite`** asks `partial_plan` once, for its two commands together:
-- None: both whole commands run or replay, as today;
-- a plan: each file runs by itself through its `{files}` form, since a runner may take only the first of a list. When every one ends with 0 and shows that tests ran, both commands count as passed. The output says, for each, `reused: a whole green of this run; N changed test file(s) ran`, and the log gets a line of the whole command with `cached` and `partial: N`, 0 included. When any does not, both whole commands run, as today: a red test of QA must meet the whole `tests` command, not only the acceptance one.
+It then:
+1. runs a fix cycle with one defect for each asking package and owner: `source` `package`, tier `floor`, severity `high`, the first file, the problem `<WP> cannot finish without a change in this package` and the blocker's text as `evidence` and `fix`. The budget rules it as any other: `launches`, the packages that asked and those of later waves, is what `cycle_cost` counts as still to come;
+2. records `handed_over`;
+3. stops the wave, as today, when an owner did not settle it: `; <owner> did not make the change <WP> asked for`. A `BLOCKED` that the cycle itself settled counts as made: by the acceptance tests, which were repaired, or a flaky claim. The attempt of an owner that made it is not counted, except after a flaky claim, which leaves the package at its fix limit as always (design 0049): a later fix of that package is its first, and is not told that this one failed;
+4. with `after_wave` and an earlier wave, takes the check of that wave as the cycle's verification (`checking` is that wave), and `wave_checked` goes on from it, with its own fixes or its stop. With none, `checking` is 0, `verify_tail` answers nothing and nothing is verified here: the wave's own close and the verification after the last wave judge it;
+5. resumes the wave with the packages that asked (`resume_wave`). If one is still not done, the run stops.
 
-"Tests ran" is a line of the result that `command_log.TESTS_RAN_RE` finds, read without its colours (`COLOUR_RE`), or a test case in the report that the command just wrote (`reports.has_cases`). `_run_once` keeps it in the result as `ran`: some runners end with 0 when they take none of the files.
+**The ledger and the build.** A fix of a sibling closes the wave of the package that still waits. So `close-stage N ... --fix` leaves the wave as `REVIEW` in the ledger while a package of it is a blocker, an error, stopped or out of time, since a relaunch starts where the ledger says; its answer does not change. And `wave_closed` says that the output may be built only when the builder is done, or the ledger has no entry for it.
 
-A command that does not end with 0, the whole one or a part of it (`acceptance` of the run's files, a scoped verify), removes the `.green` and the pass of its whole one on those files (`_run_once` calls `forget_green`): tests may fail only together, and a failure already seen must not be a green of the next run. The partial runs, and the whole ones after them, share one Bash call's time; with no partial, a whole command keeps the time it has today. After a partial that is not enough, when the seconds of the two greens no longer fit in the Bash call, `suite` runs nothing more: it removes both `.green`, says to run it again, and ends with 1.
+**Defects with a red test.** Beside the blocking ones, `judge` sends to a fix the defects of `red_minor`, each once in a run (by package and id), when the package is neither stuck nor at its limit, the budget pays for the cycle with them, and the last verification read its tests from a report (the manifest's `reports.tests`; the short form of an answer keeps it, `seq_short.KEPT`). A package gets one cycle of nothing but such defects in a run, whatever names QA gives them: without that, new small defects would start cycles with no end. Without one, a test that stays red could not be told from a new failure, and the verification after the fix would stop the run: those projects stay as today. One that stays red after it is left to a person, as today. A package that got nothing but such defects and is not done, with a `BLOCKED`, another status or no report, does not stop the fix wave and is not stuck (`minor_blocked`): its mark is `done` (`wave_states`), it still takes a fix of something else, and what it said, or its status, is a `blocked fix` in `pending` while QA reports the defect (`red_left`). A cycle that gave a package only such defects takes no attempt from the others (`fix_limit`), and is not told to the next one as a failed attempt. A defect is known by its package and id, which QA keeps between passes.
 
-A partial is never stored as a green of the whole command, nor as a `.green`: a verification on the same tree runs, and a second change is compared with the last whole run. It runs with the command's own report key, so it replaces the report on the disk, which each command writes again.
+**The verification owed.** `end_run` also decides, with `--end` in QA's close, when only red tests keep the run from `OK`: QA is not `BLOCKER`, no open defect blocks, and every pending item that blocks is a `red test`. If the full verification fails and QA's red tests explain it (`explains`): `qa_triage` clears each phase of `blocking`, or knows a line of it and the phase was not read from a report (`report` is not `read`). Without one, the output also has counts and traces, which cannot tell what else fails in that phase; going back to the loop would ask QA and the packages about a test that is red on purpose. Another phase that fails, `lint` or `security` for one, goes back to the loop. Then:
+- those lines go to `qa_known_failures`, and the verification is no longer owed;
+- `run_rest` runs what the red phase left out, and its note goes to the detail. The verification stays owed, and the detail says so, when it did not look at everything (`whole_but_red`): a phase ran out of time, the answer of `--rest` was lost, `qa_triage` did not clear everything, something in the rest fails, which is not triaged, or the phase that failed is `build`, since nothing runs after it. It does not run again;
+- the run ends `REVIEW`, by its red tests.
 
-**The baseline.** `run_logged` asks `earlier_pass` only when `by` is `baseline`, the cache is on and this run has stored no result of its own, green or red. Once a phase of that baseline failed it is not asked: what broke it, a dependency for one, may break the others. It gives a pass of `types`, `lint` or `tests` with the same key, words and files that is at most 24 hours old and has the same build output. `architecture.md` and `docs/architecture/` are left out of those files: `/architect` writes both for each plan, and they do not change what the project's commands do. For `lint` they stay in: a linter of documents reads them. The name also holds the Python version, the system and the path of the command's program. The result has `code` 0, `seconds` 0.0, `cached` true, `lines` and `scan` empty, `report` and `names` None, and a tail that says `reused: an earlier run passed this on the same files, <N> h ago`. It is not stored in this run's cache, so the first verification runs, and its age does not start again.
+Any other failure goes back to the loop, as today.
 
-`AGENTIC_NO_CACHE=1` turns both off.
+**Scenarios that change.** In five scenarios of `conformance.json` a red test hangs from an implementation defect that does not block, and they test something else: that defect becomes one of `design`, and their outcome is the same. They are `a QA test left red on purpose does not block the verification after a fix`, `a test QA leaves red keeps the run from OK`, `a scoped failure that QA's triage clears is confirmed by a full one`, `scoped until final: a scoped failure that QA's red tests explain still owes the full one` and `a security finding left behind beside a test QA left red opens the review`.
 
-**The end of the run.** A test that depends on which test files there are, or on what another one leaves in the process, is not seen by a partial. So a run that would end `OK`, or write its documentation, after a QA that ended on one owes a whole verification; one that ends `REVIEW` with no documentation does not pay for it, and its findings are open anyway:
-- a partial `suite` that settles leaves a mark in the run's cache;
-- the engines' last close of QA, the one with no fix cycle after it, has `--end` when the run would end `OK` or write its documentation. With the mark, and unless both whole commands are green on the files and the build output as they are, `close-stage` closes the stage as always, prints `WHOLE SUITE OWED: ...` before `RESULT: OK`, and ends with 3, so that `seq` does not open the documentation;
-- the engines then do as with the verification that `scoped_until_final` leaves for the end: a full `verify`, then the documentation, or the usual path of a failed one. A result that ends with it still owed says that no full verification has passed on the final files (`NOT_VERIFIED_WHOLE`, reworded). Without that text, a 3 is still a file outside QA's zone.
+**The size of the workflow.** It has no modules to split into, and grows by 70 lines. The baseline of its lines goes from 1600 to 1670 (30 more are allowed), as designs 0091, 0094 and 0095 did. Its long lines do not grow. The user decided it.
 
 ## 7. Conventions
-The repository's own. When in doubt, the whole command runs.
+The repository's own. Both engines do the same, and `conformance.json` holds them to it.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-013 · Only the changed tests run
-  - Scenario: a repository with `scoped_tests` and `files_command`; `verify` green; then QA adds `qa/test_new.py`, and the test-author changes `acceptance/test_a.py`.
-  - Action: `agentic.py suite`.
-  - Expected: a second QA file, after it, runs both QA files, each in a call of its own. For the first `suite`, exit 0; the tests command runs once with `qa/test_new.py` and the acceptance one with `acceptance/test_a.py`; the output says what was reused; `timings.partial` is `{"runs": 2, "files": 2}`. With only the QA file, the acceptance runs nothing and `partial` is `{"runs": 2, "files": 1}`.
-  - Must not: run either whole command.
-  - Check: `.claude/bin/test_cycle_zzzg.py`
+- AC-013 · The owner makes the change and the package resumes
+  - Scenario: WP-03, of wave 2, answers `BLOCKED` with `in: "package"` and `src/a.py must export split()`; `src/a.py` is of WP-01, of wave 1.
+  - Action: a run of each engine; the same with `after_wave`; the same with a file of a sibling of the same wave that is done; with the path written `./src/a.py`; with an owner whose acceptance tests are repaired in the cycle, or that claims a flaky test; with a budget of the exact calls, and of one less; a later fix of the owner.
+  - Expected: WP-01 gets a fix with that text; the wave opens again with `--only WP-03`; the run ends `OK`, with one fix cycle and a `handed_over` entry. With `after_wave`, `after-wave 1` runs after the fix. The later fix is told as a first attempt; after a flaky claim there is none. With one call less it stops at `budget`.
+  - Must not: run again a package that was done; verify in full between the waves; scope the first verification after the waves to the owner.
+  - Check: `.claude/bin/test_cycle_zzzh.py`; `test_pipeline.py`; `node .claude/bin/test_workflow.mjs`
   - WP: WP-01
 
-- AC-014 · In doubt, the whole suite
-  - Action: the same after changing: production code; a fixture, a data file or a helper of a zone; a test outside the zones; a test that another file names, or whose name another has; a deleted test; a test in a language left out; 11 tests; a test that a part of the command already showed red; the build output; and with no `{files}` command, with no green, with a changed test that fails, after a whole run that ended red since, and with a runner that takes none of the files and ends with 0, or whose output counts nothing; and with no time left for the whole.
-  - Expected: the whole commands run, and their result is the answer. With no time left, that call runs neither, says to run `suite` again and ends with 1, and the next one runs both.
-  - Must not: give 0 when a whole command fails; take the acceptance command alone for a red test of QA.
-  - Check: `.claude/bin/test_cycle_zzzg.py`
+- AC-014 · A blocker that is not that stops the run
+  - Action: the same with `in: "design"`; with a file nobody owns, of a later wave, or its own; with another package blocked by something else; with an owner that answers `BLOCKED`; with the package blocked again; with `max_fix_cycles` 0; with a close refused for a file outside the zone.
+  - Expected: `REVIEW` at `wave 2`, with `wave-blocked` as its code, and the detail is today's, with `; WP-03 asks for a change in src/a.py, of WP-01` when a finished package owns it and cannot take a fix, `; WP-03 asks for a change in a file of no finished package` when nobody finished does, `; WP-01 did not make the change WP-03 asked for`, or nothing more for `design` and the refused close.
+  - Must not: launch a fix, but where the owner or the second answer is what fails; offer the mark in the prompt of a fix.
+  - And: with a sibling as the owner, the ledger keeps the wave as `REVIEW` until the package that waits is done; with the builder as the one that waits, its output stays closed. `SAID` has the word, and `INSTALL_BIN` the new module.
+  - Check: as AC-013
   - WP: WP-01
 
-- AC-015 · A verification is never spared by them
-  - Action: `verify` after a partial `suite` on the same tree; `verify` after a baseline that took an earlier green.
-  - Expected: the whole commands run.
-  - And: a `security` command that ends with 1 is a failed phase, as today.
-  - Must not: change what a verification replays today: a whole green of this run on the same tree.
-  - Check: `.claude/bin/test_cycle_zzzg.py`
+- AC-015 · A minor defect with a red test goes to its package once
+  - Action: QA gives a `finish` implementation defect of WP-02 with a red test; then, after the fix, another with a new name; or after the fix, a report without it, and one with it still red; the package answers `BLOCKED` to it, and then gets a serious defect, with `max_fix_cycles` 1 too. The same with `design`, with no red test, with no package, and with no report of the tests; and a package that asks for context.
+  - Expected: a fix of WP-02 and `OK`; one fix and `REVIEW` with the `red test` item, and with its reason as a `blocked fix` when it gave one; the serious defect gets its fix. The others get no fix.
+  - Must not: launch it twice, or a second cycle for the new name; stop the run for budget because of it, or for a fix of it that fails.
+  - Check: as AC-013
   - WP: WP-01
 
-- AC-016 · A baseline takes a recent green
-  - Action: `pipeline-plan`, `verify`, `pipeline-plan` with another plan, archived too under `docs/architecture/`, `baseline`; then the same with a changed file, a pass of 25 hours ago, one with a date to come, a broken one, one whose command, or a part of it, was red since on the same files, another build output, a repository inside, a build that failed before it, the build phase, and `AGENTIC_NO_CACHE=1`.
-  - Expected: `INSTALL_BIN` has the new module. The first runs no command, gives `passed` and `cached`, and `timings.earlier` counts it; each of the others runs.
-  - Must not: make an old pass younger by using it; spare `verify`.
-  - Check: `.claude/bin/test_cycle_zzzg.py`
+- AC-016 · The whole verification runs with red tests
+  - Action: with `scoped_until_final`, a scoped verification left one owed and QA ends with a red test of a `design` defect; the full one passes, fails only on that test, runs out of time after it, or fails on something else too; with `--rest` failing, passing, or lost; with that test failing in `build`; and with no report, beside a count and a trace that names a package's file; the same with `lint` failing too; and with no answer.
+  - Expected: one full verification after QA. `REVIEW` without `no full verification has passed on the final files` in the first two; the known line in `qa_known_failures` and `verify --rest` when a phase was cut, in the second; the text, and no second try, in the third; a fix cycle in the fourth, whose tests have a report, and when `lint` fails too. With no answer, a stop at `verification`. The text also when `--rest` is lost or fails, after `build`, and with no report, where no package and no QA is asked.
+  - Must not: end `OK`; loop; run it when another item keeps the run from `OK`.
+  - Check: as AC-013
   - WP: WP-01
 
 - AC-017 · Release
   - Action: read the repository's files; `agentic.py version-check`.
-  - Expected: `NOTES["2.48.0"]` has a `feat:` note for `#379` and one for `#250`; the guide has `only the changed test files`, `24 hours` and `close-stage qa ... --end`, `qa.md` has `only those test files run`, and `implement.md` names `partial`.
-  - Must not: lose the note of 2.15.0; leave `plugin.json` at another version.
-  - Check: `.claude/bin/test_cycle_zzzg.py`, marked `FLOW_REPO_ONLY`; `version-check`.
+  - Expected: `NOTES["2.49.0"]` has a `feat:` note for `#377` and a `fix:` one for `#378`; the guide and `implementer.md` name `in: "package"`.
+  - Must not: leave `plugin.json` at another version.
+  - Check: `.claude/bin/test_cycle_zzzh.py`, marked `FLOW_REPO_ONLY`; `version-check`.
   - WP: WP-02
-
-- AC-018 · A run does not end OK on a partial
-  - Action: `close-stage qa QA=pass --end` with no partial, after one, after a `verify` that followed it, and after one more change; the two engines with that close owing the whole, and the verification then green, red with an owner, and red with none.
-  - Expected: 0, 3 with `WHOLE SUITE OWED`, 0, 3; the full verification runs once, after QA and before the documentation; `OK`, a fix cycle, and a stop at `verification`.
-  - Must not: owe it without `--end`; add a gatekeeper call to a run with no partial; differ between engines.
-  - Check: `.claude/bin/test_cycle_zzzg.py`; `test_pipeline.py`; `node .claude/bin/test_workflow.mjs`
-  - WP: WP-01
 
 ### Work packages
 
-#### WP-01 · The reuse
-- Wave: 1. Files: section 4. ACs: AC-013 to AC-016, AC-018.
-- Patterns to mirror: `.claude/bin/command_log.py:201-209`, and `agent_suite` as main 00b86b4 has it in `stage.py`.
+#### WP-01 · The engines
+- Wave: 1. Files: section 4. ACs: AC-013 to AC-016.
+- Patterns to mirror: `.claude/bin/pipeline_repair.py:171-180`, `.claude/bin/pipeline_repair.py:248-275`.
 - Gotchas:
-  - `command_log` imports `reuse` inside its functions, and `reuse` reads `command_log.STATE` and `CACHE_DIR` when called: the tests replace them;
-  - `agentic.py` is at 799 lines of 800: `cmd_suite` calls `sibling("reuse")`, and `agent_suite` leaves the import of `stage`;
-  - `_run_once` has a variable `kept` in its security branch;
-  - the docstring of `command_log.reset` says that no result outlives its run;
-  - `tree_key` is a double in `test_cycle_zzj.py`: `note_green` then keeps nothing, which is right.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzzg.py -k SuiteTests -k EngineTests -k BuildTests -k BaselineTests`. AC-013 to AC-015 are in `SuiteTests`, with one case in `BuildTests` and one in `BaselineTests`, AC-018 in `SuiteTests` and `EngineTests`, AC-016 in `BaselineTests` and AC-017 `ReleaseTests`.
+  - `checking` is 0 for "no check here": waves start at 1, and `verify_tail` must still empty `scope_next`;
+  - `pipeline.py` is at 799 lines of 800: `triaged` takes four of them; the workflow ends at 1700, its new limit;
+  - `end_run` must not go back to the loop with a verification that QA's red tests explain: QA would run again, and owe it again.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzzh.py -k WaveTests -k RedTests`; the same with `-p` `test_pipeline.py`, `test_acceptance_v222.py`, `test_cycle_ze.py` and `test_cycle_zzm.py`; `node .claude/bin/test_workflow.mjs`.
 
 #### WP-02 · Texts and release
-- Wave: 1. Files: section 4. ACs: AC-017. It uses no code of WP-01; the budget is measured last, with both in place.
-- Patterns to mirror: `.claude/bin/upgrade_notes.py:7-14`.
+- Wave: 2, after WP-01, whose module the test file imports. Files: section 4. ACs: AC-017. The budget is measured last, with both in place.
+- Patterns to mirror: `.claude/bin/upgrade_notes.py:15-21`.
 - Gotchas:
   - `architect.md` and `implement.md` together are at 48605 bytes of 48610: what `implement.md` gains, it must lose.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzzg.py -k ReleaseTests`.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzzh.py -k ReleaseTests`.
 
 ```json wp-manifest
 {
   "maintainer": true,
-  "flow_version": "2.47.0",
-  "stack": ["python"],
+  "flow_version": "2.48.0",
+  "stack": ["python", "typescript"],
   "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(node .claude/bin/test_workflow.mjs:*)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_zzzg.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zzzg.py"},
+  "acceptance": {"files": [".claude/bin/test_cycle_zzzh.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zzzh.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": [], "codemap": null},
-  "pins": {"literals": [], "untouched": [
+  "pins": {"literals": ["[\"design\", \"acceptance\", \"flaky\"]"], "untouched": [
     {"file": "acceptance/test_docs.py", "reason": "it only checks that the README links to how-it-works.md"},
     {"file": "bench/acceptance/test_acceptance_bench.py", "reason": "it reads the version from plugin.json, whatever it is"},
     {"file": "bench/test_bench.py", "reason": "it reads the version from plugin.json, whatever it is"}]},
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
-     "files": [".claude/bin/reuse.py", ".claude/bin/command_log.py", ".claude/bin/stage.py", ".claude/bin/agentic.py",
-               ".claude/bin/installer.py", ".claude/bin/pipeline_repair.py", ".claude/bin/pipeline_parts.py", ".claude/workflows/agentic-implement.js",
-               ".claude/bin/conformance.json", ".claude/bin/test_workflow.mjs", ".claude/bin/test_cycle_zzi.py", ".claude/bin/test_qa_recheck.py"],
-     "acs": ["AC-013", "AC-014", "AC-015", "AC-016", "AC-018"],
-     "mirror": [".claude/bin/command_log.py:201-209"]},
-    {"id": "WP-02", "wave": 1, "depends_on": [],
-     "files": [".claude/agents/qa.md", ".claude/commands/implement.md", "docs/how-it-works.md", ".claude/bin/upgrade_notes.py",
-               ".claude/bin/upgrade_notes_old.py", ".claude/bin/test_cycle_zzp.py", ".claude/bin/test_releases.py",
-               ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
+     "files": [".claude/workflows/agentic-implement.js", ".claude/workflows/pipeline-spec.json", ".claude/bin/pipeline.py",
+               ".claude/bin/pipeline_repair.py", ".claude/bin/owner_change.py", ".claude/bin/seq_short.py", ".claude/bin/installer.py",
+               ".claude/bin/stop_reasons.py", ".claude/bin/conformance.json", ".claude/bin/test_pipeline.py",
+               ".claude/bin/test_acceptance_v222.py", ".claude/bin/build_output.py", ".claude/bin/stage.py", ".claude/bin/test_cycle_zzm.py",
+               ".claude/bin/test_cycle_ze.py"],
+     "acs": ["AC-013", "AC-014", "AC-015", "AC-016"],
+     "mirror": [".claude/bin/pipeline_repair.py:171-180", ".claude/bin/pipeline_repair.py:248-275"]},
+    {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"],
+     "files": [".claude/agents/implementer.md", ".claude/commands/implement.md", "docs/how-it-works.md",
+               ".claude/bin/upgrade_notes.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
      "acs": ["AC-017"],
-     "mirror": [".claude/bin/upgrade_notes.py:7-14"]}
+     "mirror": [".claude/bin/upgrade_notes.py:15-21"]}
   ]
 }
 ```
 
 ## 9. Test strategy
-The acceptance file first, red: a temporary repository (`test_agentic.Repo`) whose commands write down how they were called, driven through the command line. Then every suite as CI runs it.
+The acceptance file first, red: scenarios in `conformance.json`, whose names start with `change in another package: ` and `red tests: `, which `test_pipeline.py` runs in both engines and compares, read back by `test_cycle_zzzh.py` in the fallback. Then every suite as CI runs it.
 
 ## 10. Decisions
 | Decision | Discarded | Why |
 |---|---|---|
-| Both issues | #379 alone | The user's choice, knowing that the saving across runs is not measured. |
-| Only files with the name of a test | The whole test zone | The user's choice: a changed fixture may break tests that would not run again. |
-| Never for a verification | There too | The user's choice: a run may not end `OK` on tests it did not run. |
-| A partial that is not green runs the whole | Reporting the partial's failure | A `{files}` command may fail because it does not collect that file; the whole answers for sure, at today's cost. |
-| A whole verification at the end of the run | Leaving it to the next run or CI | A run could end `OK` with the whole suite red. It costs one whole run, so what is spared is each `suite` of QA but one. |
-| One plan for the two commands, all or nothing | Each command by itself | A red QA test could be left to a command that does not take it, and `suite` would give 0. |
-| At most 10 changed files | No limit | Each one starts the runner again. The number is not measured. |
-| 24 hours | No limit | What git does not see (a dependency, a service) changes with time. |
-| The plan and its archive out of the key across runs | The whole tree | Each cycle writes another plan, so no baseline would ever match. |
-| `feat:`, 2.48.0 | 2.47.1 | A new behaviour: MINOR, by design 0096. |
+| The package marks the blocker | Any blocker that names a finished package's file | The user's choice: a defect of the plan must keep stopping the run, and a file may be named in passing. |
+| Implementation defects only | `design` ones too, as the issue asks | The user's choice: a package must not change code against the plan. |
+| Once per wave, and each minor defect once | Up to the fix limit | A second answer that is the same says that the owner cannot settle it. A cycle costs a verification, a review and a QA. |
+| An owner that does not make the change stops the run | Going on with a `blocked fix` | The package that asked cannot finish without it. |
+| Only an informative run of what the red phase left out | A second full verification | The run ends `REVIEW` anyway, and `--rest` exists for this. |
+| WP-02 after WP-01 | One wave | Its test file imports the new module, and the budget is measured with both in place. |
+| One release | One for each issue | Both change the same functions of the same engines. |
+| A larger baseline for the workflow | Leaving the change out of the native engine, or cutting its comments | The user's choice. Both engines must do the same, and a workflow script cannot import. |
+| `feat:`, 2.49.0 | 2.48.1 | A new answer in a schema, and a new step of the run: MINOR, by design 0096. |
 
 ## 11. Risks and open questions
-- **The saving of #250 is small.** A relaunch with `start_wave` has no baseline, and no baseline runs the acceptance. It helps when a cycle starts on the very files that the last one verified, and the docs written after that verification void it. `timings.earlier` will tell.
-- A baseline that is green only because the earlier one was blames the packages for what the environment broke since. The first verification runs for real, so it is seen, and never hidden.
-- A changed acceptance test runs only with the acceptance command. When the whole `tests` command takes that file too, with another configuration, a failure there is not seen by `suite`.
-- A project whose commands read `architecture.md` or its archive may get a baseline that they would change.
-- **The saving of #379 is one whole run for each `suite` of QA, less the one at the end.** With a single `suite`, nothing is spared, but the time moves from QA to the flow.
-- Python and JavaScript runners may load every file in one process too. They are taken because a file uses another one by its name, which is searched.
-- A test file that changes the process (a global it sets) may break others that do not run again: the order of tests in one process is not checked.
-- QA's red tests that show a defect make the partial fail, so the whole suite runs, as today.
-- In the fallback mode QA writes `qa/report.md`: a `suite` after it runs whole.
-- A test whose name is mentioned in a comment of another one runs the whole suite too.
+- An agent that does not mark its blocker stops the run, as today: `why` in the feedback report will tell how often.
+- An agent that marks a defect of the plan costs a fix of the owner, which can answer `BLOCKED`.
+- The owner's change is not reviewed until the review of the whole run.
+- A serious fix that failed, then a cycle of minor defects, then another serious one: the last is not told of the first.
+- What `--rest` finds red at the end is told and not fixed, and so is what else fails beside a red test in a project with no report.
 - Rollback: revert the commit.
 
 ## Annex A · Conflict scan
 | Pair or package | What each assumes | Ruling |
 |---|---|---|
-| WP-01 · WP-02 | the guide and `qa.md` describe `suite` | section 6 is the text they follow |
-| WP-01 | `stage.agent_suite` moves | only `agentic.py` calls it |
-| WP-02 | `test_cycle_zzp.py` pins the keys of the old notes | it owns that test, and adds 2.15.0 |
+| WP-01 · WP-02 | the prompt in `pipeline-spec.json` and `implementer.md` say the same | section 6, "The mark" |
+| WP-01 | `repair_acceptance` keeps its behaviour when it is cut in two | the scenarios of designs 0082 and 0115 do not change |
+| WP-01 | scenarios with a red test and a verification owed exist | section 6 lists them; `test_cycle_j.py` stays as it is |

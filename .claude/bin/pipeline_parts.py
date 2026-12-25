@@ -198,10 +198,10 @@ def wave_states(wp_ids, reports, fix_count=None, handed=()):
     (fix_count given) each mark carries the attempt in this run, @N, which names the diff the next attempt reads,
     and a flaky claim with evidence is done (design 0049), as is a package in `handed` (designs 0099 and 0115)."""
     def mark(wp, rep):
-        if not rep:
-            return "error"
-        passed = rep.get("status") in DONE_STATUSES or wp in handed or (fix_count is not None and is_flaky(rep))
-        return "done" if passed else "blocker"
+        done = wp in handed or (rep or {}).get("status") in DONE_STATUSES
+        if done or rep and fix_count is not None and is_flaky(rep):
+            return "done"
+        return "blocker" if rep else "error"
     return [f"{wp}={mark(wp, rep)}" + ("" if fix_count is None else f"@{fix_count.get(wp, 0) + 1}")
             for wp, rep in zip(wp_ids, reports)]
 

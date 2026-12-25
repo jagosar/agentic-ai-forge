@@ -31,7 +31,6 @@ const firstWaveOnly = byWave => !onlyWps.length || startWave === null || !byWave
 const rootArg = typeof opts.root === 'string' ? opts.root : ''
 const ROOT = /^(\/|[A-Za-z]:[\\/])/.test(rootArg) && !rootArg.includes('"') ? rootArg : null
 const AGENTIC = ROOT ? `cd "${ROOT}" && python3 .claude/bin/agentic.py` : 'python3 .claude/bin/agentic.py'
-// ---------- schemas ----------
 const obj = (required, properties) => ({ type: 'object', required, properties })
 const oneOf = (...words) => ({ type: 'string', enum: words }), list = items => ({ type: 'array', items })
 const TEXT = { type: 'string' }, WHOLE = { type: 'integer' }, FLAG = { type: 'boolean' }, TEXTS = list(TEXT)
@@ -52,7 +51,7 @@ const REPORT_SCHEMA = obj(['status', 'wp', 'files', 'checks', 'internal_decision
   wp: { type: 'string', pattern: '^WP-[0-9]+$' }, files: TEXTS,
   checks: list(obj(['command', 'passed'], { command: TEXT, passed: FLAG, detail: TEXT })), internal_decisions: TEXTS,
   blocker: { type: ['object', 'null'], required: ['missing', 'section'], properties: { missing: TEXT, section: TEXT,
-    options: TEXTS, in: oneOf('design', 'acceptance', 'flaky') } }, not_checked: TEXTS, concerns: TEXTS,
+    options: TEXTS, in: oneOf('design', 'acceptance', 'flaky', 'package') } }, not_checked: TEXTS, concerns: TEXTS,
   missing_context: { type: ['object', 'null'], required: ['what', 'section'], properties: { what: TEXT, section: TEXT } } })
 const AUDIT_SCHEMA = obj(['status', 'findings', 'not_checked'], { status: PASS_FAIL, findings: list(
   obj(['tier', 'severity', 'wp', 'file', 'problem', 'evidence'], { tier: JUDGE_TIER, severity: SEVERITY, ...FOUND })),
@@ -418,6 +417,9 @@ const brief = id => `.claude/state/briefs/${id}.md`  // the agent's slice of arc
 const ACCEPTANCE_BLOCKER = ' If your package is done and the acceptance tests themselves fail (an error inside a test or ' +
   'its doubles, not in your code), return BLOCKED with blocker.in "acceptance" and, in missing, each failing test, ' +
   'its file and its error.'
+const PACKAGE_BLOCKER = ' If you cannot finish without a change in a file of another package, return BLOCKED with ' +
+  'blocker.in "package" and, in missing, only the files that must change and the exact change; if the plan is what ' +
+  'is wrong, "design".'  // in the first prompt only (0124)
 // A fixer may say a failing test is not its code, with evidence (design 0049); only in the fix prompt.
 const FLAKY_BLOCKER = ' If a failing test is not caused by your code (it passes when you run it alone at least 3 times ' +
   'and fails only under load or with the whole suite), change nothing for it and return BLOCKED with blocker.in ' +
@@ -476,7 +478,10 @@ const concernPending = []  // DONE_WITH_CONCERNS doubts, kept across cycles and 
 const unreadPending = []  // package diffs a reviewer left unread twice: high, never a clean OK (design 0090, #249)
 const auditPending = []  // weak-test findings left after the revision: a person checks them (design 0088, #283)
 const contextGiven = new Set()  // packages already re-dispatched once with the whole document
-const repairedWaves = new Set()  // the acceptance repair runs once per wave (designs 0032, 0082)
+const repairedWaves = new Set(), handedWaves = new Set()  // once per wave: 0032 and 0082; 0124
+const redTried = new Map(), redKey = d => `${d.wp}|${d.id}`  // why each minor defect tried was not fixed (0124)
+const onlyMinor = ds => ds.every(d => redTried.has(redKey(d)) && !blocks(d))  // it takes no attempt
+const fixLimit = wp => plan.max_fix_cycles + (fixHistory[wp] || []).filter(onlyMinor).length
 let testFilesRepaired = false  // the test-file repair runs once per run (design 0046)
 // A pending item for a DONE_WITH_CONCERNS doubt: no severity, so it never blocks; the reviewer weighs it.
 const concernItem = (wp, text) => ({ type: 'concern', source: wp, wp, problem: text })
@@ -515,9 +520,8 @@ const untestedItems = (wp, rep) =>
 // Close-stage marks: DONE and DONE_WITH_CONCERNS are done, no report is error, anything else is a blocker.
 const DONE_STATUSES = new Set(['DONE', 'DONE_WITH_CONCERNS'])
 // In a fix wave (counts given) each mark carries the attempt in this run, @N: it names the diff the next attempt reads.
-const waveStates = (wpIds, reports, counts, handed) => wpIds.map((wp, i) => `${wp}=${!reports[i] ? 'error'
-  : DONE_STATUSES.has(reports[i].status) || handed[wp] || (counts && isFlaky(reports[i])) ? 'done' : 'blocker'}${counts
-  ? `@${(counts[wp] || 0) + 1}` : ''}`)
+const waveStates = (wpIds, reps, counts, handed) => wpIds.map((wp, i) => `${wp}=${handed[wp] || isDone(reps[i]) ||
+  (counts && isFlaky(reps[i])) ? 'done' : reps[i] ? 'blocker' : 'error'}${counts ? `@${(counts[wp] || 0) + 1}` : ''}`)
 // pipeline_parts.handed_over (0099, #332): a BLOCKED part whose sibling part is with another package does not stop.
 const isDone = rep => DONE_STATUSES.has((rep || {}).status)
 let notDone = new Set()  // the packages of this fix cycle whose report was not DONE
@@ -586,6 +590,8 @@ const noteSecurity = () => {
 }
 const noteStuck = (byWp, wpIds, reports, closed) => wpIds.forEach((wp, i) => {
   const rep = reports[i] || {}, blocker = rep.blocker && typeof rep.blocker === 'object' ? rep.blocker : {}
+  if (!isDone(rep) && !closed[wp] && onlyMinor(byWp[wp])) return byWp[wp].forEach(d => redTried.set(redKey(d),
+    str(blocker.missing).trim() || `its fix gave ${rep.status || 'no report'}`)), (closed[wp] = [])  // minor_blocked
   if (rep.status !== 'BLOCKED' || closed[wp] || ['acceptance', 'flaky'].includes(blocker.in) ||
     !str(blocker.missing).trim()) return
   const asked = byWp[wp].map(d => d.fix === SECURITY_FIX), all = asked.every(Boolean)  // pipeline_parts.about_security
@@ -632,13 +638,12 @@ const splitByLimit = (defects, keep) => {
   const eligible = []
   for (const d of defects) {
     if (d.wp in stuck) listStuck([d], keep ? limitPending : stuckPending)
-    else if ((fixCount[d.wp] || 0) < plan.max_fix_cycles) eligible.push(d)
+    else if ((fixCount[d.wp] || 0) < fixLimit(d.wp)) eligible.push(d)
     else listOnce(limitPending, [{ type: 'fix limit reached', ...d }])
   }
   return eligible
 }
-const groupByWp = defects =>
-  defects.reduce((by, d) => ((by[d.wp] = by[d.wp] || []).push(d), by), Object.create(null))
+const groupByWp = defects => defects.reduce((by, d) => ((by[d.wp] = by[d.wp] || []).push(d), by), Object.create(null))
 const wavesOf = by => [...new Set(Object.keys(by).map(wp => plan.wave_of[wp]))].sort((a, b) => a - b)
 // A failing phase's lines for a fix: its new failures, else its failing lines, else the end of its output.
 const failingLines = p => [p.new_failures, p.failing_lines].find(x => Array.isArray(x) && x.length) || p.tail || []
@@ -712,14 +717,14 @@ async function documentStage(steps) {
 async function launchWave(wave, wpIds, defectsByWp) {
   const reports = await parallel(wpIds.map(wp => () => {
     // The last allowed fix attempt (2 or later) runs on the escalation model; the prompt is the same.
-    const attempt = (fixCount[wp] || 0) + 1, last = defectsByWp && attempt >= 2 && attempt === plan.max_fix_cycles
+    const attempt = (fixCount[wp] || 0) + 1, last = defectsByWp && attempt >= 2 && attempt === fixLimit(wp)
     let prompt = `Implement ${wp}. Your brief is ${brief(wp)}: the parts of architecture.md your package needs.` +
-      ACCEPTANCE_BLOCKER
+      ACCEPTANCE_BLOCKER + PACKAGE_BLOCKER
     if (defectsByWp) {
       prompt = `Fix ${wp}. Your brief is ${brief(wp)}. The code already exists. These are the defects the judges (reviewer, QA and verification) attribute to your package, as JSON:\n` +
         `${JSON.stringify(defectsByWp[wp])}\nStay within the contract, do not touch other packages' files or the acceptance tests, and keep the acceptance tests of your criteria green. A defect in a file no package owns (for example, a caller your change broke) is fixed from your own files: keep that caller working with a compatible change, such as a default for a new parameter or a wrapper that keeps the old signature, unless section 6 explicitly forbids it. Return BLOCKED only when no compatible change exists in your files.` + ACCEPTANCE_BLOCKER + FLAKY_BLOCKER
-      if (attempt > 1) {
-        prompt += `\nThis is attempt ${attempt} of ${plan.max_fix_cycles}: the previous one did not fix it. The defects it was given:\n${JSON.stringify((fixHistory[wp] || []).slice(-2, -1)[0])}\n` +
+      if (attempt > 1 && !onlyMinor((fixHistory[wp] || []).slice(-2, -1)[0] || [{}])) {
+        prompt += `\nThis is attempt ${attempt} of ${fixLimit(wp)}: the previous one did not fix it. The defects it was given:\n${JSON.stringify((fixHistory[wp] || []).slice(-2, -1)[0])}\n` +
           `What it changed is in .claude/state/runs/${wp}.fix-${attempt - 1}.diff: read it first and do not repeat that approach. ` +
           'If you try something different, say in internal_decisions how it differs and why it should work.'
       }
@@ -757,10 +762,9 @@ async function withWholeDocument(wpIds, reports, fixing) {
   again.forEach((a, k) => { out[a.i] = second[k] })
   return out
 }
-// Runs waves in order. `opened`: the first is open. Returns { post: [verify, open-stage review] } or { stopped }.
 // pipeline_repair.verify_tail (0063): after a failed verification's fix cycle, a scoped verify, then the full one.
 // owesFull: a scoped verify passed after the last full one (0097). checking: the wave whose check a fix must pass.
-let scopeNext = null, owesFull = false, checking = null
+let scopeNext = null, owesFull = false, checking = null, launches = null  // launches: the implementations still to come
 const verified = (kind, res) => {
   const answer = step(res, 0)
   if (answer) run.verifications[kind] += 1
@@ -778,7 +782,7 @@ const fullVerify = async (review = true) => {  // false at the run's end: no rev
 const verifyTail = async () => {  // scoped_until_final (0097): after every fix, and the review follows it
   const wps = scopeNext, untilFinal = plan.scoped_until_final
   scopeNext = null
-  if (checking !== null) return waveCheck(checking)  // design 0120: the check that failed is what must pass
+  if (checking !== null) return checking ? waveCheck(checking) : null  // 0120: the check that failed; 0124: none
   if (!plan.verify_scoped || !wps) return fullVerify()
   const cmds = [`verify --scope ${wps.join(' ')}`, ...(untilFinal ? WAVE_TAIL.slice(1) : [])]
   const scoped = verified('scoped', await seq(cmds, 'verify'))
@@ -786,8 +790,8 @@ const verifyTail = async () => {  // scoped_until_final (0097): after every fix,
 }
 // RepairMixin.wave_checked (0120, #370): the check after `wave`, before `next` opens: null when it passes, or the stop.
 const waveCheck = wave => seqRetry([`after-wave ${wave}`], `after-wave ${wave}`)
-async function waveChecked(wave, next) {
-  for (let check = step(await waveCheck(wave), 0), fixed = false; ; ) {
+async function waveChecked(wave, next, first) {
+  for (let check = first || step(await waveCheck(wave), 0), fixed = false; ; ) {
     const v = check && lastJson(check.output)
     if (!v || !Array.isArray(v.blocking)) return stop(`wave ${next}`, lost())
     const { blocking, noted = [], unchecked = [] } = v
@@ -803,7 +807,7 @@ async function waveChecked(wave, next) {
     check = out.post[0]
   }
 }
-async function runWaves(waves, byWave, defectsByWp, opened) {
+async function runWaves(waves, byWave, defectsByWp, opened) {  // the first may be open: { post } or { stopped }
   const fixing = !!defectsByWp, verifyPost = async () => ({ post: ((await verifyTail()) || {}).steps || [] })
   if (!waves.length) return verifyPost()
   for (let i = 0; i < waves.length; i += 1) {
@@ -824,7 +828,8 @@ async function runWaves(waves, byWave, defectsByWp, opened) {
     addGateDenials(close.output)
     let again = false
     if (!good && !fixing) {
-      const out = await repairAcceptance(wave, byWave[wave], close.output)
+      const out = await repairAcceptance(wave, byWave[wave], close.output) ||
+        await handToOwners(wave, byWave[wave], close.output)
       if (out && out.stopped) return out
       again = good = !!out
     }
@@ -892,8 +897,10 @@ async function repairAcceptance(wave, wpIds, output) {
   const strays = others.length ? closeRefused(output) : String(output || '').includes('OUTSIDE OWNERSHIP')
   if (repairedWaves.has(wave) || !blocked.length || strays || !fitsRepair(wave, blocked, others)) return null
   repairedWaves.add(wave)
-  const both = [...blocked, ...others].sort(), where = `wave ${wave}`, stopped = await repairTests(wave, blocked, where)
-  if (stopped) return stopped
+  return await repairTests(wave, blocked, `wave ${wave}`) || resumeWave(wave, blocked, others)
+}
+async function resumeWave(wave, blocked, others) {  // OwnerMixin.resume_wave: only what was blocked runs again
+  const both = [...blocked, ...others].sort(), where = `wave ${wave}`
   const reopen = step(await seqRetry([`open-stage ${wave} --only ${both.join(',')}`], `open-stage ${wave}`), 0)
   if (!ok(reopen)) return { stopped: stop(where, 'the stage could not be opened') }
   const { closeCmd } = await launchWave(wave, blocked, null)
@@ -904,6 +911,46 @@ async function repairAcceptance(wave, wpIds, output) {
   const known = others.length && !closeRefused(again.output)  // else the stage's check says why
   if (others.length || !ok(again)) return { stopped: stop(where, WAVE_STOPPED + (known ? stillOpen(both) : '')) }
   return { ok: true }
+}
+// OwnerMixin.hand_to_owners (0124, #377), once a wave: the finished owners change the files a blocker asks for.
+const asksPackage = rep => !!rep && rep.status === 'BLOCKED' && !!rep.blocker && rep.blocker.in === 'package' &&
+  str(rep.blocker.missing).trim() !== ''
+const finishedOwners = (wp, wave) => {
+  const text = noRoot(run.work_packages[wp].blocker.missing, str(plan.root)), owners = plan.owners || {}
+  const low = lowAscii(text.replace(/(?<![A-Za-z0-9_./-])\.\//g, ''))
+  const found = Object.keys(owners).sort().filter(o => o !== wp && isWp(o) && Array.isArray(owners[o]))
+    .map(o => [o, named(owners[o], low)]).filter(([, files]) => files.length)
+  const before = o => onlyWps.length > 0 && wave === startWave && !onlyWps.includes(o)  // done before the relaunch
+  const ended = o => plan.wave_of[o] < wave + (before(o) || isDone(run.work_packages[o]) ? 1 : 0)
+  return found.every(([o]) => ended(o)) ? found : []
+}
+const asked = (wave, wps) => wps.map(wp => `; ${wp} asks for a change in ` + (finishedOwners(wp, wave)
+  .map(([o, files]) => `${files.join(', ')}, of ${o}`).join(' and ') || 'a file of no finished package')).join('')
+async function handToOwners(wave, wpIds, output) {
+  const open = wpIds.filter(wp => !isDone(run.work_packages[wp])), where = `wave ${wave}`
+  const wps = open.filter(wp => asksPackage(run.work_packages[wp]))
+  const defects = wps.flatMap(wp => finishedOwners(wp, wave).map(([o, files]) => ({ source: 'package', tier: 'floor',
+    severity: 'high', wp: o, file: files[0], problem: `${wp} cannot finish without a change in this package`,
+    evidence: run.work_packages[wp].blocker.missing, fix: run.work_packages[wp].blocker.missing, for: wp })))
+  const takes = wps.length === open.length && wps.every(wp => defects.some(d => d.for === wp)) &&
+    defects.every(d => !(d.wp in stuck) && (fixCount[d.wp] || 0) < fixLimit(d.wp))
+  if (!wps.length || closeRefused(output)) return null
+  if (handedWaves.has(wave) || !takes) return { stopped: stop(where, WAVE_STOPPED + asked(wave, wps)) }
+  const before = plan.after_wave ? plan.waves.filter(w => w < wave).pop() : null
+  handedWaves.add(wave), checking = before || 0, launches = wps.length + packagesAfter(wave)
+  const [blockers, counts, history] = [wps.map(wp => run.work_packages[wp].blocker), { ...fixCount }, { ...fixHistory }]
+  const out = await fixCycle(defects.map(({ for: _, ...d }) => d), false), reportOf = wp => run.work_packages[wp]
+  checking = null
+  wps.forEach((wp, i) => run.handed_over.push({ wp, to: defects.filter(d => d.for === wp).map(d => d.wp), wave,
+    fix_cycle: run.fix_cycles, findings: [], blocker: blockers[i] }))
+  // Done, or settled by the cycle (0104, 0049). It is no failed attempt that a later fix must hear of.
+  const made = wp => isDone(reportOf(wp)) || testsBlocked([wp], [reportOf(wp)]).length > 0 || isFlaky(reportOf(wp))
+  defects.filter(({ wp }) => made(wp) && !isFlaky(reportOf(wp)))
+    .forEach(({ wp }) => { fixCount[wp] = counts[wp] || 0, fixHistory[wp] = history[wp] || [] })
+  const left = defects.filter(d => !made(d.wp)).map(d => `; ${d.wp} did not make the change ${d.for} asked for`)
+  const stopped = out.stopped || (left.length ? stop(where, WAVE_STOPPED + left.join(''))
+    : before ? await waveChecked(before, wave, out.post[0]) : null)
+  return launches = null, phase('Waves'), stopped ? { stopped } : resumeWave(wave, wps, [])
 }
 // pipeline_repair.py, design 0046: the test-author fixes the confirmed findings on its own files, once per run.
 const AT_DIFF = '.claude/state/runs/AT.fix-1.diff'
@@ -987,7 +1034,14 @@ const recordFlaky = (wp, blocker) => {
   run.flaky_claims.push({ wp, fix_cycle: run.fix_cycles, tests: blocker.missing, evidence: blocker.options })
   flakyPending.push({ type: 'flaky test', severity: 'medium', tier: 'floor', wp, problem: FLAKY_PROBLEM,
     tests: blocker.missing, evidence: blocker.options })
-  fixCount[wp] = plan.max_fix_cycles
+  fixCount[wp] = fixLimit(wp)
+}
+const redMinor = (qa, taken) => {  // OwnerMixin.red_minor (0124, #378): it does not block, but left a test red
+  const red = [].concat(qa.red_tests || []).map(t => t && t.defect), had = wp => (fixHistory[wp] || []).some(onlyMinor)
+  const found = qa.defects.filter(d => d.kind === 'implementation' && !blocks(d) && red.includes(d.id) && isWp(d.wp) &&
+    !(d.wp in stuck) && !had(d.wp) && (fixCount[d.wp] || 0) < fixLimit(d.wp) && !redTried.has(redKey(d)))
+  if (!found.length || !hasReport('tests') || !affords(cycleCost([...taken, ...found]))) return []
+  return found.map(d => (redTried.set(redKey(d), null), { source: 'qa', ...d }))
 }
 async function fixCycle(defects, opened) {
   const short = budgetForCycle(defects)
@@ -1021,7 +1075,8 @@ const cycleCost = defects => {
   const packages = Object.keys(groupByWp(defects)), scope = new Set([...packages, ...fixedSinceReview])
   const reviewers = !reviewed ? reviewCalls(Object.keys(plan.wave_of).length)
     : AXES.filter(axis => lastConfirmed[axis].some(f => scope.has(f.wp))).length
-  return packages.length + (checking === null ? 0 : packagesAfter(checking)) + reviewers + 1 + (plan.docs ? 1 : 0)
+  const later = launches || (checking === null ? 0 : packagesAfter(checking))
+  return packages.length + later + reviewers + 1 + (plan.docs ? 1 : 0)
 }
 // A stop, with the cycle's defects in pending, when the cycle and the review and QA after it do not fit.
 const budgetForCycle = defects => {
@@ -1445,6 +1500,11 @@ const clearedVerification = async v => {
   if (!ok(step(res, 0))) return { end: stop('verification', 'the review stage could not be opened') }
   return { post: [v, ...res.steps] }
 }
+const triaged = (t = qaTriage(run.verification, run.qa)) => {  // the lines QA's red tests explain are recorded once
+  for (const k of t.known) if (!run.qa_known_failures.some(x => x.phase === k.phase && x.line === k.line))
+    run.qa_known_failures.push({ fix_cycle: run.fix_cycles, ...k })
+  return t
+}
 async function failedVerification(v) {
   // Each failed verification stays in the result: the run's last verification overwrites the earlier ones.
   const V = run.verification && typeof run.verification === 'object' ? run.verification : {}
@@ -1452,11 +1512,7 @@ async function failedVerification(v) {
     fix_cycle: run.fix_cycles, blocking: V.blocking || [], suspects: V.suspects || {},
     failing: (V.phases || []).filter(p => p.status === 'regression' || p.status === 'fails')
       .map(p => ({ name: p.name, status: p.status, tail: p.tail || [] })) })
-  const t = qaTriage(run.verification, run.qa)
-  for (const k of t.known) {
-    const seen = run.qa_known_failures.some(x => x.phase === k.phase && x.line === k.line)
-    if (!seen) run.qa_known_failures.push({ fix_cycle: run.fix_cycles, ...k })
-  }
+  const t = triaged()
   noteSecurity()
   if (t.all_cleared) return clearedVerification(v)
   const defects = verificationDefects(withoutLeft(withoutCleared(run.verification, t.cleared)))
@@ -1500,26 +1556,38 @@ const outcome = (open, qa) => {
   return docsNow(open, qa.status)
 }
 const NOT_VERIFIED_WHOLE = 'no full verification has passed on the final files: the last one was partial, or failed'
+const onlyRedTests = (open, qa) => qa.status !== 'BLOCKER' && !open.some(d => blocks(d)) &&  // 0124, #378
+  run.pending.some(p => p.type === 'red test') && run.pending.every(p => p.type === 'red test' || !blocks(p))
+const isRed = p => ['regression', 'fails'].includes(p.status)
+const hasReport = name => ((run.verification || {}).phases || []).some(p => p.name === name && p.report === 'read')
+const wholeButRed = () => {  // owner_change.whole_but_red: that verification, with what it cut, looked at everything
+  const rest = run.verification_rest, lost = p => p.timed_out || p.cut_after === 'build' || (!rest && p.cut_after)
+  return !(run.verification.phases || []).some(lost) && !(rest || []).some(p => p.timed_out || isRed(p))
+}
+const explains = (t, { blocking = [] } = run.verification || {}) => blocking.length > 0 &&  // owner_change.explains
+  blocking.every(b => t.cleared.includes(b) || (t.known.some(k => k.phase === b) && !hasReport(b)))
 const SUITE_OWED = 'WHOLE SUITE OWED'  // close-stage --end, closed: QA ran only the tests that changed (0123)
 const endRun = async (open, qa, closeQa) => {
-  let docs = outcome(open, qa)
-  const wrote = 'files changed during the QA stage outside its zone', decides = run.result === 'OK' || docs
+  let docs = outcome(open, qa), rest = ''
+  const decides = run.result === 'OK' || docs || onlyRedTests(open, qa)
   const toDocs = () => [docs && plan.codemap && 'codemap', docs && 'open-stage docs'].filter(Boolean)
   const cmds = [decides ? `${closeQa} --end` : closeQa, ...(decides && owesFull ? [] : toDocs())]
   let steps = ((await closeSeq(cmds, 'close-stage qa')) || {}).steps || []
   const closed = ok(steps[0]), partial = decides && !closed && String((steps[0] || {}).output).includes(SUITE_OWED)
-  if (!closed && !partial) return { end: stop('qa', wrote) }
+  if (!closed && !partial) return { end: stop('qa', 'files changed during the QA stage outside its zone') }
   if (partial || (decides && owesFull)) {
     owesFull = true, Object.assign(run, { result: 'REVIEW', docs: null })  // until this verification passes
     const tail = await fullVerify(false)
-    if (owesFull) return { post: (tail && tail.steps) || [] }
-    run.verification = noteRetried(lastJson(step(tail, 0).output)), run.pending = pendingNow(), docs = outcome(open, qa)
+    if (step(tail, 0)) run.verification = noteRetried(lastJson(step(tail, 0).output))
+    const explained = owesFull && !!step(tail, 0) && explains(triaged())  // 0124: QA's red tests are what fails
+    if (explained) rest = (await runRest()).slice(2), owesFull = !triaged().all_cleared || !wholeButRed()
+    if (owesFull && !explained) return { post: (tail && tail.steps) || [] }
+    run.pending = pendingNow(), docs = outcome(open, qa)
     steps = [null, ...(docs ? ((await closeSeq(toDocs(), 'open-stage docs')) || {}).steps || [] : [])]
   }
-  const notes = [...(qaEnvironmentBlocked(qa) ? [QA_NOT_RUN_DETAIL] : []), ...(owesFull ? [NOT_VERIFIED_WHOLE] : [])]
+  const notes = [qaEnvironmentBlocked(qa) && QA_NOT_RUN_DETAIL, owesFull && NOT_VERIFIED_WHOLE, rest].filter(Boolean)
   if (notes.length) run.detail = notes.join('; ')
-  if (docs) await documentStage(steps.slice(1))
-  if (docs && run.pending.some(p => blocks(p))) run.result = 'REVIEW'
+  if (docs) await documentStage(steps.slice(1)), run.pending.some(p => blocks(p)) && (run.result = 'REVIEW')
   return { end: run }
 }
 const runAfterPlan = async () => {
@@ -1604,9 +1672,11 @@ while (true) {
   const broken = qa.defects.filter(d => d.kind === 'implementation' && blocks(d))
   const implDefects = [...confirmed.map(f => ({ source: REVIEW_SOURCES[f.axis], ...f })),
     ...broken.map(d => ({ source: 'qa', ...d }))].filter(d => isWp(d.wp))
+  implDefects.push(...redMinor(qa, implDefects))
   const baseline = [...qa.defects.filter(d => d.kind === 'design').map(d => ({ type: 'design', ...d })),
     ...[...confirmed, ...broken].filter(d => !isWp(d.wp)).map(d => ({ type: 'no WP', ...d })), ...needsReview, ...(qa.needs_validation || []).map(i => needsItem('qa', i)), ...qaNotRunItems(qa), ...redTestItems(qa),
-    ...guideStepItems(qa)]
+    ...qa.defects.filter(d => redTried.get(redKey(d)))  // OwnerMixin.red_left
+      .map(d => ({ type: 'blocked fix', source: 'qa', ...d, blocker: redTried.get(redKey(d)) })), ...guideStepItems(qa)]
   const closeQa = `close-stage qa QA=${qa.status === 'PASS' ? 'pass' : 'fail'}`
   qaPending = baseline, stuckPending = []  // judged: the next line lists what is open
   const eligible = implDefects.length ? splitByLimit(implDefects) : []
