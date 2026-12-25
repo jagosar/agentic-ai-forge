@@ -10,7 +10,7 @@ from findings import (
     QA_NOT_RUN_DETAIL, blocks, docs_safe, docs_skip_reason, mechanical_args, mechanical_key, owned,
     qa_environment_blocked, split_by_owner, waiver_for, with_fingerprints
 )
-from owner_change import OwnerMixin, only_red_tests
+from owner_change import OwnerMixin, only_red_tests, whole_but_red
 from reuse import SUITE_OWED
 from pipeline_parts import (
     CALLERS_PROMPT, CALLERS_TRUNCATED, callers_of, close_refused, concern_ids, concern_verdicts, concerns_prompt,
@@ -455,9 +455,9 @@ class RepairMixin(OwnerMixin):
             if answer:
                 run["verification"] = self.note_retried(lines_json(answer["output"]))
             explained = self.owes_full and answer and self.triaged()["all_cleared"]  # design 0124: only red tests fail
-            if explained:  # one that ran out of time did not run whole, and is not asked for again
-                self.owes_full = any(p.get("timed_out") for p in run["verification"].get("phases") or [])
+            if explained:  # when it did not look at everything the result says so, and it is not asked for again
                 rest = self.run_rest()[2:]
+                self.owes_full = not whole_but_red(run["verification"], run["verification_rest"])
             if self.owes_full and not explained:
                 return "again", (tail or {}).get("steps") or []
             run["pending"] = self.pending_now()

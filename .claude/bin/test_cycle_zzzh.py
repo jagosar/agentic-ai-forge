@@ -5,6 +5,7 @@ engines to the same answer.
 
 Run: python3 -m unittest discover -s .claude/bin -p test_cycle_zzzh.py
 """
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -18,6 +19,7 @@ import owner_change  # noqa: E402
 import run_history  # noqa: E402
 import stop_reasons  # noqa: E402
 import upgrade_notes  # noqa: E402
+from test_agentic import MANIFEST, Repo  # noqa: E402
 from test_cycle_zzk import run  # noqa: E402
 
 ROOT = BIN.parents[1]
@@ -25,6 +27,7 @@ FLOW_REPO_ONLY = unittest.skipUnless(core.is_flow_repo(ROOT), "the flow's own re
 ASKED = "src/a.py must export split()"
 STOPPED = "the wave ended with blockers, missing reports or writes outside ownership"
 UNTIL = "scoped until final: "
+FIXED = "implementer:WP-02 (fix)"  # the defect that left the whole verification owed
 FULL = ["verify --no-acceptance", "verify --acceptance-only"]
 
 
@@ -79,6 +82,23 @@ class WaveTests(unittest.TestCase):
         s = handed("an owner whose acceptance tests were repaired made it")
         self.assertEqual((s["result"], len(s["acceptance_repairs"])), ("OK", 1), s["detail"])
         self.assertEqual(handed("a path written with a dot finds its owner")["result"], "OK")
+        s = handed("an owner that claims a flaky test keeps its fix limit")
+        self.assertEqual((s["result"], s["fix_cycles"]), ("REVIEW", 1), s["detail"])
+        self.assertIn("fix limit reached", s["pending"])
+
+    def test_ac_014_a_sibling_s_fix_does_not_close_the_wave_of_the_one_that_waits(self):
+        repo = Repo(MANIFEST)
+        self.addCleanup(repo.cleanup)
+        repo.run("open-stage", "1")
+        repo.run("close-stage", "1", "WP-01=done", "WP-02=blocker")
+
+        def wave():
+            return json.loads((repo.dir / ".claude/state/ledger.json").read_text(encoding="utf-8"))["_stages"]["1"]
+        for state, closed in (("WP-01=done@1", "REVIEW"), ("WP-02=done@1", "OK")):
+            repo.run("open-stage", "1")
+            r = repo.run("close-stage", "1", state, "--fix")
+            self.assertIn("RESULT: OK", r.stdout, r.stdout + r.stderr)
+            self.assertTrue(wave().startswith(closed), wave())
 
     def test_ac_013_the_builder_that_waits_keeps_its_output_closed(self):
         import build_output
@@ -183,6 +203,14 @@ class RedTests(unittest.TestCase):
         self.assertEqual([k["line"] for k in s["qa_known_failures"]], ["FAILED qa/test_d2.py::test_d2"])
         self.assertNotIn("no full verification", s["detail"] or "")
         self.assertIn("acceptance passes", s["detail"])
+
+    def test_ac_016_what_they_cut_is_looked_at_too(self):
+        for name, whole in (("what they cut fails too", False), ("what they cut passes", True),
+                            ("what they cut is lost", False)):
+            with self.subTest(name):
+                s = red(name, UNTIL)
+                self.assertEqual((s["result"], s["failed_stage"], fixes(s)), ("REVIEW", None, [FIXED]))
+                self.assertEqual("no full verification" in s["detail"], not whole, s["detail"])
 
     def test_ac_016_it_runs_out_of_time(self):
         s = red("the whole verification runs out of time after them", UNTIL)

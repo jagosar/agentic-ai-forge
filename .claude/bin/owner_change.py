@@ -39,6 +39,15 @@ def only_red_tests(impl, qa, pending, blocking):
         and any(p["type"] == "red test" for p in pending) and all(p["type"] == "red test" for p in held)
 
 
+def whole_but_red(verification, rest):
+    """Whether a full verification that QA's red tests explain did look at everything, with the `rest` it cut: nothing
+    ran out of time, was lost or fails there. Those phases never run QA's tests (findings.TRIAGED)."""
+    phases, after = verification.get("phases") or [], rest or []
+    lost = rest is None and any(p.get("cut_after") for p in phases)
+    return not lost and not any(p.get("timed_out") for p in [*phases, *after]) \
+        and not any(p.get("status") in ("regression", "fails") for p in after)
+
+
 class OwnerMixin:
     def unblock(self, wave, wp_ids, output):
         """What a red close of an implementation wave can still do: {"ok"} when the wave went on, {"stopped"}, or None

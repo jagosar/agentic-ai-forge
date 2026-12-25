@@ -479,7 +479,7 @@ const concernPending = []  // DONE_WITH_CONCERNS doubts, kept across cycles and 
 const unreadPending = []  // package diffs a reviewer left unread twice: high, never a clean OK (design 0090, #249)
 const auditPending = []  // weak-test findings left after the revision: a person checks them (design 0088, #283)
 const contextGiven = new Set()  // packages already re-dispatched once with the whole document
-const repairedWaves = new Set()  // the acceptance repair runs once per wave (designs 0032, 0082)
+const repairedWaves = new Set(), handedWaves = new Set(), redTried = new Set()  // done once: 0032, 0082, 0124
 let testFilesRepaired = false  // the test-file repair runs once per run (design 0046)
 // A pending item for a DONE_WITH_CONCERNS doubt: no severity, so it never blocks; the reviewer weighs it.
 const concernItem = (wp, text) => ({ type: 'concern', source: wp, wp, problem: text })
@@ -640,8 +640,7 @@ const splitByLimit = (defects, keep) => {
   }
   return eligible
 }
-const groupByWp = defects =>
-  defects.reduce((by, d) => ((by[d.wp] = by[d.wp] || []).push(d), by), Object.create(null))
+const groupByWp = defects => defects.reduce((by, d) => ((by[d.wp] = by[d.wp] || []).push(d), by), Object.create(null))
 const wavesOf = by => [...new Set(Object.keys(by).map(wp => plan.wave_of[wp]))].sort((a, b) => a - b)
 // A failing phase's lines for a fix: its new failures, else its failing lines, else the end of its output.
 const failingLines = p => [p.new_failures, p.failing_lines].find(x => Array.isArray(x) && x.length) || p.tail || []
@@ -913,7 +912,6 @@ async function resumeWave(wave, blocked, others) {
   return { ok: true }
 }
 // OwnerMixin.hand_to_owners (0124, #377), once a wave: the finished owners change the files a blocker asks for.
-const handedWaves = new Set()
 const asksPackage = rep => !!rep && rep.status === 'BLOCKED' && !!rep.blocker && rep.blocker.in === 'package' &&
   str(rep.blocker.missing).trim() !== ''
 const finishedOwners = (wp, wave) => {
@@ -929,14 +927,14 @@ const asked = (wave, wps) => wps.map(wp => `; ${wp} asks for a change in ` + (fi
   .map(([o, files]) => `${files.join(', ')}, of ${o}`).join(' and ') || 'a file of no finished package')).join('')
 async function handToOwners(wave, wpIds, output) {
   const open = wpIds.filter(wp => !isDone(run.work_packages[wp])), where = `wave ${wave}`
-  const wps = open.filter(wp => asksPackage(run.work_packages[wp])), told = WAVE_STOPPED + asked(wave, wps)
+  const wps = open.filter(wp => asksPackage(run.work_packages[wp]))
   const defects = wps.flatMap(wp => finishedOwners(wp, wave).map(([o, files]) => ({ source: 'package', tier: 'floor',
     severity: 'high', wp: o, file: files[0], problem: `${wp} cannot finish without a change in this package`,
     evidence: run.work_packages[wp].blocker.missing, fix: run.work_packages[wp].blocker.missing, for: wp })))
   const takes = wps.length === open.length && wps.every(wp => defects.some(d => d.for === wp)) &&
     defects.every(d => !(d.wp in stuck) && (fixCount[d.wp] || 0) < plan.max_fix_cycles)
   if (!wps.length || closeRefused(output)) return null
-  if (handedWaves.has(wave) || !takes) return { stopped: stop(where, told) }
+  if (handedWaves.has(wave) || !takes) return { stopped: stop(where, WAVE_STOPPED + asked(wave, wps)) }
   const before = plan.after_wave ? plan.waves.filter(w => w < wave).pop() : null
   handedWaves.add(wave), checking = before || 0, launches = wps.length + packagesAfter(wave)
   const [blockers, counts, history] = [wps.map(wp => run.work_packages[wp].blocker), { ...fixCount }, { ...fixHistory }]
@@ -1039,11 +1037,9 @@ const recordFlaky = (wp, blocker) => {
   fixCount[wp] = plan.max_fix_cycles
 }
 // OwnerMixin.red_minor (0124, #378): a defect that does not block but left a test red goes to its package once.
-const redTried = new Set()
 const redMinor = (qa, taken) => {
-  const red = new Set((Array.isArray(qa.red_tests) ? qa.red_tests : []).map(t => t && t.defect))
-  const key = d => `${d.wp}|${d.id}`
-  const found = qa.defects.filter(d => d.kind === 'implementation' && !blocks(d) && red.has(d.id) && isWp(d.wp) &&
+  const red = (Array.isArray(qa.red_tests) ? qa.red_tests : []).map(t => t && t.defect), key = d => `${d.wp}|${d.id}`
+  const found = qa.defects.filter(d => d.kind === 'implementation' && !blocks(d) && red.includes(d.id) && isWp(d.wp) &&
     !(d.wp in stuck) && (fixCount[d.wp] || 0) < plan.max_fix_cycles && !redTried.has(key(d)))
   if (!found.length || !affords(cycleCost([...taken, ...found]))) return []
   found.forEach(d => redTried.add(key(d)))
@@ -1565,6 +1561,11 @@ const NOT_VERIFIED_WHOLE = 'no full verification has passed on the final files: 
 // owner_change.only_red_tests (0124, #378): nothing but tests QA left red keeps the run from OK.
 const onlyRedTests = (open, qa) => qa.status !== 'BLOCKER' && !open.some(d => blocks(d)) &&
   run.pending.some(p => p.type === 'red test') && run.pending.every(p => p.type === 'red test' || !blocks(p))
+const wholeButRed = () => {  // owner_change.whole_but_red: that verification, with what it cut, looked at everything
+  const phases = run.verification.phases || [], rest = run.verification_rest, after = rest || []
+  return !(!rest && phases.some(p => p.cut_after)) && ![...phases, ...after].some(p => p.timed_out) &&
+    !after.some(p => ['regression', 'fails'].includes(p.status))
+}
 const SUITE_OWED = 'WHOLE SUITE OWED'  // close-stage --end, closed: QA ran only the tests that changed (0123)
 const endRun = async (open, qa, closeQa) => {
   let docs = outcome(open, qa), rest = ''
@@ -1579,16 +1580,14 @@ const endRun = async (open, qa, closeQa) => {
     const tail = await fullVerify(false)
     if (step(tail, 0)) run.verification = noteRetried(lastJson(step(tail, 0).output))
     const explained = owesFull && !!step(tail, 0) && triaged().all_cleared  // 0124: only QA's red tests fail
-    if (explained) rest = (await runRest()).slice(2)  // one that ran out of time is not whole, nor asked for again
-    if (explained) owesFull = (run.verification.phases || []).some(p => p && p.timed_out)
+    if (explained) rest = (await runRest()).slice(2), owesFull = !wholeButRed()  // not asked for again either way
     if (owesFull && !explained) return { post: (tail && tail.steps) || [] }
     run.pending = pendingNow(), docs = outcome(open, qa)
     steps = [null, ...(docs ? ((await closeSeq(toDocs(), 'open-stage docs')) || {}).steps || [] : [])]
   }
   const notes = [qaEnvironmentBlocked(qa) && QA_NOT_RUN_DETAIL, owesFull && NOT_VERIFIED_WHOLE, rest].filter(Boolean)
   if (notes.length) run.detail = notes.join('; ')
-  if (docs) await documentStage(steps.slice(1))
-  if (docs && run.pending.some(p => blocks(p))) run.result = 'REVIEW'
+  if (docs) await documentStage(steps.slice(1)), run.pending.some(p => blocks(p)) && (run.result = 'REVIEW')
   return { end: run }
 }
 const runAfterPlan = async () => {

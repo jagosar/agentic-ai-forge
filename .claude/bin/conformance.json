@@ -12528,6 +12528,77 @@
       ]
     },
     {
+      "name": "change in another package: an owner that claims a flaky test keeps its fix limit",
+      "plan": {
+        "owners": {
+          "WP-01": [
+            "src/a.py"
+          ],
+          "WP-02": [
+            "src/b/"
+          ],
+          "WP-03": [
+            "src/c.py"
+          ]
+        }
+      },
+      "reports": {
+        "implementer": {
+          "WP-01": [
+            {},
+            {
+              "status": "BLOCKED",
+              "blocker": {
+                "missing": "test_x",
+                "section": "8",
+                "options": [
+                  "pytest test_x: 3 passed"
+                ],
+                "in": "flaky"
+              }
+            }
+          ],
+          "WP-03": [
+            {
+              "status": "BLOCKED",
+              "blocker": {
+                "missing": "src/a.py must export split()",
+                "section": "6",
+                "options": [],
+                "in": "package"
+              }
+            },
+            {}
+          ]
+        }
+      },
+      "gate_fail": [
+        {
+          "prefix": "close-stage 2 WP-03=blocker",
+          "exit_code": 3,
+          "output": "RESULT: REVIEW"
+        }
+      ],
+      "qa": [
+        {
+          "status": "FAIL",
+          "plan": [],
+          "defects": [
+            {
+              "id": "D1",
+              "tier": "floor",
+              "severity": "high",
+              "wp": "WP-01",
+              "kind": "implementation",
+              "section": "6",
+              "repro": "x"
+            }
+          ],
+          "gaps": []
+        }
+      ]
+    },
+    {
       "name": "change in another package: a later fix of the owner is its first attempt",
       "plan": {
         "owners": {
@@ -13599,6 +13670,320 @@
             ]
           }
         }
+      ]
+    },
+    {
+      "name": "scoped until final: red tests: what they cut fails too",
+      "plan": {
+        "scoped_until_final": true,
+        "verify_scoped": true
+      },
+      "qa": [
+        {
+          "status": "FAIL",
+          "plan": [],
+          "defects": [
+            {
+              "id": "D1",
+              "tier": "floor",
+              "severity": "high",
+              "wp": "WP-02",
+              "kind": "implementation",
+              "section": "6",
+              "repro": "x"
+            },
+            {
+              "id": "D2",
+              "tier": "finish",
+              "severity": "low",
+              "wp": "WP-01",
+              "kind": "design",
+              "section": "6",
+              "repro": "x"
+            }
+          ],
+          "gaps": [],
+          "red_tests": [
+            {
+              "test": "qa/test_d2.py::test_d2",
+              "defect": "D2"
+            }
+          ]
+        },
+        {
+          "status": "PASS",
+          "plan": [],
+          "defects": [
+            {
+              "id": "D2",
+              "tier": "finish",
+              "severity": "low",
+              "wp": "WP-01",
+              "kind": "design",
+              "section": "6",
+              "repro": "x"
+            }
+          ],
+          "gaps": [],
+          "red_tests": [
+            {
+              "test": "qa/test_d2.py::test_d2",
+              "defect": "D2"
+            }
+          ]
+        }
+      ],
+      "verify": [
+        null,
+        null,
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {},
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "fails",
+                "failing_lines": [
+                  "FAILED qa/test_d2.py::test_d2"
+                ]
+              },
+              {
+                "name": "acceptance",
+                "skipped": true,
+                "cut_after": "tests"
+              }
+            ]
+          }
+        }
+      ],
+      "gate_fail": [
+        {
+          "prefix": "verify --rest",
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "phases": [
+              {
+                "name": "acceptance",
+                "status": "fails",
+                "failing_lines": [
+                  "FAILED acceptance/test_a.py"
+                ]
+              }
+            ],
+            "note": "; also failing after tests: acceptance"
+          }
+        }
+      ]
+    },
+    {
+      "name": "scoped until final: red tests: what they cut passes",
+      "plan": {
+        "scoped_until_final": true,
+        "verify_scoped": true
+      },
+      "qa": [
+        {
+          "status": "FAIL",
+          "plan": [],
+          "defects": [
+            {
+              "id": "D1",
+              "tier": "floor",
+              "severity": "high",
+              "wp": "WP-02",
+              "kind": "implementation",
+              "section": "6",
+              "repro": "x"
+            },
+            {
+              "id": "D2",
+              "tier": "finish",
+              "severity": "low",
+              "wp": "WP-01",
+              "kind": "design",
+              "section": "6",
+              "repro": "x"
+            }
+          ],
+          "gaps": [],
+          "red_tests": [
+            {
+              "test": "qa/test_d2.py::test_d2",
+              "defect": "D2"
+            }
+          ]
+        },
+        {
+          "status": "PASS",
+          "plan": [],
+          "defects": [
+            {
+              "id": "D2",
+              "tier": "finish",
+              "severity": "low",
+              "wp": "WP-01",
+              "kind": "design",
+              "section": "6",
+              "repro": "x"
+            }
+          ],
+          "gaps": [],
+          "red_tests": [
+            {
+              "test": "qa/test_d2.py::test_d2",
+              "defect": "D2"
+            }
+          ]
+        }
+      ],
+      "verify": [
+        null,
+        null,
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {},
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "fails",
+                "failing_lines": [
+                  "FAILED qa/test_d2.py::test_d2"
+                ]
+              },
+              {
+                "name": "acceptance",
+                "skipped": true,
+                "cut_after": "tests"
+              }
+            ]
+          }
+        }
+      ],
+      "gate_fail": [
+        {
+          "prefix": "verify --rest",
+          "exit_code": 0,
+          "output": {
+            "ok": false,
+            "phases": [
+              {
+                "name": "acceptance",
+                "status": "ok"
+              }
+            ],
+            "note": "; also failing after tests: acceptance"
+          }
+        }
+      ]
+    },
+    {
+      "name": "scoped until final: red tests: what they cut is lost",
+      "plan": {
+        "scoped_until_final": true,
+        "verify_scoped": true
+      },
+      "qa": [
+        {
+          "status": "FAIL",
+          "plan": [],
+          "defects": [
+            {
+              "id": "D1",
+              "tier": "floor",
+              "severity": "high",
+              "wp": "WP-02",
+              "kind": "implementation",
+              "section": "6",
+              "repro": "x"
+            },
+            {
+              "id": "D2",
+              "tier": "finish",
+              "severity": "low",
+              "wp": "WP-01",
+              "kind": "design",
+              "section": "6",
+              "repro": "x"
+            }
+          ],
+          "gaps": [],
+          "red_tests": [
+            {
+              "test": "qa/test_d2.py::test_d2",
+              "defect": "D2"
+            }
+          ]
+        },
+        {
+          "status": "PASS",
+          "plan": [],
+          "defects": [
+            {
+              "id": "D2",
+              "tier": "finish",
+              "severity": "low",
+              "wp": "WP-01",
+              "kind": "design",
+              "section": "6",
+              "repro": "x"
+            }
+          ],
+          "gaps": [],
+          "red_tests": [
+            {
+              "test": "qa/test_d2.py::test_d2",
+              "defect": "D2"
+            }
+          ]
+        }
+      ],
+      "verify": [
+        null,
+        null,
+        {
+          "exit_code": 3,
+          "output": {
+            "ok": false,
+            "blocking": [
+              "tests"
+            ],
+            "preexisting_failures": [],
+            "suspects": {},
+            "phases": [
+              {
+                "name": "tests",
+                "passed": false,
+                "status": "fails",
+                "failing_lines": [
+                  "FAILED qa/test_d2.py::test_d2"
+                ]
+              },
+              {
+                "name": "acceptance",
+                "skipped": true,
+                "cut_after": "tests"
+              }
+            ]
+          }
+        }
+      ],
+      "gate_lost": [
+        "verify --rest"
       ]
     },
     {
