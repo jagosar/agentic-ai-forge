@@ -167,12 +167,13 @@ class WhyTests(unittest.TestCase):
         repo = Repo(PLAN)
         self.addCleanup(repo.cleanup)
         for command in (TESTS, "echo x > dist/x.js", "echo x > src/b.py", "echo x > architecture.md",
-                        "echo x > 'src/My Dir/x.py'", "cd /tmp && python3 .claude/bin/agentic.py acceptance",
+                        "echo x > 'src/My Dir/x.py'", "cd .claude && python3 .claude/bin/agentic.py acceptance",
                         "git commit -n -m x", "python3 .claude/bin/agentic.py release WP-01",
                         "echo " + "x" * 40000, "cat", "git push",
                         "python3 -c 'print(1)'"):
             with self.subTest(command=command[:40]):
-                r = repo.run("hook", stdin=json.dumps(bash_payload(command)), env={"AGENTIC_WP": "WP-01"})
+                payload = dict(bash_payload(command), cwd=str(repo.dir))  # as Claude Code sends it
+                r = repo.run("hook", stdin=json.dumps(payload), env={"AGENTIC_WP": "WP-01"})
                 self.assertEqual(r.returncode, 2)
                 self.assertEqual(self.about(r.stderr), {"unsaid": {"refused command": 1}}, r.stderr[:300])
 
