@@ -13348,6 +13348,74 @@
       ]
     },
     {
+      "name": "red tests: a minor defect with another name gets no second fix",
+      "qa": [
+        {
+          "status": "PASS",
+          "plan": [],
+          "defects": [
+            {
+              "id": "D2",
+              "tier": "finish",
+              "severity": "low",
+              "wp": "WP-02",
+              "kind": "implementation",
+              "section": "6",
+              "repro": "x"
+            }
+          ],
+          "gaps": [],
+          "red_tests": [
+            {
+              "test": "qa/test_d2.py::test_d2",
+              "defect": "D2"
+            }
+          ]
+        },
+        {
+          "status": "PASS",
+          "plan": [],
+          "defects": [
+            {
+              "id": "D3",
+              "tier": "finish",
+              "severity": "low",
+              "wp": "WP-02",
+              "kind": "implementation",
+              "section": "6",
+              "repro": "x"
+            }
+          ],
+          "gaps": [],
+          "red_tests": [
+            {
+              "test": "qa/test_d3.py::test_d3",
+              "defect": "D3"
+            }
+          ]
+        }
+      ],
+      "verify": [
+        {
+          "exit_code": 0,
+          "output": {
+            "ok": true,
+            "blocking": [],
+            "preexisting_failures": [],
+            "suspects": {},
+            "phases": [
+              {
+                "name": "tests",
+                "passed": true,
+                "status": "ok",
+                "report": "read"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
       "name": "red tests: a design defect gets no fix",
       "qa": [
         {

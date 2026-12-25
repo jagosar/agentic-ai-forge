@@ -18,6 +18,7 @@ import installer  # noqa: E402
 import owner_change  # noqa: E402
 import pipeline_parts  # noqa: E402
 import run_history  # noqa: E402
+import seq_short  # noqa: E402
 import stop_reasons  # noqa: E402
 import upgrade_notes  # noqa: E402
 from test_agentic import MANIFEST, Repo  # noqa: E402
@@ -203,6 +204,13 @@ class RedTests(unittest.TestCase):
         self.assertEqual([b[2] for b in s["blocked_fixes"]], ["its fix gave NEEDS_CONTEXT"])
         self.assertEqual(pipeline_parts.wave_states(["WP-01", "WP-02"], [None, None], {}, ["WP-01"]),
                          ["WP-01=done@1", "WP-02=error@1"])
+
+    def test_ac_015_new_names_do_not_start_more_cycles(self):
+        s = red("a minor defect with another name gets no second fix")
+        self.assertEqual((s["result"], s["failed_stage"], fixes(s)), ("REVIEW", None, [FIXED]), s["detail"])
+
+    def test_ac_015_the_short_answer_says_that_the_tests_were_read(self):
+        self.assertIn("report", seq_short.KEPT)
 
     def test_ac_015_the_others_get_no_fix(self):
         for name in ("a design defect gets no fix", "a minor defect with no red test gets no fix",

@@ -163,13 +163,14 @@ class OwnerMixin:
 
     def red_minor(self, qa, taken):
         """QA's implementation defects that do not block and left a test red (issue 378): each goes to its package once
-        in a run, when the budget pays for the cycle with them and the tests have a report: without one, a test that
-        stays red could not be told from a new failure."""
+        in a run, and a package gets one cycle of nothing else, whatever names QA gives them. Only when the budget pays
+        for it and the tests have a report: without one, a test that stays red could not be told from a new failure."""
         red = {t.get("defect") for t in qa.get("red_tests") or [] if isinstance(t, dict)}
         found = [{"source": "qa", **d} for d in qa["defects"] if d["kind"] == "implementation"
                  and not blocks(d, self.blocking) and d["id"] in red and d["wp"] in self.plan["wave_of"]
                  and d["wp"] not in self.stuck and self.fix_count.get(d["wp"], 0) < self.fix_limit(d["wp"])
-                 and red_key(d) not in self.red_tried]
+                 and red_key(d) not in self.red_tried
+                 and not any(map(self.only_minor, self.fix_history.get(d["wp"], [])))]
         most = self.plan.get("max_agent_calls")
         if not found or not has_report(self.run["verification"], "tests"):
             return []

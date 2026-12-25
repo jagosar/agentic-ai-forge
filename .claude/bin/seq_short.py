@@ -14,7 +14,8 @@ TAIL = 3  # lines of a red phase that names no failure
 MIN_ROWS = 3  # of the callers, or of the lint findings of the acceptance files
 RED = ("regression", "fails")
 # Of a phase that is not red.
-KEPT = ("name", "status", "passed", "skipped", "cut_after", "scoped", "timed_out", "timeout_s", "budget_shared")
+KEPT = ("name", "status", "report", "passed", "skipped", "cut_after", "scoped", "timed_out", "timeout_s",
+        "budget_shared")
 ZONES = ("qa_suspects", "at_suspects")
 RUNS = ".claude/state/runs/"
 WHOLE = {"baseline": "baseline-full.json", "after-wave": "after-wave.json", "verify --rest": "verify-rest.json"}

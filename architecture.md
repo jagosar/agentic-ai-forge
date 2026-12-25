@@ -1,7 +1,7 @@
 # Architecture: a package blocked by a file of a finished one gets it changed and resumes, and red tests no longer skip the whole verification a run owes (issues 377 and 378; agentic-flow 2.49.0)
 Type: change · Size: standard
 
-Executed by hand by the maintainer, tests first: each test of `.claude/bin/test_cycle_zzzh.py` that tells the new behaviour fails on main 99d562a. Written with Opus 5.6, the model the user confirmed.
+Executed by hand by the maintainer, tests first: each test of `.claude/bin/test_cycle_zzzh.py` that tells the new behaviour fails on main 99d562a. It must not go through `/implement`: the scenarios of `conformance.json` are part of the tests, and one file cannot have two owners. Written with Opus 5.6, the model the user confirmed.
 
 ## 1. Goal
 - **#377:** in an implementation wave, a package that needs a small change in a file of a package that already finished ends `BLOCKED`, and the run stops with no verification, review or QA. Its owner must make the change as a fix, and the blocked package must resume.
@@ -29,6 +29,7 @@ The native workflow (JavaScript), the fallback engine (Python 3.9+, standard lib
 .claude/workflows/pipeline-spec.json    WP-01  the schema and the prompt, shared by both engines' tests
 .claude/bin/pipeline.py                 WP-01  run_waves and judge call the mixin
 .claude/bin/owner_change.py             WP-01  new: OwnerMixin and its pure functions
+.claude/bin/seq_short.py                WP-01  the short form keeps `report`
 .claude/bin/pipeline_repair.py          WP-01  end_run, wave_checked, verify_tail; repair_acceptance is cut in two
 .claude/bin/installer.py                WP-01  INSTALL_BIN
 .claude/bin/stop_reasons.py             WP-01  the word `package`
@@ -100,7 +101,7 @@ class OwnerMixin:  # RepairMixin extends it. The first three give {"ok": True}, 
     def triaged(self):  # qa_triage of the last verification; records the known lines
 
 # .claude/bin/pipeline_repair.py
-def wave_checked(self, wave, following, first=None):  # first: the answer of a check that already ran
+def wave_checked(self, wave, following, first=None):  # first: the answer of a check that already ran; a lost one is asked for again
 ```
 
 **The mark.** The implementation prompt and `implementer.md` say: when the package cannot finish without a change in a file of another package, return `BLOCKED` with `blocker.in` `"package"` and, in `missing`, only the files that must change and the exact change. When the plan itself is wrong, `"design"`, as always. The prompt of a fix does not say it.
@@ -121,7 +122,7 @@ It then:
 
 **The ledger and the build.** A fix of a sibling closes the wave of the package that still waits. So `close-stage N ... --fix` leaves the wave as `REVIEW` in the ledger while a package of it is a blocker, an error, stopped or out of time, since a relaunch starts where the ledger says; its answer does not change. And `wave_closed` says that the output may be built only when the builder is done, or the ledger has no entry for it.
 
-**Defects with a red test.** Beside the blocking ones, `judge` sends to a fix the defects of `red_minor`, each once in a run (by package and id), when the package is neither stuck nor at its limit the budget pays for the cycle with them, and the last verification read its tests from a report. Without one, a test that stays red could not be told from a new failure, and the verification after the fix would stop the run: those projects stay as today. One that stays red after it is left to a person, as today. A package that got nothing but such defects and is not done, with a `BLOCKED`, another status or no report, does not stop the fix wave and is not stuck (`minor_blocked`): its mark is `done` (`wave_states`), it still takes a fix of something else, and what it said, or its status, is a `blocked fix` in `pending` while QA reports the defect (`red_left`). A cycle that gave a package only such defects takes no attempt from the others (`fix_limit`), and is not told to the next one as a failed attempt. A defect is known by its package and id, which QA keeps between passes.
+**Defects with a red test.** Beside the blocking ones, `judge` sends to a fix the defects of `red_minor`, each once in a run (by package and id), when the package is neither stuck nor at its limit, the budget pays for the cycle with them, and the last verification read its tests from a report (the manifest's `reports.tests`; the short form of an answer keeps it, `seq_short.KEPT`). A package gets one cycle of nothing but such defects in a run, whatever names QA gives them: without that, new small defects would start cycles with no end. Without one, a test that stays red could not be told from a new failure, and the verification after the fix would stop the run: those projects stay as today. One that stays red after it is left to a person, as today. A package that got nothing but such defects and is not done, with a `BLOCKED`, another status or no report, does not stop the fix wave and is not stuck (`minor_blocked`): its mark is `done` (`wave_states`), it still takes a fix of something else, and what it said, or its status, is a `blocked fix` in `pending` while QA reports the defect (`red_left`). A cycle that gave a package only such defects takes no attempt from the others (`fix_limit`), and is not told to the next one as a failed attempt. A defect is known by its package and id, which QA keeps between passes.
 
 **The verification owed.** `end_run` also decides, with `--end` in QA's close, when only red tests keep the run from `OK`: QA is not `BLOCKER`, no open defect blocks, and every pending item that blocks is a `red test`. If the full verification fails and QA's red tests explain it (`explains`): `qa_triage` clears each phase of `blocking`, or knows a line of it and the phase was not read from a report (`report` is not `read`). Without one, the output also has counts and traces, which cannot tell what else fails in that phase; going back to the loop would ask QA and the packages about a test that is red on purpose. Another phase that fails, `lint` or `security` for one, goes back to the loop. Then:
 - those lines go to `qa_known_failures`, and the verification is no longer owed;
@@ -158,9 +159,9 @@ The repository's own. Both engines do the same, and `conformance.json` holds the
   - WP: WP-01
 
 - AC-015 · A minor defect with a red test goes to its package once
-  - Action: QA gives a `finish` implementation defect of WP-02 with a red test; then, after the fix, a report without it, and one with it still red; the package answers `BLOCKED` to it, and then gets a serious defect, with `max_fix_cycles` 1 too. The same with `design`, with no red test, with no package, and with no report of the tests; and a package that asks for context.
+  - Action: QA gives a `finish` implementation defect of WP-02 with a red test; then, after the fix, another with a new name; or after the fix, a report without it, and one with it still red; the package answers `BLOCKED` to it, and then gets a serious defect, with `max_fix_cycles` 1 too. The same with `design`, with no red test, with no package, and with no report of the tests; and a package that asks for context.
   - Expected: a fix of WP-02 and `OK`; one fix and `REVIEW` with the `red test` item, and with its reason as a `blocked fix` when it gave one; the serious defect gets its fix. The others get no fix.
-  - Must not: launch it twice; stop the run for budget because of it, or for a fix of it that fails.
+  - Must not: launch it twice, or a second cycle for the new name; stop the run for budget because of it, or for a fix of it that fails.
   - Check: as AC-013
   - WP: WP-01
 
@@ -187,11 +188,11 @@ The repository's own. Both engines do the same, and `conformance.json` holds the
   - `checking` is 0 for "no check here": waves start at 1, and `verify_tail` must still empty `scope_next`;
   - `pipeline.py` is at 799 lines of 800: `triaged` takes four of them; the workflow ends at 1700, its new limit;
   - `end_run` must not go back to the loop with a verification that QA's red tests explain: QA would run again, and owe it again.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzzh.py -k WaveTests -k RedTests`.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzzh.py -k WaveTests -k RedTests`; the same with `-p` `test_pipeline.py`, `test_acceptance_v222.py`, `test_cycle_ze.py` and `test_cycle_zzm.py`; `node .claude/bin/test_workflow.mjs`.
 
 #### WP-02 · Texts and release
-- Wave: 1. Files: section 4. ACs: AC-017. It uses no code of WP-01; the budget is measured last, with both in place.
-- Patterns to mirror: `.claude/bin/upgrade_notes.py:7-16`.
+- Wave: 2, after WP-01, whose module the test file imports. Files: section 4. ACs: AC-017. The budget is measured last, with both in place.
+- Patterns to mirror: `.claude/bin/upgrade_notes.py:15-21`.
 - Gotchas:
   - `architect.md` and `implement.md` together are at 48605 bytes of 48610: what `implement.md` gains, it must lose.
 - Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzzh.py -k ReleaseTests`.
@@ -212,23 +213,23 @@ The repository's own. Both engines do the same, and `conformance.json` holds the
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
      "files": [".claude/workflows/agentic-implement.js", ".claude/workflows/pipeline-spec.json", ".claude/bin/pipeline.py",
-               ".claude/bin/pipeline_repair.py", ".claude/bin/owner_change.py", ".claude/bin/installer.py",
+               ".claude/bin/pipeline_repair.py", ".claude/bin/owner_change.py", ".claude/bin/seq_short.py", ".claude/bin/installer.py",
                ".claude/bin/stop_reasons.py", ".claude/bin/conformance.json", ".claude/bin/test_pipeline.py",
                ".claude/bin/test_acceptance_v222.py", ".claude/bin/build_output.py", ".claude/bin/stage.py", ".claude/bin/test_cycle_zzm.py",
                ".claude/bin/test_cycle_ze.py"],
      "acs": ["AC-013", "AC-014", "AC-015", "AC-016"],
      "mirror": [".claude/bin/pipeline_repair.py:171-180", ".claude/bin/pipeline_repair.py:248-275"]},
-    {"id": "WP-02", "wave": 1, "depends_on": [],
+    {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"],
      "files": [".claude/agents/implementer.md", ".claude/commands/implement.md", "docs/how-it-works.md",
                ".claude/bin/upgrade_notes.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
      "acs": ["AC-017"],
-     "mirror": [".claude/bin/upgrade_notes.py:7-16"]}
+     "mirror": [".claude/bin/upgrade_notes.py:15-21"]}
   ]
 }
 ```
 
 ## 9. Test strategy
-The acceptance file first, red: scenarios in `conformance.json`, which `test_pipeline.py` runs in both engines and compares, read back by `test_cycle_zzzh.py` in the fallback. Then every suite as CI runs it.
+The acceptance file first, red: scenarios in `conformance.json`, whose names start with `change in another package: ` and `red tests: `, which `test_pipeline.py` runs in both engines and compares, read back by `test_cycle_zzzh.py` in the fallback. Then every suite as CI runs it.
 
 ## 10. Decisions
 | Decision | Discarded | Why |
@@ -238,6 +239,7 @@ The acceptance file first, red: scenarios in `conformance.json`, which `test_pip
 | Once per wave, and each minor defect once | Up to the fix limit | A second answer that is the same says that the owner cannot settle it. A cycle costs a verification, a review and a QA. |
 | An owner that does not make the change stops the run | Going on with a `blocked fix` | The package that asked cannot finish without it. |
 | Only an informative run of what the red phase left out | A second full verification | The run ends `REVIEW` anyway, and `--rest` exists for this. |
+| WP-02 after WP-01 | One wave | Its test file imports the new module, and the budget is measured with both in place. |
 | One release | One for each issue | Both change the same functions of the same engines. |
 | A larger baseline for the workflow | Leaving the change out of the native engine, or cutting its comments | The user's choice. Both engines must do the same, and a workflow script cannot import. |
 | `feat:`, 2.49.0 | 2.48.1 | A new answer in a schema, and a new step of the run: MINOR, by design 0096. |

@@ -1037,9 +1037,9 @@ const recordFlaky = (wp, blocker) => {
   fixCount[wp] = fixLimit(wp)
 }
 const redMinor = (qa, taken) => {  // OwnerMixin.red_minor (0124, #378): it does not block, but left a test red
-  const red = (Array.isArray(qa.red_tests) ? qa.red_tests : []).map(t => t && t.defect)
+  const red = [].concat(qa.red_tests || []).map(t => t && t.defect), had = wp => (fixHistory[wp] || []).some(onlyMinor)
   const found = qa.defects.filter(d => d.kind === 'implementation' && !blocks(d) && red.includes(d.id) && isWp(d.wp) &&
-    !(d.wp in stuck) && (fixCount[d.wp] || 0) < fixLimit(d.wp) && !redTried.has(redKey(d)))
+    !(d.wp in stuck) && !had(d.wp) && (fixCount[d.wp] || 0) < fixLimit(d.wp) && !redTried.has(redKey(d)))
   if (!found.length || !hasReport('tests') || !affords(cycleCost([...taken, ...found]))) return []
   return found.map(d => (redTried.set(redKey(d), null), { source: 'qa', ...d }))
 }
