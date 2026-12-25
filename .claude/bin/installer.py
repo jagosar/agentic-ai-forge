@@ -24,7 +24,8 @@ INSTALL_BIN = ("agentic core manifest_check repo_scan verification stage install
                "mechanical gate_guard run_history pins_scan units_scan plan_rules upgrade_notes lint_scan "
                "plan_text scoping unrun_scan feedback feedback_issue path_forms run_base upgrade_notes_old "
                "build_output old_tests verify_rest security_scan open_stdin after_wave seq_short "
-               "wave_commands stop_reasons reuse known_problems")
+               "wave_commands stop_reasons reuse known_problems "
+               "owner_change")
 INSTALL_GLOBS = [f".claude/bin/{name}.py" for name in INSTALL_BIN.split()] + [
     ".claude/agents/*.md",
     ".claude/commands/*.md",

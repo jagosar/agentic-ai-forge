@@ -10,6 +10,7 @@ from findings import (
     QA_NOT_RUN_DETAIL, blocks, docs_safe, docs_skip_reason, mechanical_args, mechanical_key, owned,
     qa_environment_blocked, split_by_owner, waiver_for, with_fingerprints
 )
+from owner_change import OwnerMixin, only_red_tests
 from reuse import SUITE_OWED
 from pipeline_parts import (
     CALLERS_PROMPT, CALLERS_TRUNCATED, callers_of, close_refused, concern_ids, concern_verdicts, concerns_prompt,
@@ -18,7 +19,7 @@ from pipeline_parts import (
     brief, compact, changed_tests, old_tests_note, NO_REST, SECURITY_FIX, WAVE_CHECK_FAILED,
     first_wave_only, about_security,
     lines_json, pending_key, render, qa_texts, NOT_VERIFIED_WHOLE,
-    DONE_STATUSES, handed_over, repaired_item, still_open, stuck_fixes, tests_blocked,
+    DONE_STATUSES, handed_over, repaired_item, stuck_fixes, tests_blocked,
 )
 
 AT_DIFF = ".claude/state/runs/AT.fix-1.diff"  # the test-author's changes, written by close-stage acceptance --fix
@@ -49,7 +50,7 @@ def has_read(report, path):
     return any(("/" + str(x).replace("\\", "/")).endswith("/" + path) for x in report.get("diffs_read") or [])
 
 
-class RepairMixin:
+class RepairMixin(OwnerMixin):
     def recheck_docs(self, doc, close):
         """Design 0090 (issue 290): the doc-updater fixes, once, the lines the project's checks report on its files.
         Returns the lines still failing."""
@@ -176,28 +177,7 @@ class RepairMixin:
         if wave in self.repaired_waves or not blocked or strays or not self.fits_repair(wave, blocked, others):
             return None
         self.repaired_waves.add(wave)
-        where = f"wave {wave}"
-        stopped = self.repair_tests(wave, blocked, where)
-        if stopped:
-            return stopped
-        both = ",".join(sorted(blocked + others))  # design 0084: the close then names only these
-        reopen = f"open-stage {wave} --only {both}"
-        if not self.ok(self.step(self.seq_retry([reopen], f"open-stage {wave}"), 0)):
-            return {"stopped": self.stop(where, "the stage could not be opened")}
-        close = " ".join([self.launch_wave(wave, blocked, None), *(f"{wp}=blocker" for wp in others)])
-        again = self.step(self.seq([close], f"close-stage {wave}"), 0)
-        if not again:
-            return {"stopped": self.stop(where, LOST)}
-        self.run["stages"].append({"stage": f"wave {wave} (after repair)", "ok": self.ok(again),
-                                   "check": again["output"]})
-        self.add_gate_denials(again["output"])
-        if others or not self.ok(again):
-            both = blocked + others
-            known = others and not close_refused(again["output"])  # else the sentence names it
-            left = still_open(both, [self.run["work_packages"].get(wp) for wp in both]) if known else ""
-            return {"stopped": self.stop(
-                where, f"the wave ended with blockers, missing reports or writes outside ownership{left}")}
-        return {"ok": True}
+        return self.repair_tests(wave, blocked, f"wave {wave}") or self.resume_wave(wave, blocked, others)
 
     def repair_tests(self, wave, wps, where, **extra):
         """The test-author repairs the acceptance tests that block these packages, in a stage of its own; `extra` goes
@@ -265,10 +245,11 @@ class RepairMixin:
         before = [w for w in self.plan["waves"] if w < wave] if self.plan.get("after_wave") else []
         return self.wave_checked(before[-1], wave) if before else None
 
-    def wave_checked(self, wave, following):
+    def wave_checked(self, wave, following, first=None):
         """The check after `wave`, before `following` opens: None when it passes, at once or after its fixes; else the
-        stop. The packages that broke something fix it as after a failed verification, within the same limit."""
-        check, fixed = self.step(self.wave_check(wave), 0), False
+        stop. The packages that broke something fix it as after a failed verification, within the same limit.
+        `first`: the answer of a check that already ran."""
+        check, fixed = first or self.step(self.wave_check(wave), 0), False
         while True:
             v = lines_json(check["output"]) if check else None
             if not isinstance(v, dict) or not isinstance(v.get("blocking"), list):
@@ -457,8 +438,8 @@ class RepairMixin:
         """The run's end, with nothing left to fix: ("end", result), or ("again", steps) when the full verification that
         a scoped one left owed (design 0097, issue 326), or QA's partial suite (0123), fails: the loop treats it as any
         failed one."""
-        run, docs = self.run, self.outcome(impl, qa)
-        decides = run["result"] == "OK" or docs
+        run, docs, rest = self.run, self.outcome(impl, qa), ""
+        decides = run["result"] == "OK" or docs or only_red_tests(impl, qa, run["pending"], self.blocking)
         cmds = [f"{close_qa} --end" if decides else close_qa]
         cmds += [] if decides and self.owes_full else self.to_docs(docs)
         steps = (self.close_seq(cmds, "close-stage qa") or {}).get("steps") or []
@@ -470,16 +451,20 @@ class RepairMixin:
             self.owes_full = True
             run["result"], run["docs"] = "REVIEW", None  # until this verification passes
             tail = self.full_verify(review=False)
+            answer = self.step(tail, 0)
+            if answer:
+                run["verification"] = self.note_retried(lines_json(answer["output"]))
+            if self.owes_full and answer and self.triaged()["all_cleared"]:  # design 0124: only QA's red tests fail
+                self.owes_full, rest = False, self.run_rest()[2:]
             if self.owes_full:
                 return "again", (tail or {}).get("steps") or []
-            run["verification"] = self.note_retried(lines_json(self.step(tail, 0)["output"]))
             run["pending"] = self.pending_now()
             docs = self.outcome(impl, qa)
             opened = self.close_seq(self.to_docs(docs), "open-stage docs") if docs else None
             steps = [None, *((opened or {}).get("steps") or [])]
         notes = ([QA_NOT_RUN_DETAIL] if qa_environment_blocked(qa) else []) + ([NOT_VERIFIED_WHOLE] if self.owes_full
                                                                                else [])
-        run["detail"] = "; ".join(notes) or run.get("detail")
+        run["detail"] = "; ".join([*notes, *([rest] if rest else [])]) or run.get("detail")
         if docs:
             self.document(steps[1:])
             if any(blocks(p, self.blocking) for p in run["pending"]):
@@ -684,8 +669,8 @@ class RepairMixin:
         verify of the fixed packages; when it passes, the full verify with the review's opening, as always. With
         scoped_until_final (design 0097), after every fix cycle, and the review follows it with no full verify."""
         wps, self.scope_next = self.scope_next, None
-        if self.checking is not None:  # design 0120: between two waves, the check that failed is what must pass
-            return self.wave_check(self.checking)
+        if self.checking is not None:  # design 0120: the check that failed is what must pass; 0124: 0 asks for none
+            return self.wave_check(self.checking) if self.checking else None
         if not self.plan.get("verify_scoped") or not wps:
             return self.full_verify()
         until_final = self.plan.get("scoped_until_final")

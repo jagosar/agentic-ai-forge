@@ -1,0 +1,187 @@
+"""Acceptance tests of design 0124 (issues 377 and 378): a package blocked by a file of a finished one gets it changed
+and resumes, and red tests no longer skip the whole verification a run owes. AC-013 to AC-017 of
+docs/architecture/0124-hand-to-owner.md. The scenarios are in conformance.json, where test_pipeline.py holds both
+engines to the same answer.
+
+Run: python3 -m unittest discover -s .claude/bin -p test_cycle_zzzh.py
+"""
+import json
+import sys
+import unittest
+from pathlib import Path
+
+BIN = Path(__file__).resolve().parent
+sys.path.insert(0, str(BIN))
+import core  # noqa: E402
+import installer  # noqa: E402
+import owner_change  # noqa: E402
+import run_history  # noqa: E402
+import stop_reasons  # noqa: E402
+import upgrade_notes  # noqa: E402
+from test_cycle_zzk import run  # noqa: E402
+
+ROOT = BIN.parents[1]
+FLOW_REPO_ONLY = unittest.skipUnless(core.is_flow_repo(ROOT), "the flow's own repo")
+ASKED = "src/a.py must export split()"
+STOPPED = "the wave ended with blockers, missing reports or writes outside ownership"
+FULL = ["verify --no-acceptance", "verify --acceptance-only"]
+
+
+def handed(name):
+    return run("change in another package: " + name)
+
+
+def red(name):
+    return run("red tests: " + name)
+
+
+def fixes(s):
+    return [a for a in s["agents"] if "(fix)" in a]
+
+
+class WaveTests(unittest.TestCase):
+    def test_ac_013_the_owner_changes_it_and_the_package_resumes(self):
+        s = handed("the owner of an earlier wave makes it")
+        self.assertEqual((s["result"], s["fix_cycles"], fixes(s)), ("OK", 1, ["implementer:WP-01 (fix)"]), s["detail"])
+        self.assertIn(ASKED, s["prompts"]["implementer:WP-01 (fix)#1"])
+        i = s["gates"].index("open-stage 2 --only WP-03")
+        self.assertEqual(s["gates"][i - 2:i + 2], ["open-stage 1", "close-stage 1 WP-01=done@1 --fix",
+                                                   "open-stage 2 --only WP-03", "close-stage 2 WP-03=done"])
+        self.assertEqual([g for g in s["gates"] if g.startswith("verify")], FULL, "nothing verified between the waves")
+        self.assertEqual([(h["wp"], h["to"], h["wave"], h["blocker"]["missing"]) for h in s["handed_over"]],
+                         [("WP-03", ["WP-01"], 2, ASKED)])
+
+    def test_ac_013_the_check_between_waves_judges_the_change(self):
+        s = handed("the check between waves judges it")
+        gates = s["gates"]
+        i = gates.index("close-stage 1 WP-01=done@1 --fix")
+        self.assertEqual(gates[i + 1:i + 3], ["after-wave 1", "open-stage 2 --only WP-03"])
+        self.assertEqual(s["result"], "OK", s["detail"])
+        s = handed("a change that breaks the closed wave is fixed before the package resumes")
+        self.assertEqual((s["result"], s["fix_cycles"]), ("OK", 2), s["detail"])
+        self.assertEqual([g for g in s["gates"] if g.startswith("after-wave")], ["after-wave 1"] * 3)
+
+    def test_ac_013_a_sibling_of_the_same_wave_that_is_done(self):
+        s = handed("a done sibling of the same wave makes it")
+        self.assertEqual((s["result"], fixes(s)), ("OK", ["implementer:WP-01 (fix)"]), s["detail"])
+        self.assertIn("open-stage 1 --only WP-02", s["gates"])
+        self.assertEqual(s["agents"].count("implementer:WP-01"), 1, "not implemented again")
+
+    def test_ac_013_the_first_verification_after_the_waves_is_whole(self):
+        s = handed("scoped until final, the first verification is whole")
+        self.assertEqual([g for g in s["gates"] if g.startswith("verify")][:2], FULL)
+
+    def test_ac_014_a_blocker_that_nobody_can_settle_stops(self):
+        nobody = "; WP-03 asks for a change in a file of no finished package"
+        for name, detail in (("a defect of the plan stops the run", ""), ("a file nobody owns stops the run", nobody),
+                             ("a file of its own stops the run", nobody),
+                             ("no fix left for the owner stops the run",
+                              "; WP-03 asks for a change in src/a.py, of WP-01"),
+                             ("a write outside the zone stops the run", "")):
+            with self.subTest(name):
+                s = handed(name)
+                self.assertEqual((s["result"], s["failed_stage"], s["detail"]), ("REVIEW", "wave 2", STOPPED + detail))
+                self.assertEqual((fixes(s), s["handed_over"]), ([], []))
+                self.assertEqual(run_history.stop_code(s), "wave-blocked")
+
+    def test_ac_014_a_package_of_a_later_wave_or_another_blocker(self):
+        s = handed("a file of a later wave stops the run")
+        self.assertEqual((s["failed_stage"], fixes(s)), ("wave 1", []))
+        self.assertTrue(s["detail"].endswith("; WP-02 asks for a change in a file of no finished package"), s["detail"])
+        s = handed("another package blocked by something else stops the run")
+        self.assertEqual((s["failed_stage"], fixes(s)), ("wave 1", []))
+        self.assertNotIn("WP-01 asks", s["detail"])
+
+    def test_ac_014_an_owner_that_does_not_make_it(self):
+        s = handed("an owner that is blocked stops the run")
+        self.assertEqual((s["result"], s["failed_stage"], s["fix_cycles"]), ("REVIEW", "wave 2", 1))
+        self.assertEqual(s["detail"], f"{STOPPED}; WP-01 did not make the change WP-03 asked for")
+        self.assertNotIn("open-stage 2 --only WP-03", s["gates"])
+
+    def test_ac_014_a_package_blocked_again(self):
+        s = handed("a package blocked again stops the run")
+        self.assertEqual((s["result"], s["failed_stage"], s["fix_cycles"]), ("REVIEW", "wave 2", 1))
+        self.assertTrue(s["detail"].startswith(STOPPED), s["detail"])
+        self.assertEqual(fixes(s), ["implementer:WP-01 (fix)"])
+
+    def test_ac_013_the_budget_counts_what_is_still_to_run(self):
+        s = handed("the exact budget goes on")
+        self.assertEqual(s["result"], "OK", s["detail"])
+        s = handed("a budget one call short stops the run")
+        self.assertEqual((s["result"], s["failed_stage"]), ("REVIEW", "budget"))
+
+    def test_ac_014_the_feedback_report_takes_the_word(self):
+        self.assertIn("package", stop_reasons.SAID)
+        self.assertIn("owner_change", installer.INSTALL_BIN.split())
+
+    def test_ac_014_the_owners_of_a_text(self):
+        plan = {"owners": {"WP-01": ["src/a.py"], "WP-02": ["src/b/"], "WP-03": ["src/c.py"]}, "root": "/r",
+                "wave_of": {"WP-01": 1, "WP-02": 2, "WP-03": 2}}
+
+        def owners(text, wp="WP-03", **reports):
+            asks = {"status": "BLOCKED", "blocker": {"in": "package", "missing": text}}
+            return owner_change.finished_owners(wp, 2, {**reports, wp: asks}, plan)
+        self.assertEqual(owners("/r/SRC/a.py and src/c.py"), {"WP-01": ["src/a.py"]})
+        self.assertEqual(owners("src/a.py and src/b/x.py"), {}, "WP-02 has no report")
+        self.assertEqual(owners("src/a.py, src/b/x.py", **{"WP-02": {"status": "DONE"}}),
+                         {"WP-01": ["src/a.py"], "WP-02": ["src/b/"]})
+        for odd in (None, {}, {"status": "BLOCKED"}, {"status": "BLOCKED", "blocker": "x"},
+                    {"status": "BLOCKED", "blocker": {"in": "package", "missing": " "}},
+                    {"status": "DONE", "blocker": {"in": "package", "missing": "x"}}):
+            self.assertFalse(owner_change.asks_package(odd), odd)
+
+
+class RedTests(unittest.TestCase):
+    def test_ac_015_a_minor_defect_with_a_red_test_is_fixed(self):
+        s = red("a minor defect goes to its package")
+        self.assertEqual((s["result"], fixes(s)), ("OK", ["implementer:WP-02 (fix)"]), s["detail"])
+
+    def test_ac_015_only_once(self):
+        s = red("a minor defect still red after its fix is left to a person")
+        self.assertEqual((s["result"], fixes(s)), ("REVIEW", ["implementer:WP-02 (fix)"]))
+        self.assertIn("red test", s["pending"])
+
+    def test_ac_015_the_others_get_no_fix(self):
+        for name in ("a design defect gets no fix", "a minor defect with no red test gets no fix",
+                     "a minor defect of no package gets no fix", "a minor defect does not break the budget"):
+            with self.subTest(name):
+                s = red(name)
+                self.assertEqual(fixes(s), [])
+                self.assertNotEqual(s["failed_stage"], "budget")
+
+    def test_ac_016_the_whole_verification_owed_runs(self):
+        s = red("the whole verification owed runs and passes")
+        i = max(n for n, g in enumerate(s["gates"]) if g.startswith("close-stage qa"))
+        self.assertEqual(s["gates"][i:], ["close-stage qa QA=pass --end", *FULL])
+        self.assertEqual((s["result"], s["failed_stage"], s["detail"]), ("REVIEW", None, None))
+
+    def test_ac_016_it_fails_only_on_the_red_test(self):
+        s = red("the whole verification fails only on them")
+        self.assertEqual((s["result"], s["failed_stage"]), ("REVIEW", None))
+        self.assertEqual(s["gates"][-2:], ["verify --no-acceptance", "verify --rest"], "and QA does not run again")
+        self.assertEqual([k["line"] for k in s["qa_known_failures"]], ["FAILED qa/test_d2.py::test_d2"])
+        self.assertNotIn("no full verification", s["detail"] or "")
+        self.assertIn("acceptance passes", s["detail"])
+
+    def test_ac_016_it_fails_on_something_else(self):
+        s = red("the whole verification fails on a package too")
+        self.assertEqual((s["result"], fixes(s)), ("REVIEW", ["implementer:WP-01 (fix)", "implementer:WP-02 (fix)"]))
+
+    def test_ac_016_not_when_something_else_holds_the_run(self):
+        s = red("another open item does not pay for it")
+        self.assertEqual(s["verifications"]["full"], 1)
+        self.assertIn("no full verification", s["detail"])
+
+
+@FLOW_REPO_ONLY
+class ReleaseTests(unittest.TestCase):
+    def test_ac_017_the_release(self):
+        notes = upgrade_notes.NOTES["2.49.0"]
+        self.assertTrue(any(n.startswith("feat:") and "#377" in n for n in notes))
+        self.assertTrue(any(n.startswith("fix:") and "#378" in n for n in notes))
+        for path in ("docs/how-it-works.md", ".claude/agents/implementer.md"):
+            self.assertIn('`in: "package"`', (ROOT / path).read_text(encoding="utf-8"), path)
+
+
+if __name__ == "__main__":
+    unittest.main()

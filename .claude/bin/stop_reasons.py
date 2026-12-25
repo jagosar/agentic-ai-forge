@@ -7,7 +7,7 @@ import run_history
 from core import ROOT, at_entity, docs_entity, owns, qa_entity
 
 DONE = ("DONE", "DONE_WITH_CONCERNS")
-WHERE = ("acceptance", "design", "flaky")  # a blocker's `in`, as both engines' schemas have it
+WHERE = ("acceptance", "design", "flaky", "package")  # a blocker's `in`, as both engines' schemas have it
 SAID = (*WHERE, "unsaid", "missing context", "no report")
 ABOUT = ("refused command", "another package", "test zone", "nobody", "own files", "no file", "other")
 CITED = ("architecture.md", ".claude/bin/agentic.py")  # a blocker cites them: they are not what is in the way

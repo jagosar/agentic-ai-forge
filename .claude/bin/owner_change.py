@@ -1,0 +1,145 @@
+"""What the fallback engine does with work that another package, or QA, says is not right yet (design 0124): a change
+that a blocked package needs in a file of a finished one (issue 377), and a minor defect with a test QA left red (378).
+The native workflow has the same functions; conformance.json holds both to it. No model decides here.
+"""
+from findings import ASCII_LOWER, _named, _without_root, blocks, qa_triage
+from pipeline_parts import DONE_STATUSES, LOST, close_refused, still_open
+
+WAVE_STOPPED = "the wave ended with blockers, missing reports or writes outside ownership"
+
+
+def is_done(report):
+    return (report or {}).get("status") in DONE_STATUSES
+
+
+def asks_package(report):
+    """Whether a report is BLOCKED with blocker.in "package" and a text in `missing`."""
+    blocker = (report or {}).get("blocker")
+    return (report or {}).get("status") == "BLOCKED" and isinstance(blocker, dict) and blocker.get("in") == "package" \
+        and isinstance(blocker.get("missing"), str) and bool(blocker["missing"].strip())
+
+
+def finished_owners(wp, wave, reports, plan):
+    """{package: [files]} that the `missing` of wp's report names, when all of them finished: of an earlier wave, or of
+    this one and done. {} otherwise."""
+    owners, wave_of = plan.get("owners") or {}, plan["wave_of"]
+    low = _without_root(reports[wp]["blocker"]["missing"], plan.get("root") or "").translate(ASCII_LOWER)
+    found = {o: _named(owners[o], low) for o in sorted(owners) if o != wp and o in wave_of}
+    found = {o: files for o, files in found.items() if files}
+    ended = all(wave_of[o] < wave or wave_of[o] == wave and is_done(reports.get(o)) for o in found)
+    return found if ended else {}
+
+
+def only_red_tests(impl, qa, pending, blocking):
+    """Whether nothing but tests QA left red keeps the run from OK."""
+    held = [p for p in pending if blocks(p, blocking)]
+    return qa["status"] != "BLOCKER" and not any(blocks(d, blocking) for d in impl) \
+        and any(p["type"] == "red test" for p in pending) and all(p["type"] == "red test" for p in held)
+
+
+class OwnerMixin:
+    def unblock(self, wave, wp_ids, output):
+        """What a red close of an implementation wave can still do: {"ok"} when the wave went on, {"stopped"}, or None
+        when nothing applies."""
+        return self.repair_acceptance(wave, wp_ids, output) or self.hand_to_owners(wave, wp_ids, output)
+
+    def resume_wave(self, wave, blocked, others=()):
+        """Only the packages that were blocked run again, once what blocked them changed. With another one not done
+        beside them (design 0115) the wave stops after that."""
+        where, both = f"wave {wave}", sorted([*blocked, *others])  # design 0084: the close then names only these
+        reopen = f"open-stage {wave} --only {','.join(both)}"
+        if not self.ok(self.step(self.seq_retry([reopen], f"open-stage {wave}"), 0)):
+            return {"stopped": self.stop(where, "the stage could not be opened")}
+        close = " ".join([self.launch_wave(wave, blocked, None), *(f"{wp}=blocker" for wp in others)])
+        again = self.step(self.seq([close], f"close-stage {wave}"), 0)
+        if not again:
+            return {"stopped": self.stop(where, LOST)}
+        self.run["stages"].append({"stage": f"wave {wave} (after repair)", "ok": self.ok(again),
+                                   "check": again["output"]})
+        self.add_gate_denials(again["output"])
+        if others or not self.ok(again):
+            known = others and not close_refused(again["output"])  # else the sentence names it
+            left = still_open(both, [self.run["work_packages"].get(wp) for wp in both]) if known else ""
+            return {"stopped": self.stop(where, WAVE_STOPPED + left)}
+        return {"ok": True}
+
+    def asked(self, wave, wps):
+        """The end of a stop's detail: what each package asks for, and of whom."""
+        out = ""
+        for wp in wps:
+            to = finished_owners(wp, wave, self.run["work_packages"], self.plan)
+            whose = " and ".join(f"{', '.join(files)}, of {o}" for o, files in to.items())
+            out += f"; {wp} asks for a change in {whose or 'a file of no finished package'}"
+        return out
+
+    def owner_defects(self, wave, wps):
+        """[(the package that asks, the defect of an owner)]."""
+        out = []
+        for wp in wps:
+            text = self.run["work_packages"][wp]["blocker"]["missing"]
+            for o, files in finished_owners(wp, wave, self.run["work_packages"], self.plan).items():
+                out.append((wp, {"source": "package", "tier": "floor", "severity": "high", "wp": o, "file": files[0],
+                                 "problem": f"{wp} cannot finish without a change in this package", "evidence": text,
+                                 "fix": text}))
+        return out
+
+    def hand_to_owners(self, wave, wp_ids, output):
+        """A wave blocked only by changes its packages need in files of finished ones (issue 377), once per wave: the
+        owners make them in a fix cycle, and the packages that asked run again. None when no package asks."""
+        reports, where = self.run["work_packages"], f"wave {wave}"
+        open_ = [wp for wp in wp_ids if not is_done(reports.get(wp))]
+        wps = [wp for wp in open_ if asks_package(reports.get(wp))]
+        if not wps or close_refused(output):
+            return None
+        defects = self.owner_defects(wave, wps)
+        takes = wps == open_ and {wp for wp, _ in defects} == set(wps) and all(
+            d["wp"] not in self.stuck and self.fix_count.get(d["wp"], 0) < self.plan["max_fix_cycles"]
+            for _, d in defects)
+        if wave in self.handed_waves or not takes:
+            return {"stopped": self.stop(where, WAVE_STOPPED + self.asked(wave, wps))}
+        self.handed_waves.add(wave)
+        stopped = self.change_owners(wave, wps, defects)
+        self.launches = None
+        self.phase("Waves")
+        return {"stopped": stopped} if stopped else self.resume_wave(wave, wps)
+
+    def change_owners(self, wave, wps, defects):
+        """The fix cycle of the owners and, with after_wave, the check of the wave before: None, or the stop."""
+        earlier = [w for w in self.plan["waves"] if w < wave] if self.plan.get("after_wave") else []
+        blockers = {wp: self.run["work_packages"][wp]["blocker"] for wp in wps}
+        self.checking, self.launches = earlier[-1] if earlier else 0, len(wps) + self.packages_after(wave)
+        out = self.fix_cycle([d for _, d in defects], False)
+        self.checking = None
+        self.run["handed_over"] += [{"wp": wp, "to": [d["wp"] for asks, d in defects if asks == wp], "wave": wave,
+                                     "fix_cycle": self.run["fix_cycles"], "findings": [], "blocker": blockers[wp]}
+                                    for wp in wps]
+        if out.get("stopped"):
+            return out["stopped"]
+        left = [f"; {d['wp']} did not make the change {wp} asked for" for wp, d in defects
+                if not is_done(self.run["work_packages"].get(d["wp"]))]
+        if left:
+            return self.stop(f"wave {wave}", WAVE_STOPPED + "".join(left))
+        return self.wave_checked(earlier[-1], wave, out["post"][0] if out["post"] else None) if earlier else None
+
+    def red_minor(self, qa, taken):
+        """QA's implementation defects that do not block and left a test red (issue 378): each goes to its package once
+        in a run, when the budget pays for the cycle with them."""
+        red = {t.get("defect") for t in qa.get("red_tests") or [] if isinstance(t, dict)}
+        found = [{"source": "qa", **d} for d in qa["defects"] if d["kind"] == "implementation"
+                 and not blocks(d, self.blocking) and d["id"] in red and d["wp"] in self.plan["wave_of"]
+                 and d["wp"] not in self.stuck and self.fix_count.get(d["wp"], 0) < self.plan["max_fix_cycles"]
+                 and (d["wp"], d["id"]) not in self.red_tried]
+        most = self.plan.get("max_agent_calls")
+        if not found or most is not None and self.cycle_cost([*taken, *found]) > most - self.run["agent_calls"]:
+            return []
+        self.red_tried |= {(d["wp"], d["id"]) for d in found}
+        return found
+
+    def triaged(self):
+        """qa_triage of the last verification; the lines QA's red tests explain are recorded once."""
+        run = self.run
+        triage = qa_triage(run["verification"], run["qa"])
+        for k in triage["known"]:
+            if not any(x["phase"] == k["phase"] and x["line"] == k["line"] for x in run["qa_known_failures"]):
+                run["qa_known_failures"].append({"fix_cycle": run["fix_cycles"], **k})
+        return triage
