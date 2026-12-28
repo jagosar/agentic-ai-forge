@@ -223,20 +223,23 @@ def _took(commands):
     return sum(_read(_green(key, command_log._argv(cmd))).get("seconds") or 0 for key, cmd in commands.items())
 
 
+def _stands(manifest, key, cmd):
+    """Whether the whole green of that command still counts for the files as they are, but for documents."""
+    from kept_green import spared
+    green, files = _read(_green(key, command_log._argv(cmd))), _digest()
+    if files is None or not isinstance(green.get("files"), dict) \
+            or green.get("outputs") != command_log._outputs_now(manifest):
+        return False
+    since = changed_since(green["files"], files)
+    return not since - spared(manifest, key, since, files)[0]
+
+
 def whole_owed(manifest):
     """Whether a partial suite of this run stands for a whole one that no command has run on these files since: the run
     may not end OK by it. Says so, for the engines."""
     if not (command_log.CACHE_DIR / PARTIAL_MARK).exists():
         return False
-    from kept_green import spared
-    files, outputs = _digest(), command_log._outputs_now(manifest)
-
-    def stands(key, cmd):
-        green = _read(_green(key, command_log._argv(cmd)))
-        since = changed_since(green["files"], files) if isinstance(green.get("files"), dict) else None
-        return since is not None and green.get("outputs") == outputs \
-            and not since - spared(manifest, key, since, files)[0]
-    if files is not None and all(stands(key, cmd) for key, cmd in _commands(manifest).items()):
+    if all(_stands(manifest, key, cmd) for key, cmd in _commands(manifest).items()):
         return False
     print(f"{SUITE_OWED}: QA ran only the test files that changed; the whole suite runs before the run ends")
     return True
@@ -263,7 +266,9 @@ def agent_suite(manifest):
     def run(key, cmd):
         return command_log.run_logged(manifest, key, cmd, "agent",
                                       command_log.timeout_for(time.monotonic() - start))
-    plan, took = None if command_log.cache_off() else partial_plan(manifest), _took(commands)
+    plan = None if command_log.cache_off() else partial_plan(manifest)
+    due = {key: cmd for key, cmd in commands.items() if plan and not _stands(manifest, key, cmd)}
+    took = _took(due)
     if plan and _run_partial(manifest, plan, run):
         (command_log.CACHE_DIR / PARTIAL_MARK).touch()
         for key, cmd in commands.items():
@@ -271,7 +276,7 @@ def agent_suite(manifest):
             print(f"$ {cmd}  ->  exit 0 (reused: a whole green of this run; {len(plan[key])} changed test file(s) ran)")
         return 0
     if plan and time.monotonic() - start + took > command_log.budget_s():
-        for key in commands:
+        for key in due:
             forget_green(manifest, key)  # the next call runs them whole
         print("The changed test files alone do not settle it, and the whole suite no longer fits in this call: run "
               "`python3 .claude/bin/agentic.py suite` again, which runs it whole.")

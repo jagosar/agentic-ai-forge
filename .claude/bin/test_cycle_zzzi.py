@@ -133,11 +133,10 @@ class KeptTests(KeptCase):
     def test_ac_014_a_command_that_does_not_name_its_zone(self):
         zones = {"acceptance/": "qa/", "tests/acceptance/": "tests/qa/"}
         yes = ("python3 -m pytest acceptance -q", "python3 -m pytest -q acceptance", "go test -v ./acceptance/...",
-               "python3 -m unittest discover -s acceptance -p test_*.py", "npx mocha acceptance/**/*.spec.js",
+               "python3 -m unittest discover -s acceptance -p test_*.py", "npx jest acceptance/**/*.spec.js",
                "uv run pytest acceptance", "npx playwright test acceptance", "node node_modules/.bin/jest acceptance",
                "py -3 -m pytest acceptance", "vendor/bin/phpunit acceptance", "npx jest acceptance --ci",
-               "python3 run.py acceptance/",               "pytest acceptance/test_a.py::test_x",
-               "dotnet test acceptance/All.csproj",
+               "python3 run.py acceptance/", "pytest acceptance/test_a.py::test_x",
                "pwsh -File r.ps1 -Path acceptance/")
         no = ("python3 -m pytest", "python3 -m pytest .", "go test ./...", "python3 -m pytest acceptance qa",
               "python3 -m pytest -m acceptance", "python3 -m pytest -k acceptance", "make acceptance",
@@ -147,7 +146,10 @@ class KeptTests(KeptCase):
               "py -3 -m tox -- acceptance/", "python3 -u -m nox -- acceptance/", "node --run test -- acceptance/",
               "cargo xtask acceptance/", "docker compose run acceptance pytest", "npm run jest -- acceptance",
               "make pytest acceptance", "python3 -m pytest acceptance -p qa.fixtures",
-              "python3 -m unittest acceptance/test_a.py qa.test_b", "npx mocha acceptance */*.spec.js",
+              "python3 -m unittest acceptance/test_a.py qa.test_b", "npx jest acceptance */*.spec.js",
+              "npx mocha acceptance",
+              "python3 qa/run.py acceptance/", "node -r ./qa/setup.js run.js acceptance/",
+              "dotnet test acceptance/A.csproj",
               "python3 -m pytest acceptance ../more", "")
         for at, qa in zones.items():
             for command in yes + no:
@@ -167,6 +169,9 @@ class KeptTests(KeptCase):
                            ("src/b.py", "# QA-team, aqa, qa_mode")):
             self.repo.write(path, text or "ignored/\n.claude/state/\n__pycache__/\nqa/tmp/\n")
         self.start()
+        (self.repo.dir / "logo.gif").write_bytes(b"GIF\0 qa \xff")
+        self.repo.write("yarn.lock", "integrity sha512-a+qa/b")
+        self.verify()
         self.repo.write("qa/more.json", "x")
         self.assertEqual(self.suite()[1], ["tests"])
 
@@ -176,11 +181,24 @@ class KeptTests(KeptCase):
                          "its command may take qa/smoke/a.test.ts")
 
     def test_ac_014_a_zone_that_is_a_file(self):
-        self.repo.write("acceptance/test_a.py", "from tests.qa_checks import x")
-        plan = {**self.plan, "qa": {"files": ["tests/qa_checks.py"]}}
-        with mock.patch.object(kept_green, "ROOT", self.repo.dir):
-            why = kept_green.why_repeated(plan, {"tests/qa_checks.py"}, ["acceptance/test_a.py"])
-        self.assertIn("acceptance/test_a.py names", why)
+        plan = {"acceptance": {"files": ["tests/a/"], "command": "pytest tests/a"},
+                "qa": {"files": ["tests/qa/", "tests/conftest.py"]}}
+        self.assertIn("tests/conftest.py is in no folder", kept_green.why_repeated(plan, {"tests/conftest.py"}, []))
+        self.assertIsNone(kept_green.why_repeated(plan, {"tests/qa/test_x.py"}, []))
+
+    def test_ac_014_the_folder_of_the_repository_has_the_word(self):
+        plan = {"acceptance": {"files": ["acceptance/"], "command": "npx jest acceptance"}}
+        with mock.patch.object(kept_green, "ROOT", Path("/srv/acceptance-portal")):
+            self.assertEqual(kept_green.why_repeated(plan, {"qa/x.js"}, []), "its command may take qa/x.js")
+
+    def test_ac_014_a_red_test_of_qa_keeps_the_acceptance_green(self):
+        self.start()
+        for path in (self.repo.dir / ".claude/state/cache").glob("*.green"):
+            kept = json.loads(path.read_text(encoding="utf-8"))
+            path.write_text(json.dumps({**kept, "seconds": 10 ** 6}), encoding="utf-8")
+        self.repo.write("qa/test_new.py", "RED")
+        self.assertEqual(self.suite()[:2], (1, ["tests qa/test_new.py"]), "no time for the whole tests")
+        self.assertEqual(self.suite()[:2], (1, ["tests"]))
 
     def test_ac_014_a_file_that_has_just_gone(self):
         with mock.patch.object(kept_green, "ROOT", self.repo.dir):
@@ -306,10 +324,11 @@ class DocumentTests(KeptCase):
                 self.repo.write(path, before)
 
     def test_ac_015_a_command_that_reads_it(self):
-        for more in ("docs/guide.md", "docs", "./docs/", "--doctest-glob=*.md"):
+        for more in ("docs/api/guide.md", "docs", "./docs/", "docs/api", ".", "--doctest-glob=*.md"):
             with self.subTest(more):
-                plan = {**self.plan, "verify": {"tests": f"{TESTS} {more}"}}
-                self.assertEqual(kept_green.spared(plan, "tests", {"docs/guide.md"}, []), (set(), set()))
+                plan = {**self.plan, "verify": {"tests": f"{TESTS} {more}"},
+                        "documents": {**DOCUMENTS, "files": ["docs/"]}}
+                self.assertEqual(kept_green.spared(plan, "tests", {"docs/api/guide.md"}, []), (set(), set()))
         self.assertEqual(kept_green.spared(self.plan, "tests", {"docs/guide.md"}, []), (set(), {"docs/guide.md"}))
 
     def test_ac_015_what_is_no_declared_document(self):

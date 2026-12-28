@@ -5,6 +5,7 @@ Deterministic; no model.
 """
 import re
 import time
+from pathlib import PurePosixPath
 
 import command_log
 import reuse
@@ -17,11 +18,12 @@ CODE_EXTS = tuple(".py .pyi .js .jsx .mjs .cjs .ts .tsx .mts .cts .vue .svelte .
                   ".dart .ex .exs .lua .pl .r .sql .html .feature .robot .ini .cfg".split())
 # Files that say nothing of what a command loads.
 SILENT_RE = re.compile(r"^(?:\.claude|\.github|\.gitlab)/|(?:^|/)(?:\.gitlab-ci\.yml|\.(?:git|docker)\w*ignore|"
-                       r"\.gitattributes|CODEOWNERS)$")
+                       r"\.gitattributes|CODEOWNERS|package-lock\.json|pnpm-lock\.yaml|go\.sum|[^/]+\.lock)$")
 EVERYTHING = ("", ".", "..", "...", "*", "**")
 # The only forms of a command whose paths are read as such: a runner, by itself, after a wrapper or after `-m`; `go
-# test` and `dotnet test`; and a script given to its interpreter. Any other may be a task, whose command is elsewhere.
-PATH_RUNNERS = frozenset("pytest py.test unittest jest vitest mocha ava playwright phpunit rspec".split())
+# test`; and a script given to its interpreter. Any other may be a task, whose command is elsewhere. Mocha and ava are
+# left out: they add the files of their configuration to those of the command.
+PATH_RUNNERS = frozenset("pytest py.test unittest jest vitest playwright phpunit rspec".split())
 WRAPPERS = (("npx",), ("uvx",), ("uv", "run"), ("poetry", "run"), ("bundle", "exec"), ("pnpm", "exec"))
 INTERPRETER_RE = re.compile(r"node|ruby|php|bash|sh|pwsh|powershell|py|python[\d.]*")
 SCRIPT_RE = re.compile(r"(?i)\.(?:py|[cm]?[jt]s|sh|bash|ps1|rb|php)$")
@@ -80,7 +82,7 @@ def _arguments(manifest):
     elif programs[0] in PATH_RUNNERS:
         found = words[1:], True
     else:
-        found = (words[2:], False) if programs[0] in ("go", "dotnet") and words[1:2] == ["test"] else None
+        found = (words[2:], False) if programs[0] == "go" and words[1:2] == ["test"] else None
     if found and found[1] and found[0][:1] and found[0][0] in SUBCOMMANDS:
         found = found[0][1:], True
     return found
@@ -93,9 +95,8 @@ def _is_path(before, word, bare):
 
 
 def _folder_rx(manifest):
-    """QA's folder in a text: its name as a whole word, or in a path in any case. Of a file, its module too."""
-    names = [_folder(z).rsplit("/", 1)[-1] for z in qa_entity(manifest)["files"]]
-    names = "|".join(re.escape(n) for n in {*names, *(n.rsplit(".", 1)[0] for n in names if n.rsplit(".", 1)[0])})
+    """QA's folder in a text: its name as a whole word, or in a path in any case."""
+    names = "|".join(re.escape(_folder(z).rsplit("/", 1)[-1]) for z in qa_entity(manifest)["files"])
     return re.compile(rf"(?<![\w-])(?:(?:{names})(?![\w-])|(?i:{names})[/\\])")
 
 
@@ -117,15 +118,20 @@ def names_its_zone(manifest):
     words, bare = found
     pairs = list(zip(["", *words], words))
     own = any(_is_path(*pair, bare) and any(_inside(_path(pair[1]), z) for z in at) for pair in pairs)
-    return own and not any(_wide(manifest, *pair) for pair in pairs)
+    whole = command_log._argv(at_entity(manifest)["command"])  # with the script, and what its interpreter loads
+    return own and not any(_wide(manifest, *pair) for pair in zip(whole, whole[1:]))
 
 
 def _finds(rx, path):
-    """Whether the file's text has it. In doubt, as when the file has just gone, it does."""
+    """Whether the file's text has it. In doubt, as when the file has just gone, it does. A binary has none; UTF-16,
+    which Windows PowerShell writes, starts with its mark."""
     try:
-        return bool(rx.search((ROOT / path).read_bytes().replace(b"\0", b"").decode("utf-8", errors="replace")))
+        data = (ROOT / path).read_bytes()
     except OSError:
         return True
+    if b"\0" in data and not data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return False
+    return bool(rx.search(data.replace(b"\0", b"").decode("utf-8", errors="replace")))
 
 
 def why_repeated(manifest, changed, files):
@@ -134,9 +140,12 @@ def why_repeated(manifest, changed, files):
     if not names_its_zone(manifest):
         return "its command does not name a path of its own zone, or may take QA's too"
     words = [_path(w).lower() for w in _arguments(manifest)[0] if not w.startswith("-")]  # each may be a pattern
-    pattern = next((p for p in sorted(changed) if any(w in p.lower() for w in words)), None)
+    pattern = next((p for p in sorted(changed) if any(w in (ROOT / p).as_posix().lower() for w in words)), None)
     if pattern:
         return f"its command may take {pattern}"
+    alone = next((p for p in sorted(changed) if p in qa), None)
+    if alone:
+        return f"{alone} is in no folder of QA's, and a runner may load it for where it is"
     used = _folder_rx(manifest)
     user = next((p for p in sorted(files) if not any(owns(z, p) for z in qa) and not SILENT_RE.search(p)
                  and not (p.lower().endswith(DOCUMENT_EXTS) and not any(owns(z, p) for z in at))
@@ -171,11 +180,11 @@ def _names(manifest, documents, files):
 
 
 def _named_by_command(manifest, key, documents):
-    """Whether the command itself names one of the documents, a folder that holds one, or their kind."""
+    """Whether the command itself names one of the documents, a folder that holds one, however deep, or their kind."""
     text = " ".join(command_log._argv(reuse._commands(manifest).get(key) or "") or []).replace("\\", "/").lower()
-    return any(ext in text for ext in DOCUMENT_EXTS) \
-        or any(folder and re.search(rf"(?<![\w-]){re.escape(folder)}(?![\w-])", text)
-               for folder in (p.lower().rpartition("/")[0] for p in documents))
+    folders = {parent.as_posix() for p in documents for parent in PurePosixPath(p.lower()).parents} - {"."}
+    return any(ext in text for ext in DOCUMENT_EXTS) or any(_path(word) in EVERYTHING for word in text.split()) \
+        or any(re.search(rf"(?<![\w-]){re.escape(folder)}(?![\w-])", text) for folder in folders)
 
 
 def spared(manifest, key, changed, files):
