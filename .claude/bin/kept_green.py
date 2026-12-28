@@ -15,15 +15,18 @@ from scoping import scope_argv
 DOCUMENT_EXTS = (".md", ".markdown", ".rst", ".adoc")  # not .txt: requirements.txt and CMakeLists.txt are none
 CODE_EXTS = tuple(".py .pyi .js .jsx .mjs .cjs .ts .tsx .mts .cts .vue .svelte .go .rs .java .kt .kts .groovy .gradle "
                   ".cs .fs .vb .rb .php .swift .ps1 .psm1 .psd1 .sh .bash .bat .cmd .c .h .cc .cpp .hpp .m .scala "
-                  ".dart .ex .exs .lua .pl .r .sql .html .feature .robot .ini .cfg".split())
+                  ".dart .ex .exs .lua .pl .r .sql .html .feature .robot .ini .cfg "
+                  ".astro .razor .cshtml .erb .hbs .mdx".split())
 # Files that say nothing of what a command loads.
 SILENT_RE = re.compile(r"^(?:\.claude|\.github|\.gitlab)/|(?:^|/)(?:\.gitlab-ci\.yml|\.(?:git|docker)\w*ignore|"
-                       r"\.gitattributes|CODEOWNERS|package-lock\.json|pnpm-lock\.yaml|go\.sum|[^/]+\.lock)$")
+                       r"\.gitattributes|CODEOWNERS)$")
+# Their hashes may hold any two letters.
+LOCK_RE = re.compile(r"(?:^|/)(?:package-lock\.json|pnpm-lock\.yaml|go\.sum|[^/]+\.lock)$")
 EVERYTHING = ("", ".", "..", "...", "*", "**")
 # The only forms of a command whose paths are read as such: a runner, by itself, after a wrapper or after `-m`; `go
-# test`; and a script given to its interpreter. Any other may be a task, whose command is elsewhere. Mocha and ava are
-# left out: they add the files of their configuration to those of the command.
-PATH_RUNNERS = frozenset("pytest py.test unittest jest vitest playwright phpunit rspec".split())
+# test`; and a script given to its interpreter. Any other may be a task, whose command is elsewhere. Mocha, ava
+# and playwright are left out: they add the files of their configuration to those of the command.
+PATH_RUNNERS = frozenset("pytest py.test unittest jest vitest phpunit rspec".split())
 WRAPPERS = (("npx",), ("uvx",), ("uv", "run"), ("poetry", "run"), ("bundle", "exec"), ("pnpm", "exec"))
 INTERPRETER_RE = re.compile(r"node|ruby|php|bash|sh|pwsh|powershell|py|python[\d.]*")
 SCRIPT_RE = re.compile(r"(?i)\.(?:py|[cm]?[jt]s|sh|bash|ps1|rb|php)$")
@@ -102,11 +105,16 @@ def _folder_rx(manifest):
 
 def _wide(manifest, before, word):
     """Whether a word of the command, an option's value too, may take files of QA's zone."""
-    path, qa, at = _path(word), qa_entity(manifest)["files"], at_entity(manifest)["files"]
-    if GLOB_RE.search(word):  # unittest's -p is a file's name inside the folder
-        return before not in ("-p", "--pattern") and not any(owns(_folder(z) + "/", GLOB_RE.split(word)[0]) for z in at)
-    return path in EVERYTHING or path.startswith("../") or bool(_folder_rx(manifest).search(word)) \
+    path, qa = _path(word), qa_entity(manifest)["files"]
+    if GLOB_RE.search(word):  # a runner may read it as a regular expression; unittest's -p is a name in the folder
+        return before not in ("-p", "--pattern")
+    return path in EVERYTHING or ".." in path.split("/") or bool(_folder_rx(manifest).search(word)) \
         or any(_inside(path, z) or _inside(_folder(z), path) for z in qa)
+
+
+def _leaves(word):
+    """Whether a word is an absolute path, which may be the repository's or a folder that holds it."""
+    return bool(re.match(r"/|[A-Za-z]:/", _path(word)))
 
 
 def names_its_zone(manifest):
@@ -119,7 +127,8 @@ def names_its_zone(manifest):
     pairs = list(zip(["", *words], words))
     own = any(_is_path(*pair, bare) and any(_inside(_path(pair[1]), z) for z in at) for pair in pairs)
     whole = command_log._argv(at_entity(manifest)["command"])  # with the script, and what its interpreter loads
-    return own and not any(_wide(manifest, *pair) for pair in zip(whole, whole[1:]))
+    wide = any(_wide(manifest, *pair) for pair in zip(["", *whole], whole))
+    return own and not wide and not any(map(_leaves, whole[1:]))
 
 
 def _finds(rx, path):
@@ -146,10 +155,14 @@ def why_repeated(manifest, changed, files):
     alone = next((p for p in sorted(changed) if p in qa), None)
     if alone:
         return f"{alone} is in no folder of QA's, and a runner may load it for where it is"
-    used = _folder_rx(manifest)
+    mock = next((p for p in sorted(changed) if "__mocks__" in p.split("/")), None)
+    if mock:
+        return f"jest may give {mock} to every test"
+    used, zones = _folder_rx(manifest), "|".join(re.escape(_folder(z)) for z in qa)
+    locked = re.compile(rf"(?<![\w+/=-])(?:{zones})(?![\w+=-])")
     user = next((p for p in sorted(files) if not any(owns(z, p) for z in qa) and not SILENT_RE.search(p)
                  and not (p.lower().endswith(DOCUMENT_EXTS) and not any(owns(z, p) for z in at))
-                 and _finds(used, p)), None)
+                 and _finds(locked if LOCK_RE.search(p) else used, p)), None)
     return f"{user} names QA's folder" if user else None
 
 

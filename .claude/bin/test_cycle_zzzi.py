@@ -120,7 +120,7 @@ class KeptTests(KeptCase):
                            ("tests/test_old.py", "from tests.qa import x"), ("tests/test_old.py", "from ..qa import x"),
                            ("pytest.ini", "pythonpath = src qa"), ("run.sh", 'pytest "$1" qa'),
                            (".mocharc.yml", "require: qa/setup.js"), (".rspec", "--require ./qa/helper"),
-                           ("phpunit.xml", 'bootstrap="QA/start.php"')):
+                           ("phpunit.xml", 'bootstrap="QA/start.php"'), ("package-lock.json", '{"qa": {}}')):
             with self.subTest(path=path, text=text):
                 self.repo.write(path, text)
                 self.start()
@@ -133,8 +133,8 @@ class KeptTests(KeptCase):
     def test_ac_014_a_command_that_does_not_name_its_zone(self):
         zones = {"acceptance/": "qa/", "tests/acceptance/": "tests/qa/"}
         yes = ("python3 -m pytest acceptance -q", "python3 -m pytest -q acceptance", "go test -v ./acceptance/...",
-               "python3 -m unittest discover -s acceptance -p test_*.py", "npx jest acceptance/**/*.spec.js",
-               "uv run pytest acceptance", "npx playwright test acceptance", "node node_modules/.bin/jest acceptance",
+               "python3 -m unittest discover -s acceptance -p test_*.py",
+               "uv run pytest acceptance", "npx vitest run acceptance", "node node_modules/.bin/jest acceptance",
                "py -3 -m pytest acceptance", "vendor/bin/phpunit acceptance", "npx jest acceptance --ci",
                "python3 run.py acceptance/", "pytest acceptance/test_a.py::test_x",
                "pwsh -File r.ps1 -Path acceptance/")
@@ -147,7 +147,8 @@ class KeptTests(KeptCase):
               "cargo xtask acceptance/", "docker compose run acceptance pytest", "npm run jest -- acceptance",
               "make pytest acceptance", "python3 -m pytest acceptance -p qa.fixtures",
               "python3 -m unittest acceptance/test_a.py qa.test_b", "npx jest acceptance */*.spec.js",
-              "npx mocha acceptance",
+              "npx mocha acceptance", "npx playwright test acceptance", "npx jest acceptance/**/*.spec.js",
+              "qa/bin/pytest acceptance", "pytest acceptance/..", "pytest acceptance /srv/repo",
               "python3 qa/run.py acceptance/", "node -r ./qa/setup.js run.js acceptance/",
               "dotnet test acceptance/A.csproj",
               "python3 -m pytest acceptance ../more", "")
@@ -170,7 +171,7 @@ class KeptTests(KeptCase):
             self.repo.write(path, text or "ignored/\n.claude/state/\n__pycache__/\nqa/tmp/\n")
         self.start()
         (self.repo.dir / "logo.gif").write_bytes(b"GIF\0 qa \xff")
-        self.repo.write("yarn.lock", "integrity sha512-a+qa/b")
+        self.repo.write("yarn.lock", "integrity sha512-a+qa/b sha512-c/qa+d")
         self.verify()
         self.repo.write("qa/more.json", "x")
         self.assertEqual(self.suite()[1], ["tests"])
@@ -185,6 +186,10 @@ class KeptTests(KeptCase):
                 "qa": {"files": ["tests/qa/", "tests/conftest.py"]}}
         self.assertIn("tests/conftest.py is in no folder", kept_green.why_repeated(plan, {"tests/conftest.py"}, []))
         self.assertIsNone(kept_green.why_repeated(plan, {"tests/qa/test_x.py"}, []))
+
+    def test_ac_014_a_mock_that_jest_gives_to_all(self):
+        plan = {"acceptance": {"files": ["acceptance/"], "command": "npx jest acceptance"}}
+        self.assertIn("jest may give", kept_green.why_repeated(plan, {"qa/__mocks__/axios.js"}, []))
 
     def test_ac_014_the_folder_of_the_repository_has_the_word(self):
         plan = {"acceptance": {"files": ["acceptance/"], "command": "npx jest acceptance"}}
@@ -313,7 +318,7 @@ class DocumentTests(KeptCase):
         self.assertEqual(self.outcome(), (0, ["lint", "tests", READERS[1]]))
 
     def test_ac_015_a_file_that_names_it_and_is_not_listed(self):
-        for path in ("tests/test_old.py", "src/a.py", "qa/data.json", "src/Guide.Tests.ps1"):
+        for path in ("tests/test_old.py", "src/a.py", "qa/data.json", "src/Guide.Tests.ps1", "src/guide.astro"):
             self.repo.write(path, (self.repo.dir / path).read_text() if (self.repo.dir / path).exists() else "x")
             with self.subTest(path):
                 before = (self.repo.dir / path).read_text(encoding="utf-8")
