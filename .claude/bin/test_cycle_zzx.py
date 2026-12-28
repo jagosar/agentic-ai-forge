@@ -392,7 +392,7 @@ class BadBuildTests(BuildCase):
         self.fix_wave()
         self.mode("fail")
         self.acceptance(3)
-        later = time.time() + 5
+        later = time.time() + 3600  # newer than any source, however slow the machine
         os.utime(self.repo.dir / "out/app.js", (later, later))
         self.acceptance(0)
         self.assertEqual(self.builds(), 1)
@@ -455,7 +455,7 @@ class TogetherTests(BuildCase):
     def test_ac_016_a_killed_build_does_not_disable_the_gate(self):
         killed = {"last": {"ok": False, "started": 1.0, "ended": None}}
         self.repo.write(".claude/state/build.json", json.dumps(killed))  # of an earlier run: no wave closed yet
-        later = time.time() + 5
+        later = time.time() + 3600  # newer than any source, however slow the machine
         os.utime(self.repo.dir / "out/app.js", (later, later))
         self.assertEqual(self.repo.run("open-stage", "1").returncode, 0)
         self.repo.write("src/a.py", "x = 1\n")
