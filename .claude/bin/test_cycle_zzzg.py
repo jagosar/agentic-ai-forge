@@ -46,6 +46,7 @@ TESTS, ACCEPTANCE = f"{PY} runner.py tests", f"{PY} runner.py acceptance"
 PLAN = {**MANIFEST, "ignore": [], "verify": {"tests": TESTS}, "scoped_tests": f"{TESTS} {{files}}",
         "acceptance": {"files": ["acceptance/"], "command": ACCEPTANCE, "files_command": f"{ACCEPTANCE} {{files}}"}}
 WHOLE = ["tests", "acceptance"]
+OF_QA = ["tests"]  # what a change of QA's zone alone repeats, since design 0125
 
 
 class ReuseCase(unittest.TestCase):
@@ -122,7 +123,7 @@ class SuiteTests(ReuseCase):
             with self.subTest(path=path):
                 self.repo.write(path, text)
                 self.repo.write("qa/test_new.py", path)
-                self.assertEqual(self.suite()[:2], (0, WHOLE))
+                self.assertEqual(self.suite()[:2], (0, OF_QA if path.startswith("qa/") else WHOLE))
                 self.assertEqual(self.suite()[:2], (0, []))
 
     def test_ac_014_a_test_that_another_one_names(self):
@@ -142,7 +143,7 @@ class SuiteTests(ReuseCase):
             self.repo.write(path, "x")
             self.assertEqual(self.suite()[1], WHOLE, path)
         self.repo.write("qa/test_new.py", "new")
-        self.assertEqual(self.suite()[1], WHOLE)
+        self.assertEqual(self.suite()[1], OF_QA)
 
     def test_ac_014_a_runner_whose_output_counts_nothing(self):
         for text, partial in (("Tests Passed: 3, Failed: 0", True), ("Tests Passed: 0, Failed: 0", False),
@@ -150,7 +151,7 @@ class SuiteTests(ReuseCase):
             self.repo.write("runner.py", RUNNER.replace('print(f"\\x1b', f'print("{text}" or f"\\x1b'))
             self.assertEqual(self.verify(), WHOLE)
             self.repo.write("qa/test_new.py", text)
-            self.assertEqual(self.suite()[1], ["tests qa/test_new.py"] if partial else WHOLE, text)
+            self.assertEqual(self.suite()[1], ["tests qa/test_new.py"] if partial else OF_QA, text)
 
     def test_ac_014_a_partial_that_leaves_no_time_for_the_whole(self):
         for path in (self.repo.dir / ".claude/state/cache").glob("*.green"):
@@ -160,7 +161,7 @@ class SuiteTests(ReuseCase):
         code, calls, out = self.suite()
         self.assertEqual((code, calls), (1, ["tests qa/test_new.py"]))
         self.assertIn("agentic.py suite` again", out)
-        self.assertEqual(self.suite()[:2], (1, WHOLE))
+        self.assertEqual(self.suite()[:2], (1, WHOLE), "forget_green took both greens")
 
     def test_ac_014_a_report_with_no_test_counts_nothing(self):
         case = '<test-case name="a" result="Success" success="True"/>'
@@ -183,7 +184,7 @@ class SuiteTests(ReuseCase):
             self.repo.write(f"qa/test_n{n:02}.py", "new")
         self.assertEqual(self.suite()[:2], (0, [f"tests qa/test_n{n:02}.py" for n in range(10)]))
         self.repo.write("qa/test_n10.py", "new")
-        self.assertEqual(self.suite()[:2], (0, WHOLE))
+        self.assertEqual(self.suite()[:2], (0, OF_QA))
 
     def test_ac_014_a_deleted_test(self):
         (self.repo.dir / "acceptance/test_a.py").unlink()
@@ -192,19 +193,19 @@ class SuiteTests(ReuseCase):
     def test_ac_014_a_changed_test_that_is_red_or_that_nobody_takes(self):
         self.repo.write("qa/test_new.py", "RED")
         code, calls, _ = self.suite()
-        self.assertEqual((code, calls), (1, ["tests qa/test_new.py", *WHOLE]))
+        self.assertEqual((code, calls), (1, ["tests qa/test_new.py", *OF_QA]))
         self.repo.write("qa/test_new.py", "SKIP")
         code, calls, _ = self.suite()
-        self.assertEqual((code, calls), (0, WHOLE), "the red run took the green away")
+        self.assertEqual((code, calls), (0, OF_QA), "the red run took the green away")
         self.repo.write("qa/test_new.py", "SKIP again")
-        self.assertEqual(self.suite()[:2], (0, ["tests qa/test_new.py", *WHOLE]))
+        self.assertEqual(self.suite()[:2], (0, ["tests qa/test_new.py", *OF_QA]))
 
     def test_ac_014_a_whole_run_that_ended_red_since(self):
         self.repo.write("ignored/red")
         self.repo.write("qa/test_new.py", "new")
         self.repo.run("verify")
         self.calls()
-        self.assertEqual(self.suite()[:2], (1, WHOLE))
+        self.assertEqual(self.suite()[:2], (1, OF_QA), "the acceptance was cut, so its green stands")
 
     def test_ac_014_with_no_files_command_or_no_green(self):
         self.repo.write("qa/test_new.py", "new")
@@ -234,7 +235,7 @@ class SuiteTests(ReuseCase):
     def test_ac_015_a_verification_after_a_partial_runs_whole(self):
         self.repo.write("qa/test_new.py", "new")
         self.suite()
-        self.assertEqual(self.verify(), WHOLE)
+        self.assertEqual(self.verify(), OF_QA)
         self.assertEqual(self.verify(), [], "a whole green of this run on the same tree, as before")
 
 

@@ -149,6 +149,7 @@ from plan_text import (  # noqa: E402
 from lint_scan import at_lint_findings, lint_warnings, secret_warnings, toolchain_warnings  # noqa: E402
 from security_scan import blind_warnings  # noqa: E402
 from wave_commands import plan_findings  # noqa: E402
+from kept_green import documents_warnings  # noqa: E402
 from scoping import until_final_warnings  # noqa: E402
 from stage import (  # noqa: E402
     STAGE_LABELS, agent_acceptance, check_stage, close_stage, open_stage, snapshot, stage_label
@@ -309,7 +310,7 @@ def cmd_validate(args):
                     + command_log.rerun_warnings(manifest)
                     + command_log.verify_share_warnings(manifest) + lint_warnings(manifest)
                     + toolchain_warnings(manifest) + secret_warnings(manifest) + blind_warnings(manifest)
-                    + until_final_warnings(manifest)):
+                    + until_final_warnings(manifest) + documents_warnings(manifest)):
         print(f"warning: {warning}")
 
 

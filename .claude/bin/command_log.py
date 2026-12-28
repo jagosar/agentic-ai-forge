@@ -282,6 +282,16 @@ def run_logged(manifest, key, cmd, by, timeout=None, replay_failure=False):
         if found:
             _append({**line, "seconds": 0.0, "exit": 0, "cached": True, "earlier": found["earlier"]})
             return found
+    if entry and not replay_failure:
+        import kept_green
+        asked = time.monotonic()
+        found = kept_green.held(manifest, key, argv, by, timeout)
+        if found:
+            _append({**line, "seconds": 0.0, "exit": 0, "cached": True, "kept": found["kept"]})
+            return found
+        timeout = round(timeout - (time.monotonic() - asked))  # the tests that read a document may have run
+        if timeout < 1:
+            return _cut(NO_TIME_LEFT)
 
     def run(seconds, last=None):
         return _run_once(manifest, key, cmd, seconds, entry, last, line)
@@ -588,6 +598,9 @@ def timings():
     earlier = [x["earlier"] for x in lines if isinstance(x.get("earlier"), (int, float))]
     if earlier:
         result["earlier"] = {"runs": len(earlier), "seconds": round(sum(earlier), 2)}
+    kept = [x["kept"] for x in lines if isinstance(x.get("kept"), (int, float))]
+    if kept:
+        result["kept"] = {"runs": len(kept), "seconds": round(sum(kept), 2)}
     if PASSED_BEFORE.exists():
         again = [x for x in lines if x.get("passed_before")]
         result["passed_before"] = {

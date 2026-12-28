@@ -77,6 +77,11 @@ def _digest():
         return None
 
 
+def changed_since(before, files):
+    """The paths that are new, gone or different between two digests."""
+    return {p for p in {*files, *before} if files.get(p) != before.get(p)}
+
+
 def note_green(manifest, key, argv, by, tree, result):
     """Keeps a green that ran on `tree`: the whole ones of this run, and a verification's or a baseline's for the next
     runs. A file that cannot be written or a git that fails costs nothing."""
@@ -86,8 +91,8 @@ def note_green(manifest, key, argv, by, tree, result):
         return
     try:
         if whole:
-            kept = {"files": files, "outputs": result.get("outputs"), "seconds": result["seconds"],
-                    "counted": bool(result.get("ran"))}
+            kept = {"files": files, "entry": command_log._entry(key, argv, tree).name,
+                    "outputs": result.get("outputs"), "seconds": result["seconds"], "counted": bool(result.get("ran"))}
             _green(key, argv).write_text(json.dumps(kept), encoding="utf-8")
         if verified:
             path = _pass(key, argv, files)
@@ -167,6 +172,7 @@ def _forms(manifest):
 def partial_plan(manifest):
     """{key: the test files to run through that command's {files} form}, for every command of `suite`; None when the
     whole commands must run."""
+    from kept_green import spared
     files, forms = _digest(), _forms(manifest)
     commands, outputs, changed = _commands(manifest), command_log._outputs_now(manifest), set()
     for key, cmd in commands.items():
@@ -175,7 +181,8 @@ def partial_plan(manifest):
         if files is None or not isinstance(before, dict) or kept.get("outputs") != outputs \
                 or not kept.get("counted"):
             return None
-        changed |= {p for p in {*files, *before} if files.get(p) != before.get(p)}
+        since = changed_since(before, files)
+        changed |= since - spared(manifest, key, since, files)[0]
     plan = {key: [] for key in commands}
     for path in sorted(changed):
         runner = _runner(manifest, path, forms)
@@ -221,10 +228,15 @@ def whole_owed(manifest):
     may not end OK by it. Says so, for the engines."""
     if not (command_log.CACHE_DIR / PARTIAL_MARK).exists():
         return False
-    files = _digest()
-    now = (files, command_log._outputs_now(manifest))
-    greens = [_read(_green(key, command_log._argv(cmd))) for key, cmd in _commands(manifest).items()]
-    if files is not None and all((green.get("files"), green.get("outputs")) == now for green in greens):
+    from kept_green import spared
+    files, outputs = _digest(), command_log._outputs_now(manifest)
+
+    def stands(key, cmd):
+        green = _read(_green(key, command_log._argv(cmd)))
+        since = changed_since(green["files"], files) if isinstance(green.get("files"), dict) else None
+        return since is not None and green.get("outputs") == outputs \
+            and not since - spared(manifest, key, since, files)[0]
+    if files is not None and all(stands(key, cmd) for key, cmd in _commands(manifest).items()):
         return False
     print(f"{SUITE_OWED}: QA ran only the test files that changed; the whole suite runs before the run ends")
     return True

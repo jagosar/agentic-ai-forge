@@ -1,4 +1,4 @@
-"""The release notes of the versions up to 2.15.0 (design 0105: moved out of upgrade_notes.py, which had reached
+"""The release notes of the versions up to 2.16.0 (design 0105: moved out of upgrade_notes.py, which had reached
 its limit of lines). upgrade_notes joins them to NOTES."""
 
 OLD = {
@@ -193,5 +193,18 @@ OLD = {
         ".ps1, .psm1 and .psd1. The test-author tests its helpers and doubles, the test-auditor flags one no test "
         "runs, the plan-reviewer and /architect look for tests that pin what a plan changes. /implement warns that "
         "nobody may commit in the folder while the workflow runs.",
+    ],
+    "2.16.0": [
+        "When hooks-check fails inside a session, its JSON carries a diagnosis and it prints one hint per line: on "
+        "Windows whether Claude Code can find Git Bash, the settings files that declare the hook (and any "
+        "disableAllHooks), the hook command, the roots, the heartbeat under the main checkout of a git worktree, and "
+        "what python3 resolves to. A passing or static check is unchanged.",
+        "On Windows with Git installed outside Program Files, Claude Code may not find Git Bash and runs hooks in "
+        "PowerShell, where the hook command breaks. agentic.py doctor reports it, and doctor --fix writes "
+        "CLAUDE_CODE_GIT_BASH_PATH to .claude/settings.local.json (per machine, never committed); restart Claude Code.",
+        "The fallback runs `<cli> auth status --json` once, before any agent or state: a CLI that is missing or "
+        "reports no login stops with exit 1, listing the inherited CLAUDE_*/ANTHROPIC_* names (no values); an "
+        "unreadable status warns and goes on. The agents' environment drops CLAUDE_CODE_SIMPLE, which stops the "
+        "saved login from being read; nothing else is removed. AGENTIC_CLAUDE names the CLI to use.",
     ],
 }
