@@ -14,19 +14,22 @@ from scoping import scope_argv
 DOCUMENT_EXTS = (".md", ".markdown", ".rst", ".adoc")  # not .txt: requirements.txt and CMakeLists.txt are none
 CODE_EXTS = tuple(".py .pyi .js .jsx .mjs .cjs .ts .tsx .mts .cts .vue .svelte .go .rs .java .kt .kts .groovy .gradle "
                   ".cs .fs .vb .rb .php .swift .ps1 .psm1 .psd1 .sh .bash .bat .cmd .c .h .cc .cpp .hpp .m .scala "
-                  ".dart .ex .exs .lua .pl .r .sql .html .feature .robot".split())
+                  ".dart .ex .exs .lua .pl .r .sql .html .feature .robot .ini .cfg".split())
 # Files that say nothing of what a command loads.
 SILENT_RE = re.compile(r"^(?:\.claude|\.github|\.gitlab)/|(?:^|/)(?:\.gitlab-ci\.yml|\.(?:git|docker)\w*ignore|"
                        r"\.gitattributes|CODEOWNERS)$")
 EVERYTHING = ("", ".", "..", "...", "*", "**")
-# Those that take a bare folder as a path.
+# The only forms of a command whose paths are read as such: a runner, by itself, after a wrapper or after `-m`; `go
+# test` and `dotnet test`; and a script given to its interpreter. Any other may be a task, whose command is elsewhere.
 PATH_RUNNERS = frozenset("pytest py.test unittest jest vitest mocha ava playwright phpunit rspec".split())
-# Those that run what they are given, for which a path needs its slash. Any other program may be a task's, whose real
-# command is written elsewhere.
-DIRECT_RE = re.compile(r"go|dotnet|cargo|node|ruby|php|bash|sh|pwsh|powershell|py|python[\d.]*")
+WRAPPERS = (("npx",), ("uvx",), ("uv", "run"), ("poetry", "run"), ("bundle", "exec"), ("pnpm", "exec"))
+INTERPRETER_RE = re.compile(r"node|ruby|php|bash|sh|pwsh|powershell|py|python[\d.]*")
+SCRIPT_RE = re.compile(r"(?i)\.(?:py|[cm]?[jt]s|sh|bash|ps1|rb|php)$")
+SUBCOMMANDS = ("test", "run", "discover")  # of a runner
 # The options after which a word is still a path to run: these take no value, or take the folder.
 PLAIN_OPTIONS = frozenset("-s --start-directory -q -v -vv -x -race --quiet --silent --verbose --ci --run -Path "
                           "--".split())
+GLOB_RE = re.compile(r"[*?\[{]")
 READERS_ROOM = 1.1  # of the green's seconds, what is left for the whole command when a reader fails; not measured
 SHAPE = 'documents: must be {"files": [documents, or folders ending in /], "read_by": [test files]}, and nothing else.'
 
@@ -49,28 +52,72 @@ def _program(word):
     return re.sub(r"\.(?:exe|cmd|bat|js|mjs|phar)$", "", word.replace("\\", "/").rsplit("/", 1)[-1].lower())
 
 
-def _own(manifest):
-    """The paths of its own zone that the acceptance command is told to run: no task's name, no option's value."""
+def _after_interpreter(words):
+    """_arguments of a command that starts with an interpreter: `words` are those after it."""
+    for n, word in enumerate(words):
+        if word == "-m":
+            return (words[n + 2:], True) if "".join(words[n + 1:n + 2]) in PATH_RUNNERS else None
+        if word.lower() == "-file":
+            return words[n + 2:], False
+        if not word.startswith("-"):
+            if _program(word) in PATH_RUNNERS:
+                return words[n + 1:], True
+            return (words[n + 1:], False) if SCRIPT_RE.search(word) else None
+    return None
+
+
+def _arguments(manifest):
+    """(the words that the acceptance command gives its runner, whether a bare word is a path for it), or None when it
+    is not known what it runs."""
     words = command_log._argv(at_entity(manifest)["command"] or "") or []
-    programs = [_program(w) for w in words]
-    bare = any(p in PATH_RUNNERS for p in programs)
-    if not bare and (not words or not DIRECT_RE.fullmatch(programs[0]) or words[1:2] == ["-m"]):
-        return []
-    return [_path(w) for before, w in zip(words, words[1:])
-            if not w.startswith("-") and (bare or "/" in w or "\\" in w)
-            and (not before.startswith("-") or "=" in before or before in PLAIN_OPTIONS)
-            and any(_inside(_path(w), z) for z in at_entity(manifest)["files"])]
+    programs = tuple(_program(w) for w in words)
+    start = next((len(w) for w in WRAPPERS if programs[:len(w)] == w), 0)
+    words, programs = words[start:], programs[start:]
+    if not words:
+        return None
+    if INTERPRETER_RE.fullmatch(programs[0]):
+        found = _after_interpreter(words[1:])
+    elif programs[0] in PATH_RUNNERS:
+        found = words[1:], True
+    else:
+        found = (words[2:], False) if programs[0] in ("go", "dotnet") and words[1:2] == ["test"] else None
+    if found and found[1] and found[0][:1] and found[0][0] in SUBCOMMANDS:
+        found = found[0][1:], True
+    return found
+
+
+def _is_path(before, word, bare):
+    """Whether a word is a path to run: not an option, nor the value of one."""
+    return not word.startswith("-") and (bare or "/" in word or "\\" in word) \
+        and (not before.startswith("-") or "=" in before or before in PLAIN_OPTIONS)
+
+
+def _folder_rx(manifest):
+    """QA's folder in a text: its name as a whole word, or in a path in any case. Of a file, its module too."""
+    names = [_folder(z).rsplit("/", 1)[-1] for z in qa_entity(manifest)["files"]]
+    names = "|".join(re.escape(n) for n in {*names, *(n.rsplit(".", 1)[0] for n in names if n.rsplit(".", 1)[0])})
+    return re.compile(rf"(?<![\w-])(?:(?:{names})(?![\w-])|(?i:{names})[/\\])")
+
+
+def _wide(manifest, before, word):
+    """Whether a word of the command, an option's value too, may take files of QA's zone."""
+    path, qa, at = _path(word), qa_entity(manifest)["files"], at_entity(manifest)["files"]
+    if GLOB_RE.search(word):  # unittest's -p is a file's name inside the folder
+        return before not in ("-p", "--pattern") and not any(owns(_folder(z) + "/", GLOB_RE.split(word)[0]) for z in at)
+    return path in EVERYTHING or path.startswith("../") or bool(_folder_rx(manifest).search(word)) \
+        or any(_inside(path, z) or _inside(_folder(z), path) for z in qa)
 
 
 def names_its_zone(manifest):
     """Whether the acceptance command is told to run paths of its own zone, and nothing that holds QA's."""
     at, qa = at_entity(manifest)["files"], qa_entity(manifest)["files"]
-    if any(_inside(_folder(a), b) or _inside(_folder(b), a) for a in at for b in qa):
+    found = _arguments(manifest)
+    if found is None or any(_inside(_folder(a), b) or _inside(_folder(b), a) for a in at for b in qa):
         return False
-    paths = [_path(w) for w in (command_log._argv(at_entity(manifest)["command"] or "") or [])[1:]]
-    wide = any(p in EVERYTHING or p.startswith("../") or any(_inside(p, z) or _inside(_folder(z), p) for z in qa)
-               for p in paths)
-    return bool(_own(manifest)) and not wide
+    words, bare = found
+    pairs = list(zip(["", *words], words))
+    own = any(_is_path(*pair, bare) and any(_inside(_path(pair[1]), z) for z in at) for pair in pairs)
+    return own and not any(_wide(manifest, *pair) for pair in pairs)
 
 
 def _finds(rx, path):
@@ -86,11 +133,11 @@ def why_repeated(manifest, changed, files):
     at, qa = at_entity(manifest)["files"], qa_entity(manifest)["files"]
     if not names_its_zone(manifest):
         return "its command does not name a path of its own zone, or may take QA's too"
-    pattern = next((p for p in sorted(changed) if any(word.lower() in p.lower() for word in _own(manifest))), None)
+    words = [_path(w).lower() for w in _arguments(manifest)[0] if not w.startswith("-")]  # each may be a pattern
+    pattern = next((p for p in sorted(changed) if any(w in p.lower() for w in words)), None)
     if pattern:
         return f"its command may take {pattern}"
-    names = "|".join(re.escape(_folder(z).rsplit("/", 1)[-1]) for z in qa)
-    used = re.compile(rf"(?<![\w-])(?:(?:{names})(?![\w-])|(?i:{names})[/\\])")
+    used = _folder_rx(manifest)
     user = next((p for p in sorted(files) if not any(owns(z, p) for z in qa) and not SILENT_RE.search(p)
                  and not (p.lower().endswith(DOCUMENT_EXTS) and not any(owns(z, p) for z in at))
                  and _finds(used, p)), None)
@@ -123,10 +170,19 @@ def _names(manifest, documents, files):
                                                            or any(owns(z, p) for z in zones)) and _finds(rx, p)]
 
 
+def _named_by_command(manifest, key, documents):
+    """Whether the command itself names one of the documents, a folder that holds one, or their kind."""
+    text = " ".join(command_log._argv(reuse._commands(manifest).get(key) or "") or []).replace("\\", "/").lower()
+    return any(ext in text for ext in DOCUMENT_EXTS) \
+        or any(folder and re.search(rf"(?<![\w-]){re.escape(folder)}(?![\w-])", text)
+               for folder in (p.lower().rpartition("/")[0] for p in documents))
+
+
 def spared(manifest, key, changed, files):
     """(the changed files of QA's zone, the changed documents) that the command of that key does not read."""
     documents = {p for p in changed if _is_document(manifest, p)}
-    documents = set() if _names(manifest, documents, files) else documents
+    if documents and (_named_by_command(manifest, key, documents) or _names(manifest, documents, files)):
+        documents = set()
     qa = of_qa(manifest, changed) if key == "acceptance" else set()
     return set() if qa and why_repeated(manifest, qa, files) else qa, documents
 
@@ -190,7 +246,10 @@ def documents_errors(manifest):
         return [SHAPE]
     errors = [f"documents: '{p}' must be a relative path, with forward slashes and no '..'."
               for v in lists for p in v if _bad_path(p)]
-    zones = at_entity(manifest)["files"] + qa_entity(manifest)["files"]
+    zones = [at_entity(manifest)["files"], qa_entity(manifest)["files"]]
+    if not all(isinstance(z, list) and all(isinstance(p, str) for p in z) for z in zones):
+        return errors  # said elsewhere
+    zones = zones[0] + zones[1]
     for path in lists[0]:
         if not path.endswith("/") and not path.lower().endswith(DOCUMENT_EXTS):
             errors.append(f"documents: '{path}' is no document ({', '.join(DOCUMENT_EXTS)}) nor a folder ending in /.")

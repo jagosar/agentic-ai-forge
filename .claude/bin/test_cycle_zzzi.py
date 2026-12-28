@@ -16,7 +16,7 @@ import installer  # noqa: E402
 import kept_green  # noqa: E402
 import upgrade_notes  # noqa: E402
 from test_agentic import PY  # noqa: E402
-from test_cycle_zzzg import PLAN as BEFORE, RUNNER, ReuseCase  # noqa: E402
+from test_cycle_zzzg import PLAN as BEFORE, RUNNER, TESTS, ReuseCase  # noqa: E402
 
 ROOT = BIN.parents[1]
 FLOW_REPO_ONLY = unittest.skipUnless(core.is_flow_repo(ROOT), "the flow's own repo")
@@ -133,14 +133,21 @@ class KeptTests(KeptCase):
     def test_ac_014_a_command_that_does_not_name_its_zone(self):
         zones = {"acceptance/": "qa/", "tests/acceptance/": "tests/qa/"}
         yes = ("python3 -m pytest acceptance -q", "python3 -m pytest -q acceptance", "go test -v ./acceptance/...",
-               "python3 -m unittest discover -s acceptance", "npx jest acceptance --ci", "python3 run.py acceptance/",
-               "pytest acceptance/test_a.py::test_x", "dotnet test acceptance/All.csproj",
+               "python3 -m unittest discover -s acceptance -p test_*.py", "npx mocha acceptance/**/*.spec.js",
+               "uv run pytest acceptance", "npx playwright test acceptance", "node node_modules/.bin/jest acceptance",
+               "py -3 -m pytest acceptance", "vendor/bin/phpunit acceptance", "npx jest acceptance --ci",
+               "python3 run.py acceptance/",               "pytest acceptance/test_a.py::test_x",
+               "dotnet test acceptance/All.csproj",
                "pwsh -File r.ps1 -Path acceptance/")
         no = ("python3 -m pytest", "python3 -m pytest .", "go test ./...", "python3 -m pytest acceptance qa",
               "python3 -m pytest -m acceptance", "python3 -m pytest -k acceptance", "make acceptance",
               "npm run acceptance", "npm test -- acceptance/", "npx vitest run --config acceptance/vitest.config.ts",
               "python3 -m pytest --ignore=acceptance/old", "npx jest -c qa/jest.js acceptance",
               "hatch run test acceptance/", "python3 -m tox -- acceptance/", "./run acceptance/",
+              "py -3 -m tox -- acceptance/", "python3 -u -m nox -- acceptance/", "node --run test -- acceptance/",
+              "cargo xtask acceptance/", "docker compose run acceptance pytest", "npm run jest -- acceptance",
+              "make pytest acceptance", "python3 -m pytest acceptance -p qa.fixtures",
+              "python3 -m unittest acceptance/test_a.py qa.test_b", "npx mocha acceptance */*.spec.js",
               "python3 -m pytest acceptance ../more", "")
         for at, qa in zones.items():
             for command in yes + no:
@@ -162,6 +169,18 @@ class KeptTests(KeptCase):
         self.start()
         self.repo.write("qa/more.json", "x")
         self.assertEqual(self.suite()[1], ["tests"])
+
+    def test_ac_014_a_word_of_the_command_that_the_file_matches(self):
+        plan = {"acceptance": {"files": ["acceptance/"], "command": "npx jest acceptance smoke"}}
+        self.assertEqual(kept_green.why_repeated(plan, {"qa/smoke/a.test.ts"}, []),
+                         "its command may take qa/smoke/a.test.ts")
+
+    def test_ac_014_a_zone_that_is_a_file(self):
+        self.repo.write("acceptance/test_a.py", "from tests.qa_checks import x")
+        plan = {**self.plan, "qa": {"files": ["tests/qa_checks.py"]}}
+        with mock.patch.object(kept_green, "ROOT", self.repo.dir):
+            why = kept_green.why_repeated(plan, {"tests/qa_checks.py"}, ["acceptance/test_a.py"])
+        self.assertIn("acceptance/test_a.py names", why)
 
     def test_ac_014_a_file_that_has_just_gone(self):
         with mock.patch.object(kept_green, "ROOT", self.repo.dir):
@@ -286,6 +305,13 @@ class DocumentTests(KeptCase):
                 self.assertEqual(self.outcome(), (0, ["lint", *WHOLE]))
                 self.repo.write(path, before)
 
+    def test_ac_015_a_command_that_reads_it(self):
+        for more in ("docs/guide.md", "docs", "./docs/", "--doctest-glob=*.md"):
+            with self.subTest(more):
+                plan = {**self.plan, "verify": {"tests": f"{TESTS} {more}"}}
+                self.assertEqual(kept_green.spared(plan, "tests", {"docs/guide.md"}, []), (set(), set()))
+        self.assertEqual(kept_green.spared(self.plan, "tests", {"docs/guide.md"}, []), (set(), {"docs/guide.md"}))
+
     def test_ac_015_what_is_no_declared_document(self):
         for path in ("manual/data.json", "docs/other.md", "src/a.py"):
             with self.subTest(path):
@@ -321,6 +347,12 @@ class ManifestTests(KeptCase):
                 self.assertEqual(r.returncode, 1, r.stdout)
                 self.assertRegex(r.stderr, r"(?m)^\s+documents: ")
 
+    def test_ac_016_a_zone_of_another_shape(self):
+        r = self.validate({"files": ["docs/guide.md"], "read_by": []},
+                          {**PLAN, "acceptance": {**PLAN["acceptance"], "files": "acceptance/"}})
+        self.assertEqual(r.returncode, 1)
+        self.assertNotIn("Traceback", r.stderr)
+
     def test_ac_016_a_reader_needs_a_command(self):
         for path, plan in (("tests/test_old.py", without(PLAN, "scoped_tests")),
                            ("acceptance/test_a.py", acceptance(f"{ACCEPTANCE} acceptance/")),
@@ -329,6 +361,9 @@ class ManifestTests(KeptCase):
                 r = self.validate({"files": ["docs/guide.md"], "read_by": [path]}, plan)
                 self.assertIn(path, r.stderr)
                 self.assertEqual(self.validate({"files": ["docs/guide.md"], "read_by": [path]}).returncode, 0)
+
+    def test_ac_016_the_module_is_installed(self):
+        self.assertIn("kept_green", installer.INSTALL_BIN.split())
 
     def test_ac_016_a_test_that_names_one(self):
         self.repo.write("docs/guide.md", "x")
@@ -346,7 +381,6 @@ class ReleaseTests(unittest.TestCase):
         notes = upgrade_notes.NOTES["2.50.0"]
         for issue in ("#387", "#384"):
             self.assertTrue(any(n.startswith("feat: ") and issue in n for n in notes), issue)
-        self.assertIn("kept_green", installer.INSTALL_BIN.split())
         for path, text in ((".claude/commands/architect.md", "**`documents`"), ("docs/how-it-works.md", "`documents`"),
                            (".claude/commands/implement.md", "`kept`"),
                            (".claude/agents/qa.md", "do not repeat the acceptance")):

@@ -22,6 +22,7 @@ Now the whole green of a command stands when every file that changed since is on
 - The `tests` command after a QA test: it runs QA's files through `scoped_tests`, or whole, as today.
 - A green of an earlier run: only those of this run count.
 - A finding on layout that waits for the next fix cycle (#388), and the reuse by package (#383).
+- A scoped verification, after a failed one: its command is not the whole one, so it runs as today.
 - The engines: neither changes. All goes through `run_logged`.
 
 ## 3. Stack
@@ -79,6 +80,7 @@ def names_its_zone(manifest):
     """Whether the acceptance command names files of its own zone and nothing that holds QA's."""
 def why_repeated(manifest, changed, files):
     """Why the acceptance command may read those files of QA's zone, or None."""
+def of_qa(manifest, changed):  # the changed files of QA's zone
 def spared(manifest, key, changed, files):
     """(the changed files of QA's zone, the changed documents) that the command of that key does not read."""
 def held(manifest, key, argv, by, timeout):
@@ -88,22 +90,22 @@ def documents_warnings(manifest):  # the same
 ```
 
 **`names_its_zone`**: the command is told to run a path of the acceptance zone, and nothing that holds QA's. In doubt, False.
-- The program is one that is known to run the paths it gets: a runner among the words (`PATH_RUNNERS`: pytest, unittest, jest, vitest, mocha, ava, playwright, phpunit, rspec), or an interpreter or toolchain that starts the command (`DIRECT_RE`: go, dotnet, cargo, node, ruby, php, bash, sh, pwsh, powershell, python), but not `python -m` of something else. Any other, `make` or `npm run` for one, may be a task whose real command is written elsewhere: False.
+- The command has one of the only forms whose paths are read as such (`_arguments`): a runner (`PATH_RUNNERS`: pytest, unittest, jest, vitest, mocha, ava, playwright, phpunit, rspec) by itself, after a wrapper (`WRAPPERS`: npx, uvx, uv run, poetry run, bundle exec, pnpm exec) or after an interpreter's `-m`; `go test` and `dotnet test`; and a script given to its interpreter. Any other, `make`, `npm run`, `docker compose run` or `python -m tox` for some, may be a task whose real command is written elsewhere: False. Only the words after the runner or the script count.
 - A path is a word that is no option, nor the value of one, but for the few of `PLAIN_OPTIONS`, which take no value or take the folder. So `-m acceptance`, `-k acceptance` and `--config acceptance/x.ts` are none.
 - It needs its slash (`./acceptance/...`, `acceptance/`), but for the runners, which take a bare folder.
-- No word, an option's value too, is the whole repository (`.`, `...`, `*`, `../`), QA's zone, inside it, or a folder that holds it. The two zones do not overlap.
+- No word, an option's value too, is the whole repository (`.`, `...`, `*`, `../`), QA's zone, inside it, a folder that holds it, or has the name of its folder; nor a glob that does not start inside the acceptance zone, but for unittest's `-p`. The two zones do not overlap.
 - Words are read without `./`, a `::` part, and a final `/`, `/...` or `/**`.
 
 **`why_repeated`** gives why the acceptance may read some files of QA's zone, or None:
 - not `names_its_zone`;
-- a path of its command is part of one of those files' paths, in any case: a runner may take it as a pattern;
-- a file outside QA's zone has the name of its folder (the last segment of the zone) as a whole word, or in a path in any case. It looks in every file but Markdown and its like, `.claude/`, and those that say nothing of what a command loads (`SILENT_RE`: CI workflows, ignore files, `.gitattributes`, `CODEOWNERS`). A list of the ways to use a folder, or of the files that configure a runner, always lacked one. A comment that says `qa` repeats the acceptance too. A file that cannot be read counts as one that has it.
+- a word of its command that is no option is part of one of those files' paths, in any case: a runner may take it as a pattern;
+- a file outside QA's zone has the name of its folder (the last segment of the zone; of a zone that is a file, its name without the extension too) as a whole word, or in a path in any case. It looks in every file but Markdown and its like outside the acceptance zone, `.claude/`, and those that say nothing of what a command loads (`SILENT_RE`: CI workflows, ignore files, `.gitattributes`, `CODEOWNERS`). A list of the ways to use a folder, or of the files that configure a runner, always lacked one. A comment that says `qa` repeats the acceptance too. A file that cannot be read counts as one that has it.
 
-`suite` prints that reason (`The acceptance runs again for files of QA's zone: ...`) when only files of that zone changed, so a project can see why nothing was spared.
+`suite` (`reuse.note_repeat`) prints that reason (`The acceptance runs again for files of QA's zone: ...`) when only files of that zone changed, so a project can see why nothing was spared.
 
 **`spared`**, for the tests or the acceptance command:
 - the files of QA's zone, for `acceptance` only, when `why_repeated` gives none;
-- a declared document, new, changed or deleted, when no file of code (`CODE_EXTS`), of a tests folder or of a test zone, but those of `read_by`, has its name in its text. Markdown and `.claude/` do not count. The case does not matter, and a file that cannot be read counts as one that has it.
+- a declared document, new, changed or deleted, when no file of code (`CODE_EXTS`), of a tests folder or of a test zone, but those of `read_by`, has its name in its text, and the command itself names neither it, nor the folder that holds it, nor its kind (`*.md`). Markdown and `.claude/` do not count. The case does not matter, and a file that cannot be read counts as one that has it.
 
 **`held`** gives a result when `argv` is the whole command of that key, it has a `.green` with the same build output, whose result is still in the cache, something changed since, and every changed file is spared. When a document is among them, the files of `read_by` of that key run first, one by one: `acceptance` those of the acceptance zone, through `acceptance.files_command`, and `tests` the others, through `scoped_tests`. Each must end with 0 and show that a test ran; one whose command is the whole one is not run twice: None. They have the time that 1.1 times the green's seconds leaves of `timeout`, so the whole command still fits after them. If one does not pass, or is missing, or there is no time, None: the whole command runs, with what `run_logged`, which measures it, has left of `timeout`, and its answer is the one that counts.
 The result is the stored one, with `cached` true, 0 seconds, `kept` (the seconds of the green) and a `tail` that says `reused: a whole green of this run; since then only N file(s) that it does not read changed`.
@@ -113,7 +115,7 @@ It is not stored, nor kept as a new `.green`: the next change is compared with t
 
 **`partial_plan`** leaves out, for the acceptance command, what `spared` gives of QA's zone. A document is a change like any other there: `suite` then runs both commands through `run_logged`, which knows about it. **`whole_owed`** does not owe a command whose changed files since its green are all of QA's zone and spared, over the same build output. A document that changed since is owed: QA writes none. So after a partial `suite` over a QA test, the whole verification that the run owes runs the tests, and the acceptance stands.
 
-**`documents`.** Errors: a shape other than the one of section 5; a path that is not relative; a file with another extension; a file inside the acceptance or QA's zone, or a folder that overlaps one; a test of `read_by` with no command to run it (`acceptance.files_command` for one of the acceptance zone, `verify.tests` and `scoped_tests` for the others). Warning: a file of code or of a test zone that names a declared document and is not in `read_by`: it voids the green each time.
+**`documents`.** Errors: a shape other than the one of section 5; a path that is not relative or has a backslash; a folder in `read_by`; a file with another extension; a file inside the acceptance or QA's zone, or a folder that overlaps one; a test of `read_by` with no command to run it (`acceptance.files_command` for one of the acceptance zone, `verify.tests` and `scoped_tests` for the others). Warning: a file of code or of a test zone that names a declared document and is not in `read_by`: it voids the green each time.
 
 `AGENTIC_NO_CACHE=1` turns all of it off.
 
@@ -149,6 +151,7 @@ The repository's own. When in doubt, the whole command runs.
 
 - AC-016 · `validate` checks `documents`
   - Action: `validate` with each error of section 6, with a test that names a document and is not listed, and with a right one.
+  - And: `INSTALL_BIN`, whose names have no extension, has `kept_green`.
   - Expected: exit 1 and a line that starts with `documents:` for each error; `warning: documents:` with the test's path; neither.
   - Must not: refuse a right plan, or fail for the warning alone.
   - Check: `.claude/bin/test_cycle_zzzi.py`
@@ -156,9 +159,9 @@ The repository's own. When in doubt, the whole command runs.
 
 - AC-017 · Release
   - Action: read the repository's files; `agentic.py version-check`.
-  - Expected: `NOTES["2.50.0"]` has a `feat:` note for `#387` and one for `#384`; `INSTALL_BIN`, whose names have no extension, has `kept_green`; `architect.md` and the guide name `documents`, `implement.md` names `kept`, and `qa.md` says that the acceptance is not repeated for QA's own files.
+  - Expected: `NOTES["2.50.0"]` has a `feat:` note for `#387` and one for `#384`; `architect.md` and the guide name `documents`, `implement.md` names `kept`, and `qa.md` says that the acceptance is not repeated for QA's own files.
   - Must not: lose the note of 2.16.0; leave `plugin.json` at another version.
-  - Check: `.claude/bin/test_cycle_zzzi.py`, marked `FLOW_REPO_ONLY`; `version-check`.
+  - Check: `.claude/bin/test_cycle_zzzi.py`, marked `FLOW_REPO_ONLY`; `test_cycle_zzp.py` for the old note; `version-check`.
   - WP: WP-02
 
 ### Work packages
@@ -193,7 +196,7 @@ The repository's own. When in doubt, the whole command runs.
   "pins": {"literals": [], "untouched": [
     {"file": "acceptance/test_docs.py", "reason": "it only checks that the README links to how-it-works.md"},
     {"file": "bench/acceptance/test_acceptance_bench.py", "reason": "it reads the version from plugin.json, whatever it is"},
-    {"file": "bench/test_bench.py", "reason": "it reads the version from plugin.json, whatever it is"}]},
+    {"file": "bench/test_bench.py", "reason": "it writes its own plugin.json"}]},
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
      "files": [".claude/bin/kept_green.py", ".claude/bin/command_log.py", ".claude/bin/reuse.py", ".claude/bin/manifest_check.py",
@@ -221,6 +224,7 @@ The acceptance file first, red: a temporary repository whose commands write down
 | Documents declared, with the tests that read them | Searching who names them | The user's choice: a test that goes through a folder names no document. The search is kept as a second guard. |
 | Only the tests and the acceptance | Every phase | Lint reads documents, and the others were not reported as costly. |
 | A path, never a bare word, but for known runners | Any word equal to the zone | `pytest -m acceptance` and `make acceptance` may run the whole repository. A project may add the slash. |
+| Only known forms of a command, and any mention of QA's folder | Lists of the tasks and of the configuration to leave out | Three reviews found another one missing each time. What is not recognised costs a run, not a false green. |
 | No `.txt` | Any text | `requirements.txt` and `CMakeLists.txt` are no documents. |
 | One plan, `feat:`, 2.50.0 | One for each issue | Both are the same question. A new field: MINOR, by design 0096. |
 | WP-02 after WP-01 | One wave | Its test file imports the new module, and the budget is measured with both in place. |
@@ -233,7 +237,8 @@ The acceptance file first, red: a temporary repository whose commands write down
 - A test that reads the documents by a folder, and is not declared, is not run. That is what `read_by` is for.
 - What QA wrote in the two runs is not known: the first cause is reproduced, not observed. `timings.kept` will tell.
 - A project whose acceptance command is a task or a script with no path, or where some file says `qa`, gains nothing for #387. `suite` says why.
-- After a partial `suite`, a fix of a document alone and another `suite`, the close may owe a verification that has nothing left to run.
+- After a partial `suite`, a fix of a document alone and another `suite`, the close may owe a verification that has nothing left to run, and again at each such close: it costs a gatekeeper call.
+- A document that a configuration file reads (`package.json`, `pyproject.toml`) is not found by the search, which would void every README: the plan must not declare it.
 - Rollback: revert the commit.
 
 ## Annex A · Conflict scan

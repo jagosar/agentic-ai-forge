@@ -6,8 +6,8 @@ NOTES = {
     **OLD,
     "2.50.0": [
         "feat: QA's own files no longer repeat the acceptance: its whole green stands when the command is told to run "
-        "paths of its own zone, as `python3 -m pytest acceptance`, and no other file names QA's folder. A task (`npm run "
-        "acceptance`) or a script with no path still repeats it, and `suite` says why (#387).",
+        "paths of its own zone, as `python3 -m pytest acceptance`, and no other file names QA's folder. A task (`npm "
+        "run acceptance`) or a script with no path still repeats it, and `suite` says why (#387).",
         "feat: a manifest may declare `documents`, with the tests that read them (`read_by`). A fix that changes only "
         "those documents runs these tests and lint, not the whole tests and acceptance. `timings.kept` counts what "
         "both spared (#384).",
