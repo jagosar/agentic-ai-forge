@@ -4,6 +4,14 @@ from upgrade_notes_old import OLD
 
 NOTES = {
     **OLD,
+    "2.50.0": [
+        "feat: QA's own files no longer repeat the acceptance: its whole green stands when the command is told to run "
+        "paths of its own zone, as `python3 -m pytest acceptance`, and no other file names QA's folder. A task (`npm "
+        "run acceptance`) or a script with no path still repeats it, and `suite` says why (#387).",
+        "feat: a manifest may declare `documents`, with the tests that read them (`read_by`). A fix that changes only "
+        "those documents runs these tests and lint, not the whole tests and acceptance. `timings.kept` counts what "
+        "both spared (#384).",
+    ],
     "2.49.0": [
         "feat: a package of a wave that cannot finish without a change in a file of a finished package says so with "
         "`blocker.in: \"package\"`. The owner makes the change in a fix, once per wave, and the package resumes, where "
@@ -634,19 +642,6 @@ NOTES = {
         "doctor --fix, its Git Bash path, so it is never committed by accident.",
         "In a project installed from a clone (no .claude-plugin/plugin.json), the flow reads its version from the "
         "install record: doctor no longer reports \"the installed flow is dev\".",
-    ],
-    "2.16.0": [
-        "When hooks-check fails inside a session, its JSON carries a diagnosis and it prints one hint per line: on "
-        "Windows whether Claude Code can find Git Bash, the settings files that declare the hook (and any "
-        "disableAllHooks), the hook command, the roots, the heartbeat under the main checkout of a git worktree, and "
-        "what python3 resolves to. A passing or static check is unchanged.",
-        "On Windows with Git installed outside Program Files, Claude Code may not find Git Bash and runs hooks in "
-        "PowerShell, where the hook command breaks. agentic.py doctor reports it, and doctor --fix writes "
-        "CLAUDE_CODE_GIT_BASH_PATH to .claude/settings.local.json (per machine, never committed); restart Claude Code.",
-        "The fallback runs `<cli> auth status --json` once, before any agent or state: a CLI that is missing or "
-        "reports no login stops with exit 1, listing the inherited CLAUDE_*/ANTHROPIC_* names (no values); an "
-        "unreadable status warns and goes on. The agents' environment drops CLAUDE_CODE_SIMPLE, which stops the "
-        "saved login from being read; nothing else is removed. AGENTIC_CLAUDE names the CLI to use.",
     ],
     "2.2.0": [
         "The reviewer reads beyond the diff: a deterministic `callers` step lists, for every public symbol defined "

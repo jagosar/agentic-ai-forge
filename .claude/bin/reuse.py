@@ -77,6 +77,11 @@ def _digest():
         return None
 
 
+def changed_since(before, files):
+    """The paths that are new, gone or different between two digests."""
+    return {p for p in {*files, *before} if files.get(p) != before.get(p)}
+
+
 def note_green(manifest, key, argv, by, tree, result):
     """Keeps a green that ran on `tree`: the whole ones of this run, and a verification's or a baseline's for the next
     runs. A file that cannot be written or a git that fails costs nothing."""
@@ -86,8 +91,8 @@ def note_green(manifest, key, argv, by, tree, result):
         return
     try:
         if whole:
-            kept = {"files": files, "outputs": result.get("outputs"), "seconds": result["seconds"],
-                    "counted": bool(result.get("ran"))}
+            kept = {"files": files, "entry": command_log._entry(key, argv, tree).name,
+                    "outputs": result.get("outputs"), "seconds": result["seconds"], "counted": bool(result.get("ran"))}
             _green(key, argv).write_text(json.dumps(kept), encoding="utf-8")
         if verified:
             path = _pass(key, argv, files)
@@ -167,6 +172,7 @@ def _forms(manifest):
 def partial_plan(manifest):
     """{key: the test files to run through that command's {files} form}, for every command of `suite`; None when the
     whole commands must run."""
+    from kept_green import spared
     files, forms = _digest(), _forms(manifest)
     commands, outputs, changed = _commands(manifest), command_log._outputs_now(manifest), set()
     for key, cmd in commands.items():
@@ -175,7 +181,8 @@ def partial_plan(manifest):
         if files is None or not isinstance(before, dict) or kept.get("outputs") != outputs \
                 or not kept.get("counted"):
             return None
-        changed |= {p for p in {*files, *before} if files.get(p) != before.get(p)}
+        since = changed_since(before, files)
+        changed |= since - spared(manifest, key, since, files)[0]
     plan = {key: [] for key in commands}
     for path in sorted(changed):
         runner = _runner(manifest, path, forms)
@@ -216,18 +223,36 @@ def _took(commands):
     return sum(_read(_green(key, command_log._argv(cmd))).get("seconds") or 0 for key, cmd in commands.items())
 
 
+def _stands(manifest, key, cmd):
+    """Whether the whole green of that command still counts for the files as they are, but for documents."""
+    from kept_green import spared
+    green, files = _read(_green(key, command_log._argv(cmd))), _digest()
+    if files is None or not isinstance(green.get("files"), dict) \
+            or green.get("outputs") != command_log._outputs_now(manifest):
+        return False
+    since = changed_since(green["files"], files)
+    return not since - spared(manifest, key, since, files)[0]
+
+
 def whole_owed(manifest):
     """Whether a partial suite of this run stands for a whole one that no command has run on these files since: the run
     may not end OK by it. Says so, for the engines."""
     if not (command_log.CACHE_DIR / PARTIAL_MARK).exists():
         return False
-    files = _digest()
-    now = (files, command_log._outputs_now(manifest))
-    greens = [_read(_green(key, command_log._argv(cmd))) for key, cmd in _commands(manifest).items()]
-    if files is not None and all((green.get("files"), green.get("outputs")) == now for green in greens):
+    if all(_stands(manifest, key, cmd) for key, cmd in _commands(manifest).items()):
         return False
     print(f"{SUITE_OWED}: QA ran only the test files that changed; the whole suite runs before the run ends")
     return True
+
+
+def note_repeat(manifest, key, cmd):
+    """Says why the acceptance is not spared, when only files of QA's zone changed since its green (issue 387)."""
+    from kept_green import of_qa, why_repeated
+    before, files = _read(_green(key, command_log._argv(cmd))).get("files"), _digest()
+    since = changed_since(before, files) if key == "acceptance" and files and isinstance(before, dict) else set()
+    why = why_repeated(manifest, since, files) if since and since == of_qa(manifest, since) else None
+    if why and not command_log.cache_off():
+        print(f"The acceptance runs again for files of QA's zone: {why}.")
 
 
 def agent_suite(manifest):
@@ -241,7 +266,9 @@ def agent_suite(manifest):
     def run(key, cmd):
         return command_log.run_logged(manifest, key, cmd, "agent",
                                       command_log.timeout_for(time.monotonic() - start))
-    plan, took = None if command_log.cache_off() else partial_plan(manifest), _took(commands)
+    plan = None if command_log.cache_off() else partial_plan(manifest)
+    due = {key: cmd for key, cmd in commands.items() if plan and not _stands(manifest, key, cmd)}
+    took = _took(due)
     if plan and _run_partial(manifest, plan, run):
         (command_log.CACHE_DIR / PARTIAL_MARK).touch()
         for key, cmd in commands.items():
@@ -249,7 +276,7 @@ def agent_suite(manifest):
             print(f"$ {cmd}  ->  exit 0 (reused: a whole green of this run; {len(plan[key])} changed test file(s) ran)")
         return 0
     if plan and time.monotonic() - start + took > command_log.budget_s():
-        for key in commands:
+        for key in due:
             forget_green(manifest, key)  # the next call runs them whole
         print("The changed test files alone do not settle it, and the whole suite no longer fits in this call: run "
               "`python3 .claude/bin/agentic.py suite` again, which runs it whole.")
@@ -258,6 +285,7 @@ def agent_suite(manifest):
         print("The changed test files alone do not settle it: the whole suite runs.")
     codes = []
     for key, cmd in commands.items():
+        note_repeat(manifest, key, cmd)
         result = run(key, cmd) if plan else command_log.run_logged(manifest, key, cmd, "agent")
         show_run(cmd, result)
         codes.append(result["code"])
