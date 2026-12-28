@@ -8,11 +8,24 @@ import time
 
 import command_log
 import reuse
-from core import ROOT, TEST_PATH_RE, at_entity, owns, qa_entity, symbol_re
+from core import ROOT, TEST_PATH_RE, at_entity, owns, qa_entity
 from scoping import scope_argv
 
 DOCUMENT_EXTS = (".md", ".markdown", ".rst", ".adoc")  # not .txt: requirements.txt and CMakeLists.txt are none
+CODE_EXTS = tuple(".py .pyi .js .jsx .mjs .cjs .ts .tsx .mts .cts .vue .svelte .go .rs .java .kt .kts .groovy .gradle "
+                  ".cs .fs .vb .rb .php .swift .ps1 .psm1 .psd1 .sh .bash .bat .cmd .c .h .cc .cpp .hpp .m .scala "
+                  ".dart .ex .exs .lua .pl .r .sql .html .feature .robot".split())
+CONFIG_EXTS = (".json", ".toml", ".ini", ".cfg")  # where a runner is told what to load
 EVERYTHING = ("", ".", "..", "...", "*", "**")
+# A task's real command is written elsewhere, so what it takes is not known.
+TASK_RUNNERS = frozenset("npm pnpm yarn bun deno make gmake just task rake gradle gradlew mvn mvnw nox tox poe invoke "
+                         "inv composer ctest".split())
+# Those that take a bare folder as a path. For any other program, a script too, the path needs its slash.
+PATH_RUNNERS = frozenset("pytest py.test unittest jest vitest mocha ava playwright phpunit rspec".split())
+# The options after which a word is still a path to run: these take no value, or take the folder.
+PLAIN_OPTIONS = frozenset("-s --start-directory -q -v -vv -x -race --quiet --silent --verbose --ci --run -Path "
+                          "--".split())
+READERS_ROOM = 1.1  # of the green's seconds, what is left for the whole command when a reader fails; not measured
 SHAPE = 'documents: must be {"files": [documents, or folders ending in /], "read_by": [test files]}, and nothing else.'
 
 
@@ -24,25 +37,37 @@ def _inside(path, zone):
     return path == _folder(zone) or path.startswith(_folder(zone) + "/")
 
 
-def _paths(manifest):
-    """The words of the acceptance command after its program, each as the path it may be."""
-    words = command_log._argv(at_entity(manifest)["command"] or "") or []
-    paths = [w.split("=", 1)[-1].split("::")[0].replace("\\", "/") for w in words[1:]]
-    return [re.sub(r"^(?:\./)+|(?:/(?:\.\.\.|\*\*?)?)+$", "", p) for p in paths]
+def _path(word):
+    """A word of a command as the path it may be."""
+    word = word.split("=", 1)[-1].split("::")[0].replace("\\", "/")
+    return re.sub(r"^(?:\./)+|(?:/(?:\.\.\.|\*\*?)?)+$", "", word)
+
+
+def _program(word):
+    return re.sub(r"\.(?:exe|cmd|bat|js|mjs|phar)$", "", word.replace("\\", "/").rsplit("/", 1)[-1].lower())
 
 
 def _own(manifest):
-    """The words of the acceptance command that are of its own zone."""
-    return [p for p in _paths(manifest) if any(_inside(p, z) for z in at_entity(manifest)["files"])]
+    """The paths of its own zone that the acceptance command is told to run: no task's name, no option's value."""
+    words = command_log._argv(at_entity(manifest)["command"] or "") or []
+    programs = {_program(w) for w in words}
+    if programs & TASK_RUNNERS:
+        return []
+    bare = bool(programs & PATH_RUNNERS)
+    return [_path(w) for before, w in zip(words, words[1:])
+            if not w.startswith("-") and (bare or "/" in w or "\\" in w)
+            and (not before.startswith("-") or "=" in before or before in PLAIN_OPTIONS)
+            and any(_inside(_path(w), z) for z in at_entity(manifest)["files"])]
 
 
 def names_its_zone(manifest):
-    """Whether the acceptance command names files of its own zone and nothing that holds QA's."""
+    """Whether the acceptance command is told to run paths of its own zone, and nothing that holds QA's."""
     at, qa = at_entity(manifest)["files"], qa_entity(manifest)["files"]
     if any(_inside(_folder(a), b) or _inside(_folder(b), a) for a in at for b in qa):
         return False
+    paths = [_path(w) for w in (command_log._argv(at_entity(manifest)["command"] or "") or [])[1:]]
     wide = any(p in EVERYTHING or p.startswith("../") or any(_inside(p, z) or _inside(_folder(z), p) for z in qa)
-               for p in _paths(manifest))
+               for p in paths)
     return bool(_own(manifest)) and not wide
 
 
@@ -51,15 +76,30 @@ def _text(path):
     return (ROOT / path).read_bytes().replace(b"\0", b"").decode("utf-8", errors="replace").replace("\\", "/").lower()
 
 
-def _of_qa(manifest, changed, files):
-    """The changed files of QA's zone, when the acceptance command does not read them; else none."""
+def _uses(path, zones, exts):
+    """Whether a file may use another one: code or configuration with those extensions, or any file of the zones."""
+    return not path.startswith(".claude/") and not path.lower().endswith(DOCUMENT_EXTS) \
+        and (path.lower().endswith(exts) or bool(TEST_PATH_RE.search(path)) or any(owns(z, path) for z in zones))
+
+
+def why_repeated(manifest, changed, files):
+    """Why the acceptance command may read those files of QA's zone, or None when it does not."""
     at, qa = at_entity(manifest)["files"], qa_entity(manifest)["files"]
-    found = {p for p in changed if any(owns(z, p) for z in qa)}
-    if not found or not names_its_zone(manifest) or any(word in p for word in _own(manifest) for p in found):
-        return set()
-    folders = "|".join(re.escape(_folder(z).lower()) for z in qa)
-    named = re.compile(rf"(?<![\w-])(?:{folders})/|[\"'`](?:{folders})[\"'`]")
-    return set() if any(named.search(_text(p)) for p in files if any(owns(z, p) for z in at)) else found
+    if not names_its_zone(manifest):
+        return "its command does not name a path of its own zone, or may take QA's too"
+    pattern = next((p for p in sorted(changed) if any(word.lower() in p.lower() for word in _own(manifest))), None)
+    if pattern:
+        return f"its command may take {pattern}"
+    names = "|".join(re.escape(_folder(z).rsplit("/", 1)[-1].lower()) for z in qa)
+    # A path that goes through the folder, one that ends in it, or a module of it.
+    used = re.compile(rf"(?<![\w-])(?:{names})(?:/|\.\w)|[/.\"'`](?:{names})[\"'`]|\b(?:import|from)\s+(?:{names})\b")
+    user = next((p for p in sorted(files) if not any(owns(z, p) for z in qa)
+                 and _uses(p, at, CODE_EXTS + CONFIG_EXTS) and used.search(_text(p))), None)
+    return f"{user} names QA's folder" if user else None
+
+
+def of_qa(manifest, changed):
+    return {p for p in changed if any(owns(z, p) for z in qa_entity(manifest)["files"])}
 
 
 def _declared(manifest):
@@ -78,16 +118,16 @@ def _names(manifest, documents, files):
         return []
     names = "|".join(re.escape(p.rsplit("/", 1)[-1].lower()) for p in sorted(documents))
     rx, zones = re.compile(rf"(?<![\w-])(?:{names})(?!\w)"), at_entity(manifest)["files"] + qa_entity(manifest)["files"]
-    return [p for p in files if p not in _declared(manifest)[1] and not p.startswith(".claude/")
-            and not p.endswith(DOCUMENT_EXTS)
-            and (symbol_re(p) or TEST_PATH_RE.search(p) or any(owns(z, p) for z in zones)) and rx.search(_text(p))]
+    return [p for p in sorted(files) if p not in _declared(manifest)[1] and _uses(p, zones, CODE_EXTS)
+            and rx.search(_text(p))]
 
 
 def spared(manifest, key, changed, files):
     """(the changed files of QA's zone, the changed documents) that the command of that key does not read."""
     documents = {p for p in changed if _is_document(manifest, p)}
     documents = set() if _names(manifest, documents, files) else documents
-    return _of_qa(manifest, changed, files) if key == "acceptance" else set(), documents
+    qa = of_qa(manifest, changed) if key == "acceptance" else set()
+    return set() if qa and why_repeated(manifest, qa, files) else qa, documents
 
 
 def _forms(manifest, key):
@@ -112,8 +152,8 @@ def _readers_pass(manifest, key, by, timeout, files):
 
 
 def held(manifest, key, argv, by, timeout):
-    """run_logged's result of a whole command, from its last green in this run, when it does not read what changed
-    since; else None. May run the tests of `read_by`."""
+    """run_logged's result of a whole command, with the seconds `kept`, from its last green in this run, when it does
+    not read what changed since; else None. May run the tests of `read_by`, in the time the whole one does not need."""
     if not reuse._is_whole(manifest, key, argv):
         return None
     kept = reuse._read(reuse._green(key, argv))
@@ -124,10 +164,13 @@ def held(manifest, key, argv, by, timeout):
         return None
     changed = reuse.changed_since(before, files)
     qa, documents = spared(manifest, key, changed, files)
-    if not changed or changed - qa - documents or documents and not _readers_pass(manifest, key, by, timeout, files):
+    if not changed or changed - qa - documents:
+        return None
+    took = kept.get("seconds") or 0.0
+    if documents and not _readers_pass(manifest, key, by, timeout - READERS_ROOM * took, files):
         return None
     said = f"reused: a whole green of this run; since then only {len(changed)} file(s) that it does not read changed"
-    return dict(stored, tail=[said], seconds=0.0, cached=True, kept=kept.get("seconds") or 0.0)
+    return dict(stored, tail=[said], seconds=0.0, cached=True, kept=took)
 
 
 def _bad_path(path):
@@ -151,12 +194,14 @@ def documents_errors(manifest):
             errors.append(f"documents: '{path}' is no document ({', '.join(DOCUMENT_EXTS)}) nor a folder ending in /.")
         if any(_inside(_folder(path), z) or _inside(_folder(z), path) for z in zones):
             errors.append(f"documents: '{path}' is in a test zone, whose files the tests may read.")
-    for key, field in (("acceptance", "acceptance.files_command"), ("tests", "scoped_tests")):
+    verify = manifest.get("verify")
+    tests = isinstance(verify, dict) and verify.get("tests")
+    for key, field in (("acceptance", "acceptance.files_command"), ("tests", "verify.tests and scoped_tests")):
         for path, form in _forms(manifest, key):
             if path.endswith("/"):
                 errors.append(f"documents: read_by: '{path}' must be a test file, not a folder.")
-            elif not form:
-                errors.append(f"documents: read_by: '{path}' needs {field}, which runs it by itself.")
+            elif not form or key == "tests" and not tests:
+                errors.append(f"documents: read_by: '{path}' needs {field}, to run by itself.")
     return errors
 
 

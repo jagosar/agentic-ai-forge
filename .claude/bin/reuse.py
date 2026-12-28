@@ -242,6 +242,16 @@ def whole_owed(manifest):
     return True
 
 
+def note_repeat(manifest, key, cmd):
+    """Says why the acceptance is not spared, when only files of QA's zone changed since its green (issue 387)."""
+    from kept_green import of_qa, why_repeated
+    before, files = _read(_green(key, command_log._argv(cmd))).get("files"), _digest()
+    since = changed_since(before, files) if key == "acceptance" and files and isinstance(before, dict) else set()
+    why = why_repeated(manifest, since, files) if since and since == of_qa(manifest, since) else None
+    if why and not command_log.cache_off():
+        print(f"The acceptance runs again for files of QA's zone: {why}.")
+
+
 def agent_suite(manifest):
     """`suite`: the tests phase and the whole acceptance command. On an unchanged tree each replays; when only test
     files changed since their whole green, only those run. 0 only if both pass."""
@@ -270,6 +280,7 @@ def agent_suite(manifest):
         print("The changed test files alone do not settle it: the whole suite runs.")
     codes = []
     for key, cmd in commands.items():
+        note_repeat(manifest, key, cmd)
         result = run(key, cmd) if plan else command_log.run_logged(manifest, key, cmd, "agent")
         show_run(cmd, result)
         codes.append(result["code"])

@@ -12,9 +12,10 @@ BIN = Path(__file__).resolve().parent
 sys.path.insert(0, str(BIN))
 import core  # noqa: E402
 import installer  # noqa: E402
+import kept_green  # noqa: E402
 import upgrade_notes  # noqa: E402
 from test_agentic import PY  # noqa: E402
-from test_cycle_zzzg import ACCEPTANCE, PLAN, WHOLE, ReuseCase  # noqa: E402
+from test_cycle_zzzg import PLAN as BEFORE, RUNNER, ReuseCase  # noqa: E402
 
 ROOT = BIN.parents[1]
 FLOW_REPO_ONLY = unittest.skipUnless(core.is_flow_repo(ROOT), "the flow's own repo")
@@ -25,6 +26,14 @@ DOCUMENTS = {"files": ["docs/guide.md", "manual/"], "read_by": ["acceptance/test
 READERS = ["tests tests/test_manual.py", "acceptance acceptance/test_docs.py"]
 
 
+# The runner of test_cycle_zzzg, told the folder it runs: it takes every file of it, and does not name QA's.
+FOLDER_RUNNER = RUNNER.replace("sys.argv[2:]\n", "[f for f in sys.argv[2:] if pathlib.Path(f).is_file()]\n") \
+    .replace("print(name, *files, file=fh)", "print(name, *sys.argv[2:], file=fh)").replace('"qa"', '"q" + "a"')
+ACCEPTANCE = f"{PY} runner.py acceptance"
+PLAN = {**BEFORE, "acceptance": {**BEFORE["acceptance"], "command": f"{ACCEPTANCE} acceptance/"}}
+WHOLE = ["tests", "acceptance acceptance/"]
+
+
 def without(plan, *keys):
     return {k: v for k, v in plan.items() if k not in keys}
 
@@ -33,7 +42,15 @@ def acceptance(command):
     return {**PLAN, "acceptance": {"files": ["acceptance/"], "command": command}}
 
 
-class KeptTests(ReuseCase):
+class KeptCase(ReuseCase):
+    plan = PLAN
+
+    def setUp(self):
+        super().setUp()
+        self.repo.write("runner.py", FOLDER_RUNNER)
+
+
+class KeptTests(KeptCase):
     def start(self, plan=PLAN):
         self.edit_plan(**plan)
         self.verify()
@@ -85,34 +102,59 @@ class KeptTests(ReuseCase):
                 self.assertEqual(self.suite()[1], WHOLE)
 
     def test_ac_014_a_path_that_may_be_read(self):
-        for path in ("qa/acceptance_more.json", "qa/acceptance/x.json"):
+        for path in ("qa/acceptance_more.json", "qa/AcceptanceFlow.json", "qa/acceptance/x.json"):
             with self.subTest(path):
                 self.start()
                 self.repo.write(path, "the command's word may be a pattern")
-                self.assertEqual(self.suite()[1], WHOLE)
-        for text in ('open("qa/data.json")', "folder = 'qa'", "../qa/data.json"):
-            with self.subTest(text):
-                self.repo.write("acceptance/test_b.py", text)
+                code, calls, out = self.suite()
+                self.assertEqual(calls, WHOLE)
+                self.assertIn(f"The acceptance runs again for files of QA's zone: its command may take {path}", out)
+
+    def test_ac_014_a_file_that_may_use_qa(self):
+        for path, text in (("acceptance/test_b.py", 'open("qa/data.json")'), ("acceptance/test_b.py", "d = 'qa'"),
+                           ("acceptance/test_b.py", "../qa/data.json"), ("acceptance/test_b.py", "require('../qa')"),
+                           ("acceptance/test_b.py", "from qa.helpers import x"), ("conftest.py", "from qa import x"),
+                           ("conftest.py", "pytest_plugins = ['qa.fixtures']"), ("package.json", '["./qa/setup.js"]'),
+                           ("Start.ps1", ". .\\qa\\Start.ps1")):
+            with self.subTest(path=path, text=text):
+                self.repo.write(path, text)
                 self.start()
-                self.repo.write("qa/more.json", text)
-                self.assertEqual(self.suite()[1], WHOLE)
+                self.repo.write("qa/more.json", path + text)
+                code, calls, out = self.suite()
+                self.assertEqual(calls, WHOLE)
+                self.assertIn(f"{path} names QA's folder", out)
+                self.repo.write(path, "nothing")
 
     def test_ac_014_a_command_that_does_not_name_its_zone(self):
-        for more in ("", " .", " ./...", " qa/data.json"):
-            command = f"{PY} runner.py acceptance"
-            zone = "acceptance/" if more else "checks/"
-            with self.subTest(more):
-                self.repo.write("checks/test_c.py", "c")
-                self.repo.write("runner.py", self.lenient())
-                self.start({**PLAN, "acceptance": {"files": [zone], "command": command + more}})
-                self.repo.write("qa/more.json", f"for {more}")
-                self.assertIn("acceptance" + more, self.suite()[1])
+        zones = {"acceptance/": "qa/", "tests/acceptance/": "tests/qa/"}
+        yes = ("python3 -m pytest acceptance -q", "python3 -m pytest -q acceptance", "go test -v ./acceptance/...",
+               "python3 -m unittest discover -s acceptance", "npx jest acceptance --ci", "python3 run.py acceptance/",
+               "pytest acceptance/test_a.py::test_x", "dotnet test acceptance/All.csproj",
+               "pwsh -File r.ps1 -Path acceptance/")
+        no = ("python3 -m pytest", "python3 -m pytest .", "go test ./...", "python3 -m pytest acceptance qa",
+              "python3 -m pytest -m acceptance", "python3 -m pytest -k acceptance", "make acceptance",
+              "npm run acceptance", "npm test -- acceptance/", "npx vitest run --config acceptance/vitest.config.ts",
+              "python3 -m pytest --ignore=acceptance/old", "npx jest -c qa/jest.js acceptance",
+              "python3 -m pytest acceptance ../more", "")
+        for at, qa in zones.items():
+            for command in yes + no:
+                command = command.replace("acceptance", at.rstrip("/")) if at != "acceptance/" else command
+                command = command.replace("qa", qa.rstrip("/")) if at != "acceptance/" else command
+                manifest = {"acceptance": {"files": [at], "command": command}, "qa": {"files": [qa]}}
+                with self.subTest(command):
+                    self.assertEqual(kept_green.names_its_zone(manifest),
+                                     command.replace("tests/", "") in yes)
+        for at, command in (("tests/acceptance/", "pytest tests"), ("tests/", "pytest tests/a"),
+                            ("acceptance/", "python3 run.py acceptance")):
+            manifest = {"acceptance": {"files": [at], "command": command}, "qa": {"files": ["tests/qa/"]}}
+            self.assertFalse(kept_green.names_its_zone(manifest), command)
 
-    def lenient(self):
-        """The runner, which takes any folder as if it had no argument."""
-        text = (self.repo.dir / "runner.py").read_text(encoding="utf-8")
-        return text.replace("sys.argv[2:]\n", "[f for f in sys.argv[2:] if pathlib.Path(f).is_file()]\n") \
-            .replace("print(name, *files, file=fh)", "print(name, *sys.argv[2:], file=fh)")
+    def test_ac_014_a_command_with_no_path_repeats_it(self):
+        self.start({**PLAN, "acceptance": {**PLAN["acceptance"], "command": ACCEPTANCE}})
+        self.repo.write("qa/more.json", "x")
+        code, calls, out = self.suite()
+        self.assertEqual(calls, ["tests", "acceptance"])
+        self.assertIn("does not name a path of its own zone", out)
 
     def test_ac_014_no_green_to_stand_on(self):
         self.start()
@@ -140,10 +182,10 @@ class KeptTests(ReuseCase):
         self.start({**PLAN, "acceptance": {**PLAN["acceptance"], "build": {"outputs": ["dist/"], "sources": ["src/"]}}})
         self.repo.write("qa/more.json", "x")
         self.repo.write("dist/app.js", "another one, longer")
-        self.assertIn("acceptance", self.suite()[1])
+        self.assertIn(WHOLE[1], self.suite()[1])
 
 
-class DocumentTests(ReuseCase):
+class DocumentTests(KeptCase):
     plan = {**PLAN, "verify": {**PLAN["verify"], "lint": f"{PY} lint.py"}, "documents": DOCUMENTS}
 
     def setUp(self):
@@ -175,17 +217,18 @@ class DocumentTests(ReuseCase):
         self.repo.write("docs/guide.md", "changed")
         self.assertEqual(self.suite()[:2], (0, READERS))
 
-    def test_ac_015_a_reader_that_does_not_pass(self):
+    def test_ac_015_a_reader_that_counts_no_test(self):
+        self.repo.write("tests/test_manual.py", "SKIP")
+        self.verify_quietly()
         self.repo.write("docs/guide.md", "changed")
-        self.repo.write("ignored/red", "x")
-        for text in ("RED", "SKIP"):
-            with self.subTest(text):
-                self.repo.write("tests/test_manual.py", text)
-                self.verify_quietly()
-                self.repo.write("docs/guide.md", f"changed for {text}")
-                code, calls = self.outcome()
-                self.assertIn("tests", calls)
-                self.assertNotEqual(code, 0)
+        self.assertEqual(self.outcome(), (0, ["lint", READERS[0], "tests", READERS[1]]))
+
+    def test_ac_015_a_whole_that_would_not_fit_after_the_readers(self):
+        for path in (self.repo.dir / ".claude/state/cache").glob("*.green"):
+            kept = json.loads(path.read_text(encoding="utf-8"))
+            path.write_text(json.dumps({**kept, "seconds": 10 ** 6}), encoding="utf-8")
+        self.repo.write("docs/guide.md", "changed")
+        self.assertEqual(self.outcome(), (0, ["lint", *WHOLE]))
 
     def verify_quietly(self):
         self.repo.run("verify")
@@ -198,7 +241,7 @@ class DocumentTests(ReuseCase):
         self.verify_quietly()
         self.repo.write("docs/guide.md", "RED")
         code, calls = self.outcome()
-        self.assertEqual((code, calls[-2:]), (3, [READERS[1], "acceptance"]))
+        self.assertEqual((code, calls[-2:]), (3, [READERS[1], WHOLE[1]]))
 
     def test_ac_015_a_missing_reader(self):
         (self.repo.dir / "tests/test_manual.py").unlink()
@@ -207,7 +250,8 @@ class DocumentTests(ReuseCase):
         self.assertEqual(self.outcome(), (0, ["lint", "tests", READERS[1]]))
 
     def test_ac_015_a_file_that_names_it_and_is_not_listed(self):
-        for path in ("tests/test_old.py", "src/a.py", "qa/data.json"):
+        for path in ("tests/test_old.py", "src/a.py", "qa/data.json", "src/Guide.Tests.ps1"):
+            self.repo.write(path, (self.repo.dir / path).read_text() if (self.repo.dir / path).exists() else "x")
             with self.subTest(path):
                 before = (self.repo.dir / path).read_text(encoding="utf-8")
                 self.repo.write(path, "open('../docs/Guide.md')")
@@ -232,7 +276,7 @@ class DocumentTests(ReuseCase):
         self.assertEqual(self.outcome(), (0, ["lint", *WHOLE]))
 
 
-class ManifestTests(ReuseCase):
+class ManifestTests(KeptCase):
     def validate(self, documents, plan=PLAN):
         body = json.dumps({**plan, "documents": documents}, indent=2)
         self.repo.write("architecture.md", f"# A\n\n```json wp-manifest\n{body}\n```\n")
@@ -253,7 +297,8 @@ class ManifestTests(ReuseCase):
 
     def test_ac_016_a_reader_needs_a_command(self):
         for path, plan in (("tests/test_old.py", without(PLAN, "scoped_tests")),
-                           ("acceptance/test_a.py", acceptance(ACCEPTANCE))):
+                           ("acceptance/test_a.py", acceptance(f"{ACCEPTANCE} acceptance/")),
+                           ("tests/test_old.py", {**PLAN, "verify": {"lint": f"{PY} lint.py"}})):
             with self.subTest(path):
                 r = self.validate({"files": ["docs/guide.md"], "read_by": [path]}, plan)
                 self.assertIn(path, r.stderr)
