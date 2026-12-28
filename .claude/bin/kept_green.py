@@ -18,7 +18,7 @@ CODE_EXTS = tuple(".py .pyi .js .jsx .mjs .cjs .ts .tsx .mts .cts .vue .svelte .
                   ".dart .ex .exs .lua .pl .r .sql .html .feature .robot .ini .cfg "
                   ".astro .razor .cshtml .erb .hbs .mdx".split())
 # Files that say nothing of what a command loads.
-SILENT_RE = re.compile(r"^(?:\.claude|\.github|\.gitlab)/|(?:^|/)(?:\.gitlab-ci\.yml|\.(?:git|docker)\w*ignore|"
+SILENT_RE = re.compile(r"^\.claude/|^\.git(?:hub|lab)/.*\.ya?ml$|(?:^|/)(?:\.gitlab-ci\.yml|\.(?:git|docker)\w*ignore|"
                        r"\.gitattributes|CODEOWNERS)$")
 # Their hashes may hold any two letters.
 LOCK_RE = re.compile(r"(?:^|/)(?:package-lock\.json|pnpm-lock\.yaml|go\.sum|[^/]+\.lock)$")
@@ -30,11 +30,14 @@ PATH_RUNNERS = frozenset("pytest py.test unittest jest vitest phpunit rspec".spl
 WRAPPERS = (("npx",), ("uvx",), ("uv", "run"), ("poetry", "run"), ("bundle", "exec"), ("pnpm", "exec"))
 INTERPRETER_RE = re.compile(r"node|ruby|php|bash|sh|pwsh|powershell|py|python[\d.]*")
 SCRIPT_RE = re.compile(r"(?i)\.(?:py|[cm]?[jt]s|sh|bash|ps1|rb|php)$")
-SUBCOMMANDS = ("test", "run", "discover")  # of a runner
+SUBCOMMANDS = {"vitest": ("run", "watch"), "unittest": ("discover",)}
 # The options after which a word is still a path to run: these take no value, or take the folder.
 PLAIN_OPTIONS = frozenset("-s --start-directory -q -v -vv -x -race --quiet --silent --verbose --ci --run -Path "
                           "--".split())
-GLOB_RE = re.compile(r"[*?\[{]")
+PATTERN_RE = re.compile(r"[*?\[{|()^$+]")  # of a shell or of a regular expression
+DOCUMENT_KIND_RE = re.compile(r"\*\.(?:md|markdown|rst|adoc)\b")
+SCRIPT_OPTIONS = ("-Path", "-v", "--")  # the same, for a script or `go test`
+SETTINGS_EXTS = (".ini", ".cfg", ".toml")  # where a runner of doctests is told their kind
 READERS_ROOM = 1.1  # of the green's seconds, what is left for the whole command when a reader fails; not measured
 SHAPE = 'documents: must be {"files": [documents, or folders ending in /], "read_by": [test files]}, and nothing else.'
 
@@ -67,7 +70,8 @@ def _after_interpreter(words):
         if not word.startswith("-"):
             if _program(word) in PATH_RUNNERS:
                 return words[n + 1:], True
-            return (words[n + 1:], False) if SCRIPT_RE.search(word) else None
+            package = {"node_modules", "vendor"} & set(_path(word).split("/"))  # a tool that is not in the list
+            return (words[n + 1:], False) if SCRIPT_RE.search(word) and not package else None
     return None
 
 
@@ -86,15 +90,17 @@ def _arguments(manifest):
         found = words[1:], True
     else:
         found = (words[2:], False) if programs[0] == "go" and words[1:2] == ["test"] else None
-    if found and found[1] and found[0][:1] and found[0][0] in SUBCOMMANDS:
-        found = found[0][1:], True
+    if found and found[0]:
+        runner = next((p for p in programs if p in PATH_RUNNERS), None)
+        if found[0][0] in SUBCOMMANDS.get(runner, ()):
+            found = found[0][1:], True
     return found
 
 
 def _is_path(before, word, bare):
     """Whether a word is a path to run: not an option, nor the value of one."""
     return not word.startswith("-") and (bare or "/" in word or "\\" in word) \
-        and (not before.startswith("-") or "=" in before or before in PLAIN_OPTIONS)
+        and (not before.startswith("-") or "=" in before or before in (PLAIN_OPTIONS if bare else SCRIPT_OPTIONS))
 
 
 def _folder_rx(manifest):
@@ -106,7 +112,7 @@ def _folder_rx(manifest):
 def _wide(manifest, before, word):
     """Whether a word of the command, an option's value too, may take files of QA's zone."""
     path, qa = _path(word), qa_entity(manifest)["files"]
-    if GLOB_RE.search(word):  # a runner may read it as a regular expression; unittest's -p is a name in the folder
+    if PATTERN_RE.search(word):  # a runner may read it as a regular expression; unittest's -p is a name in the folder
         return before not in ("-p", "--pattern")
     return path in EVERYTHING or ".." in path.split("/") or bool(_folder_rx(manifest).search(word)) \
         or any(_inside(path, z) or _inside(_folder(z), path) for z in qa)
@@ -148,8 +154,8 @@ def why_repeated(manifest, changed, files):
     at, qa = at_entity(manifest)["files"], qa_entity(manifest)["files"]
     if not names_its_zone(manifest):
         return "its command does not name a path of its own zone, or may take QA's too"
-    words = [_path(w).lower() for w in _arguments(manifest)[0] if not w.startswith("-")]  # each may be a pattern
-    pattern = next((p for p in sorted(changed) if any(w in (ROOT / p).as_posix().lower() for w in words)), None)
+    words = [re.escape(_path(w).lower()).replace(r"\.", ".") for w in _arguments(manifest)[0] if not w.startswith("-")]
+    pattern = next((p for p in sorted(changed) for w in words if re.search(w, (ROOT / p).as_posix().lower())), None)
     if pattern:
         return f"its command may take {pattern}"
     alone = next((p for p in sorted(changed) if p in qa), None)
@@ -160,8 +166,10 @@ def why_repeated(manifest, changed, files):
         return f"jest may give {mock} to every test"
     used, zones = _folder_rx(manifest), "|".join(re.escape(_folder(z)) for z in qa)
     locked = re.compile(rf"(?<![\w+/=-])(?:{zones})(?![\w+=-])")
-    user = next((p for p in sorted(files) if not any(owns(z, p) for z in qa) and not SILENT_RE.search(p)
-                 and not (p.lower().endswith(DOCUMENT_EXTS) and not any(owns(z, p) for z in at))
+    told = {_path(w) for w in command_log._argv(at_entity(manifest)["command"])}
+    user = next((p for p in sorted(files) if not any(owns(z, p) for z in qa)
+                 and (p in told or any(owns(z, p) for z in at)
+                      or not SILENT_RE.search(p) and not p.lower().endswith(DOCUMENT_EXTS))
                  and _finds(locked if LOCK_RE.search(p) else used, p)), None)
     return f"{user} names QA's folder" if user else None
 
@@ -189,7 +197,8 @@ def _names(manifest, documents, files):
     zones = at_entity(manifest)["files"] + qa_entity(manifest)["files"]
     return [p for p in sorted(files) if p not in _declared(manifest)[1] and not p.startswith(".claude/")
             and not p.lower().endswith(DOCUMENT_EXTS) and (p.lower().endswith(CODE_EXTS) or TEST_PATH_RE.search(p)
-                                                           or any(owns(z, p) for z in zones)) and _finds(rx, p)]
+                                                           or any(owns(z, p) for z in zones)) and _finds(rx, p)
+            or p.lower().endswith(SETTINGS_EXTS) and _finds(DOCUMENT_KIND_RE, p)]
 
 
 def _named_by_command(manifest, key, documents):

@@ -148,7 +148,9 @@ class KeptTests(KeptCase):
               "make pytest acceptance", "python3 -m pytest acceptance -p qa.fixtures",
               "python3 -m unittest acceptance/test_a.py qa.test_b", "npx jest acceptance */*.spec.js",
               "npx mocha acceptance", "npx playwright test acceptance", "npx jest acceptance/**/*.spec.js",
-              "qa/bin/pytest acceptance", "pytest acceptance/..", "pytest acceptance /srv/repo",
+              "node node_modules/mocha/bin/mocha.js acceptance/", "npx jest acceptance flows|smoke",
+              "python3 run.py -s acceptance/settings.json", "qa/bin/pytest acceptance", "pytest acceptance/..",
+              "pytest acceptance /srv/repo",
               "python3 qa/run.py acceptance/", "node -r ./qa/setup.js run.js acceptance/",
               "dotnet test acceptance/A.csproj",
               "python3 -m pytest acceptance ../more", "")
@@ -180,6 +182,17 @@ class KeptTests(KeptCase):
         plan = {"acceptance": {"files": ["acceptance/"], "command": "npx jest acceptance smoke"}}
         self.assertEqual(kept_green.why_repeated(plan, {"qa/smoke/a.test.ts"}, []),
                          "its command may take qa/smoke/a.test.ts")
+
+    def test_ac_014_a_subcommand_is_only_of_its_runner(self):
+        plan = {"acceptance": {"files": ["acceptance/"], "command": "npx jest test acceptance"}}
+        self.assertIsNotNone(kept_green.why_repeated(plan, {"qa/login.test.js"}, []))
+
+    def test_ac_014_the_script_of_the_command_is_always_read(self):
+        script = ".github/scripts/run.py"
+        self.repo.write(script, "open('qa/data.json')")
+        plan = {"acceptance": {"files": ["acceptance/"], "command": f"python3 {script} acceptance/"}}
+        with mock.patch.object(kept_green, "ROOT", self.repo.dir):
+            self.assertEqual(kept_green.why_repeated(plan, {"qa/data.json"}, [script]), f"{script} names QA's folder")
 
     def test_ac_014_a_zone_that_is_a_file(self):
         plan = {"acceptance": {"files": ["tests/a/"], "command": "pytest tests/a"},
@@ -335,6 +348,12 @@ class DocumentTests(KeptCase):
                         "documents": {**DOCUMENTS, "files": ["docs/"]}}
                 self.assertEqual(kept_green.spared(plan, "tests", {"docs/api/guide.md"}, []), (set(), set()))
         self.assertEqual(kept_green.spared(self.plan, "tests", {"docs/guide.md"}, []), (set(), {"docs/guide.md"}))
+
+    def test_ac_015_a_runner_told_their_kind(self):
+        self.repo.write("pytest.ini", "addopts = --doctest-glob=*.md")
+        self.verify_quietly()
+        self.repo.write("docs/guide.md", "changed")
+        self.assertEqual(self.outcome(), (0, ["lint", *WHOLE]))
 
     def test_ac_015_what_is_no_declared_document(self):
         for path in ("manual/data.json", "docs/other.md", "src/a.py"):
