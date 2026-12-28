@@ -7,6 +7,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 BIN = Path(__file__).resolve().parent
 sys.path.insert(0, str(BIN))
@@ -115,7 +116,11 @@ class KeptTests(KeptCase):
                            ("acceptance/test_b.py", "../qa/data.json"), ("acceptance/test_b.py", "require('../qa')"),
                            ("acceptance/test_b.py", "from qa.helpers import x"), ("conftest.py", "from qa import x"),
                            ("conftest.py", "pytest_plugins = ['qa.fixtures']"), ("package.json", '["./qa/setup.js"]'),
-                           ("Start.ps1", ". .\\qa\\Start.ps1")):
+                           ("Start.ps1", ". .\\qa\\Start.ps1"),
+                           ("tests/test_old.py", "from tests.qa import x"), ("tests/test_old.py", "from ..qa import x"),
+                           ("pytest.ini", "pythonpath = src qa"), ("run.sh", 'pytest "$1" qa'),
+                           (".mocharc.yml", "require: qa/setup.js"), (".rspec", "--require ./qa/helper"),
+                           ("phpunit.xml", 'bootstrap="QA/start.php"')):
             with self.subTest(path=path, text=text):
                 self.repo.write(path, text)
                 self.start()
@@ -135,6 +140,7 @@ class KeptTests(KeptCase):
               "python3 -m pytest -m acceptance", "python3 -m pytest -k acceptance", "make acceptance",
               "npm run acceptance", "npm test -- acceptance/", "npx vitest run --config acceptance/vitest.config.ts",
               "python3 -m pytest --ignore=acceptance/old", "npx jest -c qa/jest.js acceptance",
+              "hatch run test acceptance/", "python3 -m tox -- acceptance/", "./run acceptance/",
               "python3 -m pytest acceptance ../more", "")
         for at, qa in zones.items():
             for command in yes + no:
@@ -148,6 +154,19 @@ class KeptTests(KeptCase):
                             ("acceptance/", "python3 run.py acceptance")):
             manifest = {"acceptance": {"files": [at], "command": command}, "qa": {"files": ["tests/qa/"]}}
             self.assertFalse(kept_green.names_its_zone(manifest), command)
+
+    def test_ac_014_what_does_not_use_qa(self):
+        for path, text in ((".github/workflows/ci.yml", "run: pytest qa"), ("README.md", "qa/"), (".gitignore", None),
+                           ("src/b.py", "# QA-team, aqa, qa_mode")):
+            self.repo.write(path, text or "ignored/\n.claude/state/\n__pycache__/\nqa/tmp/\n")
+        self.start()
+        self.repo.write("qa/more.json", "x")
+        self.assertEqual(self.suite()[1], ["tests"])
+
+    def test_ac_014_a_file_that_has_just_gone(self):
+        with mock.patch.object(kept_green, "ROOT", self.repo.dir):
+            why = kept_green.why_repeated(self.plan, {"qa/x.json"}, ["src/gone.py"])
+        self.assertEqual(why, "src/gone.py names QA's folder")
 
     def test_ac_014_a_command_with_no_path_repeats_it(self):
         self.start({**PLAN, "acceptance": {**PLAN["acceptance"], "command": ACCEPTANCE}})
@@ -229,6 +248,13 @@ class DocumentTests(KeptCase):
             path.write_text(json.dumps({**kept, "seconds": 10 ** 6}), encoding="utf-8")
         self.repo.write("docs/guide.md", "changed")
         self.assertEqual(self.outcome(), (0, ["lint", *WHOLE]))
+
+    def test_ac_015_a_reader_that_is_the_whole_command(self):
+        command = f"{ACCEPTANCE} acceptance/test_docs.py"
+        self.edit_plan(acceptance={**PLAN["acceptance"], "command": command}, documents=DOCUMENTS)
+        self.verify_quietly()
+        self.repo.write("docs/guide.md", "changed")
+        self.assertEqual(self.outcome(), (0, ["lint", READERS[0], READERS[1]]))
 
     def verify_quietly(self):
         self.repo.run("verify")

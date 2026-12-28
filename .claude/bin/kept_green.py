@@ -15,13 +15,15 @@ DOCUMENT_EXTS = (".md", ".markdown", ".rst", ".adoc")  # not .txt: requirements.
 CODE_EXTS = tuple(".py .pyi .js .jsx .mjs .cjs .ts .tsx .mts .cts .vue .svelte .go .rs .java .kt .kts .groovy .gradle "
                   ".cs .fs .vb .rb .php .swift .ps1 .psm1 .psd1 .sh .bash .bat .cmd .c .h .cc .cpp .hpp .m .scala "
                   ".dart .ex .exs .lua .pl .r .sql .html .feature .robot".split())
-CONFIG_EXTS = (".json", ".toml", ".ini", ".cfg")  # where a runner is told what to load
+# Files that say nothing of what a command loads.
+SILENT_RE = re.compile(r"^(?:\.claude|\.github|\.gitlab)/|(?:^|/)(?:\.gitlab-ci\.yml|\.(?:git|docker)\w*ignore|"
+                       r"\.gitattributes|CODEOWNERS)$")
 EVERYTHING = ("", ".", "..", "...", "*", "**")
-# A task's real command is written elsewhere, so what it takes is not known.
-TASK_RUNNERS = frozenset("npm pnpm yarn bun deno make gmake just task rake gradle gradlew mvn mvnw nox tox poe invoke "
-                         "inv composer ctest".split())
-# Those that take a bare folder as a path. For any other program, a script too, the path needs its slash.
+# Those that take a bare folder as a path.
 PATH_RUNNERS = frozenset("pytest py.test unittest jest vitest mocha ava playwright phpunit rspec".split())
+# Those that run what they are given, for which a path needs its slash. Any other program may be a task's, whose real
+# command is written elsewhere.
+DIRECT_RE = re.compile(r"go|dotnet|cargo|node|ruby|php|bash|sh|pwsh|powershell|py|python[\d.]*")
 # The options after which a word is still a path to run: these take no value, or take the folder.
 PLAIN_OPTIONS = frozenset("-s --start-directory -q -v -vv -x -race --quiet --silent --verbose --ci --run -Path "
                           "--".split())
@@ -50,10 +52,10 @@ def _program(word):
 def _own(manifest):
     """The paths of its own zone that the acceptance command is told to run: no task's name, no option's value."""
     words = command_log._argv(at_entity(manifest)["command"] or "") or []
-    programs = {_program(w) for w in words}
-    if programs & TASK_RUNNERS:
+    programs = [_program(w) for w in words]
+    bare = any(p in PATH_RUNNERS for p in programs)
+    if not bare and (not words or not DIRECT_RE.fullmatch(programs[0]) or words[1:2] == ["-m"]):
         return []
-    bare = bool(programs & PATH_RUNNERS)
     return [_path(w) for before, w in zip(words, words[1:])
             if not w.startswith("-") and (bare or "/" in w or "\\" in w)
             and (not before.startswith("-") or "=" in before or before in PLAIN_OPTIONS)
@@ -71,15 +73,12 @@ def names_its_zone(manifest):
     return bool(_own(manifest)) and not wide
 
 
-def _text(path):
-    """A file's text, in lower case; without the NUL that UTF-16 puts beside each letter."""
-    return (ROOT / path).read_bytes().replace(b"\0", b"").decode("utf-8", errors="replace").replace("\\", "/").lower()
-
-
-def _uses(path, zones, exts):
-    """Whether a file may use another one: code or configuration with those extensions, or any file of the zones."""
-    return not path.startswith(".claude/") and not path.lower().endswith(DOCUMENT_EXTS) \
-        and (path.lower().endswith(exts) or bool(TEST_PATH_RE.search(path)) or any(owns(z, path) for z in zones))
+def _finds(rx, path):
+    """Whether the file's text has it. In doubt, as when the file has just gone, it does."""
+    try:
+        return bool(rx.search((ROOT / path).read_bytes().replace(b"\0", b"").decode("utf-8", errors="replace")))
+    except OSError:
+        return True
 
 
 def why_repeated(manifest, changed, files):
@@ -90,11 +89,11 @@ def why_repeated(manifest, changed, files):
     pattern = next((p for p in sorted(changed) if any(word.lower() in p.lower() for word in _own(manifest))), None)
     if pattern:
         return f"its command may take {pattern}"
-    names = "|".join(re.escape(_folder(z).rsplit("/", 1)[-1].lower()) for z in qa)
-    # A path that goes through the folder, one that ends in it, or a module of it.
-    used = re.compile(rf"(?<![\w-])(?:{names})(?:/|\.\w)|[/.\"'`](?:{names})[\"'`]|\b(?:import|from)\s+(?:{names})\b")
-    user = next((p for p in sorted(files) if not any(owns(z, p) for z in qa)
-                 and _uses(p, at, CODE_EXTS + CONFIG_EXTS) and used.search(_text(p))), None)
+    names = "|".join(re.escape(_folder(z).rsplit("/", 1)[-1]) for z in qa)
+    used = re.compile(rf"(?<![\w-])(?:(?:{names})(?![\w-])|(?i:{names})[/\\])")
+    user = next((p for p in sorted(files) if not any(owns(z, p) for z in qa) and not SILENT_RE.search(p)
+                 and not (p.lower().endswith(DOCUMENT_EXTS) and not any(owns(z, p) for z in at))
+                 and _finds(used, p)), None)
     return f"{user} names QA's folder" if user else None
 
 
@@ -116,10 +115,12 @@ def _names(manifest, documents, files):
     """The files of code or of a test zone, but those of read_by, that name one of the documents."""
     if not documents:
         return []
-    names = "|".join(re.escape(p.rsplit("/", 1)[-1].lower()) for p in sorted(documents))
-    rx, zones = re.compile(rf"(?<![\w-])(?:{names})(?!\w)"), at_entity(manifest)["files"] + qa_entity(manifest)["files"]
-    return [p for p in sorted(files) if p not in _declared(manifest)[1] and _uses(p, zones, CODE_EXTS)
-            and rx.search(_text(p))]
+    names = "|".join(re.escape(p.rsplit("/", 1)[-1]) for p in sorted(documents))
+    rx = re.compile(rf"(?i)(?<![\w-])(?:{names})(?!\w)")
+    zones = at_entity(manifest)["files"] + qa_entity(manifest)["files"]
+    return [p for p in sorted(files) if p not in _declared(manifest)[1] and not p.startswith(".claude/")
+            and not p.lower().endswith(DOCUMENT_EXTS) and (p.lower().endswith(CODE_EXTS) or TEST_PATH_RE.search(p)
+                                                           or any(owns(z, p) for z in zones)) and _finds(rx, p)]
 
 
 def spared(manifest, key, changed, files):
@@ -143,9 +144,10 @@ def _readers_pass(manifest, key, by, timeout, files):
     start = time.monotonic()
     for path, form in _forms(manifest, key):
         left = round(timeout - (time.monotonic() - start))
-        if not form or path not in files or left < 1:
-            return False
-        result = command_log.run_logged(manifest, key, scope_argv(form, [path]), by, left)
+        argv = scope_argv(form, [path]) if form else None
+        if argv is None or reuse._is_whole(manifest, key, argv) or path not in files or left < 1:
+            return False  # the test may be the whole command itself, which is about to run
+        result = command_log.run_logged(manifest, key, argv, by, left)
         if result["code"] or not result.get("ran"):
             return False
     return True
