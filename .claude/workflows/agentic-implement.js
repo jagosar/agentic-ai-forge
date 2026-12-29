@@ -164,11 +164,11 @@ const waiverFor = (f, waivers) => {
 }
 const blocks = (f, waivers) => (tierOf(f) === 'reflex' ? !waiverFor(f, waivers) && !isLayout(f) : tierOf(f) === 'floor')
 // findings.is_layout (0126, #388): marked, it only moves white space; a line over the width only in documents.
-const isLayout = f => !!f && f.tier === 'reflex' && f.layout === true && ((kinds, paths) => !paths.some(p =>
-  MEANINGFUL_SPACE.test(p)) && (!kinds.length || kinds.every(k => k === 'width') && paths.length > 0 &&
-  paths.every(p => DOCUMENT_EXTS.some(e => p.endsWith(e)))))(['rule', 'problem'].map(k => limitKind(String(f[k] || '')))
-  .filter(Boolean), pathsOf(f.file, '').map(p => p.replace(/(?::\d+(?:-\d+)?){1,2}$/, '').toLowerCase()))
-const DOCUMENT_EXTS = ['.md', '.markdown', '.rst', '.adoc'], MEANINGFUL_SPACE = /\.(py|pyi|ya?ml|mk)$|(^|\/)(gnu)?makefile$/
+const isLayout = f => !!f && f.tier === 'reflex' && f.layout === true && f.axis !== 'spec' &&
+  ((kind, paths) => !paths.some(p => MEANINGFUL_SPACE.test(p)) && (!kind || kind === 'width' && paths.length > 0 &&
+    paths.every(p => DOCUMENT_RE.test(p))))(limitKind(String(f.rule || f.problem || '')), layoutPaths(f))
+const layoutPaths = f => pathsOf(f.file, '').map(p => p.replace(/(?::\d+(?:-\d+)?){1,2}$/, '').toLowerCase())
+const DOCUMENT_RE = /\.(md|markdown|rst|adoc)$/, MEANINGFUL_SPACE = /\.(py|pyi|ya?ml|mk)$|(^|\/)(gnu)?makefile$/
 // findings.py's docs_safe: only reflex items keep the run from OK, so the docs run and it stays REVIEW (design 0060).
 const docsSafe = (implDefects, qaStatus, pending) => qaStatus !== 'BLOCKER' &&
   implDefects.every(d => tierOf(d) === 'reflex') && pending.every(p => !blocks(p) || tierOf(p) === 'reflex')
@@ -376,8 +376,8 @@ const splitPinned = (findings, answer) => {
 const conflictItem = f =>
   ({ type: 'acceptance conflict', source: 'standards-reviewer', ...f, decision: ACCEPTANCE_CONFLICT_DECISION })
 // findings.py's mechanical_kind/_key/_args: a reflex finding on a quality limit, by its rule's words (design 0062).
-const MECHANICAL = [['width', /character|line length|width/i, null], ['function', /function/i, /lines?/i],
-  ['file', /\bfile/i, /lines?/i]]
+const MECHANICAL = [['width', /character|line length|width/i, null], ['function', /function/i, /\blines?\b/i],
+  ['file', /\bfile/i, /\blines?\b/i]]
 const limitKind = rule => (MECHANICAL.find(([, first, second]) => first.test(rule) && (!second || second.test(rule)))
   || [null])[0]
 const mechanicalKind = f => (!!f && tierOf(f) === 'reflex' && !isLayout(f) && typeof f.file === 'string' &&
@@ -1042,7 +1042,7 @@ async function fixCycle(defects, opened) { const short = budgetForCycle(defects)
   for (const w of waves) byWave[w] = Object.keys(by).filter(wp => plan.wave_of[wp] === w).sort()
   if (plan.scoped_until_final) scopeNext = Object.keys(by).sort()  // design 0097: every fix, not only this one's
   const out = await runWaves(waves, byWave, by, opened)
-  sentLayout()
+  sentLayout(out)
   for (const wp of Object.keys(by)) {
     fixCount[wp] = (fixCount[wp] || 0) + 1, fixedSinceReview.add(wp), fixedSinceQa.add(wp)
     if (isFlaky(run.work_packages[wp])) recordFlaky(wp, run.work_packages[wp].blocker)
@@ -1055,9 +1055,9 @@ const LAYOUT_NOTE = 'Layout only: correct it along with the others. It is never 
 const layoutFor = by => Object.fromEntries(Object.keys(by).map(wp => [wp, layoutPending.filter(f => f.wp === wp &&
   (!Object.keys(plan.owners || {})[0] || pathsOf(f.file, str(plan.root)).every(p => ownerOf(p, plan.owners) === wp)))
   .map(({ type: _, ...f }) => ({ ...f, note: LAYOUT_NOTE }))]))
-const sentLayout = () => {  // a package that finished its fix: its layout findings leave pending
-  const done = Object.keys(layoutBy).filter(wp => isDone(run.work_packages[wp])).flatMap(wp => layoutBy[wp])
-  const sent = layoutPending.filter(f => done.some(x => x.fingerprint === f.fingerprint && x.wp === f.wp))
+const sentLayout = out => {  // a package that finished its fix: its layout findings leave pending
+  const done = Object.keys(layoutBy).filter(wp => !out.stopped && isDone(run.work_packages[wp]))
+  const sent = layoutPending.filter(f => done.flatMap(wp => layoutBy[wp]).some(x => x.fingerprint === f.fingerprint))
   layoutPending = layoutPending.filter(f => !sent.includes(f)), layoutBy = {}
   run.layout_sent.push(...sent.map(f => ({ fix_cycle: run.fix_cycles, wp: f.wp, file: f.file, problem: f.problem })))
   if (sent.length) run.pending = pendingNow()

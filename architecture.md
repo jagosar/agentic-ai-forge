@@ -61,13 +61,13 @@ The lines are those of the finished change.
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
 | Whether a finding blocks | `.claude/bin/findings.py:78-83`, `.claude/bin/findings.py:42-48` | `reflex` blocks unless a waiver covers it; every caller goes through `blocks` | read |
-| The rules on a quality limit | `.claude/bin/findings.py:129-136` | by the words of the rule: `width`, `function`, `file` | read |
+| The rules on a quality limit | `.claude/bin/findings.py:130-137` | by the words of the rule: `width`, `function`, `file` | read |
 | The first review | `.claude/bin/pipeline_repair.py:80-122` | what blocks gets a verifier; the rest is `advisory`, with its package set by `owned` | read |
 | The text the judges share | `.claude/shared/judges.md:40-46` | `reviewer.md` and `standards-reviewer.md` must keep it word for word (`test_cycle_zzr.py`) | read |
 | A re-review | `.claude/bin/pipeline.py:549-584` | only the open findings, by fingerprint; it replaces the record, so `advisory` is lost | read |
 | A fix cycle | `.claude/bin/pipeline.py:452-476`, `.claude/bin/pipeline.py:524-535` | the four callers, the judge, a failed verification, the check between waves and the hand-over, all pass here | read |
 | The attempts of a package | `.claude/bin/owner_change.py:183-184`, `.claude/bin/owner_change.py:209-211` | a cycle of minor defects only does not count | read |
-| What is pending | `.claude/bin/pipeline.py:186-191`, `.claude/bin/pipeline_parts.py:458-460` | lists by kind; the result is `REVIEW` when one of them blocks | read |
+| What is pending | `.claude/bin/pipeline.py:186-191` | lists by kind; the result is `REVIEW` when one of them blocks | read |
 | The two engines | `.claude/bin/test_pipeline.py:174-220`, `.claude/bin/test_pipeline.py:157-171` | the same scenarios and the same summary; the workflow, after the change, is at 1700 of its 1700 lines and 63 of its 64 long ones; `test_workflow.mjs` holds its schemas to the spec | read |
 
 ## 5. Data model
@@ -90,17 +90,17 @@ def left_open(finding, said):
 # .claude/bin/owner_change.py, OwnerMixin
 def layout_for(self, by):
     """{wp: its layout findings, with the note}, of the packages of a fix cycle whose files are all that package's."""
-def sent_layout(self):
-    """Those of a package that finished its fix leave the list, recorded in layout_sent."""
+def sent_layout(self, out):
+    """Those of a package that finished its fix leave the list, recorded in layout_sent; none when the cycle stopped (out has "stopped")."""
 ```
 
-**`is_layout`**: the tier is `reflex`, `layout` is exactly `true`, no path is where white space has a meaning, and the rule is not a limit of code. The paths of `file` are split as `split_by_owner` does, without their `:line`; one that ends in `.py`, `.pyi`, `.yml`, `.yaml` or `.mk`, or is a `Makefile`, is never layout (`MEANINGFUL_SPACE`). The words of `rule` and of `problem` are read with `MECHANICAL_RULES`: with no match, it is layout; with `width` only, when every path ends in one of `DOCUMENT_EXTS`; with `function` or `file`, never. So a wrong mark on a limit that the flow can measure changes nothing.
+**`is_layout`**: the tier is `reflex`, `layout` is exactly `true`, the finding is not of the Spec axis, no path is where white space has a meaning, and the rule is not a limit of code. The paths of `file` are split as `split_by_owner` does, without their `:line`; one that ends in `.py`, `.pyi`, `.yml`, `.yaml` or `.mk`, or is a `Makefile`, is never layout (`MEANINGFUL_SPACE`). The words of `rule`, or of `problem` when there is no rule, are read with `MECHANICAL_RULES`, whose `lines` is now a whole word, so that a newline is no limit: with no match, it is layout; with `width`, only when every path ends in one of `DOCUMENT_EXTS`; with `function` or `file`, never. So a wrong mark on a limit that the flow can measure changes nothing.
 
 **`blocks`** gives False for a layout finding, and `mechanical_kind` gives None: no gatekeeper call checks it at the end. Since every decision goes through `blocks`, such a finding gets no verifier, is not a defect, and does not keep a run from `OK`, as a `new finding` of a re-review too.
 
 **The first review** keeps the layout findings of the Standards axis, as `advisory` has them, in the list `layout`; a later first review replaces it. `pending_now` lists them last, with type `layout` and source `standards-reviewer`.
 
-**`fix_cycle`**, after `budget_for_cycle` has passed, keeps `layout_for(by)` in `layout_by`, and the fix prompt of each package gets its defects and then those findings, each with its `source` and `note`: `Layout only: correct it along with the others. It is never a reason to answer BLOCKED.` They are not among its defects: the budget, the attempts (`fix_history`, `only_minor`), the hand-over of a split part, a security fix and what makes a package stuck never see them, and the sources of the cycle (`sources_since_qa`), which decide whether QA runs again, are those of the defects. A finding whose files are of more than one package is never given: that package may not touch the others. After the waves, `sent_layout` takes out of the list those of each package whose report is done, by fingerprint; a package that did not finish, or a cycle that stopped before its report, leaves them listed. A package that gets nothing else is not in the cycle. Nobody re-reviews them: `layout_sent` says that they were sent, not that they were corrected.
+**`fix_cycle`**, after `budget_for_cycle` has passed, keeps `layout_for(by)` in `layout_by`, and the fix prompt of each package gets its defects and then those findings, each with its `source` and `note`: `Layout only: correct it along with the others. It is never a reason to answer BLOCKED.` They are not among its defects: the budget, the attempts (`fix_history`, `only_minor`), the hand-over of a split part, a security fix and what makes a package stuck never see them, and the sources of the cycle (`sources_since_qa`), which decide whether QA runs again, are those of the defects. A finding whose files are of more than one package is never given: that package may not touch the others. After the waves, `sent_layout` takes out of the list those of each package whose report is done, by fingerprint. A package that did not finish leaves them listed, and so does a cycle that stopped, since a package of a later wave still holds its report of before. A plan with no `owners` gives every layout finding of a package to its fix. A package that gets nothing else is not in the cycle. Nobody re-reviews them: `layout_sent` says that they were sent, not that they were corrected.
 
 **`re_review`**: a finding asked about and not `ADDRESSED` gets `still_open` (`left_open`); a verdict with an empty `evidence`, or none, changes nothing, and an earlier `still_open` stays. The fingerprint does not depend on it.
 
@@ -124,14 +124,14 @@ The repository's own. Both engines do the same, and `conformance.json` holds the
   - WP: WP-01
 
 - AC-014 · It goes along with another fix
-  - Action: the same beside a blocking finding of WP-02; the same when WP-02 does not finish its fix; on files of WP-01 and WP-02; beside one of WP-01 only; beside a defect of QA; with a budget of the exact calls; with a minor red test of QA and `max_fix_cycles` 1, and then a serious defect.
-  - Expected: one cycle whose prompt for WP-02 has both, with the note; `layout_sent` has it and `pending` does not. When WP-02 does not finish, it stays listed; on two packages' files, it is not given. Beside WP-01 only, WP-02 is not launched and it stays pending. After a fix for QA alone, what runs again is what runs with no layout finding. The budget fits as without it. The serious defect still gets its fix.
-  - Must not: change the calls or the attempts of a run.
+  - Action: the same beside a blocking finding of WP-02; the same when WP-02 does not finish its fix, and when the cycle stops at an earlier wave than WP-02's; on files of WP-01 and WP-02; beside one of WP-01 only; beside a defect of QA; with a budget of the exact calls; with a minor red test of QA and `max_fix_cycles` 1, and then a serious defect.
+  - Expected: one cycle whose prompt for WP-02 has both, with the note; `layout_sent` has it and `pending` does not. When WP-02 does not finish, or the cycle stops before it, it stays listed; on two packages' files, it is not given. Beside WP-01 only, WP-02 is not launched and it stays pending. After a fix for QA alone, what runs again is what runs with no layout finding. The budget fits as without it. The serious defect still gets its fix.
+  - Must not: change the calls or the attempts of a run (`agent_calls`, `fix_cycles` and the gates of the summary).
   - Check: as AC-013
   - WP: WP-01
 
 - AC-015 · A limit of code still blocks
-  - Action: `is_layout` and `blocks` with `layout` true and: a `.py`, `.yaml` or `.mk` file, a `Makefile`; a rule on the width in a `.py` file, in `README.md`, in both at once, and in `docs/a.md:12`; a rule on the lines of a function, and of a file; a rule on spacing in a `.py` file; no rule, with the width in `problem`; `layout` false, `"true"` or absent; tier `floor` and `finish`.
+  - Action: `is_layout` and `blocks` with `layout` true and: a `.py`, `.yaml` or `.mk` file, a `Makefile`; a rule on the width in a `.py` file, in `README.md`, in both at once, and in `docs/a.md:12`; a rule on the lines of a function, and of a file; a rule on spacing in a `.py` file, and in a `.ts` file; a rule on a newline at the end of a file; a finding of the Spec axis; no rule, with the width in `problem`; `layout` false, `"true"` or absent; tier `floor` and `finish`.
   - Expected: layout only for the width in `README.md` and `docs/a.md:12`, and for the spacing in a `.ts` file.
   - Must not: take a limit of code, or a file where white space has a meaning, for layout. The two engines give the same in a run whose finding is on the width of a `.py` file: it blocks.
   - Check: as AC-013
@@ -155,7 +155,7 @@ The repository's own. Both engines do the same, and `conformance.json` holds the
 
 #### WP-01 · The engines
 - Wave: 1. Files: section 4. ACs: AC-013 to AC-016.
-- Patterns to mirror: `.claude/bin/owner_change.py:165-181`, `.claude/bin/findings.py:129-136`.
+- Patterns to mirror: `.claude/bin/owner_change.py:165-181`, `.claude/bin/findings.py:130-137`.
 - Gotchas:
   - `findings.py` imports nothing from the flow, so `DOCUMENT_EXTS` lives there and `kept_green.py` takes it;
   - before the change `pipeline.py` is at 798 lines of 800 and the workflow at 1700 of 1700 with 64 long lines of 64: the change joins the first statement of some functions to the line that opens them;
@@ -166,7 +166,7 @@ The repository's own. Both engines do the same, and `conformance.json` holds the
 - Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzzj.py -k LayoutTests -k RuleTests -k OpenTests`; `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`; `node .claude/bin/test_workflow.mjs`.
 
 #### WP-02 · Texts and release
-- Wave: 2, after WP-01, whose functions the test file uses. Files: section 4. ACs: AC-017. The budget is measured last.
+- Wave: 2, after WP-01: the budget is measured with both in place (`python3 -m unittest discover -s .claude/bin -p test_lean.py` prints each measure). Files: section 4. ACs: AC-017.
 - Patterns to mirror: `.claude/bin/upgrade_notes.py:7-15`.
 - Gotchas:
   - `architect.md` and `implement.md` together are at 48607 bytes and must stay at most 48610: what `implement.md` gains, it must lose; its section 3 stays within 11000.
@@ -192,7 +192,7 @@ The repository's own. Both engines do the same, and `conformance.json` holds the
                ".claude/workflows/pipeline-spec.json", ".claude/bin/conformance.json", ".claude/bin/test_pipeline.py",
                ".claude/bin/test_workflow.mjs"],
      "acs": ["AC-013", "AC-014", "AC-015", "AC-016"],
-     "mirror": [".claude/bin/owner_change.py:165-181", ".claude/bin/findings.py:129-136"]},
+     "mirror": [".claude/bin/owner_change.py:165-181", ".claude/bin/findings.py:130-137"]},
     {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"],
      "files": [".claude/agents/standards-reviewer.md", ".claude/agents/reviewer.md", ".claude/shared/judges.md", ".claude/commands/implement.md", "docs/how-it-works.md",
                ".claude/bin/upgrade_notes.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
@@ -203,7 +203,7 @@ The repository's own. Both engines do the same, and `conformance.json` holds the
 ```
 
 ## 9. Test strategy
-The acceptance file first, red: scenarios in `conformance.json`, whose names start with `layout: `, which `test_pipeline.py` runs in both engines and compares, read back by `test_cycle_zzzj.py` in the fallback. The pure functions by themselves. Then every suite as CI runs it.
+The acceptance file first, red: scenarios in `conformance.json`, whose names start with `layout: `, which `test_pipeline.py` runs in both engines and compares, read back by `test_cycle_zzzj.py` in the fallback. The pure functions by themselves. Then every suite as CI runs it. Between the waves `test_lean.py` fails on the budget, which WP-02 measures: the maintainer runs both.
 
 ## 10. Decisions
 | Decision | Discarded | Why |

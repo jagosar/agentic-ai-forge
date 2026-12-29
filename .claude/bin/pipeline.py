@@ -464,7 +464,7 @@ class Pipeline(RepairMixin):
         if self.plan.get("scoped_until_final"):  # design 0097: every fix is verified in scope, not only this one's
             self.scope_next = sorted(by)
         out = self.run_waves(waves, by_wave, by, opened)
-        self.sent_layout()
+        self.sent_layout(out)
         for wp in by:
             self.fix_count[wp] = self.fix_count.get(wp, 0) + 1
         for wp in by:

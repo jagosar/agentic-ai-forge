@@ -104,8 +104,8 @@ def docs_skip_reason(impl_defects, qa_status, pending, blocking):
 
 # A reflex finding on a quality limit, by its rule's words (design 0062, issue 221): re-checked with no model.
 MECHANICAL_RULES = (("width", re.compile(r"character|line length|width", re.I), None),
-                    ("function", re.compile(r"function", re.I), re.compile(r"lines?", re.I)),
-                    ("file", re.compile(r"\bfile", re.I), re.compile(r"lines?", re.I)))
+                    ("function", re.compile(r"function", re.I), re.compile(r"\blines?\b", re.I)),
+                    ("file", re.compile(r"\bfile", re.I), re.compile(r"\blines?\b", re.I)))
 
 
 def _limit_kind(rule):
@@ -117,9 +117,10 @@ def _limit_kind(rule):
 def is_layout(item):
     """Design 0126 (issue 388): whether a reflex finding is marked as layout, its fix only moves white space, and it is
     not about a limit that the flow measures in code: a line over the width is layout only in documents."""
-    if not isinstance(item, dict) or item.get("tier") != "reflex" or item.get("layout") is not True:
+    if not isinstance(item, dict) or item.get("tier") != "reflex" or item.get("layout") is not True \
+            or item.get("axis") == "spec":
         return False
-    kinds = {_limit_kind(str(item.get(k) or "")) for k in ("rule", "problem")} - {None}
+    kinds = {_limit_kind(str(item.get("rule") or item.get("problem") or ""))} - {None}
     paths = [LINE_SUFFIX.sub("", p).lower() for p in _paths(item.get("file"), "")]
     if any(MEANINGFUL_SPACE.search(p) for p in paths):
         return False

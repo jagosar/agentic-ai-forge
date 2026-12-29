@@ -72,6 +72,12 @@ class LayoutTests(unittest.TestCase):
         self.assertIn("LAYOUT-PROBLEM", s["prompts"][FIX + "#1"])
         self.assertEqual((s["layout_sent"], s["pending"].count("layout")), ([], 1))
 
+    def test_ac_014_it_stays_listed_when_the_cycle_stops_before_its_package(self):
+        s = layout("a cycle that stops before its package keeps it listed")
+        self.assertEqual((s["result"], s["failed_stage"]), ("REVIEW", "fix wave 1"), s["detail"])
+        self.assertNotIn("implementer:WP-03 (fix)", s["agents"])
+        self.assertEqual((s["layout_sent"], s["pending"].count("layout")), ([], 1))
+
     def test_ac_014_it_stays_listed_when_its_files_are_of_two_packages(self):
         s = layout("a finding on files of two packages stays listed")
         self.assertEqual((s["result"], s["fix_cycles"], s["layout_sent"], s["pending"]), ("OK", 1, [], ["layout"]))
@@ -106,7 +112,9 @@ class RuleTests(unittest.TestCase):
             ({"rule": "files of at most 800 lines"}, False),
             ({}, True),
             ({"rule": None, "problem": "a line wider than 120 characters"}, False),
-            ({"rule": "Spacing follows the code", "problem": "a line wider than 120 characters"}, False),
+            ({"rule": "Files end with a newline"}, True),
+            ({"rule": None, "problem": "missing newline at the end"}, True),
+            ({"axis": "spec"}, False),
             ({"file": "src/a.py"}, False), ({"file": "ci/deploy.yaml"}, False), ({"file": "Makefile"}, False),
             ({"file": "build/rules.mk"}, False), ({"file": "docs/a.md, src/b.py"}, False),
             ({"layout": False}, False), ({"layout": "true"}, False), ({"layout": None}, False),

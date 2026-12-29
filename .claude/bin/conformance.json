@@ -15545,6 +15545,78 @@
       }
     },
     {
+      "name": "layout: a cycle that stops before its package keeps it listed",
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "findings": [
+            {
+              "wp": "WP-01",
+              "file": "src/b/x.ts",
+              "line": 9,
+              "problem": "STANDARDS-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers",
+              "fix": "one space",
+              "if_skipped": "noise"
+            },
+            {
+              "wp": "WP-03",
+              "file": "src/b/x.ts",
+              "line": 9,
+              "problem": "STANDARDS-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers",
+              "fix": "one space",
+              "if_skipped": "noise"
+            },
+            {
+              "wp": "WP-03",
+              "file": "src/c.ts",
+              "line": 3,
+              "problem": "LAYOUT-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "Indentation follows the surrounding code",
+              "fix": "one space",
+              "if_skipped": "noise",
+              "layout": true
+            }
+          ],
+          "not_checked": []
+        }
+      ],
+      "reports": {
+        "implementer": {
+          "WP-01": [
+            {},
+            {
+              "status": "BLOCKED",
+              "blocker": {
+                "missing": "",
+                "section": "6",
+                "options": [],
+                "in": "design"
+              }
+            }
+          ]
+        }
+      },
+      "gate_fail": [
+        {
+          "prefix": "close-stage 1 WP-01=blocker",
+          "exit_code": 3,
+          "output": "RESULT: REVIEW"
+        }
+      ]
+    },
+    {
       "name": "layout: a finding on files of two packages stays listed",
       "plan": {
         "owners": {

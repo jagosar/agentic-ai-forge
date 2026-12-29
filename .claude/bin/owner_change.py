@@ -194,10 +194,10 @@ class OwnerMixin:
                 out.setdefault(f["wp"], []).append({**{k: v for k, v in f.items() if k != "type"}, "note": LAYOUT_NOTE})
         return out
 
-    def sent_layout(self):
+    def sent_layout(self, out):
         """The layout findings of a package that finished its fix leave pending, recorded in layout_sent; those of one
-        that did not, or of a cycle that stopped before it, stay."""
-        done = {wp for wp in self.layout_by if is_done(self.run["work_packages"].get(wp))}
+        that did not, and all of a cycle that stopped, stay."""
+        done = {wp for wp in self.layout_by if not out.get("stopped") and is_done(self.run["work_packages"].get(wp))}
         taken = {x.get("fingerprint") for wp in done for x in self.layout_by[wp]}
         sent = [f for f in self.layout_pending if f.get("wp") in done and f.get("fingerprint") in taken]
         self.layout_pending, self.layout_by = [f for f in self.layout_pending if f not in sent], {}
