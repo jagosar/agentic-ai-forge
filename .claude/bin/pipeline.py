@@ -28,7 +28,7 @@ from pipeline_parts import (  # noqa: F401 - re-exported: launch.py and the test
     OUTSIDE_ZONE_PROBLEM, outside_zone_files, only_outside_zone, NO_OWNER, open_defects_note, verification_stop_detail,
     gate_timeout_note, BASELINE_ERROR, FLAKY_PROBLEM, RETRIED_PROBLEM, is_flaky, guides_sentence, RELAUNCH,
     RELAUNCH_AMENDED, wave0_texts, concerns_prompt, concern_verdicts, review_calls,
-    qa_texts, unrun_item, SECURITY_FIX, defect_parts)
+    qa_texts, unrun_item, left_open, SECURITY_FIX, defect_parts)
 
 
 def without_cleared(v, cleared):
@@ -84,6 +84,7 @@ class Pipeline(RepairMixin):
         self.fixed_since_qa, self.fix_count_at_qa, self.sources_since_qa = set(), {}, set()
         self.last_confirmed = {axis: [] for axis in AXES}
         self.new_pending = []  # what a re-review found that was not open: listed, never fixed in this run
+        self.layout_pending = []  # findings that only move white space: they wait for another fix (design 0126)
         self.run = {"result": "REVIEW", "stages": [], "baseline": None, "work_packages": {}, "verification": None,
                     "review": None, "qa": None, "test_audit": None, "docs": None, "fix_cycles": 0, "pending": [],
                     "not_checked": [], "gate_denials": {}, "verification_failures": [], "agent_calls": 0,
@@ -91,7 +92,7 @@ class Pipeline(RepairMixin):
                     "gate_timeouts": [], "test_file_repairs": [], "flaky_claims": [], "verifier_model": None,
                     "qa_test_repairs": [], "mechanical_closed": [], "at_test_repairs": [], "verification_rest": None,
                     "wave_checks": [], "verifications": {"mode": "full", "full": 0, "scoped": 0},
-                    "handed_over": [], "review_cost": {"groups": [], "calls": 0}}
+                    "handed_over": [], "layout_sent": [], "review_cost": {"groups": [], "calls": 0}}
         self.launches = None  # implementations still to come after a fix cycle inside a wave (design 0124)
         self.not_done, self.checking = set(), None  # this fix cycle's packages not DONE (0099); the wave checked (0120)
 
@@ -187,7 +188,7 @@ class Pipeline(RepairMixin):
                 *self.flaky_pending,
                 *self.conflict_pending, *concern_verdicts(self.concern_pending, []), *self.new_pending,
                 *self.audit_pending, *self.unread_pending, *self.unrun_pending,
-                *self.security_pending]
+                *self.security_pending, *self.layout_pending]
 
     def split_by_limit(self, defects, keep=False):
         eligible = []
@@ -454,7 +455,7 @@ class Pipeline(RepairMixin):
             return {"stopped": short}
         self.run["fix_cycles"] += 1
         self.phase("Fixes")
-        by = self.group_by_wp(defects)
+        by = self.group_by_wp([*defects, *self.take_layout(defects)])
         for wp in by:
             self.fix_history[wp] = self.fix_history.get(wp, []) + [by[wp]]
         self.not_done, self.awaiting_tests = set(), []
@@ -565,10 +566,10 @@ class Pipeline(RepairMixin):
         record, new = {}, []
         for axis in AXES:
             report = reports.get(axis) or {}
-            said = {v.get("fingerprint"): v.get("verdict") for v in report.get("verdicts") or [] if isinstance(v, dict)}
-            addressed = [f for f in open_[axis] if said.get(f["fingerprint"]) == "ADDRESSED"]
-            record[axis] = {"confirmed": [f for f in self.last_confirmed[axis] if f not in addressed], "refuted": [],
-                            "advisory": [], "addressed": addressed}
+            said = {v.get("fingerprint"): v for v in report.get("verdicts") or [] if isinstance(v, dict)}
+            addressed = [f for f in open_[axis] if said.get(f["fingerprint"], {}).get("verdict") == "ADDRESSED"]
+            record[axis] = {"confirmed": [left_open(f, said) if f in open_[axis] else f for f in self.last_confirmed[axis]
+                                          if f not in addressed], "refuted": [], "advisory": [], "addressed": addressed}
             new += [{**f, "axis": axis} for f in report.get("new_findings") or [] if isinstance(f, dict)]
         record["standards"]["waived"] = []
         for f in new:

@@ -1,203 +1,184 @@
-# Architecture: a whole green stays good when all that changed since is what its command does not read (issues 387 and 384; agentic-flow 2.50.0)
+# Architecture: a finding that only changes layout opens no fix cycle, and the fixer is told what the re-review found still open (issue 388; agentic-flow 2.51.0)
 Type: change · Size: standard
 
-Executed by hand by the maintainer, tests first: each test of `.claude/bin/test_cycle_zzzi.py` that tells the new behaviour fails on main dfce553. `acceptance/test_docs.py` in AC-015 is a file of that test's own repository. Written with Opus 5.6, the model the user confirmed.
+Executed by hand by the maintainer, tests first: each test of `.claude/bin/test_cycle_zzzj.py` that tells the new behaviour fails on main e2de4df. `README.md` in AC-015 is a path that a test gives a function, not a file. It must not go through `/implement`: the scenarios of `conformance.json` are part of the tests, and one file cannot have two owners. Written with Opus 5.6, the model the user confirmed.
 
 ## 1. Goal
-A green is kept by the whole tree, so any file voids it:
-- **#387:** `qa.md` tells QA to run `agentic.py suite` after it writes its tests. Its own new test voids the green the verification left, and the whole acceptance runs again: 657 s in one run, about 840 s in another. Reproduced on main dfce553 with a test in Go, with no `scoped_tests`, and with a data file beside the test. With a Python test `suite` runs only that one, but the run then owes a whole verification, which costs the same.
-- **#384:** a fix that changes only a document repeats the tests and the acceptance: about 14 minutes in one run.
+In one run a change had removed a space in two existing lines. The Standards reviewer reported it as `reflex`, which blocks, and the first fix corrected one of the two lines, so there was a second cycle. Two causes:
+- every breach of a written rule blocks, and the reviewer has no way to say that its fix only moves white space;
+- the re-review says what is still open, and both engines keep the verdict and drop that text: the next fix gets the first finding again, unchanged.
 
-Now the whole green of a command stands when every file that changed since is one that command does not read: for the acceptance command, QA's own zone; for the tests and the acceptance, the documents the plan declares, once the tests that read them pass.
+Now such a finding is marked, does not block, and goes along with a fix that its package gets for something else. And a finding that a re-review leaves open carries what is left.
 
 ## 2. Scope
 
 ### Included
-- The acceptance green over changes of QA's zone, when the command names its own zone.
-- The manifest's `documents`, and the tests and acceptance greens over them.
-- `timings.kept`: what they spared.
+- `layout` in the findings of the Standards reviewer and in the new findings of a re-review.
+- `still_open` in a finding that a re-review leaves open.
+- Both engines, the prompts and the guide.
 
 ### Excluded (non-goals)
-- The build, types, lint and security phases: they run as today.
-- The `tests` command after a QA test: it runs QA's files through `scoped_tests`, or whole, as today.
-- A green of an earlier run: only those of this run count.
-- A finding on layout that waits for the next fix cycle (#388), and the reuse by package (#383).
-- A scoped verification, after a failed one: its command is not the whole one, so it runs as today.
-- The engines: neither changes. All goes through `run_logged`.
+- Applying the layout fix without an agent.
+- Limits of code: a line over the width, a long function or a long file still block. In a document, a line over the width is layout.
+- The project's own linter and formatter: their phase blocks as today.
+- Findings on the acceptance files: a layout one there is listed, and the test-author's repair does not take it.
+- The Spec axis and QA: they report no layout.
 
 ## 3. Stack
-Python 3.9+, standard library only. Tests: `unittest`. No new dependency.
+Python 3.9+ and the native workflow's JavaScript, no new dependency. Tests: `unittest`, and `node .claude/bin/test_workflow.mjs`.
 
 ## 4. Repository structure
 ```
-.claude/bin/kept_green.py            WP-01  new: when a green stands, and the checks of `documents`
-.claude/bin/command_log.py           WP-01  run_logged asks it; timings.kept
-.claude/bin/reuse.py                 WP-01  the .green says where its result is; partial_plan and whole_owed ask it
-.claude/bin/manifest_check.py        WP-01  the errors of `documents`
-.claude/bin/agentic.py               WP-01  its warnings
-.claude/bin/installer.py             WP-01  INSTALL_BIN
-.claude/agents/qa.md                 WP-02  what `suite` repeats
-.claude/commands/architect.md        WP-02  `documents`
-.claude/commands/implement.md        WP-02  `kept`
-docs/how-it-works.md                 WP-02
-.claude/bin/upgrade_notes.py         WP-02  notes of 2.50.0; loses 2.16.0
-.claude/bin/upgrade_notes_old.py     WP-02  gains 2.16.0
-.claude/bin/test_cycle_zzp.py        WP-02  the list of the old notes
-.claude/bin/test_releases.py         WP-02  ADJACENT_FROM
-.claude-plugin/plugin.json           WP-02  2.50.0
-.claude/flow-budget.json             WP-02  measured last
-.claude/bin/test_cycle_zzzi.py       AT
-.claude/flow-history.json            maintainer (last commit)
-docs/architecture/0125-kept-greens.md      maintainer (archive copy), with its row in docs/architecture/README.md
+.claude/bin/findings.py                  WP-01  is_layout; blocks and mechanical_kind ask it
+.claude/bin/kept_green.py                WP-01  takes DOCUMENT_EXTS from findings
+.claude/bin/pipeline.py                  WP-01  fix_cycle, re_review, pending_now
+.claude/bin/pipeline_repair.py           WP-01  review keeps the layout findings
+.claude/bin/owner_change.py              WP-01  take_layout; only_minor
+.claude/bin/pipeline_parts.py            WP-01  left_open
+.claude/bin/feedback.py                  WP-01  `layout` in PENDING, `layout_sent` in ACTED
+.claude/workflows/agentic-implement.js   WP-01  the same, within its 1700 lines
+.claude/workflows/pipeline-spec.json     WP-01  the schemas and the prompts re_review and fix
+.claude/bin/conformance.json             WP-01  the scenarios `layout: ...`
+.claude/bin/test_pipeline.py             WP-01  the summary has layout_sent
+.claude/bin/test_workflow.mjs            WP-01  the same
+.claude/agents/standards-reviewer.md     WP-02  the mark
+.claude/agents/reviewer.md               WP-02  what a verdict that is NOT_ADDRESSED says
+.claude/shared/judges.md                 WP-02  the same, the text the judges share
+.claude/commands/implement.md            WP-02  layout_sent
+docs/how-it-works.md                     WP-02
+.claude/bin/upgrade_notes.py             WP-02  notes of 2.51.0
+.claude-plugin/plugin.json               WP-02  2.51.0
+.claude/flow-budget.json                 WP-02  measured last
+.claude/bin/test_cycle_zzzj.py           AT
+.claude/flow-history.json                maintainer (last commit)
+docs/architecture/0126-layout-findings.md      maintainer (archive copy), with its row in docs/architecture/README.md
 ```
 
 ## 4b. Existing code context
 
-The sizes are those of main dfce553; the lines, those of the finished change.
+The lines are those of the finished change.
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| How a command is run or replayed | `.claude/bin/command_log.py:260-314`, `.claude/bin/command_log.py:367-400` | the cache is keyed by the report key, the words and the tree; a green is replayed to everyone, a red one only with `replay_failure` | read |
-| The last whole green of this run | `.claude/bin/reuse.py:85-105`, `.claude/bin/reuse.py:117-126` | `.green` holds `{path: sha1}`; any red of that key removes it | read |
-| `suite`, its partial run and what a run owes | `.claude/bin/reuse.py:258-292`, `.claude/bin/reuse.py:172-193`, `.claude/bin/reuse.py:237-245` | one plan for both commands; in doubt, the whole | read |
-| A changed test by itself | `.claude/bin/reuse.py:205-218`, `.claude/bin/scoping.py:76-81` | exit 0 and a result with `ran` | read |
-| The verify phases and the acceptance | `.claude/bin/verification.py:436-443`, `.claude/bin/verification.py:189-209` | both go through `run_logged`; `verification.py` is at 800 lines of 800 | read |
-| The zones | `.claude/bin/core.py:306-309`, `.claude/bin/core.py:274-276`, `.claude/bin/core.py:346-348` | a path ending in `/` owns the folder | read |
-| The checks of an optional field | `.claude/bin/scoping.py:34-40`, `.claude/bin/scoping.py:43-48`, `.claude/bin/manifest_check.py:296-301` | a list of texts; `manifest_check.py` is at 797 lines and `agentic.py` at 799, of 800 | read |
-| Tests that stay | `.claude/bin/test_cycle_zzzg.py:116-126` | their acceptance command, `runner.py acceptance`, names no path, so a change of QA's zone still repeats it: no test of that file changes | read |
-| The old notes | `.claude/bin/test_cycle_zzp.py:336-349`, `.claude/bin/test_releases.py:18` | `upgrade_notes.py` has 694 lines of 700 | read |
+| Whether a finding blocks | `.claude/bin/findings.py:76-81`, `.claude/bin/findings.py:40-46` | `reflex` blocks unless a waiver covers it; every caller goes through `blocks` | read |
+| The rules on a quality limit | `.claude/bin/findings.py:125-132` | by the words of the rule: `width`, `function`, `file` | read |
+| The first review | `.claude/bin/pipeline_repair.py:80-122` | what blocks gets a verifier; the rest is `advisory`, with its package set by `owned` | read |
+| The text the judges share | `.claude/shared/judges.md:40-46` | `reviewer.md` and `standards-reviewer.md` must keep it word for word (`test_cycle_zzr.py`) | read |
+| A re-review | `.claude/bin/pipeline.py:548-583` | only the open findings, by fingerprint; it replaces the record, so `advisory` is lost | read |
+| A fix cycle | `.claude/bin/pipeline.py:452-475`, `.claude/bin/pipeline.py:523-534` | the four callers, the judge, a failed verification, the check between waves and the hand-over, all pass here | read |
+| The attempts of a package | `.claude/bin/owner_change.py:183-184`, `.claude/bin/owner_change.py:197-199` | a cycle of minor defects only does not count | read |
+| What is pending | `.claude/bin/pipeline.py:186-191`, `.claude/bin/pipeline_parts.py:458-460` | lists by kind; the result is `REVIEW` when one of them blocks | read |
+| The two engines | `.claude/bin/test_pipeline.py:174-220`, `.claude/bin/test_pipeline.py:157-171` | the same scenarios and the same summary; the workflow is at 1699 of its 1700 lines and 63 of its 64 long ones; `test_workflow.mjs` holds its schemas to the spec | read |
 
 ## 5. Data model
-- `documents` in the manifest, optional: `{"files": [...], "read_by": [...]}`. `files`: documents (`.md`, `.markdown`, `.rst`, `.adoc`), or folders ending in `/`, of which only the files with those extensions count. `read_by`: the test files that read any of them; required, `[]` when there is none.
-- A `.green` gains `entry`, the name of the cache file with its result.
-- A log line may have `kept`: the seconds that the green it stands on took.
-- `timings` gains `kept: {"runs", "seconds"}`, only when there is one: the seconds of the greens, without taking away those of the tests of `read_by`.
+- `layout`, a boolean, optional, in each finding of the `standards-reviewer` schema and in each of `new_findings` of `re-review`.
+- `still_open`, a text, in a confirmed finding that a re-review left open: the `evidence` of its verdict.
+- A pending item of type `layout`, with the finding and its `source`: it does not block.
+- The result gains `layout_sent`: `[{"fix_cycle": n, "wp", "file", "problem"}]`, `[]` when none.
 
 ## 6. Contracts between modules
 ```python
-# .claude/bin/kept_green.py
-def names_its_zone(manifest):
-    """Whether the acceptance command names files of its own zone and nothing that holds QA's."""
-def why_repeated(manifest, changed, files):
-    """Why the acceptance command may read `changed`, files of QA's zone only, or None. files: every path of the repository."""
-def of_qa(manifest, changed):  # the changed files of QA's zone
-def spared(manifest, key, changed, files):
-    """(the changed files of QA's zone, the changed documents) that the command of that key does not read."""
-def held(manifest, key, argv, by, timeout):
-    """run_logged's result of a whole command, from its last green in this run, when it does not read what changed since; else None. May run the tests of `read_by`."""
-def documents_errors(manifest):  # [text], each starting with "documents: "
-def documents_warnings(manifest):  # the same
+# .claude/bin/findings.py
+DOCUMENT_EXTS = (".md", ".markdown", ".rst", ".adoc")
+def is_layout(item):
+    """Whether a reflex finding is marked as layout, and is not about a limit of code."""
+
+# .claude/bin/pipeline_parts.py
+def left_open(finding, said):
+    """The finding with the evidence of its verdict as still_open; the same object when there is none. said: {fingerprint: verdict entry}."""
+
+# .claude/bin/owner_change.py, OwnerMixin
+def take_layout(self, defects):
+    """The layout findings of the packages of those defects, to go along with their fix: they leave the list and are recorded in layout_sent."""
 ```
 
-The constants at the top of `.claude/bin/kept_green.py:14-42` are part of this contract, and so are the reasons that `why_repeated` returns.
+**`is_layout`**: the tier is `reflex`, `layout` is exactly `true`, and the rule is not a limit of code. The words of `rule`, or of `problem` when there is no rule, are read with `MECHANICAL_RULES`: with no match, it is layout; with `width`, only when every path of `file` (split as `split_by_owner` does, without its `:line`) ends in one of `DOCUMENT_EXTS`; with `function` or `file`, never. So a wrong mark on a limit that the flow can measure changes nothing.
 
-**`names_its_zone`**: the command is told to run a path of the acceptance zone, and nothing that holds QA's. In doubt, False.
-- The command has one of the only forms whose paths are read as such (`_arguments`): a runner (`PATH_RUNNERS`: pytest, unittest, jest, vitest, phpunit, rspec; not mocha, ava nor playwright, which add the files of their configuration) by itself, after a wrapper (`WRAPPERS`: npx, uvx, uv run, poetry run, bundle exec, pnpm exec) or after an interpreter's `-m`; `go test`; and a script given to its interpreter, but not one of `node_modules/` or `vendor/`. Any other, `make`, `npm run`, `docker compose run` or `python -m tox` for some, may be a task whose real command is written elsewhere: False. Only the words after the runner or the script count as paths.
-- A path is a word that is no option, nor the value of one, but for the few of `PLAIN_OPTIONS`, which take no value or take the folder. So `-m acceptance`, `-k acceptance` and `--config acceptance/x.ts` are none.
-- It needs its slash (`./acceptance/...`, `acceptance/`), but for the runners, which take a bare folder.
-- No word of the whole command, an option's value and the script too, is the whole repository (`.`, `...`), an absolute path, one with `..`, QA's zone, inside it, a folder that holds it, or has the name of its folder; nor a glob or a regular expression (`PATTERN_RE`), but after `-p` or `--pattern`, unittest's: jest reads a glob as a regular expression, and with a bad one runs everything. The two zones do not overlap.
-- Words are read without `./`, a `::` part, and a final `/`, `/...` or `/**`.
+**`blocks`** gives False for a layout finding, and `mechanical_kind` gives None: no gatekeeper call checks it at the end. Since every decision goes through `blocks`, such a finding gets no verifier, is not a defect, and does not keep a run from `OK`, as a `new finding` of a re-review too.
 
-**`why_repeated`** gives why the acceptance may read some files of QA's zone, or None:
-- not `names_its_zone`;
-- a word of its command that is no option is part of one of those files' absolute paths, in any case: a runner may take it as a pattern;
-- one of the files is in the zone by its own name, not by a folder: a runner may load it for where it is (`tests/conftest.py`);
-- one of the files is under a `__mocks__` folder: jest gives it to every test;
-- a file outside QA's zone has the name of its folder (the last segment of the zone) as a whole word, or in a path in any case. It looks in every file but Markdown and its like outside the acceptance zone, `.claude/`, and those that say nothing of what a command loads, unless the command names them (`SILENT_RE`: CI workflows, ignore files, `.gitattributes`, `CODEOWNERS`), and binaries. In a lock file only the zone's whole path counts, since its hashes may hold any two letters. A list of the ways to use a folder, or of the files that configure a runner, always lacked one. A comment that says `qa` repeats the acceptance too. A file that cannot be read counts as one that has it.
+**The first review** keeps the layout findings of the Standards axis, as `advisory` has them, in the list `layout`; a later first review replaces it. `pending_now` lists them last, with type `layout` and source `standards-reviewer`.
 
-`suite` (`reuse.note_repeat`) prints that reason (`The acceptance runs again for files of QA's zone: ...`) when only files of that zone changed, so a project can see why nothing was spared.
+**`fix_cycle`** adds `take_layout(defects)` to its defects after `budget_for_cycle` has passed, so they never change what a cycle costs nor whether it fits. Each goes with its `source` and `note`: `Layout only: correct it along with the others. It is never a reason to answer BLOCKED.` The sources of the cycle (`sources_since_qa`), which decide whether QA runs again, are those of the other defects. A package that gets nothing else is not in the cycle, and its findings stay listed. Nobody re-reviews them: `layout_sent` says that they were sent, not that they were corrected.
 
-**`spared`**, for the tests or the acceptance command:
-- the files of QA's zone, for `acceptance` only, when `why_repeated` gives none;
-- a declared document, new, changed or deleted, when no file of code (`CODE_EXTS`), of a tests folder or of a test zone, but those of `read_by`, has its name in its text, and the command itself names neither it, nor a folder that holds it, at any depth, nor the whole repository, nor its kind (`*.md`), which no `.ini`, `.cfg` nor `.toml` names either. Markdown, `.claude/`, `.json`, `.yaml` and `.toml` do not count. The case does not matter, and a file that cannot be read counts as one that has it.
+**`only_minor`** leaves layout findings out: a cycle of minor defects with one of them beside still takes no attempt.
 
-**`held`** gives a result when `argv` is the whole command of that key, it has a `.green` with the same build output, whose result is still in the cache, something changed since, and every changed file is spared. When a document is among them, the files of `read_by` of that key run first, one by one: `acceptance` those of the acceptance zone, through `acceptance.files_command`, and `tests` the others, through `scoped_tests`. Each must end with 0 and show that a test ran; one whose command is the whole one is not run twice: None. They have the time that 1.1 times the green's seconds leaves of `timeout`, so the whole command still fits after them. If one does not pass, or is missing, or there is no time, None: the whole command runs, with what `run_logged`, which measures it, has left of `timeout`, and its answer is the one that counts, and a green of it is the one that later changes are compared with.
-The result is the stored one, with `cached` true, 0 seconds, `kept` (the seconds of the green) and a `tail` that says `reused: a whole green of this run; since then only N file(s) that it does not read changed`.
-It is not stored, nor kept as a new `.green`: the next change is compared with the last whole run.
+**`re_review`**: a finding asked about and not `ADDRESSED` gets `still_open` (`left_open`); a verdict with an empty `evidence`, or none, changes nothing, and an earlier `still_open` stays. The fingerprint does not depend on it.
 
-**`run_logged`** asks `held` after its own cache and before it runs anything, with the cache on and without `replay_failure`. So it serves `suite`, `verify`, `acceptance` and the stop gate, when they run the whole command.
+**The prompts.** `re_review` ends its sentence on verdicts with: `For NOT_ADDRESSED, list in evidence every place that is still wrong: the next fix gets that list.` `fix` gains, after the defects: `Correct every place a defect names, and every other place of your change in your files that breaks the same rule. "still_open" is what the last fix left.`
 
-**`partial_plan`** leaves out, for the acceptance command, what `spared` gives of QA's zone. A document is a change like any other there: `suite` then runs both commands through `run_logged`, which knows about it. **`whole_owed`** does not owe a command whose changed files since its green are all of QA's zone and spared, over the same build output. A document that changed since is owed: QA writes none. So after a partial `suite` over a QA test, the whole verification that the run owes runs the tests, and the acceptance stands.
-
-When a changed test does not pass by itself, `suite` counts the seconds of the whole commands that must run, and forgets their greens when they do not fit in the call: not those of an acceptance that stands.
-
-**`documents`.** Errors: a shape other than the one of section 5; a path that is not relative or has a backslash; a folder in `read_by`; a file with another extension; a file inside the acceptance or QA's zone, or a folder that overlaps one; a test of `read_by` with no command to run it (`acceptance.files_command` for one of the acceptance zone, `verify.tests` and `scoped_tests` for the others). Warning: a file of code or of a test zone that names a declared document and is not in `read_by`: it voids the green each time.
-
-`AGENTIC_NO_CACHE=1` turns all of it off.
+**The size of the workflow.** It stays within 1700 lines and 64 long ones: what the change adds, other lines lose without changing what they do.
 
 ## 7. Conventions
-The repository's own. When in doubt, the whole command runs.
+The repository's own. Both engines do the same, and `conformance.json` holds them to it.
 
 ## 8. Work packages and acceptance criteria
 
 ### Acceptance criteria
 
-- AC-013 · QA's own files do not repeat the acceptance
-  - Scenario: a repository whose acceptance command has `acceptance/`, and with no file that names QA's folder but a CI workflow, the README and `.gitignore`; `verify` green.
-  - Action: QA adds a Go test, a data file, a note, or a Python test, each alone, and runs `agentic.py suite`; then `close-stage qa QA=pass --end`, and `verify`; the same with no `scoped_tests`.
-  - Expected: the tests command runs, whole or with the Python test; the acceptance one does not, in `suite` nor in `verify`; the output has `reused: a whole green of this run`; `timings.kept` counts it. After the Python test the close owes the whole, and the `verify` runs only the whole tests.
-  - Must not: skip the tests command for a change of QA's zone.
-  - Check: `.claude/bin/test_cycle_zzzi.py`
+- AC-013 · A layout finding opens no cycle
+  - Scenario: the Standards reviewer reports one `reflex` finding of WP-02 with `layout` true, and nothing else is open.
+  - Action: a run of each engine; the same with the finding in no package; the same as a new finding of a re-review.
+  - Expected: `OK` with no fix cycle and no verifier, and a pending item of type `layout`, or `new finding` in the last.
+  - Must not: open a cycle; ask for `mechanical`.
+  - Check: `.claude/bin/test_cycle_zzzj.py`; `test_pipeline.py`; `node .claude/bin/test_workflow.mjs`
   - WP: WP-01
 
-- AC-014 · In doubt, the acceptance runs
-  - Action: the same with a change of code, of the acceptance zone, or of a file outside every zone beside QA's; with a file of the acceptance zone, a root `conftest.py`, a script, a `package.json`, a `pytest.ini`, a `.mocharc.yml`, a `.rspec` or a `phpunit.xml` that uses QA's folder by path or as a module; with a command that names no path, the whole repository, or a folder that holds both, `-m acceptance`, `-k acceptance`, `make acceptance`, `npm run acceptance`, `hatch run test acceptance/`, or its zone only as an option's value; with a QA file whose path has the command's word, or that is under `__mocks__`; after a red acceptance; with another build output; with the stored result gone; and with `AGENTIC_NO_CACHE=1`.
-  - Expected: the whole acceptance command runs, and `suite` says why when `why_repeated` has a reason.
-  - Must not: give the acceptance's green for any of them.
-  - Check: `.claude/bin/test_cycle_zzzi.py`
+- AC-014 · It goes along with another fix
+  - Action: the same beside a blocking finding of WP-02; beside one of WP-01 only; beside a defect of QA; with a budget of the exact calls; with a minor red test of QA and `max_fix_cycles` 1, and then a serious defect.
+  - Expected: one cycle whose prompt for WP-02 has both, with the note; `layout_sent` has it and `pending` does not. Beside WP-01 only, WP-02 is not launched and it stays pending. After a fix for QA alone, what runs again is what runs with no layout finding. The budget fits as without it. The serious defect still gets its fix.
+  - Must not: change the calls or the attempts of a run.
+  - Check: as AC-013
   - WP: WP-01
 
-- AC-015 · A document does not repeat the suites
-  - Scenario: `documents` with `docs/guide.md` and the folder `manual/`, read by `acceptance/test_docs.py` and `tests/test_manual.py`; `verify` green, with `lint` too.
-  - Action: change, add or delete a document, and `verify`; the same with a reader that fails, that is missing, or that counts no test; with a test that is not in `read_by` and names it; with a file of another extension in `manual/`; with a change of code beside it; and with no `documents`.
-  - Expected: in the first, `lint` runs whole, each reader runs through its command, neither whole command does, and `verify` ends with 0. In the others the whole command of that reader, or both when the change is not of a reader, runs and gives the answer. With no time for the readers and the whole one, no reader runs.
-  - Must not: take the kept green when a reader fails; run for ever when a reader is the whole acceptance command.
-  - Check: `.claude/bin/test_cycle_zzzi.py`
+- AC-015 · A limit of code still blocks
+  - Action: `is_layout` and `blocks` with `layout` true and: a rule on the width in a `.py` file, in `README.md`, in both at once, and in `docs/a.md:12`; a rule on the lines of a function, and of a file; a rule on spacing in a `.py` file; no rule, with the width in `problem`; `layout` false, `"true"` or absent; tier `floor` and `finish`.
+  - Expected: layout only for the width in `README.md` and `docs/a.md:12`, and for the spacing. The two engines give the same in a run whose finding is on the width of a `.py` file: it blocks.
+  - Check: as AC-013
   - WP: WP-01
 
-- AC-016 · `validate` checks `documents`
-  - Action: `validate` with each error of section 6, with a test that names a document and is not listed, and with a right one.
-  - And: `INSTALL_BIN`, whose names have no extension, has `kept_green`.
-  - Expected: exit 1 and a line that starts with `documents:` for each error; `warning: documents:` with the test's path; neither.
-  - Must not: refuse a right plan, or fail for the warning alone.
-  - Check: `.claude/bin/test_cycle_zzzi.py`
+- AC-016 · The fixer is told what is left
+  - Action: a re-review answers `NOT_ADDRESSED` with `src/a.py:9 still has one space`; the same with an empty evidence, and with no verdict.
+  - Expected: the prompt of the second fix has `"still_open":"src/a.py:9 still has one space"` in that finding, and so has the next re-review; with none, the finding is as before. The prompts `re_review` and `fix` have the sentences of section 6, in both engines.
+  - Must not: change a fingerprint; mark a finding that was not asked about.
+  - Check: as AC-013
   - WP: WP-01
 
 - AC-017 · Release
   - Action: read the repository's files; `agentic.py version-check`.
-  - Expected: `NOTES["2.50.0"]` has a `feat:` note for `#387` and one for `#384`; `architect.md` and the guide name `documents`, `implement.md` names `kept`, and `qa.md` says that the acceptance is not repeated for QA's own files.
-  - Must not: lose the note of 2.16.0; leave `plugin.json` at another version.
-  - Check: `.claude/bin/test_cycle_zzzi.py`, marked `FLOW_REPO_ONLY`; `test_cycle_zzp.py` for the old note; `version-check`.
+  - Expected: `NOTES["2.51.0"]` has a `feat:` note for `#388`; `standards-reviewer.md` and the guide name `layout`, and `implement.md` `layout_sent`.
+  - Must not: leave `plugin.json` at another version.
+  - Check: `.claude/bin/test_cycle_zzzj.py`, marked `FLOW_REPO_ONLY`; `version-check`.
   - WP: WP-02
 
 ### Work packages
 
-#### WP-01 · The green that stands
+#### WP-01 · The engines
 - Wave: 1. Files: section 4. ACs: AC-013 to AC-016.
-- Patterns to mirror: `.claude/bin/reuse.py:129-141`, `.claude/bin/reuse.py:205-218`.
+- Patterns to mirror: `.claude/bin/owner_change.py:165-181`, `.claude/bin/findings.py:125-132`.
 - Gotchas:
-  - `command_log` imports `reuse` inside its functions; `kept_green` is imported the same way, and it reads `command_log.CACHE_DIR` when called;
-  - a reader runs through `run_logged` with its `{files}` form; when that is the whole command, as with one acceptance file, `held` would call itself for ever, so `_readers_pass` refuses it;
-  - a reader that fails removes the `.green` of its key (`forget_green`), so nothing stands on it later;
-  - `manifest_check` imports `kept_green`, which takes `relative_path` from it: that import stays inside the function;
-  - `tree_key` is a double in `test_cycle_zzj.py`, where there is no `.green`: `held` gives None;
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzzi.py -k KeptTests -k DocumentTests -k ManifestTests`; and `python3 -m unittest discover -s .claude/bin -p test_cycle_zzzg.py`.
+  - `findings.py` imports nothing from the flow, so `DOCUMENT_EXTS` lives there and `kept_green.py` takes it;
+  - `pipeline.py` is at 798 lines of 800, and the workflow at 1700 of 1700 with 64 long lines of 64: the change joins the first statement of some functions to the line that opens them;
+  - `pipeline_parts.py` already has a `still_open` (design 0124), so the new function is `left_open`;
+  - the workflow's schemas are copies: `test_workflow.mjs` tells a re-review by its schema, so a copy that differs from the spec makes it a full review;
+  - `feedback.py` lists every pending type and every record of what the flow did: `test_cycle_zzm.py` holds them to the workflow;
+  - `minor_blocked` writes in `red_tried` each defect of a package that only had minor ones: a layout finding has no `id`, and `red_left` reads only QA's;
+  - a package that answers `BLOCKED` gets its layout findings listed again, as `blocked fix`: they carry the mark, so they do not block.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzzj.py -k LayoutTests -k RuleTests -k OpenTests`; `python3 -m unittest discover -s .claude/bin -p test_pipeline.py`; `node .claude/bin/test_workflow.mjs`.
 
 #### WP-02 · Texts and release
-- Wave: 2, after WP-01, whose module the test file imports. Files: section 4. ACs: AC-017. The budget is measured last.
-- Patterns to mirror: `.claude/bin/upgrade_notes.py:7-14`.
+- Wave: 2, after WP-01, whose functions the test file uses. Files: section 4. ACs: AC-017. The budget is measured last.
+- Patterns to mirror: `.claude/bin/upgrade_notes.py:7-15`.
 - Gotchas:
-  - `architect.md` and `implement.md` together are at 48603 bytes of 48610: what they gain, they must lose, and `test_cycle_zzu.py` holds the budget to what is measured;
-  - `test_cycle_zzzg.py` pins `only those test files run` in `qa.md`, whose next words, that a changed fixture or helper runs the whole suite, are no longer true of QA's own files.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzzi.py -k ReleaseTests`; the same with `-p` `test_cycle_zzp.py`, `test_cycle_zzu.py`, `test_cycle_zzzg.py`, `test_releases.py` and `test_lean.py`, with no `-k`; `python3 -m unittest discover -s bench`, and `-s bench/acceptance`; `python3 .claude/bin/agentic.py version-check`.
+  - `architect.md` and `implement.md` together are at 48607 bytes and must stay at most 48610: what `implement.md` gains, it must lose; its section 3 stays within 11000.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzzj.py -k ReleaseTests`; the same with `-p` `test_cycle_zzu.py`, `test_cycle_zzr.py`, `test_definitions.py`, `test_releases.py` and `test_lean.py`, with no `-k`; `python3 .claude/bin/agentic.py version-check`.
 
 ```json wp-manifest
 {
   "maintainer": true,
-  "flow_version": "2.49.0",
-  "stack": ["python"],
+  "flow_version": "2.50.0",
+  "stack": ["python", "typescript"],
   "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(node .claude/bin/test_workflow.mjs:*)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_zzzi.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zzzi.py"},
+  "acceptance": {"files": [".claude/bin/test_cycle_zzzj.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zzzj.py"},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": [], "codemap": null},
   "pins": {"literals": [], "untouched": [
@@ -206,53 +187,44 @@ The repository's own. When in doubt, the whole command runs.
     {"file": "bench/test_bench.py", "reason": "it writes its own plugin.json"}]},
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
-     "files": [".claude/bin/kept_green.py", ".claude/bin/command_log.py", ".claude/bin/reuse.py", ".claude/bin/manifest_check.py",
-               ".claude/bin/agentic.py", ".claude/bin/installer.py"],
+     "files": [".claude/bin/findings.py", ".claude/bin/kept_green.py", ".claude/bin/pipeline.py", ".claude/bin/pipeline_repair.py",
+               ".claude/bin/owner_change.py", ".claude/bin/pipeline_parts.py", ".claude/bin/feedback.py", ".claude/workflows/agentic-implement.js",
+               ".claude/workflows/pipeline-spec.json", ".claude/bin/conformance.json", ".claude/bin/test_pipeline.py",
+               ".claude/bin/test_workflow.mjs"],
      "acs": ["AC-013", "AC-014", "AC-015", "AC-016"],
-     "mirror": [".claude/bin/reuse.py:129-141", ".claude/bin/reuse.py:205-218"]},
+     "mirror": [".claude/bin/owner_change.py:165-181", ".claude/bin/findings.py:125-132"]},
     {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"],
-     "files": [".claude/agents/qa.md", ".claude/commands/architect.md", ".claude/commands/implement.md", "docs/how-it-works.md",
-               ".claude/bin/upgrade_notes.py", ".claude/bin/upgrade_notes_old.py", ".claude/bin/test_cycle_zzp.py",
-               ".claude/bin/test_releases.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
+     "files": [".claude/agents/standards-reviewer.md", ".claude/agents/reviewer.md", ".claude/shared/judges.md", ".claude/commands/implement.md", "docs/how-it-works.md",
+               ".claude/bin/upgrade_notes.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
      "acs": ["AC-017"],
-     "mirror": [".claude/bin/upgrade_notes.py:7-14"]}
+     "mirror": [".claude/bin/upgrade_notes.py:7-15"]}
   ]
 }
 ```
 
 ## 9. Test strategy
-The acceptance file first, red: a temporary repository whose commands write down how they were called (`ReuseCase` of `test_cycle_zzzg.py`), driven through the command line. Then every suite as CI runs it.
+The acceptance file first, red: scenarios in `conformance.json`, whose names start with `layout: `, which `test_pipeline.py` runs in both engines and compares, read back by `test_cycle_zzzj.py` in the fallback. The pure functions by themselves. Then every suite as CI runs it.
 
 ## 10. Decisions
 | Decision | Discarded | Why |
 |---|---|---|
-| The acceptance green stands over QA's own files, at the end of the run too | Refusing `suite` to QA; one whole run at the end; leaving it | The user's choice. Refusing would leave a data file or a changed fixture unseen, and one at the end spares nothing. It changes a decision of design 0123, that no verification takes a green of another tree. |
-| Only when the command names its zone | A field in the manifest; always | The user's choice: with no declaration, and never for a command that may collect the whole repository. |
-| Documents declared, with the tests that read them | Searching who names them | The user's choice: a test that goes through a folder names no document. The search is kept as a second guard. |
-| Only the tests and the acceptance | Every phase | Lint reads documents, and the others were not reported as costly. |
-| A path, never a bare word, but for known runners | Any word equal to the zone | `pytest -m acceptance` and `make acceptance` may run the whole repository. A project may add the slash. |
-| Only known forms of a command, and any mention of QA's folder | Lists of the tasks and of the configuration to leave out | Three reviews found another one missing each time. What is not recognised costs a run, not a false green. |
-| No `.txt` | Any text | `requirements.txt` and `CMakeLists.txt` are no documents. |
-| One plan, `feat:`, 2.50.0 | One for each issue | Both are the same question. A new field: MINOR, by design 0096. |
-| WP-02 after WP-01 | One wave | Its test file imports the new module, and the budget is measured with both in place. |
+| It goes along with another fix | Only listing it; the flow applying it | The user's choice. The flow writes no production code. |
+| The reviewer marks it | A comparison with git; only a prompt | The user's choice. Git only knows lines that existed, and a prompt leaves no trace. |
+| A width over the limit is layout only in documents | Everywhere; never | The user's choice. In code the flow measures it, and there the mark is ignored. |
+| Nobody re-reviews it | Adding it to a re-review | It would call the Standards reviewer in a cycle that had nothing for it. |
+| `still_open` beside the finding | Replacing its `evidence` | The first evidence says which rule and why. |
+| Room made in the workflow | A larger baseline | It was raised one version ago, and the change is small. |
+| `feat:`, 2.51.0 | 2.50.1 | A new field in a schema: MINOR, by design 0096. |
 
 ## 11. Risks and open questions
-- An acceptance test that goes through every file of the repository, QA's included, without naming QA's folder, is not run again. The next verification with a change of code runs it.
-- A script that takes `acceptance/` and loads QA's files by a path that it builds is not seen, nor one that ignores the path and takes the whole repository.
-- One of the listed runners may take files beside those of the command in a way not known here, as mocha and playwright do. None is known.
-- The 1.1 of the readers' time is not measured.
-- An unstable acceptance test runs once less, so a run may no longer see it fail. It happened in one of the two runs.
-- A test that reads the documents by a folder, and is not declared, is not run. That is what `read_by` is for.
-- What QA wrote in the two runs is not known: the first cause is reproduced, not observed. `timings.kept` will tell.
-- A project whose acceptance command is a task or a script with no path, or where some file says `qa`, gains nothing for #387. `suite` says why.
-- After a partial `suite`, a fix of a document alone and another `suite`, the close may owe a verification that has nothing left to run, and again at each such close: it costs a gatekeeper call.
-- A document that a configuration file reads (`package.json`, `pyproject.toml`) by its name is not found by the search, which would void every README: the plan must not declare it.
-- `agentic.py` is at its 800 lines: the next change of it must first move code out.
+- A reviewer that marks a real breach as layout keeps it from blocking. It is still listed, a linter still blocks, and the limits of code ignore the mark.
+- White space can change what a program does, as in Python or a Makefile. The reviewer is told that such a finding is not layout.
+- A fixer may leave a layout finding as it was, and nobody looks again: `layout_sent` says "sent".
+- `still_open` is what the re-review wrote: if it lists one place of two, the next fix may again leave one. The prompt of the fix asks for every place of the same rule.
 - Rollback: revert the commit.
 
 ## Annex A · Conflict scan
 | Pair or package | What each assumes | Ruling |
 |---|---|---|
-| WP-01 · WP-02 | the texts describe `documents` and `kept` | section 5 is what they follow |
-| WP-01 | `suite` of design 0123 still gives one plan for both commands | only the acceptance's own list gets shorter |
-| WP-01 | `forget_green` keeps no green after a red | `held` relies on it |
+| WP-01 · WP-02 | `standards-reviewer.md` says when to mark, and `is_layout` reads the mark | section 6 |
+| WP-01 | the scenarios with a `reflex` finding have no mark | none of them changes |

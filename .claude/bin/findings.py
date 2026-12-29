@@ -9,6 +9,7 @@ flow, so the bench and the engines' tests can load this module alone.
 import re
 
 TIERS = ("floor", "reflex", "finish")
+DOCUMENT_EXTS = (".md", ".markdown", ".rst", ".adoc")  # not .txt: requirements.txt and CMakeLists.txt are none
 SUM_MODULUS = 1000000007
 FNV_OFFSET = 2166136261
 FNV_PRIME = 16777619
@@ -73,10 +74,10 @@ def waiver_for(item, waivers):
 
 
 def blocks(item, blocking, waivers=()):
-    """floor: True; reflex: True unless a waiver covers it; finish: False."""
+    """floor: True; reflex: True unless a waiver covers it or it is layout; finish: False."""
     tier = tier_of(item, blocking)
     if tier == "reflex":
-        return waiver_for(item, waivers) is None
+        return waiver_for(item, waivers) is None and not is_layout(item)
     return tier == "floor"
 
 
@@ -105,15 +106,30 @@ MECHANICAL_RULES = (("width", re.compile(r"character|line length|width", re.I), 
                     ("file", re.compile(r"\bfile", re.I), re.compile(r"lines?", re.I)))
 
 
+def _limit_kind(rule):
+    """The quality limit that the rule's words name: 'width', 'function', 'file' or None."""
+    return next((kind for kind, first, second in MECHANICAL_RULES
+                 if first.search(rule) and (second is None or second.search(rule))), None)
+
+
+def is_layout(item):
+    """Design 0126 (issue 388): whether a reflex finding is marked as layout, its fix only moves white space, and it is
+    not about a limit that the flow measures in code: a line over the width is layout only in documents."""
+    if not isinstance(item, dict) or item.get("tier") != "reflex" or item.get("layout") is not True:
+        return False
+    kind = _limit_kind(str(item.get("rule") or item.get("problem") or ""))
+    paths = [LINE_SUFFIX.sub("", p).lower() for p in _paths(item.get("file"), "")]
+    return kind is None or kind == "width" and bool(paths) and all(p.endswith(DOCUMENT_EXTS) for p in paths)
+
+
 def mechanical_kind(item, blocking):
     """'width' | 'function' | 'file' | None: a reflex item with a gate-safe `file` whose rule names a quality limit."""
-    if not isinstance(item, dict) or tier_of(item, blocking) != "reflex":
+    if not isinstance(item, dict) or tier_of(item, blocking) != "reflex" or is_layout(item):
         return None
     path, rule = item.get("file"), item.get("rule") if isinstance(item.get("rule"), str) else ""
     if not isinstance(path, str) or not re.fullmatch(PIN_PATH, path):
         return None
-    return next((kind for kind, first, second in MECHANICAL_RULES
-                 if first.search(rule) and (second is None or second.search(rule))), None)
+    return _limit_kind(rule)
 
 
 def mechanical_key(item, blocking):

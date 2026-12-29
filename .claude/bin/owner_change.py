@@ -2,9 +2,10 @@
 that a blocked package needs in a file of a finished one (issue 377), and a minor defect with a test QA left red (378).
 The native workflow has the same functions; conformance.json holds both to it. No model decides here.
 """
-from findings import ASCII_LOWER, HERE_RE, _named, _without_root, blocks, qa_triage
+from findings import ASCII_LOWER, HERE_RE, _named, _without_root, blocks, is_layout, qa_triage
 from pipeline_parts import DONE_STATUSES, LOST, close_refused, is_flaky, still_open, tests_blocked
 
+LAYOUT_NOTE = "Layout only: correct it along with the others. It is never a reason to answer BLOCKED."
 WAVE_STOPPED = "the wave ended with blockers, missing reports or writes outside ownership"
 
 
@@ -180,7 +181,18 @@ class OwnerMixin:
         return found
 
     def only_minor(self, defects):
-        return all(red_key(d) in self.red_tried and not blocks(d, self.blocking) for d in defects)
+        return all(is_layout(d) or red_key(d) in self.red_tried and not blocks(d, self.blocking) for d in defects)
+
+    def take_layout(self, defects):
+        """The layout findings of the packages of those defects, to go along with their fix (design 0126, issue 388)."""
+        wps = {d["wp"] for d in defects}
+        going = [f for f in self.layout_pending if f.get("wp") in wps]
+        self.layout_pending = [f for f in self.layout_pending if f.get("wp") not in wps]
+        self.run["layout_sent"] += [{"fix_cycle": self.run["fix_cycles"], "wp": f.get("wp"), "file": f.get("file"),
+                                     "problem": f.get("problem")} for f in going]
+        if going:
+            self.run["pending"] = self.pending_now()
+        return [{**{k: v for k, v in f.items() if k != "type"}, "note": LAYOUT_NOTE} for f in going]
 
     def fix_limit(self, wp):
         """The fix attempts of a package: a cycle that gave it only minor defects takes none from the others."""

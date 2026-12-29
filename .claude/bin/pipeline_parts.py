@@ -460,6 +460,12 @@ def pending_key(d):
     return (d.get("wp"), d.get("source"), d.get("file"), d.get("problem") or d.get("repro"))
 
 
+def left_open(finding, said):
+    """The finding with what its re-review says is still open (design 0126); said: {fingerprint: its verdict entry}."""
+    evidence = (said.get(finding.get("fingerprint")) or {}).get("evidence")
+    return {**finding, "still_open": evidence} if isinstance(evidence, str) and evidence.strip() else finding
+
+
 REVIEW_SOURCES = {"spec": "reviewer", "standards": "standards-reviewer"}
 AXES = ("spec", "standards")
 AXIS_NAMES = {"spec": "Spec", "standards": "Standards"}

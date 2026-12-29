@@ -10,9 +10,9 @@ from pathlib import PurePosixPath
 import command_log
 import reuse
 from core import ROOT, TEST_PATH_RE, at_entity, owns, qa_entity
+from findings import DOCUMENT_EXTS
 from scoping import scope_argv
 
-DOCUMENT_EXTS = (".md", ".markdown", ".rst", ".adoc")  # not .txt: requirements.txt and CMakeLists.txt are none
 CODE_EXTS = tuple(".py .pyi .js .jsx .mjs .cjs .ts .tsx .mts .cts .vue .svelte .go .rs .java .kt .kts .groovy .gradle "
                   ".cs .fs .vb .rb .php .swift .ps1 .psm1 .psd1 .sh .bash .bat .cmd .c .h .cc .cpp .hpp .m .scala "
                   ".dart .ex .exs .lua .pl .r .sql .html .feature .robot .ini .cfg "

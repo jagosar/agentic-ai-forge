@@ -42,4 +42,5 @@ When your prompt names the packages to review, review only those: read their dif
 When your prompt is a re-review, it gives the findings confirmed before a fix, each with its `fingerprint`, and the diffs of that fix. Judge only those fingerprints, on your axis, against the diffs and the code they changed:
 - **ADDRESSED** needs the line that shows the finding is gone, quoted in `evidence`. When you cannot point to it, the verdict is NOT_ADDRESSED.
 - Give one verdict per fingerprint, copied exactly; `status` is `FAIL` when any verdict is NOT_ADDRESSED.
+- For NOT_ADDRESSED, list in `evidence` every place that is still wrong: the next fix gets that list.
 - Anything else you see goes to `new_findings`, with its `tier`: it is recorded for a person and does not reopen the fix.

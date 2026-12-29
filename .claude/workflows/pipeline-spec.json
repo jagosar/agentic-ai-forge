@@ -13,7 +13,7 @@
   },
   "prompts": {
     "implement": "Implement {wp}. Your brief is {brief}: the parts of architecture.md your package needs. If your package is done and the acceptance tests themselves fail (an error inside a test or its doubles, not in your code), return BLOCKED with blocker.in \"acceptance\" and, in missing, each failing test, its file and its error. If you cannot finish without a change in a file of another package, return BLOCKED with blocker.in \"package\" and, in missing, only the files that must change and the exact change; if the plan is what is wrong, \"design\".",
-    "fix": "Fix {wp}. Your brief is {brief}. The code already exists. These are the defects the judges (reviewer, QA and verification) attribute to your package, as JSON:\n{defects}\nStay within the contract, do not touch other packages' files or the acceptance tests, and keep the acceptance tests of your criteria green. A defect in a file no package owns (for example, a caller your change broke) is fixed from your own files: keep that caller working with a compatible change, such as a default for a new parameter or a wrapper that keeps the old signature, unless section 6 explicitly forbids it. Return BLOCKED only when no compatible change exists in your files. If your package is done and the acceptance tests themselves fail (an error inside a test or its doubles, not in your code), return BLOCKED with blocker.in \"acceptance\" and, in missing, each failing test, its file and its error. If a failing test is not caused by your code (it passes when you run it alone at least 3 times and fails only under load or with the whole suite), change nothing for it and return BLOCKED with blocker.in \"flaky\", in missing each such test, and in options each command you ran with its result.{retry}",
+    "fix": "Fix {wp}. Your brief is {brief}. The code already exists. These are the defects the judges (reviewer, QA and verification) attribute to your package, as JSON:\n{defects}\nCorrect every place a defect names, and every other place of your change in your files that breaks the same rule. \"still_open\" is what the last fix left. Stay within the contract, do not touch other packages' files or the acceptance tests, and keep the acceptance tests of your criteria green. A defect in a file no package owns (for example, a caller your change broke) is fixed from your own files: keep that caller working with a compatible change, such as a default for a new parameter or a wrapper that keeps the old signature, unless section 6 explicitly forbids it. Return BLOCKED only when no compatible change exists in your files. If your package is done and the acceptance tests themselves fail (an error inside a test or its doubles, not in your code), return BLOCKED with blocker.in \"acceptance\" and, in missing, each failing test, its file and its error. If a failing test is not caused by your code (it passes when you run it alone at least 3 times and fails only under load or with the whole suite), change nothing for it and return BLOCKED with blocker.in \"flaky\", in missing each such test, and in options each command you ran with its result.{retry}",
     "fix_retry": "\nThis is attempt {attempt} of {max}: the previous one did not fix it. The defects it was given:\n{previous}\nWhat it changed is in {diff}: read it first and do not repeat that approach. If you try something different, say in internal_decisions how it differs and why it should work.",
     "test_author": "Write the acceptance tests. Your brief is {brief}: the parts of architecture.md they need.",
     "test_author_revision": "Revise the acceptance tests (your brief is {brief}). An independent auditor found these weak points, as JSON:\n{weak}\nStrengthen them: the tests of each criterion must fail against an empty or trivial implementation (a stub that returns nothing, None or a constant) and must cover the criterion's \"must not\". Keep them red for the right reason.",
@@ -28,7 +28,7 @@
     "doc_updater": "Update the documentation according to architecture.md and the integrated code.",
     "implement_full": "Implement {wp}. Your first attempt returned NEEDS_CONTEXT: {missing}. This time your brief is architecture.md, whole: read it and implement. The rules you must follow are at the end of {brief}. If the document does not settle it, return BLOCKED with the section that should.",
     "standards_reviewer": "Review the integrated code against section 7 of architecture.md and the rules below. Report only breaches of a written rule: name it in \"rule\".{rules}",
-    "re_review": "Re-review the fix, on the {axis} axis only. These findings were confirmed before the fix, each with its fingerprint, as JSON:\n{findings}\nThe fix's diffs are {diffs}: read them and the code they changed. For each fingerprint say ADDRESSED or NOT_ADDRESSED, with the line that shows it. A finding with a \"scope\" is judged only in those files: what its evidence says about other files is another package's finding. Report anything new in new_findings: it is recorded and does not block this run.{rules}",
+    "re_review": "Re-review the fix, on the {axis} axis only. These findings were confirmed before the fix, each with its fingerprint, as JSON:\n{findings}\nThe fix's diffs are {diffs}: read them and the code they changed. For each fingerprint say ADDRESSED or NOT_ADDRESSED, with the line that shows it. For NOT_ADDRESSED, list in evidence every place that is still wrong: the next fix gets that list. A finding with a \"scope\" is judged only in those files: what its evidence says about other files is another package's finding. Report anything new in new_findings: it is recorded and does not block this run.{rules}",
     "test_author_findings": "Fix these confirmed review findings on your acceptance files (your brief is {brief}), as JSON:\n{findings}\nFix only what each finding names, in your zone. Do not weaken what a criterion checks and do not touch production code. Run the acceptance command before you report: it must pass.",
     "test_author_amended": "Rewrite only the acceptance tests of these amended criteria: {acs}. Your brief is {brief}. Leave the other criteria's tests as they are."
   },
@@ -554,6 +554,9 @@
               },
               "if_skipped": {
                 "type": "string"
+              },
+              "layout": {
+                "type": "boolean"
               }
             }
           }
@@ -917,6 +920,9 @@
               },
               "evidence": {
                 "type": "string"
+              },
+              "layout": {
+                "type": "boolean"
               }
             }
           }

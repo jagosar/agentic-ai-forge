@@ -164,7 +164,8 @@ def re_review(decl, state, agent_type, prompt):
     if entry is None:
         return None
     each = entry.get("verdicts") or [entry.get("verdict")]
-    verdicts = [{"fingerprint": fp, "verdict": each[min(i, len(each) - 1)], "evidence": "line 3"}
+    verdicts = [{"fingerprint": fp, "verdict": each[min(i, len(each) - 1)],
+                 "evidence": entry.get("evidence", "line 3")}
                 for i, fp in enumerate(FINGERPRINT_IN_PROMPT.findall(prompt)) if each[0] is not None]
     return {"status": "FAIL" if "NOT_ADDRESSED" in each else "PASS", "verdicts": verdicts,
             "new_findings": entry.get("new_findings") or [], "not_checked": []}
@@ -202,6 +203,7 @@ def summarize(result, state):
             "docs_skipped": (result.get("docs") or {}).get("skipped"),  # design 0095
             "verifications": result.get("verifications"),  # design 0097
             "qa_known_failures": result.get("qa_known_failures") or [],  # design 0124
+            "layout_sent": result.get("layout_sent"),  # design 0126
             "handed_over": result.get("handed_over"), "review_cost": result.get("review_cost"),  # design 0099
             "blocked_fixes": [[p["wp"], p.get("file"), p["blocker"]] for p in result.get("pending", [])
                               if p.get("type") == "blocked fix"],  # design 0115
@@ -279,7 +281,7 @@ class ConformanceTests(unittest.TestCase):
                         "qa_test_repairs", "mechanical_closed", "at_test_repairs", "review_diffs_read",
                         "docs_skipped", "verifications", "handed_over", "review_cost", "blocked_fixes",
                         "verification_rest", "changed_tests", "security", "wave_checks",
-                        "qa_known_failures")
+                        "qa_known_failures", "layout_sent")
                 for key in keys:
                     self.assertEqual(mine[key], theirs[key], key)
                 self.assertEqual(mine["prompts"], theirs["prompts"], "the agents must receive the same prompts")
