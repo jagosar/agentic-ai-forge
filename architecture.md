@@ -36,6 +36,7 @@ Python 3.9+ and the native workflow's JavaScript, no new dependency. Tests: `uni
 .claude/bin/owner_change.py              WP-01  layout_for, sent_layout
 .claude/bin/pipeline_parts.py            WP-01  left_open
 .claude/bin/feedback.py                  WP-01  `layout` in PENDING, `layout_sent` in ACTED
+.claude/bin/launch.py                    WP-01  fix_defects
 .claude/workflows/agentic-implement.js   WP-01  the same, within its 1700 lines
 .claude/workflows/pipeline-spec.json     WP-01  the schemas and the prompts re_review and fix
 .claude/bin/conformance.json             WP-01  the scenarios `layout: ...`
@@ -60,8 +61,8 @@ The lines are those of the finished change.
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| Whether a finding blocks | `.claude/bin/findings.py:78-83`, `.claude/bin/findings.py:42-48` | `reflex` blocks unless a waiver covers it; every caller goes through `blocks` | read |
-| The rules on a quality limit | `.claude/bin/findings.py:130-137` | by the words of the rule: `width`, `function`, `file` | read |
+| Whether a finding blocks | `.claude/bin/findings.py:79-84`, `.claude/bin/findings.py:43-49` | `reflex` blocks unless a waiver covers it; every caller goes through `blocks` | read |
+| The rules on a quality limit | `.claude/bin/findings.py:131-138` | by the words of the rule: `width`, `function`, `file` | read |
 | The first review | `.claude/bin/pipeline_repair.py:80-122` | what blocks gets a verifier; the rest is `advisory`, with its package set by `owned` | read |
 | The text the judges share | `.claude/shared/judges.md:40-46` | `reviewer.md` and `standards-reviewer.md` must keep it word for word (`test_cycle_zzr.py`) | read |
 | A re-review | `.claude/bin/pipeline.py:549-584` | only the open findings, by fingerprint; it replaces the record, so `advisory` is lost | read |
@@ -94,13 +95,15 @@ def sent_layout(self, out):
     """Those of a package that finished its fix leave the list, recorded in layout_sent; none when the cycle stopped (out has "stopped")."""
 ```
 
-**`is_layout`**: the tier is `reflex`, `layout` is exactly `true`, the finding is not of the Spec axis, no path is where white space has a meaning, and the rule is not a limit of code. The paths of `file` are split as `split_by_owner` does, without their `:line`; one that ends in `.py`, `.pyi`, `.yml`, `.yaml` or `.mk`, or is a `Makefile`, is never layout (`MEANINGFUL_SPACE`). The words of `rule`, or of `problem` when there is no rule, are read with `MECHANICAL_RULES`, whose `lines` is now a whole word, so that a newline is no limit: with no match, it is layout; with `width`, only when every path ends in one of `DOCUMENT_EXTS`; with `function` or `file`, never. So a wrong mark on a limit that the flow can measure changes nothing.
+**`is_layout`**: the tier is `reflex`, `layout` is exactly `true`, the finding is not of the Spec axis, no path is where white space has a meaning, and the rule is not a limit of code. The paths of `file` are split as `split_by_owner` does, without their `:line`; one of a language where white space has a meaning is never layout (`MEANINGFUL_SPACE`: Python, YAML, make files, Haskell, F#, Nim, CoffeeScript, Pug, Sass, Stylus, Haml, Slim, Bazel). The words of `rule`, or of `problem` when there is no rule, are read with `MECHANICAL_RULES`, whose `lines` is now a whole word, so that a newline is no limit: with no match, it is layout; with `width`, only when every path ends in one of `DOCUMENT_EXTS`; with `function` or `file`, never. So a wrong mark on a limit that the flow can measure changes nothing.
 
 **`blocks`** gives False for a layout finding, and `mechanical_kind` gives None: no gatekeeper call checks it at the end. Since every decision goes through `blocks`, such a finding gets no verifier, is not a defect, and does not keep a run from `OK`, as a `new finding` of a re-review too.
 
 **The first review** keeps the layout findings of the Standards axis, as `advisory` has them, in the list `layout`; a later first review replaces it. `pending_now` lists them last, with type `layout` and source `standards-reviewer`.
 
-**`fix_cycle`**, after `budget_for_cycle` has passed, keeps `layout_for(by)` in `layout_by`, and the fix prompt of each package gets its defects and then those findings, each with its `source` and `note`: `Layout only: correct it along with the others. It is never a reason to answer BLOCKED.` They are not among its defects: the budget, the attempts (`fix_history`, `only_minor`), the hand-over of a split part, a security fix and what makes a package stuck never see them, and the sources of the cycle (`sources_since_qa`), which decide whether QA runs again, are those of the defects. A finding whose files are of more than one package is never given: that package may not touch the others. After the waves, `sent_layout` takes out of the list those of each package whose report is done, by fingerprint. A package that did not finish leaves them listed, and so does a cycle that stopped, since a package of a later wave still holds its report of before. A plan with no `owners` gives every layout finding of a package to its fix. A package that gets nothing else is not in the cycle. Nobody re-reviews them: `layout_sent` says that they were sent, not that they were corrected.
+**`fix_cycle`**, after `budget_for_cycle` has passed, keeps `layout_for(by)` in `layout_by`, and the fix prompt of each package gets its defects and then those findings, each with its `source` and `note`: `Layout only: correct it along with the others. It is never a reason to answer BLOCKED.` They are not among its defects: the budget, the attempts (`fix_history`, `only_minor`), the hand-over of a split part, a security fix and what makes a package stuck never see them, and the sources of the cycle (`sources_since_qa`), which decide whether QA runs again, are those of the defects. A finding whose files are of more than one package is never given: that package may not touch the others. After the waves, `sent_layout` takes out of the list those of each package whose report is done, by fingerprint. A package that did not finish leaves them listed, and so does a cycle that stopped, since a package of a later wave still holds its report of before. A path is compared without its `:line` and a leading `./`. A plan with no `owners` gives every layout finding of a package to its fix.
+
+**The manual fix** (`run-wave --fix`, `launch.fix_defects`) takes a layout finding of a package only beside another defect of it. A package that gets nothing else is not in the cycle. Nobody re-reviews them: `layout_sent` says that they were sent, not that they were corrected.
 
 **`re_review`**: a finding asked about and not `ADDRESSED` gets `still_open` (`left_open`); a verdict with an empty `evidence`, or none, changes nothing, and an earlier `still_open` stays. The fingerprint does not depend on it.
 
@@ -155,9 +158,10 @@ The repository's own. Both engines do the same, and `conformance.json` holds the
 
 #### WP-01 · The engines
 - Wave: 1. Files: section 4. ACs: AC-013 to AC-016.
-- Patterns to mirror: `.claude/bin/owner_change.py:165-181`, `.claude/bin/findings.py:130-137`.
+- Patterns to mirror: `.claude/bin/owner_change.py:165-181`, `.claude/bin/findings.py:131-138`.
 - Gotchas:
   - `findings.py` imports nothing from the flow, so `DOCUMENT_EXTS` lives there and `kept_green.py` takes it;
+  - `launch.py` is at 800 lines of 800;
   - before the change `pipeline.py` is at 798 lines of 800 and the workflow at 1700 of 1700 with 64 long lines of 64: the change joins the first statement of some functions to the line that opens them;
   - `pipeline_parts.py` already has a `still_open` (design 0124), so the new function is `left_open`;
   - the workflow's schemas are copies: `test_workflow.mjs` tells a re-review by its schema, so a copy that differs from the spec makes it a full review;
@@ -188,11 +192,11 @@ The repository's own. Both engines do the same, and `conformance.json` holds the
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
      "files": [".claude/bin/findings.py", ".claude/bin/kept_green.py", ".claude/bin/pipeline.py", ".claude/bin/pipeline_repair.py",
-               ".claude/bin/owner_change.py", ".claude/bin/pipeline_parts.py", ".claude/bin/feedback.py", ".claude/workflows/agentic-implement.js",
+               ".claude/bin/owner_change.py", ".claude/bin/pipeline_parts.py", ".claude/bin/feedback.py", ".claude/bin/launch.py", ".claude/workflows/agentic-implement.js",
                ".claude/workflows/pipeline-spec.json", ".claude/bin/conformance.json", ".claude/bin/test_pipeline.py",
                ".claude/bin/test_workflow.mjs"],
      "acs": ["AC-013", "AC-014", "AC-015", "AC-016"],
-     "mirror": [".claude/bin/owner_change.py:165-181", ".claude/bin/findings.py:130-137"]},
+     "mirror": [".claude/bin/owner_change.py:165-181", ".claude/bin/findings.py:131-138"]},
     {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"],
      "files": [".claude/agents/standards-reviewer.md", ".claude/agents/reviewer.md", ".claude/shared/judges.md", ".claude/commands/implement.md", "docs/how-it-works.md",
                ".claude/bin/upgrade_notes.py", ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
@@ -220,6 +224,7 @@ The acceptance file first, red: scenarios in `conformance.json`, whose names sta
 - A reviewer that marks a real breach as layout keeps it from blocking. It is still listed, a linter still blocks, and the limits of code ignore the mark.
 - White space can change what a program does, as in Python or a Makefile. The reviewer is told that such a finding is not layout.
 - A fixer may leave a layout finding as it was, and nobody looks again: `layout_sent` says "sent".
+- A layout finding on a line that an acceptance test pins is not checked as `pinned` does for confirmed ones: the stop gate refuses a fix that turns acceptance red, and the finding stays listed.
 - `still_open` is what the re-review wrote: if it lists one place of two, the next fix may again leave one. The prompt of the fix asks for every place of the same rule.
 - Rollback: revert the commit.
 

@@ -2,7 +2,7 @@
 that a blocked package needs in a file of a finished one (issue 377), and a minor defect with a test QA left red (378).
 The native workflow has the same functions; conformance.json holds both to it. No model decides here.
 """
-from findings import ASCII_LOWER, HERE_RE, _named, _owner_of, _paths, _without_root, blocks, qa_triage
+from findings import ASCII_LOWER, HERE_RE, LINE_SUFFIX, _named, _owner_of, _paths, _without_root, blocks, qa_triage
 from pipeline_parts import DONE_STATUSES, LOST, close_refused, is_flaky, still_open, tests_blocked
 
 LAYOUT_NOTE = "Layout only: correct it along with the others. It is never a reason to answer BLOCKED."
@@ -189,7 +189,7 @@ class OwnerMixin:
         defects, so nothing that judges the fix counts them."""
         owners, root, out = self.plan.get("owners") or {}, self.plan.get("root") or "", {}
         for f in self.layout_pending:
-            paths = _paths(f.get("file"), root)
+            paths = [LINE_SUFFIX.sub("", HERE_RE.sub("", p)) for p in _paths(f.get("file"), root)]
             if f.get("wp") in by and (not owners or all(_owner_of(p, owners) == f["wp"] for p in paths)):
                 out.setdefault(f["wp"], []).append({**{k: v for k, v in f.items() if k != "type"}, "note": LAYOUT_NOTE})
         return out

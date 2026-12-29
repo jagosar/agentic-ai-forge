@@ -14,6 +14,8 @@ BIN = Path(__file__).resolve().parent
 sys.path.insert(0, str(BIN))
 import core  # noqa: E402
 import findings  # noqa: E402
+import launch  # noqa: E402
+import owner_change  # noqa: E402
 import pipeline_parts  # noqa: E402
 import upgrade_notes  # noqa: E402
 from test_cycle_zzk import run  # noqa: E402
@@ -83,6 +85,19 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual((s["result"], s["fix_cycles"], s["layout_sent"], s["pending"]), ("OK", 1, [], ["layout"]))
         self.assertNotIn("LAYOUT-PROBLEM", s["prompts"][FIX + "#1"])
 
+    def test_ac_014_a_path_with_its_line_is_its_packages(self):
+        engine = type("E", (owner_change.OwnerMixin,), {})()
+        engine.plan = {"owners": {"WP-02": ["src/b/"]}, "root": ""}
+        engine.layout_pending = [finding(wp="WP-02", file=f, fingerprint=f) for f in ("./src/b/x.ts:12", "src/c.ts")]
+        self.assertEqual([x["file"] for x in engine.layout_for({"WP-02": []})["WP-02"]], ["./src/b/x.ts:12"])
+
+    def test_ac_014_the_manual_fix_takes_it_only_beside_another(self):
+        spec = {"constants": {"blocking": list(BLOCKING)}}
+        grave = {"wp": "WP-02", "tier": "reflex", "rule": "No magic numbers", "file": "src/a.ts"}
+        for found, expected in (([finding(wp="WP-02")], 0), ([grave, finding(wp="WP-02")], 2)):
+            reports = {"STANDARDS": (found, None)}
+            self.assertEqual(len(launch.fix_defects(spec, "WP-02", reports=reports)), expected)
+
     def test_ac_014_a_fix_for_qa_runs_as_without_it(self):
         mine, alone = layout("it goes along with a fix for QA"), layout("a fix for QA alone runs the same")
         self.assertIn("LAYOUT-PROBLEM", mine["prompts"][FIX + "#1"])
@@ -117,6 +132,7 @@ class RuleTests(unittest.TestCase):
             ({"axis": "spec"}, False),
             ({"file": "src/a.py"}, False), ({"file": "ci/deploy.yaml"}, False), ({"file": "Makefile"}, False),
             ({"file": "build/rules.mk"}, False), ({"file": "docs/a.md, src/b.py"}, False),
+            ({"file": "views/index.pug"}, False), ({"file": "tools/BUILD"}, False), ({"file": "Makefile.in"}, False),
             ({"layout": False}, False), ({"layout": "true"}, False), ({"layout": None}, False),
             ({"tier": "floor"}, False), ({"tier": "finish"}, False),
         )

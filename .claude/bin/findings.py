@@ -10,7 +10,8 @@ import re
 
 TIERS = ("floor", "reflex", "finish")
 # Where white space changes what a program does: never layout.
-MEANINGFUL_SPACE = re.compile(r"\.(?:py|pyi|ya?ml|mk)$|(?:^|/)(?:gnu)?makefile$")
+MEANINGFUL_SPACE = re.compile(r"\.(?:py[iwx]?|ya?ml|mk|hs|lhs|fsx?|nim|coffee|pug|jade|sass|styl|haml|slim|bzl)$"
+                              r"|(?:^|/)(?:(?:gnu)?makefile(?:\.\w+)?|build(?:\.bazel)?)$")
 DOCUMENT_EXTS = (".md", ".markdown", ".rst", ".adoc")  # not .txt: requirements.txt and CMakeLists.txt are none
 SUM_MODULUS = 1000000007
 FNV_OFFSET = 2166136261

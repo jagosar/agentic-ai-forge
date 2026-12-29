@@ -166,9 +166,10 @@ const blocks = (f, waivers) => (tierOf(f) === 'reflex' ? !waiverFor(f, waivers) 
 // findings.is_layout (0126, #388): marked, it only moves white space; a line over the width only in documents.
 const isLayout = f => !!f && f.tier === 'reflex' && f.layout === true && f.axis !== 'spec' &&
   ((kind, paths) => !paths.some(p => MEANINGFUL_SPACE.test(p)) && (!kind || kind === 'width' && paths.length > 0 &&
-    paths.every(p => DOCUMENT_RE.test(p))))(limitKind(String(f.rule || f.problem || '')), layoutPaths(f))
-const layoutPaths = f => pathsOf(f.file, '').map(p => p.replace(/(?::\d+(?:-\d+)?){1,2}$/, '').toLowerCase())
-const DOCUMENT_RE = /\.(md|markdown|rst|adoc)$/, MEANINGFUL_SPACE = /\.(py|pyi|ya?ml|mk)$|(^|\/)(gnu)?makefile$/
+    paths.every(p => DOCUMENT_RE.test(p))))(limitKind(String(f.rule || f.problem || '')), pathsOf(f.file, '').map(unLine))
+const unLine = p => p.replace(/^\.\//, '').replace(/(?::\d+(?:-\d+)?){1,2}$/, '')  // ./src/a.ts:12 is src/a.ts
+const DOCUMENT_RE = /\.(md|markdown|rst|adoc)$/i, MEANINGFUL_SPACE =  // where white space changes what a program does
+  /\.(py[iwx]?|ya?ml|mk|hs|lhs|fsx?|nim|coffee|pug|jade|sass|styl|haml|slim|bzl)$|(^|\/)((gnu)?makefile(\.\w+)?|build(\.bazel)?)$/i
 // findings.py's docs_safe: only reflex items keep the run from OK, so the docs run and it stays REVIEW (design 0060).
 const docsSafe = (implDefects, qaStatus, pending) => qaStatus !== 'BLOCKER' &&
   implDefects.every(d => tierOf(d) === 'reflex') && pending.every(p => !blocks(p) || tierOf(p) === 'reflex')
@@ -1053,8 +1054,8 @@ async function fixCycle(defects, opened) { const short = budgetForCycle(defects)
 // OwnerMixin.layout_for, sent_layout (0126, #388): a package's layout findings go to its fix prompt, not its defects.
 const LAYOUT_NOTE = 'Layout only: correct it along with the others. It is never a reason to answer BLOCKED.'
 const layoutFor = by => Object.fromEntries(Object.keys(by).map(wp => [wp, layoutPending.filter(f => f.wp === wp &&
-  (!Object.keys(plan.owners || {})[0] || pathsOf(f.file, str(plan.root)).every(p => ownerOf(p, plan.owners) === wp)))
-  .map(({ type: _, ...f }) => ({ ...f, note: LAYOUT_NOTE }))]))
+  ownsAll(wp, pathsOf(f.file, str(plan.root)))).map(({ type: _, ...f }) => ({ ...f, note: LAYOUT_NOTE }))]))
+const ownsAll = (wp, ps) => !Object.keys(plan.owners || {})[0] || ps.every(p => ownerOf(unLine(p), plan.owners) === wp)
 const sentLayout = out => {  // a package that finished its fix: its layout findings leave pending
   const done = Object.keys(layoutBy).filter(wp => !out.stopped && isDone(run.work_packages[wp]))
   const sent = layoutPending.filter(f => done.flatMap(wp => layoutBy[wp]).some(x => x.fingerprint === f.fingerprint))
@@ -1567,8 +1568,7 @@ const wholeButRed = () => {  // owner_change.whole_but_red: that verification, w
 const explains = (t, { blocking = [] } = run.verification || {}) => blocking.length > 0 &&  // owner_change.explains
   blocking.every(b => t.cleared.includes(b) || (t.known.some(k => k.phase === b) && !hasReport(b)))
 const SUITE_OWED = 'WHOLE SUITE OWED'  // close-stage --end, closed: QA ran only the tests that changed (0123)
-const endRun = async (open, qa, closeQa) => {
-  let docs = outcome(open, qa), rest = ''
+const endRun = async (open, qa, closeQa) => { let docs = outcome(open, qa), rest = ''
   const decides = run.result === 'OK' || docs || onlyRedTests(open, qa)
   const toDocs = () => [docs && plan.codemap && 'codemap', docs && 'open-stage docs'].filter(Boolean)
   const cmds = [decides ? `${closeQa} --end` : closeQa, ...(decides && owesFull ? [] : toDocs())]
