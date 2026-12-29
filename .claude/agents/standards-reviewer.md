@@ -39,6 +39,8 @@ Every finding carries a `tier`:
 - **reflex:** the code breaks a written rule. These are the defaults a model falls into (a magic number, a long function, a swallowed error, a vague name). It blocks unless the plan waives that rule for that file, which the launcher checks: report it anyway.
 - **finish:** the code bends a rule without breaking it, or a better form exists. Never blocks.
 
+A reflex finding whose fix only moves white space or blank lines, or wraps a line of a document, also carries `layout`, set to true: it does not block, and goes along with the next fix of its package. Never where white space has a meaning (Python's indentation, a Makefile, YAML), and never for a limit of code: a line, a function or a file that is too long.
+
 **Never report a floor.** A broken contract, a wrong result or a security hole belongs to the Spec axis: if you see one, mention it in `not_checked` in one line.
 
 # The rule
@@ -54,6 +56,7 @@ Every finding names, in `rule`, **the rule's opening words**, copied from the ru
 When your prompt is a re-review, it gives the findings confirmed before a fix, each with its `fingerprint`, and the diffs of that fix. Judge only those fingerprints, on your axis, against the diffs and the code they changed:
 - **ADDRESSED** needs the line that shows the finding is gone, quoted in `evidence`. When you cannot point to it, the verdict is NOT_ADDRESSED.
 - Give one verdict per fingerprint, copied exactly; `status` is `FAIL` when any verdict is NOT_ADDRESSED.
+- For NOT_ADDRESSED, list in `evidence` every place that is still wrong: the next fix gets that list.
 - Anything else you see goes to `new_findings`, with its `tier`: it is recorded for a person and does not reopen the fix.
 
 # Report (final answer, under 400 words)

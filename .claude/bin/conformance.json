@@ -15000,6 +15000,751 @@
           ]
         }
       ]
+    },
+    {
+      "name": "layout: a layout finding opens no cycle",
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "findings": [
+            {
+              "wp": "WP-02",
+              "file": "src/b/x.ts",
+              "line": 3,
+              "problem": "LAYOUT-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "Indentation follows the surrounding code",
+              "fix": "one space",
+              "if_skipped": "noise",
+              "layout": true
+            }
+          ],
+          "not_checked": []
+        }
+      ]
+    },
+    {
+      "name": "layout: a layout finding of no package opens no cycle",
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "findings": [
+            {
+              "wp": "",
+              "file": "lib/x.ts",
+              "line": 3,
+              "problem": "LAYOUT-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "Indentation follows the surrounding code",
+              "fix": "one space",
+              "if_skipped": "noise",
+              "layout": true
+            }
+          ],
+          "not_checked": []
+        }
+      ]
+    },
+    {
+      "name": "layout: a new finding of a re-review with the mark opens no cycle",
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "findings": [
+            {
+              "wp": "WP-02",
+              "file": "src/b/x.ts",
+              "line": 9,
+              "problem": "STANDARDS-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers",
+              "fix": "one space",
+              "if_skipped": "noise"
+            }
+          ],
+          "not_checked": []
+        }
+      ],
+      "re_review": {
+        "standards-reviewer": [
+          {
+            "verdict": "ADDRESSED",
+            "new_findings": [
+              {
+                "tier": "reflex",
+                "wp": "WP-02",
+                "file": "src/b/x.ts",
+                "problem": "NEW-LAYOUT",
+                "evidence": "e",
+                "layout": true
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "layout: it goes along with another fix of its package",
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "findings": [
+            {
+              "wp": "WP-02",
+              "file": "src/b/x.ts",
+              "line": 9,
+              "problem": "STANDARDS-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers",
+              "fix": "one space",
+              "if_skipped": "noise"
+            },
+            {
+              "wp": "WP-02",
+              "file": "src/b/x.ts",
+              "line": 3,
+              "problem": "LAYOUT-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "Indentation follows the surrounding code",
+              "fix": "one space",
+              "if_skipped": "noise",
+              "layout": true
+            }
+          ],
+          "not_checked": []
+        }
+      ]
+    },
+    {
+      "name": "layout: it waits when only another package is fixed",
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "findings": [
+            {
+              "wp": "WP-01",
+              "file": "src/b/x.ts",
+              "line": 9,
+              "problem": "STANDARDS-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers",
+              "fix": "one space",
+              "if_skipped": "noise"
+            },
+            {
+              "wp": "WP-02",
+              "file": "src/b/x.ts",
+              "line": 3,
+              "problem": "LAYOUT-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "Indentation follows the surrounding code",
+              "fix": "one space",
+              "if_skipped": "noise",
+              "layout": true
+            }
+          ],
+          "not_checked": []
+        }
+      ]
+    },
+    {
+      "name": "layout: it goes along with a fix for QA",
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "findings": [
+            {
+              "wp": "WP-02",
+              "file": "src/b/x.ts",
+              "line": 3,
+              "problem": "LAYOUT-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "Indentation follows the surrounding code",
+              "fix": "one space",
+              "if_skipped": "noise",
+              "layout": true
+            }
+          ],
+          "not_checked": []
+        }
+      ],
+      "qa": [
+        {
+          "status": "FAIL",
+          "plan": [],
+          "defects": [
+            {
+              "id": "D1",
+              "tier": "floor",
+              "severity": "high",
+              "wp": "WP-02",
+              "kind": "implementation",
+              "section": "6",
+              "repro": "x"
+            }
+          ],
+          "gaps": []
+        },
+        {
+          "status": "PASS",
+          "plan": [],
+          "defects": [],
+          "gaps": []
+        }
+      ]
+    },
+    {
+      "name": "layout: a fix for QA alone runs the same",
+      "qa": [
+        {
+          "status": "FAIL",
+          "plan": [],
+          "defects": [
+            {
+              "id": "D1",
+              "tier": "floor",
+              "severity": "high",
+              "wp": "WP-02",
+              "kind": "implementation",
+              "section": "6",
+              "repro": "x"
+            }
+          ],
+          "gaps": []
+        },
+        {
+          "status": "PASS",
+          "plan": [],
+          "defects": [],
+          "gaps": []
+        }
+      ]
+    },
+    {
+      "name": "layout: a minor defect beside a layout finding takes no attempt",
+      "plan": {
+        "max_fix_cycles": 1
+      },
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "findings": [
+            {
+              "wp": "WP-02",
+              "file": "src/b/x.ts",
+              "line": 3,
+              "problem": "LAYOUT-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "Indentation follows the surrounding code",
+              "fix": "one space",
+              "if_skipped": "noise",
+              "layout": true
+            }
+          ],
+          "not_checked": []
+        }
+      ],
+      "verify": [
+        {
+          "exit_code": 0,
+          "output": {
+            "ok": true,
+            "blocking": [],
+            "preexisting_failures": [],
+            "suspects": {},
+            "phases": [
+              {
+                "name": "tests",
+                "passed": true,
+                "status": "ok",
+                "report": "read"
+              }
+            ]
+          }
+        }
+      ],
+      "qa": [
+        {
+          "status": "PASS",
+          "plan": [],
+          "defects": [
+            {
+              "id": "D2",
+              "tier": "finish",
+              "severity": "low",
+              "wp": "WP-02",
+              "kind": "implementation",
+              "section": "6",
+              "repro": "x"
+            }
+          ],
+          "gaps": [],
+          "red_tests": [
+            {
+              "test": "qa/test_d2.py::test_d2",
+              "defect": "D2"
+            }
+          ]
+        },
+        {
+          "status": "FAIL",
+          "plan": [],
+          "defects": [
+            {
+              "id": "D9",
+              "tier": "floor",
+              "severity": "high",
+              "wp": "WP-02",
+              "kind": "implementation",
+              "section": "6",
+              "repro": "x"
+            }
+          ],
+          "gaps": [],
+          "red_tests": []
+        },
+        {
+          "status": "PASS",
+          "plan": [],
+          "defects": [],
+          "gaps": [],
+          "red_tests": []
+        }
+      ]
+    },
+    {
+      "name": "layout: a width over the limit in code still blocks",
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "findings": [
+            {
+              "wp": "WP-02",
+              "file": "src/b/x.ts",
+              "line": 3,
+              "problem": "WIDTH-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "no line over 120 characters",
+              "fix": "one space",
+              "if_skipped": "noise",
+              "layout": true
+            }
+          ],
+          "not_checked": []
+        }
+      ]
+    },
+    {
+      "name": "layout: a width over the limit in a document is layout",
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "findings": [
+            {
+              "wp": "WP-02",
+              "file": "docs/a.md:12",
+              "line": 3,
+              "problem": "WIDTH-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "no line over 120 characters",
+              "fix": "one space",
+              "if_skipped": "noise",
+              "layout": true
+            }
+          ],
+          "not_checked": []
+        }
+      ]
+    },
+    {
+      "name": "layout: the fixer is told what is left",
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "findings": [
+            {
+              "wp": "WP-02",
+              "file": "src/b/x.ts",
+              "line": 9,
+              "problem": "STANDARDS-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers",
+              "fix": "one space",
+              "if_skipped": "noise"
+            }
+          ],
+          "not_checked": []
+        }
+      ],
+      "re_review": {
+        "standards-reviewer": [
+          {
+            "verdict": "NOT_ADDRESSED",
+            "evidence": "src/a.py:9 still has one space"
+          },
+          {
+            "verdict": "ADDRESSED"
+          }
+        ]
+      }
+    },
+    {
+      "name": "layout: an empty evidence leaves the finding as it was",
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "findings": [
+            {
+              "wp": "WP-02",
+              "file": "src/b/x.ts",
+              "line": 9,
+              "problem": "STANDARDS-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers",
+              "fix": "one space",
+              "if_skipped": "noise"
+            }
+          ],
+          "not_checked": []
+        }
+      ],
+      "re_review": {
+        "standards-reviewer": [
+          {
+            "verdict": "NOT_ADDRESSED",
+            "evidence": ""
+          },
+          {
+            "verdict": "ADDRESSED"
+          }
+        ]
+      }
+    },
+    {
+      "name": "layout: no verdict leaves the finding as it was",
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "findings": [
+            {
+              "wp": "WP-02",
+              "file": "src/b/x.ts",
+              "line": 9,
+              "problem": "STANDARDS-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers",
+              "fix": "one space",
+              "if_skipped": "noise"
+            }
+          ],
+          "not_checked": []
+        }
+      ],
+      "re_review": {
+        "standards-reviewer": [
+          {
+            "verdict": null
+          },
+          {
+            "verdict": "ADDRESSED"
+          }
+        ]
+      }
+    },
+    {
+      "name": "layout: a package that does not finish keeps it listed",
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "findings": [
+            {
+              "wp": "WP-02",
+              "file": "src/b/x.ts",
+              "line": 9,
+              "problem": "STANDARDS-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers",
+              "fix": "one space",
+              "if_skipped": "noise"
+            },
+            {
+              "wp": "WP-02",
+              "file": "src/b/x.ts",
+              "line": 3,
+              "problem": "LAYOUT-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "Indentation follows the surrounding code",
+              "fix": "one space",
+              "if_skipped": "noise",
+              "layout": true
+            }
+          ],
+          "not_checked": []
+        }
+      ],
+      "reports": {
+        "implementer": {
+          "WP-02": [
+            {},
+            {
+              "status": "BLOCKED",
+              "blocker": {
+                "missing": "src/x.ts must change, and nobody owns it",
+                "section": "6",
+                "options": [],
+                "in": "design"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "layout: a cycle that stops before its package keeps it listed",
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "findings": [
+            {
+              "wp": "WP-01",
+              "file": "src/b/x.ts",
+              "line": 9,
+              "problem": "STANDARDS-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers",
+              "fix": "one space",
+              "if_skipped": "noise"
+            },
+            {
+              "wp": "WP-03",
+              "file": "src/b/x.ts",
+              "line": 9,
+              "problem": "STANDARDS-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers",
+              "fix": "one space",
+              "if_skipped": "noise"
+            },
+            {
+              "wp": "WP-03",
+              "file": "src/c.ts",
+              "line": 3,
+              "problem": "LAYOUT-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "Indentation follows the surrounding code",
+              "fix": "one space",
+              "if_skipped": "noise",
+              "layout": true
+            }
+          ],
+          "not_checked": []
+        }
+      ],
+      "reports": {
+        "implementer": {
+          "WP-01": [
+            {},
+            {
+              "status": "BLOCKED",
+              "blocker": {
+                "missing": "",
+                "section": "6",
+                "options": [],
+                "in": "design"
+              }
+            }
+          ]
+        }
+      },
+      "gate_fail": [
+        {
+          "prefix": "close-stage 1 WP-01=blocker",
+          "exit_code": 3,
+          "output": "RESULT: REVIEW"
+        }
+      ]
+    },
+    {
+      "name": "layout: a finding on files of two packages stays listed",
+      "plan": {
+        "owners": {
+          "WP-01": [
+            "src/a.ts"
+          ],
+          "WP-02": [
+            "src/b/"
+          ],
+          "WP-03": [
+            "src/c.ts"
+          ]
+        }
+      },
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "findings": [
+            {
+              "wp": "WP-02",
+              "file": "src/b/x.ts",
+              "line": 9,
+              "problem": "STANDARDS-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers",
+              "fix": "one space",
+              "if_skipped": "noise"
+            },
+            {
+              "wp": "WP-02",
+              "file": "src/a.ts, src/b/x.ts",
+              "line": 3,
+              "problem": "LAYOUT-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "Indentation follows the surrounding code",
+              "fix": "one space",
+              "if_skipped": "noise",
+              "layout": true
+            }
+          ],
+          "not_checked": []
+        }
+      ]
+    },
+    {
+      "name": "layout: the exact budget goes on",
+      "plan": {
+        "max_agent_calls": 12
+      },
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "findings": [
+            {
+              "wp": "WP-02",
+              "file": "src/b/x.ts",
+              "line": 9,
+              "problem": "STANDARDS-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers",
+              "fix": "one space",
+              "if_skipped": "noise"
+            },
+            {
+              "wp": "WP-02",
+              "file": "src/b/x.ts",
+              "line": 3,
+              "problem": "LAYOUT-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "Indentation follows the surrounding code",
+              "fix": "one space",
+              "if_skipped": "noise",
+              "layout": true
+            }
+          ],
+          "not_checked": []
+        }
+      ]
+    },
+    {
+      "name": "layout: a budget one call short stops as without it",
+      "plan": {
+        "max_agent_calls": 11
+      },
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "findings": [
+            {
+              "wp": "WP-02",
+              "file": "src/b/x.ts",
+              "line": 9,
+              "problem": "STANDARDS-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers",
+              "fix": "one space",
+              "if_skipped": "noise"
+            },
+            {
+              "wp": "WP-02",
+              "file": "src/b/x.ts",
+              "line": 3,
+              "problem": "LAYOUT-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "Indentation follows the surrounding code",
+              "fix": "one space",
+              "if_skipped": "noise",
+              "layout": true
+            }
+          ],
+          "not_checked": []
+        }
+      ]
     }
   ]
 }

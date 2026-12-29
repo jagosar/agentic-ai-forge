@@ -4,6 +4,11 @@ from upgrade_notes_old import OLD
 
 NOTES = {
     **OLD,
+    "2.51.0": [
+        "feat: a Standards finding whose fix only moves white space, or wraps a line of a document, is marked "
+        "`layout`: it opens no fix cycle and goes along with the next fix of its package (`layout_sent`). A re-review "
+        "that leaves a finding open lists what is still wrong, and the next fix gets it as `still_open` (#388).",
+    ],
     "2.50.0": [
         "feat: QA's own files no longer repeat the acceptance: its whole green stands when the command is told to run "
         "paths of its own zone, as `python3 -m pytest acceptance`, and no other file names QA's folder. A task (`npm "

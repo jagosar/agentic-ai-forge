@@ -7,6 +7,7 @@ the test-author's diff. Both mirror agentic-implement.js. The mixin uses Pipelin
 close_seq, call, stop, launch_wave and add_gate_denials; it never imports pipeline (no cycle).
 """
 from findings import (
+    is_layout,
     QA_NOT_RUN_DETAIL, blocks, docs_safe, docs_skip_reason, mechanical_args, mechanical_key, owned,
     qa_environment_blocked, split_by_owner, waiver_for, with_fingerprints
 )
@@ -115,6 +116,8 @@ class RepairMixin(OwnerMixin):
                               "waived": waived, "opened": self.ok(post[1] if len(post) > 1 else None),
                               "callers": len(found), "diffs_read": diffs_read(spec_r, std_r),
                               "failure_paths": spec_r.get("failure_paths") or []}
+        self.layout_pending = [{"type": "layout", "source": REVIEW_SOURCES["standards"], **f}
+                               for f in record["standards"]["advisory"] if is_layout(f)]
         self.needs_review = [self.needs_item("reviewer", i) for i in spec_r.get("needs_validation") or []]
         return self.close_review({axis: record[axis]["confirmed"] for axis in AXES})
 

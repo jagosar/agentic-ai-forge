@@ -43,9 +43,9 @@ AGENTS = ("test-author", "test-auditor", "implementer", "reviewer", "standards-r
 PENDING = ("needs validation", "new finding", "flaky test", "tests never run", "review unread", "red test",
            "over budget", "outside zone", "no WP", "fix limit reached", "blocked fix", "failure paths not recorded",
            "documentation", "design", "concern", "acceptance conflict", "changed test",
-           "security finding")
+           "security finding", "layout")
 ACTED = ("acceptance_repairs", "test_file_repairs", "qa_test_repairs", "at_test_repairs", "flaky_claims",
-         "handed_over", "environment_retries", "gate_timeouts", "mechanical_closed", "qa_known_failures")
+         "handed_over", "environment_retries", "gate_timeouts", "mechanical_closed", "qa_known_failures", "layout_sent")
 RUNS = ("runs", "cached", "repeats", "seconds")
 TOKENS = ("input", "output", "cache_read", "cache_write")
 KEYS = ("schema", "flow_version", "engine", "os", "python", "stack", "other_languages", "result", "stage",

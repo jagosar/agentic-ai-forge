@@ -2,9 +2,10 @@
 that a blocked package needs in a file of a finished one (issue 377), and a minor defect with a test QA left red (378).
 The native workflow has the same functions; conformance.json holds both to it. No model decides here.
 """
-from findings import ASCII_LOWER, HERE_RE, _named, _without_root, blocks, qa_triage
+from findings import ASCII_LOWER, HERE_RE, LINE_SUFFIX, _named, _owner_of, _paths, _without_root, blocks, qa_triage
 from pipeline_parts import DONE_STATUSES, LOST, close_refused, is_flaky, still_open, tests_blocked
 
+LAYOUT_NOTE = "Layout only: correct it along with the others. It is never a reason to answer BLOCKED."
 WAVE_STOPPED = "the wave ended with blockers, missing reports or writes outside ownership"
 
 
@@ -181,6 +182,29 @@ class OwnerMixin:
 
     def only_minor(self, defects):
         return all(red_key(d) in self.red_tried and not blocks(d, self.blocking) for d in defects)
+
+    def layout_for(self, by):
+        """{wp: its layout findings, with the note} of the packages of a fix cycle (design 0126, issue 388): only those
+        whose files are all of that package, which may not touch another's. They go to its prompt, not among its
+        defects, so nothing that judges the fix counts them."""
+        owners, root, out = self.plan.get("owners") or {}, self.plan.get("root") or "", {}
+        for f in self.layout_pending:
+            paths = [LINE_SUFFIX.sub("", HERE_RE.sub("", p)) for p in _paths(f.get("file"), root)]
+            if f.get("wp") in by and (not owners or all(_owner_of(p, owners) == f["wp"] for p in paths)):
+                out.setdefault(f["wp"], []).append({**{k: v for k, v in f.items() if k != "type"}, "note": LAYOUT_NOTE})
+        return out
+
+    def sent_layout(self, out):
+        """The layout findings of a package that finished its fix leave pending, recorded in layout_sent; those of one
+        that did not, and all of a cycle that stopped, stay."""
+        done = {wp for wp in self.layout_by if not out.get("stopped") and is_done(self.run["work_packages"].get(wp))}
+        taken = {x.get("fingerprint") for wp in done for x in self.layout_by[wp]}
+        sent = [f for f in self.layout_pending if f.get("wp") in done and f.get("fingerprint") in taken]
+        self.layout_pending, self.layout_by = [f for f in self.layout_pending if f not in sent], {}
+        self.run["layout_sent"] += [{"fix_cycle": self.run["fix_cycles"], "wp": f["wp"], "file": f.get("file"),
+                                     "problem": f.get("problem")} for f in sent]
+        if sent:
+            self.run["pending"] = self.pending_now()
 
     def fix_limit(self, wp):
         """The fix attempts of a package: a cycle that gave it only minor defects takes none from the others."""

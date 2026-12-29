@@ -151,7 +151,7 @@ function reReviewReport(declared, agentType, round, prompt) {
   return {
     status: each.includes('NOT_ADDRESSED') ? 'FAIL' : 'PASS',
     verdicts: each[0] === null ? [] : fps.map((fingerprint, i) =>
-      ({ fingerprint, verdict: each[Math.min(i, each.length - 1)], evidence: 'line 3' })),
+      ({ fingerprint, verdict: each[Math.min(i, each.length - 1)], evidence: entry.evidence === undefined ? 'line 3' : entry.evidence })),
     new_findings: entry.new_findings || [], not_checked: [],
   }
 }
@@ -767,6 +767,7 @@ const summarize = ({ result, calls, gates, gateCalls }) => {
     at_test_repairs: result.at_test_repairs || [],
     docs_skipped: (result.docs || {}).skipped || null,  // design 0095
     verifications: result.verifications || null,  // design 0097
+    layout_sent: result.layout_sent || null,  // design 0126
     handed_over: result.handed_over || null, review_cost: result.review_cost || null,  // design 0099
     blocked_fixes: (result.pending || []).filter(p => p.type === 'blocked fix').map(p => [p.wp, p.file || null, p.blocker]),
     verification_rest: result.verification_rest ?? null,  // design 0117

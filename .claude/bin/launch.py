@@ -29,7 +29,7 @@ from verification import quality_limits_text  # noqa: E402
 from repo_scan import (  # noqa: E402
     injected_by_claude_code, render_rules, rule_files, rules_text, save_run_json
 )
-from findings import blocks, text_sum, waiver_for  # noqa: E402
+from findings import blocks, is_layout, text_sum, waiver_for  # noqa: E402
 
 TYPE_RE = re.compile(r"^(?:Type|Tipo):\s*(feature|change|fix|refactor)\b", re.M | re.I)
 
@@ -393,8 +393,8 @@ def latest_reports(include_all=False):
             for best in [max(found, key=lambda c: (c[0], c[1]))]}
 
 def fix_defects(spec, wp_id, include_all=False, reports=None, waivers=()):
-    """The implementation defects the reviewers and QA attribute to a WP, tagged with who found them. Only those
-    that block (by tier, or by severity for an item without one), unless include_all; never a waived one."""
+    """The implementation defects the reviewers and QA attribute to a WP, tagged with who found them: those that block
+    (by tier, or severity), unless include_all; never a waived one; a layout one only beside another (design 0126)."""
     blocking, found = spec["constants"]["blocking"], []
     reports = latest_reports(include_all) if reports is None else reports
 
@@ -403,11 +403,11 @@ def fix_defects(spec, wp_id, include_all=False, reports=None, waivers=()):
             return False
         if d.get("waiver") or waiver_for(d, waivers):
             return False
-        return include_all or blocks(d, blocking, waivers)
+        return include_all or blocks(d, blocking, waivers) or is_layout(d)
     for kind, tag in REPORT_TAGS.items():
         items = reports.get(kind, ([], None))[0]
         found += [{"source": tag, **d} for d in items if wanted(d)]
-    return found
+    return found if include_all or not all(map(is_layout, found)) else []
 
 def run_wave(manifest, wave, only=None, fix=False, include_all=False):
     cfg, spec = load_config(), load_spec()
