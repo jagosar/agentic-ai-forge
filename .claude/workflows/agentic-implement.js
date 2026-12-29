@@ -65,8 +65,8 @@ const REVIEW_SCHEMA = obj(['status', 'findings', 'needs_validation', 'not_checke
 // The Standards axis: breaches of a written rule (reflex) and notes (finish); "axis" tells its report from the others.
 const STANDARDS_SCHEMA = obj(['status', 'axis', 'findings', 'not_checked'], { status: PASS_FAIL, axis: oneOf('standards'),
   findings: list(obj(['tier', 'rule', 'provenance', 'wp', 'file', 'problem', 'evidence', 'fix', 'if_skipped'],
-    { tier: oneOf('reflex', 'finish'), rule: TEXT, provenance: PROVENANCE, ...FOUND, ...FIX, layout: FLAG })), not_checked: TEXTS,
-  diffs_read: TEXTS })
+    { tier: oneOf('reflex', 'finish'), rule: TEXT, provenance: PROVENANCE, ...FOUND, ...FIX, layout: FLAG })),
+  not_checked: TEXTS, diffs_read: TEXTS })
 const VERDICT_SCHEMA = obj(['is_real', 'confidence', 'reasoning'], { is_real: FLAG,
   confidence: { type: 'number', minimum: 0, maximum: 1 }, reasoning: TEXT })
 // Optional: blocker_kind, not_run (the environment refused it), red_tests (red on purpose, 0036), guide_steps (0057).
@@ -164,10 +164,11 @@ const waiverFor = (f, waivers) => {
 }
 const blocks = (f, waivers) => (tierOf(f) === 'reflex' ? !waiverFor(f, waivers) && !isLayout(f) : tierOf(f) === 'floor')
 // findings.is_layout (0126, #388): marked, it only moves white space; a line over the width only in documents.
-const isLayout = f => !!f && f.tier === 'reflex' && f.layout === true && ((k, paths) => !k || k === 'width' &&
-  paths.length > 0 && paths.every(p => DOCUMENT_EXTS.some(e => p.endsWith(e))))(limitKind(String(f.rule || f.problem
-  || '')), pathsOf(f.file, '').map(p => p.replace(/(?::\d+(?:-\d+)?){1,2}$/, '').toLowerCase()))
-const DOCUMENT_EXTS = ['.md', '.markdown', '.rst', '.adoc']
+const isLayout = f => !!f && f.tier === 'reflex' && f.layout === true && ((kinds, paths) => !paths.some(p =>
+  MEANINGFUL_SPACE.test(p)) && (!kinds.length || kinds.every(k => k === 'width') && paths.length > 0 &&
+  paths.every(p => DOCUMENT_EXTS.some(e => p.endsWith(e)))))(['rule', 'problem'].map(k => limitKind(String(f[k] || '')))
+  .filter(Boolean), pathsOf(f.file, '').map(p => p.replace(/(?::\d+(?:-\d+)?){1,2}$/, '').toLowerCase()))
+const DOCUMENT_EXTS = ['.md', '.markdown', '.rst', '.adoc'], MEANINGFUL_SPACE = /\.(py|pyi|ya?ml|mk)$|(^|\/)(gnu)?makefile$/
 // findings.py's docs_safe: only reflex items keep the run from OK, so the docs run and it stays REVIEW (design 0060).
 const docsSafe = (implDefects, qaStatus, pending) => qaStatus !== 'BLOCKER' &&
   implDefects.every(d => tierOf(d) === 'reflex') && pending.every(p => !blocks(p) || tierOf(p) === 'reflex')
@@ -484,7 +485,7 @@ const auditPending = []  // weak-test findings left after the revision: a person
 const contextGiven = new Set()  // packages already re-dispatched once with the whole document
 const repairedWaves = new Set(), handedWaves = new Set()  // once per wave: 0032 and 0082; 0124
 const redTried = new Map(), redKey = d => `${d.wp}|${d.id}`  // why each minor defect tried was not fixed (0124)
-const onlyMinor = ds => ds.every(d => isLayout(d) || redTried.has(redKey(d)) && !blocks(d))  // it takes no attempt
+const onlyMinor = ds => ds.every(d => redTried.has(redKey(d)) && !blocks(d))  // it takes no attempt
 const fixLimit = wp => plan.max_fix_cycles + (fixHistory[wp] || []).filter(onlyMinor).length
 let testFilesRepaired = false  // the test-file repair runs once per run (design 0046)
 // A pending item for a DONE_WITH_CONCERNS doubt: no severity, so it never blocks; the reviewer weighs it.
@@ -604,7 +605,7 @@ const conflictPending = []  // Standards findings an acceptance test pins: liste
 let qaPending = []  // the last QA's design and no-WP items: they stay listed whatever comes after
 const outsideZonePending = []  // files QA left outside its zone: kept across QA rounds (design 0041)
 const newPending = []  // what a re-review found that was not open: listed, never fixed in this run
-let layoutPending = []  // findings that only move white space: they wait for another fix (design 0126)
+let layoutPending = [], layoutBy = {}  // findings that only move white space, and those of a fix (design 0126)
 let securityPending = []  // the last verification's security finding (design 0118)
 const securityBy = v => ((v || {}).security || {}).by || {}, securityLeft = new Set(), securityWhy = {}  // { wp: [why, ids] }
 let unrunPending = []  // the last full verify's test files no suite runs (design 0097, #312)
@@ -717,7 +718,7 @@ async function launchWave(wave, wpIds, defectsByWp) { const reports = await para
       ACCEPTANCE_BLOCKER + PACKAGE_BLOCKER
     if (defectsByWp) {
       prompt = `Fix ${wp}. Your brief is ${brief(wp)}. The code already exists. These are the defects the judges (reviewer, QA and verification) attribute to your package, as JSON:\n` +
-        `${JSON.stringify(defectsByWp[wp])}\nCorrect every place a defect names, and every other place of your change in your files that breaks the same rule. "still_open" is what the last fix left. Stay within the contract, do not touch other packages' files or the acceptance tests, and keep the acceptance tests of your criteria green. A defect in a file no package owns (for example, a caller your change broke) is fixed from your own files: keep that caller working with a compatible change, such as a default for a new parameter or a wrapper that keeps the old signature, unless section 6 explicitly forbids it. Return BLOCKED only when no compatible change exists in your files.` + ACCEPTANCE_BLOCKER + FLAKY_BLOCKER
+        `${JSON.stringify([...defectsByWp[wp], ...(layoutBy[wp] || [])])}\nCorrect every place a defect names, and every other place of your change in your files that breaks the same rule. "still_open" is what the last fix left. Stay within the contract, do not touch other packages' files or the acceptance tests, and keep the acceptance tests of your criteria green. A defect in a file no package owns (for example, a caller your change broke) is fixed from your own files: keep that caller working with a compatible change, such as a default for a new parameter or a wrapper that keeps the old signature, unless section 6 explicitly forbids it. Return BLOCKED only when no compatible change exists in your files.` + ACCEPTANCE_BLOCKER + FLAKY_BLOCKER
       if (attempt > 1 && !onlyMinor((fixHistory[wp] || []).slice(-2, -1)[0] || [{}])) {
         prompt += `\nThis is attempt ${attempt} of ${fixLimit(wp)}: the previous one did not fix it. The defects it was given:\n${JSON.stringify((fixHistory[wp] || []).slice(-2, -1)[0])}\n` +
           `What it changed is in .claude/state/runs/${wp}.fix-${attempt - 1}.diff: read it first and do not repeat that approach. ` +
@@ -1034,12 +1035,14 @@ const redMinor = (qa, taken) => {  // OwnerMixin.red_minor (0124, #378): it does
 async function fixCycle(defects, opened) { const short = budgetForCycle(defects)
   if (short) return { stopped: short }
   run.fix_cycles += 1, notDone = new Set(), awaitingTests.length = 0, phase('Fixes')
-  const by = groupByWp([...defects, ...takeLayout(defects)])
+  const by = groupByWp(defects)
+  layoutBy = layoutFor(by)
   for (const wp of Object.keys(by)) fixHistory[wp] = [...(fixHistory[wp] || []), by[wp]]
   const waves = wavesOf(by), byWave = {}
   for (const w of waves) byWave[w] = Object.keys(by).filter(wp => plan.wave_of[wp] === w).sort()
   if (plan.scoped_until_final) scopeNext = Object.keys(by).sort()  // design 0097: every fix, not only this one's
   const out = await runWaves(waves, byWave, by, opened)
+  sentLayout()
   for (const wp of Object.keys(by)) {
     fixCount[wp] = (fixCount[wp] || 0) + 1, fixedSinceReview.add(wp), fixedSinceQa.add(wp)
     if (isFlaky(run.work_packages[wp])) recordFlaky(wp, run.work_packages[wp].blocker)
@@ -1047,13 +1050,17 @@ async function fixCycle(defects, opened) { const short = budgetForCycle(defects)
   for (const d of defects) sourcesSinceQa.add(d.source)
   return out
 }
-// OwnerMixin.take_layout (0126, #388): the layout findings of the packages of those defects go along with their fix.
+// OwnerMixin.layout_for, sent_layout (0126, #388): a package's layout findings go to its fix prompt, not its defects.
 const LAYOUT_NOTE = 'Layout only: correct it along with the others. It is never a reason to answer BLOCKED.'
-const takeLayout = defects => {
-  const wps = new Set(defects.map(d => d.wp)), going = layoutPending.filter(f => wps.has(f.wp))
-  layoutPending = layoutPending.filter(f => !wps.has(f.wp)), going.length && (run.pending = pendingNow())
-  run.layout_sent.push(...going.map(f => ({ fix_cycle: run.fix_cycles, wp: f.wp, file: f.file, problem: f.problem })))
-  return going.map(({ type: _, ...f }) => ({ ...f, note: LAYOUT_NOTE }))
+const layoutFor = by => Object.fromEntries(Object.keys(by).map(wp => [wp, layoutPending.filter(f => f.wp === wp &&
+  (!Object.keys(plan.owners || {})[0] || pathsOf(f.file, str(plan.root)).every(p => ownerOf(p, plan.owners) === wp)))
+  .map(({ type: _, ...f }) => ({ ...f, note: LAYOUT_NOTE }))]))
+const sentLayout = () => {  // a package that finished its fix: its layout findings leave pending
+  const done = Object.keys(layoutBy).filter(wp => isDone(run.work_packages[wp])).flatMap(wp => layoutBy[wp])
+  const sent = layoutPending.filter(f => done.some(x => x.fingerprint === f.fingerprint && x.wp === f.wp))
+  layoutPending = layoutPending.filter(f => !sent.includes(f)), layoutBy = {}
+  run.layout_sent.push(...sent.map(f => ({ fix_cycle: run.fix_cycles, wp: f.wp, file: f.file, problem: f.problem })))
+  if (sent.length) run.pending = pendingNow()
 }
 // A stop when the budget cannot pay for wave 0, every package once, both reviewers, QA and the docs.
 const budgetAtStart = () => { const most = plan.max_agent_calls
@@ -1272,8 +1279,7 @@ const reReviewStage = async post => {
   return closeReview({ spec: record.spec.confirmed, standards: record.standards.confirmed })
 }
 // The Standards findings an acceptance test pins leave the fix queue as pending items; no JSON pins nothing.
-const checkPins = async byAxis => {
-  const args = pinnedArgs(byAxis.standards)
+const checkPins = async byAxis => { const args = pinnedArgs(byAxis.standards)
   let split = { kept: byAxis.standards, pinned: [] }
   if (args.length) {
     const st = step(await seq([`pinned ${args.join(' ')}`], 'pinned'), 0)
@@ -1335,8 +1341,7 @@ const reviewStage = async post => {
 // pipeline.py's failed_verification (0036): { post } when QA's report clears it; { again, post } after a fix; { end }.
 const NO_OWNER = 'a verification phase fails and no work package owns the failure (see verification)'
 // pipeline_parts.verification_stop_detail: the phases cut by time, by name, else NO_OWNER; then the notes.
-const verificationStopDetail = (v, note) => {
-  const timed = ((v && v.phases) || []).filter(p => p && p.timed_out)
+const verificationStopDetail = (v, note) => { const timed = ((v && v.phases) || []).filter(p => p && p.timed_out)
     .map(p => `${p.name} after ${p.timeout_s} s${p.budget_shared ? ', Bash budget shared' : ''}`)
   return (timed.length ? `verification timed out (${timed.join(', ')}): raise command_timeout_s in .claude/agentic.json, ` +
     'and BASH_MAX_TIMEOUT_MS in .claude/settings.json if it does not fit' : NO_OWNER) + note
@@ -1418,8 +1423,7 @@ const repairAtTests = async v => {
 // pipeline_parts.side_findings, RepairMixin.side_repairs (0095, #315): lint and security findings in QA's and AT's zone.
 const MISSING_SYMBOL = new RegExp('\\b(?:undefined|undeclared|unresolved|cannot find|could not import|not defined|' +
   'no module named|typecheck|F821|E0401|E0602|E1101|TS2304|TS2305|TS2307)\\b', 'i')
-const sideFindings = found => {
-  const lines = ((found && found.lines) || []).map(String)
+const sideFindings = found => { const lines = ((found && found.lines) || []).map(String)
     .filter(x => /^(lint|security): /.test(x) && !MISSING_SYMBOL.test(x))
   const files = ((found && found.files) || []).filter(f => lines.some(x => x.replace(/\\/g, '/').includes(f)))
   return files.length ? { files, lines } : null
@@ -1452,8 +1456,7 @@ const sideRepairs = async (v, eligible) => {
   return null
 }
 // pipeline_repair.close_mechanical: pending reflex findings on a quality limit that hold now are closed (0062).
-const closeMechanical = async impl => {
-  const args = mechanicalArgs(run.pending)
+const closeMechanical = async impl => { const args = mechanicalArgs(run.pending)
   if (!args.length) return impl
   const answer = step(await seq([`mechanical ${args.join(' ')}`], 'mechanical'), 0)
   const found = ok(answer) ? lastJson(answer.output) : null
@@ -1467,8 +1470,7 @@ const closeMechanical = async impl => {
   return impl.filter(d => !shut(d))
 }
 // RepairMixin.run_rest (design 0117, #362): the run ends at this verification, so what it left out runs once.
-const runRest = async () => {
-  const v = run.verification || {}, tests = (v.at_suspects || {}).old || []
+const runRest = async () => { const v = run.verification || {}, tests = (v.at_suspects || {}).old || []
   const old = tests.length ? `; tests of an earlier cycle that nobody owns in this plan: ${tests.join(', ')}` : ''
   if (!(v.phases || []).some(p => p && p.cut_after)) return old
   const found = lastJson((step(await seq(['verify --rest'], 'verify --rest'), 0) || {}).output)
@@ -1477,8 +1479,7 @@ const runRest = async () => {
   return old + found.note
 }
 // RepairMixin.without_left, leave_security, cleared (0118, #365): red only in security, the run goes on, never to OK.
-const withoutLeft = v => {
-  const by = securityBy(v), left = wp => !!by[wp] && by[wp].every(x => securityLeft.has(x))
+const withoutLeft = v => { const by = securityBy(v), left = wp => !!by[wp] && by[wp].every(x => securityLeft.has(x))
   if (!Object.keys(by).some(left)) return v
   const kept = Object.entries(v.suspects || {}).map(([wp, s]) => [wp,
     { ...s, phases: (s.phases || []).filter(p => p !== 'security' || !left(wp)) }])

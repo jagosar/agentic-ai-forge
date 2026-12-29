@@ -9,6 +9,8 @@ flow, so the bench and the engines' tests can load this module alone.
 import re
 
 TIERS = ("floor", "reflex", "finish")
+# Where white space changes what a program does: never layout.
+MEANINGFUL_SPACE = re.compile(r"\.(?:py|pyi|ya?ml|mk)$|(?:^|/)(?:gnu)?makefile$")
 DOCUMENT_EXTS = (".md", ".markdown", ".rst", ".adoc")  # not .txt: requirements.txt and CMakeLists.txt are none
 SUM_MODULUS = 1000000007
 FNV_OFFSET = 2166136261
@@ -117,9 +119,11 @@ def is_layout(item):
     not about a limit that the flow measures in code: a line over the width is layout only in documents."""
     if not isinstance(item, dict) or item.get("tier") != "reflex" or item.get("layout") is not True:
         return False
-    kind = _limit_kind(str(item.get("rule") or item.get("problem") or ""))
+    kinds = {_limit_kind(str(item.get(k) or "")) for k in ("rule", "problem")} - {None}
     paths = [LINE_SUFFIX.sub("", p).lower() for p in _paths(item.get("file"), "")]
-    return kind is None or kind == "width" and bool(paths) and all(p.endswith(DOCUMENT_EXTS) for p in paths)
+    if any(MEANINGFUL_SPACE.search(p) for p in paths):
+        return False
+    return not kinds or kinds == {"width"} and bool(paths) and all(p.endswith(DOCUMENT_EXTS) for p in paths)
 
 
 def mechanical_kind(item, blocking):

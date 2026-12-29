@@ -15010,7 +15010,7 @@
           "findings": [
             {
               "wp": "WP-02",
-              "file": "src/b/x.py",
+              "file": "src/b/x.ts",
               "line": 3,
               "problem": "LAYOUT-PROBLEM",
               "evidence": "e",
@@ -15035,7 +15035,7 @@
           "findings": [
             {
               "wp": "",
-              "file": "lib/x.py",
+              "file": "lib/x.ts",
               "line": 3,
               "problem": "LAYOUT-PROBLEM",
               "evidence": "e",
@@ -15060,7 +15060,7 @@
           "findings": [
             {
               "wp": "WP-02",
-              "file": "src/b/x.py",
+              "file": "src/b/x.ts",
               "line": 9,
               "problem": "STANDARDS-PROBLEM",
               "evidence": "e",
@@ -15082,7 +15082,7 @@
               {
                 "tier": "reflex",
                 "wp": "WP-02",
-                "file": "src/b/x.py",
+                "file": "src/b/x.ts",
                 "problem": "NEW-LAYOUT",
                 "evidence": "e",
                 "layout": true
@@ -15101,7 +15101,7 @@
           "findings": [
             {
               "wp": "WP-02",
-              "file": "src/b/x.py",
+              "file": "src/b/x.ts",
               "line": 9,
               "problem": "STANDARDS-PROBLEM",
               "evidence": "e",
@@ -15113,7 +15113,7 @@
             },
             {
               "wp": "WP-02",
-              "file": "src/b/x.py",
+              "file": "src/b/x.ts",
               "line": 3,
               "problem": "LAYOUT-PROBLEM",
               "evidence": "e",
@@ -15138,7 +15138,7 @@
           "findings": [
             {
               "wp": "WP-01",
-              "file": "src/b/x.py",
+              "file": "src/b/x.ts",
               "line": 9,
               "problem": "STANDARDS-PROBLEM",
               "evidence": "e",
@@ -15150,7 +15150,7 @@
             },
             {
               "wp": "WP-02",
-              "file": "src/b/x.py",
+              "file": "src/b/x.ts",
               "line": 3,
               "problem": "LAYOUT-PROBLEM",
               "evidence": "e",
@@ -15175,7 +15175,7 @@
           "findings": [
             {
               "wp": "WP-02",
-              "file": "src/b/x.py",
+              "file": "src/b/x.ts",
               "line": 3,
               "problem": "LAYOUT-PROBLEM",
               "evidence": "e",
@@ -15254,7 +15254,7 @@
           "findings": [
             {
               "wp": "WP-02",
-              "file": "src/b/x.py",
+              "file": "src/b/x.ts",
               "line": 3,
               "problem": "LAYOUT-PROBLEM",
               "evidence": "e",
@@ -15346,7 +15346,7 @@
           "findings": [
             {
               "wp": "WP-02",
-              "file": "src/b/x.py",
+              "file": "src/b/x.ts",
               "line": 3,
               "problem": "WIDTH-PROBLEM",
               "evidence": "e",
@@ -15396,7 +15396,7 @@
           "findings": [
             {
               "wp": "WP-02",
-              "file": "src/b/x.py",
+              "file": "src/b/x.ts",
               "line": 9,
               "problem": "STANDARDS-PROBLEM",
               "evidence": "e",
@@ -15431,7 +15431,7 @@
           "findings": [
             {
               "wp": "WP-02",
-              "file": "src/b/x.py",
+              "file": "src/b/x.ts",
               "line": 9,
               "problem": "STANDARDS-PROBLEM",
               "evidence": "e",
@@ -15466,7 +15466,7 @@
           "findings": [
             {
               "wp": "WP-02",
-              "file": "src/b/x.py",
+              "file": "src/b/x.ts",
               "line": 9,
               "problem": "STANDARDS-PROBLEM",
               "evidence": "e",
@@ -15492,10 +15492,7 @@
       }
     },
     {
-      "name": "layout: the exact budget goes on",
-      "plan": {
-        "max_agent_calls": 12
-      },
+      "name": "layout: a package that does not finish keeps it listed",
       "standards": [
         {
           "status": "FAIL",
@@ -15503,7 +15500,7 @@
           "findings": [
             {
               "wp": "WP-02",
-              "file": "src/b/x.py",
+              "file": "src/b/x.ts",
               "line": 9,
               "problem": "STANDARDS-PROBLEM",
               "evidence": "e",
@@ -15515,7 +15512,113 @@
             },
             {
               "wp": "WP-02",
-              "file": "src/b/x.py",
+              "file": "src/b/x.ts",
+              "line": 3,
+              "problem": "LAYOUT-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "Indentation follows the surrounding code",
+              "fix": "one space",
+              "if_skipped": "noise",
+              "layout": true
+            }
+          ],
+          "not_checked": []
+        }
+      ],
+      "reports": {
+        "implementer": {
+          "WP-02": [
+            {},
+            {
+              "status": "BLOCKED",
+              "blocker": {
+                "missing": "src/x.ts must change, and nobody owns it",
+                "section": "6",
+                "options": [],
+                "in": "design"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "layout: a finding on files of two packages stays listed",
+      "plan": {
+        "owners": {
+          "WP-01": [
+            "src/a.ts"
+          ],
+          "WP-02": [
+            "src/b/"
+          ],
+          "WP-03": [
+            "src/c.ts"
+          ]
+        }
+      },
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "findings": [
+            {
+              "wp": "WP-02",
+              "file": "src/b/x.ts",
+              "line": 9,
+              "problem": "STANDARDS-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers",
+              "fix": "one space",
+              "if_skipped": "noise"
+            },
+            {
+              "wp": "WP-02",
+              "file": "src/a.ts, src/b/x.ts",
+              "line": 3,
+              "problem": "LAYOUT-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "Indentation follows the surrounding code",
+              "fix": "one space",
+              "if_skipped": "noise",
+              "layout": true
+            }
+          ],
+          "not_checked": []
+        }
+      ]
+    },
+    {
+      "name": "layout: the exact budget goes on",
+      "plan": {
+        "max_agent_calls": 12
+      },
+      "standards": [
+        {
+          "status": "FAIL",
+          "axis": "standards",
+          "findings": [
+            {
+              "wp": "WP-02",
+              "file": "src/b/x.ts",
+              "line": 9,
+              "problem": "STANDARDS-PROBLEM",
+              "evidence": "e",
+              "provenance": "read",
+              "tier": "reflex",
+              "rule": "No magic numbers",
+              "fix": "one space",
+              "if_skipped": "noise"
+            },
+            {
+              "wp": "WP-02",
+              "file": "src/b/x.ts",
               "line": 3,
               "problem": "LAYOUT-PROBLEM",
               "evidence": "e",
@@ -15543,7 +15646,7 @@
           "findings": [
             {
               "wp": "WP-02",
-              "file": "src/b/x.py",
+              "file": "src/b/x.ts",
               "line": 9,
               "problem": "STANDARDS-PROBLEM",
               "evidence": "e",
@@ -15555,7 +15658,7 @@
             },
             {
               "wp": "WP-02",
-              "file": "src/b/x.py",
+              "file": "src/b/x.ts",
               "line": 3,
               "problem": "LAYOUT-PROBLEM",
               "evidence": "e",

@@ -84,7 +84,7 @@ class Pipeline(RepairMixin):
         self.fixed_since_qa, self.fix_count_at_qa, self.sources_since_qa = set(), {}, set()
         self.last_confirmed = {axis: [] for axis in AXES}
         self.new_pending = []  # what a re-review found that was not open: listed, never fixed in this run
-        self.layout_pending = []  # findings that only move white space: they wait for another fix (design 0126)
+        self.layout_pending, self.layout_by = [], {}  # findings that only move white space, and those of a fix (0126)
         self.run = {"result": "REVIEW", "stages": [], "baseline": None, "work_packages": {}, "verification": None,
                     "review": None, "qa": None, "test_audit": None, "docs": None, "fix_cycles": 0, "pending": [],
                     "not_checked": [], "gate_denials": {}, "verification_failures": [], "agent_calls": 0,
@@ -354,8 +354,8 @@ class Pipeline(RepairMixin):
                         retry = render(self.prompts["fix_retry"], attempt=attempt, max=self.fix_limit(wp),
                                        previous=compact(previous[0] if previous else None),
                                        diff=f".claude/state/runs/{wp}.fix-{attempt - 1}.diff")
-                    prompt = render(self.prompts["fix"], wp=wp, brief=brief(wp), defects=compact(defects_by_wp[wp]),
-                                    retry=retry)
+                    prompt = render(self.prompts["fix"], wp=wp, brief=brief(wp), retry=retry,
+                                    defects=compact([*defects_by_wp[wp], *self.layout_by.get(wp, [])]))
                 opts = self.attempt_options(wp) if defects_by_wp else {}
                 return self.call(plan["agents"].get(wp) or "implementer", f"{wp} (fix)" if defects_by_wp else wp, prompt, wp,
                                  **opts)
@@ -455,15 +455,16 @@ class Pipeline(RepairMixin):
             return {"stopped": short}
         self.run["fix_cycles"] += 1
         self.phase("Fixes")
-        by = self.group_by_wp([*defects, *self.take_layout(defects)])
+        by = self.group_by_wp(defects)
         for wp in by:
             self.fix_history[wp] = self.fix_history.get(wp, []) + [by[wp]]
-        self.not_done, self.awaiting_tests = set(), []
+        self.not_done, self.awaiting_tests, self.layout_by = set(), [], self.layout_for(by)
         waves = self.waves_of(by)
         by_wave = {w: sorted(wp for wp in by if self.plan["wave_of"][wp] == w) for w in waves}
         if self.plan.get("scoped_until_final"):  # design 0097: every fix is verified in scope, not only this one's
             self.scope_next = sorted(by)
         out = self.run_waves(waves, by_wave, by, opened)
+        self.sent_layout()
         for wp in by:
             self.fix_count[wp] = self.fix_count.get(wp, 0) + 1
         for wp in by:

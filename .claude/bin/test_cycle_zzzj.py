@@ -36,7 +36,7 @@ def fixes(s):
 
 
 def finding(**more):
-    return {"tier": "reflex", "layout": True, "file": "src/a.py", "rule": "Indentation follows the code", **more}
+    return {"tier": "reflex", "layout": True, "file": "src/a.ts", "rule": "Indentation follows the code", **more}
 
 
 class LayoutTests(unittest.TestCase):
@@ -67,6 +67,16 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual((s["result"], s["pending"], fixes(s)), ("OK", ["layout"], ["implementer:WP-01 (fix)"]))
         self.assertEqual(s["layout_sent"], [])
 
+    def test_ac_014_it_stays_listed_when_its_package_does_not_finish(self):
+        s = layout("a package that does not finish keeps it listed")
+        self.assertIn("LAYOUT-PROBLEM", s["prompts"][FIX + "#1"])
+        self.assertEqual((s["layout_sent"], s["pending"].count("layout")), ([], 1))
+
+    def test_ac_014_it_stays_listed_when_its_files_are_of_two_packages(self):
+        s = layout("a finding on files of two packages stays listed")
+        self.assertEqual((s["result"], s["fix_cycles"], s["layout_sent"], s["pending"]), ("OK", 1, [], ["layout"]))
+        self.assertNotIn("LAYOUT-PROBLEM", s["prompts"][FIX + "#1"])
+
     def test_ac_014_a_fix_for_qa_runs_as_without_it(self):
         mine, alone = layout("it goes along with a fix for QA"), layout("a fix for QA alone runs the same")
         self.assertIn("LAYOUT-PROBLEM", mine["prompts"][FIX + "#1"])
@@ -96,6 +106,9 @@ class RuleTests(unittest.TestCase):
             ({"rule": "files of at most 800 lines"}, False),
             ({}, True),
             ({"rule": None, "problem": "a line wider than 120 characters"}, False),
+            ({"rule": "Spacing follows the code", "problem": "a line wider than 120 characters"}, False),
+            ({"file": "src/a.py"}, False), ({"file": "ci/deploy.yaml"}, False), ({"file": "Makefile"}, False),
+            ({"file": "build/rules.mk"}, False), ({"file": "docs/a.md, src/b.py"}, False),
             ({"layout": False}, False), ({"layout": "true"}, False), ({"layout": None}, False),
             ({"tier": "floor"}, False), ({"tier": "finish"}, False),
         )
