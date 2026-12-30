@@ -117,17 +117,22 @@ def kill_tree(pid: int) -> None:
         pass
 
 
+def _stat(pid):
+    """(the state, the fields after it) that Linux gives for a process; ("", []) when it gives none."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+        state, *fields = stat.rpartition(")")[2].split()  # the program's name, before it, may hold anything
+        return state, fields
+    except (OSError, ValueError):
+        return "", []
+
+
 def process_mark(pid: int):
     """Something that tells this process from any later one with the same pid (its start time), or None when it cannot
     be read: no such process, no tool to ask, or no answer in time."""
-    if not IS_WINDOWS:
-        try:
-            stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
-            state, *fields = stat.rpartition(")")[2].split()  # the program's name, before it, may hold anything
-            return None if state in DEAD_STATES else fields[STAT_START_TIME]
-        except (OSError, IndexError, ValueError):
-            if MARK_IS_QUICK:
-                return None
+    if not IS_WINDOWS and MARK_IS_QUICK:
+        state, fields = _stat(pid)
+        return None if state in DEAD_STATES or len(fields) <= STAT_START_TIME else fields[STAT_START_TIME]
     ask = ["powershell", "-NoProfile", "-NonInteractive", "-Command", f"(Get-Process -Id {int(pid)}).StartTime.Ticks"] \
         if IS_WINDOWS else ["ps", "-o", "lstart=", "-p", str(pid)]
     try:
@@ -140,8 +145,10 @@ def process_mark(pid: int):
 
 
 def alive(pid: int) -> bool:
-    """Whether some process has that pid; True when it cannot be told."""
+    """Whether some process that has not ended has that pid; True when it cannot be told."""
     if not IS_WINDOWS:
+        if _stat(pid)[0] in DEAD_STATES:
+            return False
         try:
             os.kill(pid, 0)
         except ProcessLookupError:

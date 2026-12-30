@@ -36,6 +36,8 @@ RG_LEFT_OUT_RE = re.compile(r"-(?:g|-i?glob=)!")
 RG_GLOBS = ("-g", "--glob", "--iglob")
 SCRATCH_RE = re.compile(r"(?:/tmp|\$TMPDIR|\$\{TMPDIR\}|(?:\./)?\.agentic-tmp)/")
 CHANGES_RE = re.compile(rf">|(?<![\w-])(?:{'|'.join(map(re.escape, CHANGERS))})(?![\w-])", re.I)
+# A command that the harness moved to the background leaves its output in a file, which the gatekeeper reads.
+OUTPUT_READ_RE = re.compile(r"""(?:cat|tail(?: -n \d+)?) +(["']?)(?:[A-Za-z]:)?[/\\][\w./\\: @+-]*\.output\1""", re.A)
 GATE_COMMAND_RE = re.compile(
     r"""(?:cd[ \t]+(?:"[^"$`\n]+"|'[^'\n]+'|[^\s;&|<>()$`"'*?]+)[ \t]*&&[ \t]*)?"""
     r"python3[ \t]+\.claude/bin/agentic\.py(?:[ \t]+[A-Za-z0-9_,\-./:=@+]+)*")
@@ -44,19 +46,31 @@ GATE_COMMAND_RE = re.compile(
 def protected_refusal(command, cwd):
     """The refusal, or None, for a command that names a path under .claude/ or .git/ and is neither a read of .claude/
     nor the flow. A backslash is read both as an escape and as a separator of Windows."""
+    cwd = str(cwd or ROOT)
     for slashes in (True, False) if "\\" in command else (True,):
+        loops = set()  # the variables that go over paths of the flow
         for part in parts(command, slashes):
-            if _touches(part, str(cwd or ROOT)):
+            if _touches(part, cwd, loops):
                 return PROTECTED_REFUSAL
+            if part.program == "for" and any(_protected(w, part.base, cwd) for w in part.args[2:]):
+                loops.add(part.args[0])
     return None
 
 
-def _touches(part, cwd):
+def program_lines(command):
+    """Each program of the command with its arguments, out of what wraps it."""
+    return [" ".join([part.program, *map(plain, part.args)]) for part in parts(command) if part.program]
+
+
+def _touches(part, cwd, loops):
     if part.program is None:
         return bool(UNREADABLE_RE.search(" ".join(part.words)))
-    if any(_protected(w, part.base, cwd) for w in part.writes):
+    looped = re.compile(rf"\$\{{?(?:{'|'.join(map(re.escape, loops))})(?!\w)") if loops else None
+    if any(_protected(w, part.base, cwd) or looped and looped.search(w) for w in part.writes):
         return True
     named = {_protected(v, part.base, cwd) for w in _naming_words(part) for v in _values(w)} - {None}
+    if looped and any(looped.search(w) for w in part.words):
+        named.add(FLOW)
     return GIT in named or FLOW in named and not _reads_the_flow(part, cwd)
 
 
@@ -173,8 +187,10 @@ def _blind_target(part):
 
 
 def gate_refusal(command):
-    """The refusal, or None, for a gatekeeper's command that is not exactly one agentic.py call."""
-    return None if GATE_COMMAND_RE.fullmatch(JOINED_LINES_RE.sub(" ", command).strip()) else GATE_REFUSAL
+    """The refusal, or None, for a gatekeeper's command that is not exactly one agentic.py call, or the read of the
+    output of one."""
+    command = JOINED_LINES_RE.sub(" ", command).strip()
+    return None if GATE_COMMAND_RE.fullmatch(command) or OUTPUT_READ_RE.fullmatch(command) else GATE_REFUSAL
 
 
 COMMAND_END_RE = re.compile(r"[;&|\n]")

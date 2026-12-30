@@ -25,6 +25,8 @@ PACKS = {
     "typescript": {"dependencies": (
         _verbs("npm|pnpm|yarn|bun", "install", "i", "add", "remove", "uninstall", "rm", "ci", "update", "upgrade", "up",
                "link", "dedupe"),
+        _verbs("npm", "install-(?:ci-)?test", "clean-install(?:-test)?", "it", "cit", "ic", "in", "un", "r", "unlink",
+               r"audit\s+fix"),
         rf"{FIRST}yarn{NOTHING_ELSE}")},
     "python": {"dependencies": (
         _verbs(r"pip[\d.]*|uv\s+pip", "install", "uninstall"),

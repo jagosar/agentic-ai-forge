@@ -134,6 +134,10 @@ WRITES_THERE = [
     "cat > src/a.py <<EOF\n$(rm .claude/x)\nEOF", "cat > src/a.py <<EOF\nx\nEOF\nrm .claude/x",
     "cat x >& .claude/x", "echo $'it\\'s'; rm .claude/x", "echo \"a\\\\\"; rm .claude/x", "env -S 'rm .claude/x'",
     "echo \"$(rm .claude/x)\"", "echo \"${X:-$(rm .claude/x)}\"", "diff <(rm .claude/x) y", "rm $'.claude/x'",
+    "cat > src/a.py <<'EOF'\nfoo \\\nEOF\nrm .claude/x", "ls # note \\\nrm .claude/x",
+    "cat <<E\nx\nE\\\n\nrm .claude/x",
+    "find src -maxdepth 0 -exec sh -c 'rm .claude/x' \\;", "find src -exec sh -c 'echo x > .claude/x' \\;",
+    "for f in .claude/x; do echo x > \"$f\"; done", "for f in .claude/x src/a.py; do touch \"${f}\"; done",
 ]
 WRITES_BY_ANOTHER_WAY = [
     "cat src/a.py > .claude/x", "python3 .claude/bin/agentic.py acceptance > .claude/x",
@@ -218,7 +222,10 @@ OTHER = ["rm other/x", "rm -f src/a.py other/x", "rmdir other/x", "unlink other/
          "mv c.txt /tmp/", "rm other/x & true", "(cd /tmp); rm other/x",
          "cd /tmp | true; rm other/x", "cd /tmp & rm other/x",
          "echo \"$(cat <<'E'\nit's )\nE\n)\"; rm other/x", "echo \"$(cat <<E\nit's\nE\n)\" > other/x",
-         "rsync -at /tmp/x/ other/", "find src -name y -exec cp {} other/ \\;", "find src -exec mv {} other/ \\;",
+         "find src -exec sh -c 'echo x > other/y' \\;", "tar -czf other/x.tgz src", "tar cf other/x.tar src",
+         "curl -sSLO http://x.test/README.md", "curl --output-dir other -O http://x.test/a", "wget http://x.test/a",
+         "wget -q -P other http://x.test/a", "rsync -at /tmp/x/ other/",
+         "find src -name y -exec cp {} other/ \\;", "find src -exec mv {} other/ \\;",
          "find other -name x -exec sed -i s/a/b/ {} +", "find other -name x -exec perl -i -pe s/a/b/ {} +",
          "echo \"a\\\\\" && rm -rf other", "echo $'it\\'s'; rm other/x", "stdbuf -o L rm other/x", "echo x >& other/x",
          "sudo --user root rm other/x", "env -S 'rm other/x'", "timeout --signal KILL 5 rm other/x",
@@ -227,7 +234,8 @@ ROOTS = ["rm -rf ..", "rm -rf .", "find . -delete", "rm -rf src/.."]
 BLIND_ONES = ["rm $X", "rm \"$X/a\"", "rm -rf build/*", "rm -rf src/b/*", "rm /tmp/$X/../y", "cp src/a.py $X",
               "ls | xargs rm", "xargs -0 rm -f < list.txt", "cd $X && rm other/x", "rm ~/x", "echo x | tee $X",
               "rm src/?.py", "git diff | patch -p1", "patch src/a.py x.diff", "mv $X src/a.py", "mv src/a.py{,.bak}",
-              "ls | xargs --max-args 1 rm", "ls | xargs -r --max-procs 4 rm", "rm 'src/b/'*", "rm \"src/$X\"",
+              "ls | xargs --replace rm {}", "ls | xargs --max-lines rm", "ls | xargs --max-args 1 rm",
+              "ls | xargs -r --max-procs 4 rm", "rm 'src/b/'*", "rm \"src/$X\"",
               "echo ' ; rm other/x",
               "rm {a,b}.py"]
 WRITES_ALLOWED = ["rm src/a.py", "truncate -s 0 src/a.py", "rm -f src/a.py tests/test_a.py", "chmod +x src/a.py",
@@ -331,6 +339,10 @@ class GateTests(HookCase):
         self.allowed([ROOT_CALL + "status", f'cd "{root}" && {ROOT_CALL}status', f"cd {root} && {ROOT_CALL}status",
                       ROOT_CALL + "close-stage 1 WP-01=done \\\n  WP-02=done"], **self.WHO)
 
+    def test_ac_016_the_output_of_a_command_in_the_background(self):
+        self.allowed(["cat /tmp/claude/tasks/b1.output", "tail -n 80 \"C:/a b/tasks/b1.output\""], **self.WHO)
+        self.refused(["cat /tmp/x.output /etc/passwd", "cat /tmp/x.output > y", "cat src/a.py"], GATE, **self.WHO)
+
     def test_ac_016_anything_else_is_refused(self):
         self.refused(NOT_GATE, GATE, **self.WHO)
 
@@ -391,6 +403,7 @@ class StopTests(HookCase):
                 mock.patch.object(compat, "process_mark", lambda pid: time.sleep(1) or "m"), \
                 mock.patch.multiple(core, LEDGER_JSON=ledger, STATE=ledger.parent, LEDGER_MD=ledger.parent / "l.md",
                                     USAGE=ledger.parent / "u.jsonl", ARCH=self.repo.dir / "architecture.md"):
+            core.ledger_update("WP-01", state="done", pid=6, mark="of the attempt before")
             started = time.monotonic()
             asking = core.ledger_running("WP-01", "wave 1", 7)
             self.assertLess(time.monotonic() - started, 0.9)
@@ -408,6 +421,14 @@ class StopTests(HookCase):
         self.assertEqual(state, "stopped")
         self.assertIsNone(compat.process_mark(proc.pid))
 
+    @unittest.skipUnless(compat.MARK_IS_QUICK, "only Linux shows a process that nobody has waited for")
+    def test_ac_017_one_that_ended_and_nobody_waited_for_is_gone(self):
+        proc = self.child()
+        proc.kill()
+        os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOWAIT)
+        self.assertFalse(compat.alive(proc.pid))
+        self.assertEqual(self.stop(pid=proc.pid, mark="m")[1], "stopped")
+
     def test_ac_017_a_workflow_agent_keeps_its_text(self):
         self.assertIn("It is a workflow agent", self.stop(pid=None)[0])
 
@@ -422,7 +443,8 @@ class StopTests(HookCase):
 REFUSED_BY_PACK = {
     "typescript": ["npm install", "npm i x", "pnpm add x", "yarn remove x", "bun uninstall x", "npm rm x", "npm ci",
                    "npm update", "yarn upgrade", "pnpm up", "npm link", "npm dedupe", "yarn", "yarn && ls",
-                   "cd web && yarn",
+                   "cd web && yarn", "timeout 600 yarn", "env CI=1 yarn", "if yarn; then ls; fi", "npm install-test x",
+                   "npm clean-install", "npm it", "npm audit fix",
                    "npm --prefix web install"],
     "python": ["pip install x", "pip3 uninstall x", "uv pip install x", "uv add x", "uv remove x", "uv sync", "uv lock",
                "poetry add x", "poetry install", "poetry update", "poetry remove x", "poetry lock", "pipx install x",
@@ -460,8 +482,15 @@ class PackTests(HookCase):
             lang_packs.dependency_pack("npm" + option * 400 + " test")
         self.assertLess(time.monotonic() - started, 5)
 
+    def test_ac_018_a_command_of_the_plan_runs_as_it_is(self):
+        build = "dotnet restore && dotnet build --no-restore"
+        self.amend('"allow_bash": [', f'"verify": {{"build": "{build}"}},\n  "allow_bash": [')
+        self.allowed([build])
+        self.refused(["dotnet restore"], DEPENDENCIES)
+
     def test_ac_018_a_pack_for_each_rules_file(self):
         import lang_packs
+        import shell_guard
         names = {p.stem for p in (BIN.parent / "rules-library").glob("*.md")} - {"common"}
         self.assertEqual(set(lang_packs.PACKS), names)
         for pack, declared in lang_packs.PACKS.items():
@@ -469,7 +498,7 @@ class PackTests(HookCase):
         for pack, commands in REFUSED_BY_PACK.items():
             for command in commands:
                 with self.subTest(command):
-                    self.assertEqual(lang_packs.dependency_pack(command), pack)
+                    self.assertIn(pack, map(lang_packs.dependency_pack, shell_guard.program_lines(command)))
 
     def test_ac_018_the_new_modules_are_installed(self):
         for name in ("shell_guard", "shell_lex", "lang_packs"):

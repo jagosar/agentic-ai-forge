@@ -503,8 +503,9 @@ def ledger_update(jid, **fields):
 def ledger_running(jid, stage, pid):
     """Notes a fallback agent that has just started. The mark of its process is read aside where that is slow: the
     agent waits for its prompt. Returns the thread that reads it, or None."""
-    ledger_update(jid, state="running", stage=stage, mode="fallback", pid=pid, started=now_hm(), note="",
-                  **{"mark": compat.process_mark(pid)} if compat.MARK_IS_QUICK else {})
+    fields = {"state": "running", "stage": stage, "mode": "fallback", "pid": pid, "started": now_hm(), "note": "",
+              **({"mark": compat.process_mark(pid)} if compat.MARK_IS_QUICK else {})}
+    _ledger_write(jid, fields, lambda entry: {} if _earlier(entry) else {k: v for k, v in entry.items() if k != "mark"})
     if compat.MARK_IS_QUICK:
         return None
 

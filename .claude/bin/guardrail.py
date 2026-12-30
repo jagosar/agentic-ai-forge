@@ -25,7 +25,7 @@ import gate_guard  # noqa: E402
 from reports import report_paths  # noqa: E402
 from inline_code import inline_refusal, is_exact  # noqa: E402
 from open_stdin import stdin_refusal  # noqa: E402
-from shell_guard import blind_refusal, commit_skips_hooks, gate_refusal, protected_refusal  # noqa: E402
+from shell_guard import blind_refusal, commit_skips_hooks, gate_refusal, program_lines, protected_refusal  # noqa: E402
 from shell_writes import FILE_TOOLS, targets, writes_here  # noqa: E402
 from stage import DEFAULT_IGNORE, FLOW_BUILDS, build_refused, gate_check, gate_denials, zone_gate_check  # noqa: E402
 from wave_commands import AGENT_ACCEPTANCE, head as command_head, is_whole, refused  # noqa: E402
@@ -383,10 +383,11 @@ def whole_suite_rule(owner_id, cmd):
 def bash_rules(owner_id, cmd, cwd=None):
     """The Bash rules for an agent with a zone."""
     from lang_packs import dependency_pack  # only an agent's call pays for it
-    why = None if is_exact(cmd) else protected_refusal(cmd, cwd) or blind_refusal(cmd)  # design 0127
+    exact = is_exact(cmd)  # a command of the plan, which a person approved, runs as it is (design 0127)
+    why = None if exact else protected_refusal(cmd, cwd) or blind_refusal(cmd)
     if why:
         block(f"{owner_id}: {why}")
-    if dependency_pack(cmd.replace("\\\n", " ")):
+    if not exact and any(map(dependency_pack, [cmd.replace("\\\n", " "), *program_lines(cmd)])):
         block(f"{owner_id}: command blocked, dependencies cannot be changed (section 3): {cmd}")
     for rx, why in FORBIDDEN_BASH:
         if rx.search(cmd):

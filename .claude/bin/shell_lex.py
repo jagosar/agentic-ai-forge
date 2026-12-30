@@ -48,11 +48,12 @@ def _closing(text, at):
         ch = text[i]
         heredoc = HEREDOC_RE.match(text, i) if ch == "<" and text[i - 1] != "<" else None
         if heredoc:
-            heredocs.append((next(g for g in heredoc.groups()[1:] if g), bool(heredoc[1])))
+            word = next(g for g in heredoc.groups()[1:] if g)
+            heredocs.append((word, word != heredoc[4] or "\\" in heredoc[0], bool(heredoc[1])))
             i = heredoc.end() - 1
         elif ch == "\n" and heredocs:
-            for end_word, tabs in heredocs:
-                i = _heredoc(text, i + 1, end_word, tabs)[1] - 1
+            for end_word, quoted, tabs in heredocs:
+                i = _heredoc(text, i + 1, end_word, quoted, tabs)[1] - 1
             heredocs = []
         elif ch == "\\":
             i += 1
@@ -70,14 +71,20 @@ def _closing(text, at):
     raise Unclosed(text[at:])
 
 
-def _heredoc(text, at, end_word, tabs):
-    """(the lines of the heredoc's body that starts at `at`, the index after the line that ends it)."""
-    lines = []
+def _heredoc(text, at, end_word, quoted, tabs):
+    """(the lines of the heredoc's body that starts at `at`, the index after the line that ends it). A backslash at
+    the end of a line joins it to the next one only when the heredoc's word is not quoted."""
+    lines, before = [], ""
     while at < len(text):
         stop = text.find("\n", at)
         stop = len(text) if stop < 0 else stop
         line, at = text[at:stop].rstrip("\r"), stop + 1
-        if (line.lstrip("\t") if tabs else line) == end_word:
+        line = before + (line.lstrip("\t") if tabs else line)
+        if not quoted and (len(line) - len(line.rstrip("\\"))) % 2:
+            before = line[:-1]
+            continue
+        before = ""
+        if line == end_word:
             break
         lines.append(line)
     return lines, at
@@ -130,7 +137,7 @@ def _substitutions(text):
 
 class _Lexer:
     def __init__(self, text, slashes):
-        self.text, self.slashes, self.at, self.begin = JOINED_LINES_RE.sub("", text), slashes, 0, 0
+        self.text, self.slashes, self.at, self.begin = text, slashes, 0, 0
         self.found, self.heredocs = [], []
         self.word = None  # the pieces of the word being read
         self.quoted = False  # whether some of them were quoted
@@ -151,7 +158,10 @@ class _Lexer:
         return self.found
 
     def _step(self, ch):
-        if ch in " \t\r":
+        joined = JOINED_LINES_RE.match(self.text, self.at)
+        if joined:
+            self.at = joined.end()
+        elif ch in " \t\r":
             self._word_ends()
             self.at += 1
         elif ch == "#" and self.word is None:
@@ -229,7 +239,10 @@ class _Lexer:
 
     def _piece(self, ch, in_quotes):
         """The next piece of a word: what is outside quotes, or inside the double ones."""
-        if ch == "\\":
+        joined = JOINED_LINES_RE.match(self.text, self.at)
+        if joined:
+            self.at = joined.end()
+        elif ch == "\\":
             self._escape(in_quotes)
         elif ch == "$":
             self._dollar(in_quotes)
@@ -307,7 +320,7 @@ class _Lexer:
     def _heredoc_bodies(self):
         """Goes past the bodies of the heredocs of the line that ended. One whose word is not quoted is expanded."""
         for end_word, quoted, tabs in self.heredocs:
-            lines, self.at = _heredoc(self.text, self.at, end_word, tabs)
+            lines, self.at = _heredoc(self.text, self.at, end_word, quoted, tabs)
             if not quoted:
                 self.inner += _expanded_body("\n".join(lines))
         self.heredocs, self.begin = [], self.at

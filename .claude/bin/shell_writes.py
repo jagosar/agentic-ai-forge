@@ -29,7 +29,7 @@ ASSIGNMENT_RE = re.compile(r"[A-Za-z_]\w*=.*", re.S)
 WRAPPERS = {"env": {"-u", "-C", "--unset", "--chdir"}, "exec": {"-a"},
             "timeout": {"-s", "-k", "--signal", "--kill-after"}, "nice": {"-n", "--adjustment"},
             "xargs": {"-I", "-n", "-L", "-P", "-d", "-E", "-s", "-a", "--max-args", "--max-procs", "--max-chars",
-                      "--max-lines", "--delimiter", "--arg-file", "--replace", "--process-slot-var"},
+                      "--delimiter", "--arg-file", "--process-slot-var"},
             "time": {"-f", "-o", "--format", "--output"}, "nohup": set(), "setsid": set(),
             "ionice": {"-c", "-n", "--class", "--classdata"},
             "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"}, "command": set(),
@@ -38,6 +38,7 @@ WRAPPERS = {"env": {"-u", "-C", "--unset", "--chdir"}, "exec": {"-a"},
 RUNNERS = {"uv", "poetry"}  # `uv run` and `poetry run` run the next program
 NAME_QUERIES = {"-v", "-V"}  # `command -v x` only looks a name up
 ENV_SPLIT_RE = re.compile(r"(?:-S|--split-string)=?(.*)", re.S)
+EXEC_ACTIONS = ("-exec", "-execdir", "-ok", "-okdir")
 PIPES = ("|", "|&")
 IN_A_SUBSHELL = (*PIPES, "&")  # a cd before one of these moves nobody else
 CURRENT_DIR_RE = re.compile(r"(^|=)\$(?:PWD(?!\w)|\{PWD\})(?=/|$)")
@@ -75,8 +76,8 @@ def _read(text, base, slashes):
         part, code = _part([_expanded(w) for w in item.words], base)
         yield part._replace(words=part.words + [_expanded(r) for r in item.reads],
                             writes=[_expanded(w) for w in item.writes])
-        if code is not None:
-            yield from _read(code, base, slashes)
+        for text in ([code] if code is not None else []) + _exec_texts(part):
+            yield from _read(text, base, slashes)
         if part.program in CD_COMMANDS and not piped and item.ends not in IN_A_SUBSHELL:
             base = _moved(base, part.args)
         piped = item.ends in PIPES
@@ -139,12 +140,12 @@ def _moved(base, args):
 def targets(command):
     """[(path, how)] of what `command` writes: unquoted, with `/` for `\\`. `how`: "into" (what a link points to is
     written), "itself" (the path, a link included, is changed whole), "tree" (the same, through a link) or "over" (a
-    link is replaced, a folder is written into). Never raises."""
+    link is replaced, a folder is written into). A `{}` is what a find finds: its folders stand for it. Never raises."""
     found = []
     try:
         for part in parts(command):
             for target, how in [(w, "into") for w in part.writes] + _named(part.program, part.args):
-                if _resolvable(target) and (part.base is not None or _absolute(target)):
+                if "{}" not in plain(target) and _resolvable(target) and (part.base is not None or _absolute(target)):
                     found.append((plain(_joined(part.base, target)), how))
     except Exception:  # noqa: BLE001 - the entry point: a parse error leaves the rest to close-stage
         pass
@@ -277,9 +278,12 @@ def _permissions(args):
 
 
 def _extracted(args):
-    """The folder tar extracts into: the directory it is in when it names none."""
-    groups = [a for i, a in enumerate(args) if re.fullmatch(r"-[A-Za-z]+" if i else r"-?[A-Za-z]+", a)]
-    if not {"--extract", "--get"} & set(args) and not any("x" in g for g in groups):
+    """The archive tar writes, or the folder it extracts into: the directory it is in when it names none."""
+    args = ["-" + a if i == 0 and re.fullmatch(r"[A-Za-z]+", a) else a for i, a in enumerate(args)]
+    letters = set("".join(re.match(r"-([A-Za-z]+)|", a)[1] or "" for a in args))
+    if {"--create", "--append", "--update"} & set(args) or "x" not in letters and letters & set("cru"):
+        return _option(args, "f", "--file")
+    if not {"--extract", "--get"} & set(args) and "x" not in letters:
         return []
     return [f.rstrip("/") + "/" for f in _option(args, "C", "--directory") or ["."]]
 
@@ -287,7 +291,7 @@ def _extracted(args):
 def _found(args):
     """The folders a `find` that deletes or changes what it finds starts from, and the files it prints to."""
     printed = [v for a, v in zip(args, args[1:]) if a in ("-fprint", "-fprintf", "-fls", "-fprint0")]
-    named = [_exec_targets(args[i + 1:]) for i, a in enumerate(args) if a in ("-exec", "-execdir", "-ok", "-okdir")]
+    named = [_exec_targets(args[i + 1:]) for i, a in enumerate(args) if a in EXEC_ACTIONS]
     printed += [t for found in named for t in found if "{}" not in plain(t)]
     if "-delete" not in args and not any("{}" in plain(t) for found in named for t in found):
         return printed
@@ -299,10 +303,21 @@ def _found(args):
     return [s.rstrip("/") + "/" for s in starts or ["."]] + printed
 
 
+def _exec_texts(part):
+    """The texts that the commands of a `find` give a shell to run."""
+    if part.program != "find":
+        return []
+    codes = [_part(_exec_words(part.args[i + 1:]), "")[1] for i, a in enumerate(part.args) if a in EXEC_ACTIONS]
+    return [c for c in codes if c is not None]
+
+
+def _exec_words(tokens):
+    return tokens[:next((i for i, t in enumerate(tokens) if t in (";", "+")), len(tokens))]
+
+
 def _exec_targets(tokens):
     """What the command `find` runs changes; `{}` stands for what it finds, and for all that cannot be told."""
-    end = next((i for i, t in enumerate(tokens) if t in (";", "+")), len(tokens))
-    part, code = _part(tokens[:end], "")
+    part, code = _part(_exec_words(tokens), "")
     inside = [part] if code is None else [part, *_read(code, "", True)]
     if any(_in_place(p) or code is not None and p.program in CHANGERS for p in inside):
         return ["{}"]
@@ -317,6 +332,22 @@ def _in_place(part):
         re.match(r"--in-place|-[A-Za-z0-9]*i", a) for a in part.args)
 
 
+def _downloaded(args):
+    """The files of a curl. One saved with the name it has there goes to a folder: no more is known of it."""
+    flags = "sSLfkgGiIvNjJRO#0-9"
+    named = _option(args, "o", "--output", flags)
+    kept = any(a in ("--remote-name", "--remote-name-all") or re.fullmatch(rf"-[{flags}]*O[{flags}]*", a) for a in args)
+    return named + ([f.rstrip("/") + "/" for f in _option(args, "\0", "--output-dir") or ["."]] if kept else [])
+
+
+def _fetched(args):
+    """The files of a wget, which saves what it gets unless it is told to print it."""
+    flags = "qncNSvrxdb"
+    if any(re.match(rf"-[{flags}]*O|--output-document|--spider|--version|--help", a) for a in args):
+        return _option(args, "O", "--output-document", flags)
+    return [f.rstrip("/") + "/" for f in _option(args, "P", "--directory-prefix", flags) or ["."]] if args else []
+
+
 def _ps_changed(args):
     target = _first_positional(args)
     return [t for t in target.split(",") if t] if target else []
@@ -329,8 +360,7 @@ CHANGERS = {
     "rsync": lambda args: _plain(args, {"-e", "--rsh", "--exclude", "--include", "-f", "--filter"})[1:][-1:],
     "dd": lambda args: [a[len("of="):] for a in args if a.startswith("of=")],
     "tar": _extracted, "find": _found, "chmod": _permissions, "chown": _permissions,
-    "curl": lambda args: _option(args, "o", "--output", "sSLfkgGiIvNjJRO#0-9"),
-    "wget": lambda args: _option(args, "O", "--output-document", "qncNSvrxdb"),
+    "curl": _downloaded, "wget": _fetched,
     "sort": lambda args: _option(args, "o", "--output", "bdfgiMhnRrVcCmsuz"),
     **dict.fromkeys(PS_CHANGERS, _ps_changed),
 }
