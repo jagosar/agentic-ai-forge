@@ -39,7 +39,7 @@ Python 3.9+, standard library only. Tests: `unittest`. No new dependency.
 .claude/bin/lang_packs.py            WP-01  new: what each language pack declares; here, its dependency commands
 .claude/bin/shell_writes.py          WP-01  how a command is read; more commands that write
 .claude/bin/inline_code.py           WP-01  takes _unwrapped from shell_writes
-.claude/bin/guardrail.py             WP-01  asks them; loses its two dependency patterns
+.claude/bin/guardrail.py             WP-01  asks them; loses its two dependency patterns, and `commit_skips_hooks` to shell_guard
 .claude/bin/compat.py                WP-01  process_mark
 .claude/bin/launch.py                WP-01  the mark goes in the ledger
 .claude/bin/core.py                  WP-01  stop
@@ -120,7 +120,7 @@ For the main thread nothing changes: the error is shown and the call goes on. So
 The paths are those of the repository's root, so a worktree under `.claude/worktrees/` is not protected from itself.
 
 A word that only leaves a path out of a search does not name it: the value of `--exclude` or `--exclude-dir`, what follows `-path` or `-name` in a `find`, and a `-g` of `rg` that starts with `!`. A part that names a path under `.git` is refused, whatever its program: git's own commands never name it. A part that names one under `.claude` is let through only when its program is one of:
-- a reader that writes nothing whatever its options: `cat`, `head`, `tail`, `grep`, `ls`, `wc`, `stat`, `du`, `diff`, `more`, `cut`, `jq`, `test`, `[`, `cd`, a `for` header, and `find` with none of its actions (`-delete`, `-exec`, `-execdir`, `-ok`, `-okdir`, `-fprint`, `-fprintf`, `-fls`);
+- a reader that writes nothing whatever its options: `cat`, `head`, `tail`, `grep`, `ls`, `wc`, `stat`, `du`, `diff`, `more`, `cut`, `jq`, `test`, `[`, `[[`, `cd`, a `for` header, and `find` with none of its actions (`-delete`, `-exec`, `-execdir`, `-ok`, `-okdir`, `-fprint`, `-fprintf`, `-fls`);
 - `git` with `status`, `diff`, `log`, `show` or `blame`, and no `--output`;
 - `agentic.py` run as the flow's commands are: `python` or `python3` and the path of `.claude/bin/agentic.py`, relative or absolute, quoted or not;
 - a test runner over the flow's own files, which the tests of today need: `python3` with `-m unittest` or `-m pytest`, `python3` or `node` with a script file that is itself under `.claude/`.
@@ -130,13 +130,13 @@ A redirection whose target is protected is refused whatever the program. The pat
 **More writes** (`shell_writes._command_targets`):
 - `rm`, `rmdir` and `unlink`: every plain argument; `truncate`: the same, without the values of `-s` and `-r`;
 - `mv`: its sources too, which it removes; `cp`, `ln`, `install` and `rsync`: the last argument, or the value of `-t`;
-- `dd`: the value of `of=`; `tar` that extracts (`-x`): the value of `-C` or `--directory`, as a folder;
+- `dd`: the value of `of=`; `tar` that extracts (`-x`): the value of `-C` or `--directory`, as a folder, or the directory it is in when it has none;
 - `curl`: the value of `-o` or `--output`; `wget`: that of `-O`; `sort`: that of `-o`;
 - `chmod` and `chown`: what follows the mode or the owner;
 - `find` with `-delete` or an `-exec` of one of these programs: its starting paths, as folders;
 - PowerShell's `Remove-Item`, `Clear-Content` and `Rename-Item`.
 
-`sed` and `perl` with `-i` stay with `inline_refusal`, which refuses them to a zone already, with its own text. `shell_write_rule` judges the targets as it does a redirection: inside the zone, ignored, a report or scratch. A target is judged as written and, when it is no file on the disk, with a final slash too, so that a zone or an ignored pattern written `src/b/` holds `src/b`, there or not. A target that is the repository's root, or a folder that holds it, is refused: `shell_write_rule` skips what lies outside the root, and that is not outside. `patch` joins `FORBIDDEN_BASH`: what it writes is in its input.
+`sed` and `perl` with `-i` stay with `inline_refusal`, which refuses them to a zone already, with its own text. `shell_write_rule` judges the targets as it does a redirection: inside the zone, ignored, a report or scratch. A target is judged as written and, when it is no file on the disk, with a final slash too, so that a zone or an ignored pattern written `src/b/` holds `src/b`, there or not. A target that is the repository's root, or a folder that holds it, is refused: `shell_write_rule` skips what lies outside the root, and that is not outside. `patch` is refused as a blind target: what it writes is in its input.
 
 **Blind targets** (`blind_refusal`, in `bash_rules`). For the programs of "More writes" and for `tee`, a target that cannot be resolved is refused; so is `xargs` before one of them, whose targets come from its input, and a relative target after a `cd` whose own target cannot be resolved. A redirection to a variable passes, as today: QA's and the agents' scratch files are written so. Not when the target starts with `/tmp/`, with the variable `TMPDIR` and a slash, or with `.agentic-tmp/`, and has no `..`. The text: `<owner>: command blocked, the guard cannot read what <program> would change (<target>): name the files`.
 

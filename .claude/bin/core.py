@@ -624,8 +624,12 @@ def stop(ids):
         return
     for jid in targets:
         e = d[jid]
+        # Read before the entry closes. A pid alone may be another process's by now (design 0127).
+        its_own = bool(e.get("pid") and e.get("mark")) and compat.process_mark(e["pid"]) == e["mark"]
         ledger_end(jid, e.get("pid"), state="stopped", note="stopped on request")
-        if e.get("pid"):
+        if e.get("pid") and not its_own:
+            print(f"{jid}: pid {e['pid']} is no longer that agent, or cannot be told: not killed.")
+        elif e.get("pid"):
             compat.kill_tree(e["pid"])
             print(f"{jid}: stopped (pid {e['pid']}).")
         else:

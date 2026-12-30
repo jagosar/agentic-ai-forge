@@ -25,7 +25,8 @@ import gate_guard  # noqa: E402
 from reports import report_paths  # noqa: E402
 from inline_code import inline_refusal  # noqa: E402
 from open_stdin import stdin_refusal  # noqa: E402
-from shell_writes import write_targets, writes_here  # noqa: E402
+from shell_guard import blind_refusal, commit_skips_hooks, gate_refusal, protected_refusal  # noqa: E402
+from shell_writes import FILE_TOOLS, write_targets, writes_here  # noqa: E402
 from stage import DEFAULT_IGNORE, FLOW_BUILDS, build_refused, gate_check, gate_denials, zone_gate_check  # noqa: E402
 from wave_commands import AGENT_ACCEPTANCE, head as command_head, is_whole, refused  # noqa: E402
 
@@ -70,10 +71,6 @@ GIT_WRITE_RE = re.compile(
 
 FORBIDDEN_BASH = [
     (GIT_WRITE_RE, "git operations that write are not allowed (only status, diff, log, show)"),
-    (re.compile(r"\b(npm|pnpm|yarn|bun)\s+(install|i|add|remove|uninstall|rm|ci)\b|\byarn\s*(?:$|[;&|])"),
-     "dependencies cannot be changed (section 3)"),
-    (re.compile(r"\b(pip[\d.]*|uv\s+pip)\s+install\b|\buv\s+(add|sync)\b|\bpoetry\s+(add|install)\b|"
-                r"\bcargo\s+add\b|\bgo\s+get\b"), "dependencies cannot be changed (section 3)"),
     (re.compile(r"(?:^|[\s\"'=])\.git[/\\]"), "git's own files (.git/) are not touched"),
     (InOrder(r"\bagentic\.py\b", r"\bquality\b", r"\s--(?:init|update)\b"),
      "the quality baseline is written only by a person (agentic.py quality --init/--update)"),
@@ -90,35 +87,6 @@ FORBIDDEN_BASH = [
 GIT_HOOK_BYPASS_RE = re.compile(
     r"\bgit\b[^;&|\n]*?(\s--no-veri(?:f|fy)?\b|\s(?:-c\s*|--config-env[=\s])[\"']?core\.hookspath[\"']?=)"
     r"|\bGIT_CONFIG_(?:KEY_\d+\s*=\s*[\"']?core\.hookspath\b|PARAMETERS\s*=[^\n]*core\.hookspath)", re.I)
-
-GIT_WORD_RE = re.compile(r"(?<![\w.-])git(?![\w.-])")
-GIT_VALUE_OPTIONS = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env")
-SHORT_FLAGS_RE = re.compile(r"-([a-zA-Z]+)")
-COMMIT_VALUE_FLAGS = set("mFCcuSt")  # what follows one of these in a group of short flags is its value (-uno)
-
-
-def commit_skips_hooks(cmd):
-    """Whether a `git commit` of the line carries -n, alone or grouped (-an). `cmd` comes without its quoted text.
-    Only the subcommand counts (`git log --grep commit -n 5` is a log), found past git's own options."""
-    for part in COMMAND_END_RE.split(cmd):
-        for git in GIT_WORD_RE.finditer(part):
-            words = iter(part[git.end():].split())
-            for word in words:
-                if word in GIT_VALUE_OPTIONS:
-                    next(words, None)
-                elif not word.startswith("-"):
-                    break
-            else:
-                continue
-            if word == "commit" and any(_has_n(w) for w in words):
-                return True
-    return False
-
-
-def _has_n(word):
-    flags = SHORT_FLAGS_RE.fullmatch(word)
-    return bool(flags) and "n" in flags[1] and not COMMIT_VALUE_FLAGS & set(flags[1].partition("n")[0])
-
 
 MAX_CHECKED_COMMAND = 10_000  # longer agent commands are refused: the rules are regexes, and the hook has a time limit
 
@@ -414,6 +382,12 @@ def whole_suite_rule(owner_id, cmd):
 
 def bash_rules(owner_id, cmd, cwd=None):
     """The Bash rules for an agent with a zone."""
+    from lang_packs import dependency_pack  # only an agent's call pays for it
+    why = protected_refusal(cmd, cwd) or blind_refusal(cmd)  # design 0127
+    if why:
+        block(f"{owner_id}: {why}")
+    if dependency_pack(cmd.replace("\\\n", " ")):
+        block(f"{owner_id}: command blocked, dependencies cannot be changed (section 3): {cmd}")
     for rx, why in FORBIDDEN_BASH:
         if rx.search(cmd):
             block(f"{owner_id}: command blocked, {why}: {cmd}")
@@ -435,17 +409,22 @@ def shell_write_rule(owner_id, cmd, cwd):
     if not ent:
         return
     allowed = DEFAULT_IGNORE + manifest.get("ignore", [])
+    zone = f"which is outside your zone ({', '.join(ent['files'])})"
     for target in targets:
-        path = Path(target) if os.path.isabs(target) else Path(cwd or ROOT) / target
+        path, root = (Path(cwd or ROOT) / target).resolve(), ROOT.resolve()
+        if path == root or path in root.parents:
+            block(f"{owner_id}: this command writes the repository's root, {zone}. Name the files.")
         try:
-            rel = path.resolve().relative_to(ROOT.resolve()).as_posix() + ("/" if target.endswith("/") else "")
+            rel = path.relative_to(root).as_posix() + ("/" if target.endswith("/") else "")
         except ValueError:
             continue  # outside the repository: temporary files
         if refused_path(manifest, rel.rstrip("/")):
             block(f"{owner_id}: this command writes {rel}, {NOBODY_WRITES}")
-        if any(owns(f, rel) for f in ent["files"]) or ignored(rel, allowed) or rel in report_paths(manifest):
+        forms = [rel] if path.is_file() else [rel, rel.rstrip("/") + "/"]  # a folder may come without its slash
+        if any(owns(f, r) for f in ent["files"] for r in forms) or any(ignored(r, allowed) for r in forms) \
+                or rel in report_paths(manifest):
             continue
-        block(f"{owner_id}: this command writes {rel}, which is outside your zone ({', '.join(ent['files'])}). "
+        block(f"{owner_id}: this command writes {rel}, {zone}. "
               "Write inside your zone, or put a scratch file (a report, a log) under .agentic-tmp/.")
 
 def refused_path(manifest, rel):
@@ -486,6 +465,10 @@ def guard(data):
     agent_id = data.get("agent_id")
     owner_id = os.environ.get("AGENTIC_WP")
     universal_checks(tool, tinput, agent_id, owner_id, data.get("cwd"))
+    if data.get("agent_type") == "gatekeeper" and tool in ("Bash", *FILE_TOOLS):  # design 0127
+        why = gate_refusal(tinput.get("command", "") if tool == "Bash" else "")
+        if why:
+            block(why)
     claimed, owner_id = resolve_owner(data, tool, tinput, agent_id, owner_id)
     if claimed:
         return

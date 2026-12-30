@@ -249,7 +249,7 @@ def run_agent(manifest, cfg, spec, agent_type, ident, label, prompt, out_path, f
                                     **compat.group_kwargs())  # its own group: stop and timeout kill it whole
             if tracked:
                 ledger_update(ident, state="running", stage=stage_of(ident), mode="fallback", pid=proc.pid,
-                              started=now_hm(), note="")
+                              started=now_hm(), note="", mark=compat.process_mark(proc.pid))
             try:
                 proc.communicate(input=prompt.encode("utf-8"), timeout=cfg["timeout_s"])
                 if tracked and ledger_stopped(ident, proc.pid):

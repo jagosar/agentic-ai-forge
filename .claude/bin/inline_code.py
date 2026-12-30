@@ -11,10 +11,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from core import ManifestError, entities, load_manifest  # noqa: E402
-from shell_writes import _segments, _strip_heredocs  # noqa: E402
+from shell_writes import (  # noqa: E402
+    CODE_SHELLS, SHELLS, _program, _segments, _strip_heredocs, _unwrapped,
+)
 
 # The programs whose flags run inline code (issue 118): -Command and -EncodedCommand, and their abbreviations.
-CODE_SHELLS = {"powershell", "pwsh"}
 FILE_FLAGS = {"-f", "-file"}
 
 INLINE_REFUSAL = ("{owner}: command blocked, `{program}` runs code written inline or edits a file in place, which "
@@ -22,26 +23,16 @@ INLINE_REFUSAL = ("{owner}: command blocked, `{program}` runs code written inlin
                   "code in a script file inside your zone and run it: {command}")
 LINE_CONTINUATION = "\\\n"
 PYTHON_RE = re.compile(r"python[\d.]*|py|pypy3?")
-ASSIGNMENT_RE = re.compile(r"[A-Za-z_]\w*=.*", re.S)
 REDIRECTION_RE = re.compile(r"\d*[<>]|&>")
 OPERATOR_ONLY_RE = re.compile(r"\d*(?:>>?|<{1,3})|&>>?")  # a redirection whose target is the next word
 PERL_VALUE_RE = re.compile(r"-(?:[IMmxC]|d:)")
 RUBY_VALUE_RE = re.compile(r"-(?:[IrCEFx]|0)")
 SED_IN_PLACE_RE = re.compile(r"-[A-Za-z]*i")
-SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish"}
-SHELL_KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "}"}
 AWKS = {"awk", "gawk"}
 PYTHON_VALUE_LETTERS = set("WXQ")  # the rest of the cluster is the option's value
 INFO_FLAGS = {"-V", "-VV", "-v", "--version", "-h", "--help"}
 PS_INFO_FLAGS = {"-v", "--version", "-version", "-h", "-?", "--help"}
 NODE_RUNNERS = {"--test", "--run"}  # node runs the test files or a package script it finds, not stdin
-# Wrappers that run the next program, and their options that take a value.
-WRAPPERS = {"env": {"-u", "-C", "-S", "--unset", "--chdir", "--split-string"}, "exec": {"-a"},
-            "timeout": {"-s", "-k", "--signal", "--kill-after"}, "nice": {"-n", "--adjustment"},
-            "xargs": {"-I", "-n", "-L", "-P", "-d", "-E", "-s", "-a"}, "time": set(), "nohup": set(),
-            "stdbuf": set(), "command": set()}
-RUNNERS = {"uv", "poetry"}  # `uv run` and `poetry run` run the next program
-NAME_QUERIES = {"-v", "-V"}  # `command -v x` only looks a name up
 
 
 def words(text):
@@ -146,48 +137,6 @@ def _segment_words(segment):
         elif not REDIRECTION_RE.match(word):
             kept.append(word)
     return kept
-
-
-def _unwrapped(tokens):
-    """The words from the program on, past `NAME=value` words, shell keywords and the wrappers; [] for
-    `command -v`."""
-    i = 0
-    while i < len(tokens):
-        word = tokens[i]
-        if ASSIGNMENT_RE.fullmatch(word) or word in SHELL_KEYWORDS:
-            i += 1
-            continue
-        name = _program(word)
-        if name in RUNNERS and tokens[i + 1:i + 2] == ["run"]:
-            i = _past_options(tokens, i + 2, set())
-            continue
-        if name not in WRAPPERS:
-            break
-        i += 1
-        if name == "command" and i < len(tokens) and tokens[i] in NAME_QUERIES:
-            return []
-        i = _past_options(tokens, i, WRAPPERS[name], name == "env")
-        if name == "timeout" and i < len(tokens):
-            i += 1  # the duration
-    return tokens[i:]
-
-
-def _past_options(tokens, i, values, assignments=False):
-    """The index after the options (and their values) that start at `i`."""
-    while i < len(tokens):
-        word = tokens[i]
-        if word in values:
-            i += 2
-        elif word.startswith("-") or assignments and ASSIGNMENT_RE.fullmatch(word):
-            i += 1
-        else:
-            break
-    return i
-
-
-def _program(word):
-    name = re.split(r"[/\\]", word)[-1].lower()
-    return name[:-4] if name.endswith(".exe") else name
 
 
 def _label(tokens, exempt):
