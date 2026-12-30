@@ -6,12 +6,14 @@ It imports nothing of the flow: the hook loads it.
 import re
 
 START = r"(?<![\w.-])"  # the program, alone or at the end of its path
-VALUED = "--prefix|--dir|--cwd|--filter|--workspace|--manifest-path|--project|--directory|-C|-w"
-# Each option reads one way only: with two, a long line of them would take the pattern minutes.
-OPTIONS = rf"(?:\s+(?:(?:{VALUED})\s+\S+|(?!(?:{VALUED})\s)[-+]\S+))*"
+# Options, each with the word after it, which may be its value. A line of them reads one way only: with two, a long one
+# would take the pattern minutes.
+VERBS_THAT_RUN = "run|run-script|exec|dlx|x|test|t|start|build|bench|check|verify"
+OPTIONS = rf"(?:\s+[-+]\S+(?:\s+(?!(?:{VERBS_THAT_RUN})\s)[^-+\s;&|]\S*)?)*"
+# A program that installs when it is given no verb: it starts the command, or a runner does.
 END = r"(?![\w-])"
-FIRST = r"(?:^|[;&|\n(])\s*(?:\w+=\S*[ \t]+)*(?:[\w./-]*/)?"  # the program is what the command starts with
-NOTHING_ELSE = r"[ \t]*(?:$|[;&|\n)])"
+FIRST = r"(?:^|[;&|\n(])\s*(?:\w+=\S*[ \t]+)*(?:(?:corepack|npx|pnpx|bunx)\s+(?:-\S+\s+)*)?(?:[\w./-]*/)?"
+NOTHING_ELSE = r"(?![ \t]+(?:--version|-v|--help|-h)\b)(?:[ \t]+-\S+)*[ \t]*(?:$|[;&|\n)])"  # but options
 
 
 def _verbs(programs, *verbs):

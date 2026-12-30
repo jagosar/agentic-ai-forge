@@ -393,7 +393,8 @@ def bash_rules(owner_id, cmd, cwd=None):
         if rx.search(cmd):
             block(f"{owner_id}: command blocked, {why}: {cmd}")
     whole_suite_rule(owner_id, cmd)
-    shell_write_rule(owner_id, cmd, cwd)
+    if not exact:
+        shell_write_rule(owner_id, cmd, cwd)
     why = inline_refusal(owner_id, cmd) or stdin_refusal(owner_id, cmd)  # designs 0047, 0119
     if why:
         block(why)
@@ -413,7 +414,7 @@ def shell_write_rule(owner_id, cmd, cwd):
     zone = f"which is outside your zone ({', '.join(ent['files'])})"
     for target, how in found:
         path, root = written_path(Path(cwd or ROOT) / target, how), ROOT.resolve()
-        if path == root or path in root.parents:
+        if path == root or path in root.parents and how in ("itself", "tree"):
             block(f"{owner_id}: this command writes the repository's root, {zone}. Name the files.")
         try:
             rel = path.relative_to(root).as_posix() + ("/" if target.endswith("/") else "")

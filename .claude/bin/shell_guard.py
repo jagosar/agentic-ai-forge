@@ -8,7 +8,7 @@ import re
 
 from core import ROOT
 from shell_lex import HIDDEN, JOINED_LINES_RE, plain
-from shell_writes import CHANGERS, _absolute, command_targets, parts
+from shell_writes import CHANGERS, _absolute, _plain, command_targets, parts
 
 FLOW, GIT = ".claude", ".git"
 PROTECTED = (GIT, FLOW)
@@ -19,9 +19,10 @@ GATE_REFUSAL = "gatekeeper: only an agentic.py command, in one call"
 ITS_INPUT = "what its input says"
 # They write nothing, whatever their options. `find` is judged by its actions, `git` by its subcommand.
 READERS = {"cat", "head", "tail", "grep", "ls", "wc", "stat", "du", "diff", "more", "cut", "jq", "test", "[", "[[",
-           "cd", "for"}
+           "cd", "for", "done", "echo", "printf", "basename", "dirname", "realpath"}
 FIND_ACTIONS = {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"}
 GIT_READERS = {"status", "diff", "log", "show", "blame"}
+TEST_PLACES = ("-s", "-t", "-p", "--start-directory", "--top-level-directory", "--pattern", "--rootdir")
 TEST_MODULES = {"unittest", "pytest"}
 PYTHON_RE = re.compile(r"python[\d.]*")
 # A word with one of these is another one once the shell reads it.
@@ -30,10 +31,19 @@ VARIABLE_RE = re.compile(rf"\$\{{[^}}]*\}}|{re.escape(HIDDEN)}|\$\w+|\{{[^}}]*\}
 IN_BRACES_RE = re.compile(r"[{,](\.(?:claude|git))(?=[/,}])", re.I)
 UNREADABLE_RE = re.compile(r"(?<![\w.-])\.(?:claude|git)(?![\w-])", re.I)  # in a part whose quotes do not close
 VALUE_RE = re.compile(r"[-\w.]+=(.*)", re.S)
-LEFT_OUT_RE = re.compile(r"--[\w-]*(?:exclude|ignore)[\w-]*(=.*)?", re.I | re.S)  # of a search, a linter, a copy
+# What a search, a linter or a copy leaves out: any option of that name after `=`, and after a space those that take it.
+LEFT_OUT_RE = re.compile(r"--[\w-]*(?:exclude|ignore)[\w-]*=.*", re.I | re.S)
+LEFT_OUT = {"--exclude", "--exclude-dir", "--extend-exclude", "--ignore", "--ignore-dir", "--ignore-file",
+            "--ignore-glob", "--ignore-path", "--ignore-pattern", "--ignore-patterns", "--testPathIgnorePatterns",
+            "--coveragePathIgnorePatterns", "--modulePathIgnorePatterns", "--watchPathIgnorePatterns"}
+SEARCHERS = {"grep", "egrep", "fgrep", "rg"}
+SEARCH_VALUES = {"-A", "-B", "-C", "-m", "-g", "-t", "--glob", "--type", "--include"}
+PATTERN_OPTIONS = ("-e", "--regexp", "-f", "--file")
 FIND_PATTERNS = ("-path", "-ipath", "-wholename", "-name", "-iname")
 RG_LEFT_OUT_RE = re.compile(r"-(?:g|-i?glob=)!")
 RG_GLOBS = ("-g", "--glob", "--iglob")
+READ_WITHOUT_OPTIONS = {"sort", "curl", "find", "tar"}
+ASSIGNED_RE = re.compile(r"(?<![\w$-])([A-Za-z_]\w*)=(\S*)")
 SCRATCH_RE = re.compile(r"(?:/tmp|\$TMPDIR|\$\{TMPDIR\}|(?:\./)?\.agentic-tmp)/")
 CHANGES_RE = re.compile(rf">|(?<![\w-])(?:{'|'.join(map(re.escape, CHANGERS))})(?![\w-])", re.I)
 # A command that the harness moved to the background leaves its output in a file, which the gatekeeper reads.
@@ -76,17 +86,27 @@ def _touches(part, cwd, loops):
 
 def _naming_words(part):
     """The words of the part but those that only leave a path out of a search."""
-    before = ""
+    before, pattern = "", _pattern(part)
     for word in part.words:
+        if word is pattern or part.program in SEARCHERS and before in PATTERN_OPTIONS[:2]:
+            before = word
+            continue
         searched, before = before, word
-        option = LEFT_OUT_RE.fullmatch(searched)
-        if option and not option[1] or LEFT_OUT_RE.fullmatch(word) or part.program == "tree" and searched == "-I":
+        if searched in LEFT_OUT or LEFT_OUT_RE.fullmatch(word) or part.program == "tree" and searched == "-I":
             continue
         if part.program == "find" and searched in FIND_PATTERNS:
             continue
         if part.program == "rg" and (searched in RG_GLOBS and word.startswith("!") or RG_LEFT_OUT_RE.match(word)):
             continue
         yield word
+
+
+def _pattern(part):
+    """What a grep looks for, when its first argument says it."""
+    if part.program not in SEARCHERS or any(
+            a in PATTERN_OPTIONS or re.match(r"-[a-zA-Z]*[ef]|--(?:regexp|file)=", a) for a in part.args):
+        return None
+    return next(iter(_plain(part.args, SEARCH_VALUES)), None)
 
 
 def _values(word):
@@ -150,10 +170,20 @@ def _reads_the_flow(part, cwd):
     if part.program == "git":
         return _git_reads(args)
     if PYTHON_RE.fullmatch(part.program) and args[:1] == ["-m"]:
-        return args[1:2] != [] and args[1] in TEST_MODULES
+        return args[1:2] != [] and args[1] in TEST_MODULES and not _option_there(part, cwd)
     if PYTHON_RE.fullmatch(part.program) or part.program == "node":
         return bool(args) and not args[0].startswith("-") and _protected(args[0], part.base, cwd) == FLOW
     return part.program in READERS
+
+
+def _option_there(part, cwd):
+    """Whether an option of a test run, such as --basetemp or --junitxml, is what names a path under .claude/."""
+    for before, word in zip(part.args[1:], part.args[2:]):
+        given = word.startswith("-") or before in ("-o", "-c") or before.startswith("--") and "=" not in before
+        if given and before not in TEST_PLACES and any(_protected(v, part.base, cwd) for v in _values(word)) \
+                and not word.startswith(tuple(p + "=" for p in TEST_PLACES)):
+            return True
+    return False
 
 
 def _git_reads(args):
@@ -164,22 +194,27 @@ def _git_reads(args):
 
 def blind_refusal(command):
     """The refusal, or None, for a command that changes or deletes files when its text does not say which."""
+    moved = {name for name, value in ASSIGNED_RE.findall(command) if name == "TMPDIR" or ".." in value}
     for part in parts(command):
-        target = _blind_target(part)
+        target = _blind_target(part, moved)
         if target:
             return BLIND_REFUSAL.format(program=part.program or "it", target=plain(target.replace(HIDDEN, "$(...)")))
     return None
 
 
-def _blind_target(part):
+def _blind_target(part, moved):
+    """The target that cannot be read, or None. `moved`: the variables that may take a scratch path out of its place."""
     if part.program is None and CHANGES_RE.search(part.words[0]):
         return "a quote does not close"
-    if part.program == "patch" or part.fed and part.program in CHANGERS:
+    if part.program == "patch":
         return ITS_INPUT
     if part.program not in CHANGERS:
         return None
-    for target in command_targets(part.program, part.args):
-        if SCRATCH_RE.match(target) and ".." not in target.split("/"):
+    named = command_targets(part.program, part.args)
+    if part.fed and (named or part.program not in READ_WITHOUT_OPTIONS):
+        return ITS_INPUT
+    for target in named:
+        if SCRATCH_RE.match(target) and ".." not in target.split("/") and not moved & set(re.findall(r"\w+", target)):
             continue
         if (EXPANDED | {"%"}) & set(target) or part.base is None and not _absolute(target):
             return target

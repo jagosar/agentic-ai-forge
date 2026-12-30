@@ -90,6 +90,11 @@ def _heredoc(text, at, end_word, quoted, tabs):
     return lines, at
 
 
+def _is_arithmetic(text, at, end):
+    """Whether the parenthesis at `at`, closed at `end`, is the outer one of `((...))`: not of two subshells."""
+    return text.startswith("((", at) and _closing(text, at + 1) == end - 1
+
+
 def _closing_quote(text, at):
     """The index of the double quote that closes the one at `at`."""
     i = at + 1
@@ -125,7 +130,7 @@ def _substitutions(text):
         if text.startswith("$(", i):
             end = _closing(text, i + 1)
             inside = text[i + 2:end]
-            found += _substitutions(inside) if inside.startswith("(") and inside.endswith(")") else [inside]
+            found += _substitutions(inside) if _is_arithmetic(text, i + 1, end) else [inside]
             i = end
         elif text[i] == "`":
             end = _closing_tick(text, i)
@@ -229,7 +234,7 @@ class _Lexer:
     def _parenthesis(self, ch):
         if ch == "(" and self.word is None and self.text.startswith("((", self.at):
             end = _closing(self.text, self.at)
-            if self.text[end - 1] == ")":  # an arithmetic command
+            if _is_arithmetic(self.text, self.at, end):
                 self.inner += _substitutions(self.text[self.at:end])
                 self.at = end + 1
                 return

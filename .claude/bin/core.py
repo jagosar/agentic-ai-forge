@@ -636,17 +636,18 @@ def ledger_render():
 def stop(ids):
     """Ends the agents that run. A process is killed only when it still is the one the ledger marked (design 0127)."""
     d = ledger_read(any_plan=True)  # an agent of an earlier plan may still run
+    close, ids = "--close" in ids, [i for i in ids if i != "--close"]
     chosen = [k for k, v in d.items() if not k.startswith("_") and v.get("state") == "running"
               and (not ids or k in ids)]
     if not chosen:
         print("No agents are running" + (f" with those IDs: {', '.join(ids)}." if ids else "."))
         return
-    unknown = [jid for jid in chosen if not stop_one(jid, d[jid], named=bool(ids))]
+    unknown = [jid for jid in chosen if not stop_one(jid, d[jid], close)]
     if unknown:
         sys.exit(1)
 
-def stop_one(jid, entry, named):
-    """Whether the entry was closed: one whose process is alive and cannot be told apart is not, unless it is named."""
+def stop_one(jid, entry, close):
+    """Whether the entry was closed: one that is alive and cannot be told apart is not, unless `close` says so."""
     pid = entry.get("pid")
     if not pid:
         ledger_end(jid, pid, state="stopped", note="stopped on request")
@@ -654,9 +655,9 @@ def stop_one(jid, entry, named):
         return True
     mark, now = marked(jid, entry), compat.process_mark(pid)
     told = mark and now or not compat.alive(pid)
-    if not told and not named:
+    if not told and not close:
         print(f"{jid}: cannot tell whether pid {pid} is still that agent, so it was not stopped. End that process if "
-              f"it is, then run `agentic.py stop {jid}` to close its entry.")
+              f"it is, then run `agentic.py stop {jid} --close` to close its entry.")
         return False
     ledger_end(jid, pid, state="stopped", note="stopped on request")
     if told and mark and mark == now:

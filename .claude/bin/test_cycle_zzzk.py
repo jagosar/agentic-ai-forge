@@ -137,6 +137,9 @@ WRITES_THERE = [
     "cat > src/a.py <<'EOF'\nfoo \\\nEOF\nrm .claude/x", "ls # note \\\nrm .claude/x",
     "cat <<E\nx\nE\\\n\nrm .claude/x",
     "find src -maxdepth 0 -exec sh -c 'rm .claude/x' \\;", "find src -exec sh -c 'echo x > .claude/x' \\;",
+    "((cd src) && (rm -rf .claude/bin))", "echo $((ls) && (rm .claude/x))",
+    "python3 -m pytest --basetemp=.claude/bin tests", "python3 -m pytest --junitxml .claude/x tests",
+    "npx prettier --write --ignore-unknown .claude", "grep -f x ./.git/HEAD", "grep x ./.git/HEAD",
     "for f in .claude/x; do echo x > \"$f\"; done", "for f in .claude/x src/a.py; do touch \"${f}\"; done",
 ]
 WRITES_BY_ANOTHER_WAY = [
@@ -156,6 +159,8 @@ READS_THERE = [
     "git diff -- .claude/bin", "git --no-pager log -3 .claude/bin", "python3 .claude/bin/agentic.py acceptance",
     "cat .claude/state/briefs/WP-01.md | head -n 5", "for f in .claude/a .claude/b; do cat \"$f\"; done",
     "for f in .claude/rules/agentic/*.md; do head -n 5 \"$f\"; done",
+    "for f in .claude/x; do echo \"== $f\"; cat \"$f\"; done", "while read l; do echo \"$l\"; done < .claude/x",
+    "python3 -m pytest -q .claude/bin/test_x.py", "python3 -m pytest --tb=short .claude/bin",
     "python3 -m unittest discover -s .claude/bin -p test_x.py", "node .claude/bin/test_workflow.mjs",
     "cd .claude/bin && ls", "find .claude -name '*.md'", "[ -f .claude/x ] && echo yes", "wc -l < .claude/x",
     "cat .claude/x  # not ./.git/x\nls", "\"python3\" \"$PWD/.claude/bin/agentic.py\" acceptance",
@@ -163,7 +168,9 @@ READS_THERE = [
 NOT_THERE = [
     "grep -rn x . --exclude-dir=.git", "grep -rn x . --exclude-dir .git --exclude-dir=.claude",
     "find . -type f -not -path './.git/*'", "find . \\( -name .git -o -name .claude \\) -prune -o -print",
-    "rg -g '!.git' x src", "ruff check src/*", "cat .gitignore", "ls .github/ .claude-plugin/", "cat src/.gitkeep",
+    "find . -type f | grep -v .git", "ls -a | grep -v '.git'", "grep -rn -e .git src", "rg -g '!.git' x src",
+    "ruff check src/*",
+    "cat .gitignore", "ls .github/ .claude-plugin/", "cat src/.gitkeep",
     "echo \"see .claude/bin/x for more\"", "git diff HEAD -- src",
     "grep -rn 'src/.*/index' src", "ls src | sed 's/.*\\///'", "grep -c '.*' src/a.py", "awk '/.*/' src/a.py",
     "npm run lint -- --ignore-pattern .claude", "npx jest --testPathIgnorePatterns .claude", "tree -I .git",
@@ -222,6 +229,7 @@ OTHER = ["rm other/x", "rm -f src/a.py other/x", "rmdir other/x", "unlink other/
          "mv c.txt /tmp/", "rm other/x & true", "(cd /tmp); rm other/x",
          "cd /tmp | true; rm other/x", "cd /tmp & rm other/x",
          "echo \"$(cat <<'E'\nit's )\nE\n)\"; rm other/x", "echo \"$(cat <<E\nit's\nE\n)\" > other/x",
+         "cd /tmp && true & rm other/x", "cd -P other && echo x > y", "cd -- other && rm y",
          "find src -exec sh -c 'echo x > other/y' \\;", "tar -czf other/x.tgz src", "tar cf other/x.tar src",
          "curl -sSLO http://x.test/README.md", "curl --output-dir other -O http://x.test/a", "wget http://x.test/a",
          "wget -q -P other http://x.test/a", "rsync -at /tmp/x/ other/",
@@ -234,7 +242,9 @@ ROOTS = ["rm -rf ..", "rm -rf .", "find . -delete", "rm -rf src/.."]
 BLIND_ONES = ["rm $X", "rm \"$X/a\"", "rm -rf build/*", "rm -rf src/b/*", "rm /tmp/$X/../y", "cp src/a.py $X",
               "ls | xargs rm", "xargs -0 rm -f < list.txt", "cd $X && rm other/x", "rm ~/x", "echo x | tee $X",
               "rm src/?.py", "git diff | patch -p1", "patch src/a.py x.diff", "mv $X src/a.py", "mv src/a.py{,.bak}",
-              "ls | xargs --replace rm {}", "ls | xargs --max-lines rm", "ls | xargs --max-args 1 rm",
+              "TMPDIR=$PWD; rm -rf $TMPDIR/other", "X=../..; rm -rf /tmp/$X/y",
+              "ls | xargs sort -o x", "ls | xargs --replace rm {}", "ls | xargs --max-lines rm",
+              "ls | xargs --max-args 1 rm",
               "ls | xargs -r --max-procs 4 rm", "rm 'src/b/'*", "rm \"src/$X\"",
               "echo ' ; rm other/x",
               "rm {a,b}.py"]
@@ -245,7 +255,8 @@ WRITES_ALLOWED = ["rm src/a.py", "truncate -s 0 src/a.py", "rm -f src/a.py tests
                   "wget -qO- http://x",
                   "sort src/a.py", "find src -name '*.py'", "find src -name '*.py' -exec grep x {} +",
                   "(cd src && ls); touch src/a.py", "cat > src/a.py <<'EOF'\nrm other/x\npatch it\nEOF",
-                  "echo 'rm other/x'", "ls  # rm other/x", "ls | xargs grep x",
+                  "echo 'rm other/x'", "ls  # rm other/x", "ls | xargs grep x", "ls src/*.txt | xargs sort",
+                  "cat urls.txt | xargs curl -sI", "tar -xzOf /tmp/p.tgz p/package.json", "cd /tmp & touch src/a.py",
                   "cat src/a.py | (cd /tmp; rm x)", "echo \"$(cat <<'E'\nit's rm other/x\nE\n)\" > src/a.py"]
 
 
@@ -255,6 +266,7 @@ class WriteTests(HookCase):
 
     def test_ac_015_the_root_and_what_holds_it(self):
         root = self.repo.dir
+        self.allowed([f"cp src/a.py {root.parent.as_posix()}/"])
         self.refused(ROOTS + [f"rm -rf {root.as_posix()}", f"rm -r {root.parent.as_posix()}"], OUTSIDE)
 
     def test_ac_015_a_blind_one(self):
@@ -299,7 +311,7 @@ class WriteTests(HookCase):
         self.allowed(["rm docs/x.md", "cp src/a.py docs/", "mv docs/x.md docs/y.md"], wp="DOCS")
 
     def test_ac_015_a_command_of_the_manifest_runs_as_it_is(self):
-        lint = "eslint --config .claude/eslint.js src"
+        lint = "rm -rf build && eslint --config .claude/eslint.js src"
         self.refused([lint], PROTECTED)
         self.amend('"allow_bash": [', f'"verify": {{"lint": "{lint}"}},\n  "allow_bash": [')
         self.allowed([lint])
@@ -393,8 +405,8 @@ class StopTests(HookCase):
                 out, state = self.stop(pid=proc.pid, **entry)
                 self.assertIn(f"WP-01: cannot tell whether pid {proc.pid} is still that agent", out)
                 self.assertEqual((proc.poll(), state), (None, "running"))
-        out, state = self.stop("WP-01", pid=proc.pid, mark=None)
-        self.assertEqual((proc.poll(), state), (None, "stopped"), "named, its entry closes")
+        out, state = self.stop("WP-01", "--close", pid=proc.pid, mark=None)
+        self.assertEqual((proc.poll(), state), (None, "stopped"), "told to, it closes the entry")
         self.assertIn("not killed", out)
 
     def test_ac_017_the_mark_does_not_keep_the_agent_from_its_prompt(self):
@@ -443,7 +455,9 @@ class StopTests(HookCase):
 REFUSED_BY_PACK = {
     "typescript": ["npm install", "npm i x", "pnpm add x", "yarn remove x", "bun uninstall x", "npm rm x", "npm ci",
                    "npm update", "yarn upgrade", "pnpm up", "npm link", "npm dedupe", "yarn", "yarn && ls",
-                   "cd web && yarn", "timeout 600 yarn", "env CI=1 yarn", "if yarn; then ls; fi", "npm install-test x",
+                   "cd web && yarn", "yarn --frozen-lockfile", "yarn --immutable && yarn test", "corepack yarn",
+                   "pnpm -w add x", "npm --registry http://x install y", "npm --loglevel error install",
+                   "timeout 600 yarn", "env CI=1 yarn", "if yarn; then ls; fi", "npm install-test x",
                    "npm clean-install", "npm it", "npm audit fix",
                    "npm --prefix web install"],
     "python": ["pip install x", "pip3 uninstall x", "uv pip install x", "uv add x", "uv remove x", "uv sync", "uv lock",
@@ -465,7 +479,8 @@ REFUSED_BY_PACK = {
 BUILDS = ["npm test", "npm run build", "npm run update-snapshots", "go test ./...", "go build ./...", "cargo build",
           "dotnet test", "bundle exec rspec", "composer test", "pip --version", "go mod verify", "yarn test",
           "uv run x", "mvn test", "./gradlew test", "swift test", "npm --silent run up-check",
-          "npm run bundle", "yarn bundle", "ls dist/bundle", "cat build/yarn"]
+          "yarn --version", "npm --loglevel error run up", "npm run bundle",
+          "yarn bundle", "ls dist/bundle", "cat build/yarn"]
 
 
 class PackTests(HookCase):

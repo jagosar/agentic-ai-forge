@@ -16,6 +16,7 @@ HEREDOC_RE = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_][\w-]*)\1")
 SEPARATORS = ("&&", "||", ";", "|", "\n")
 UNRESOLVABLE = set("$`*~%")
 CD_COMMANDS = {"cd", "set-location", "pushd", "popd", "sl", "chdir"}
+CD_FLAGS = ("-P", "-L", "-e", "-@", "--")
 CODE_SHELLS = {"powershell", "pwsh"}
 PS_PATH_PARAMS = {"-path", "-filepath", "-literalpath"}
 PS_WRITERS = {"set-content", "add-content", "out-file", "new-item"}
@@ -59,11 +60,11 @@ def parts(command, slashes=True):
 
 def _read(text, base, slashes):
     """The parts of `text`, from the directory `base`."""
-    outside, piped = [], False
+    outside, piped, start = [], False, base  # `start`: where the list of commands being read began
     for item in simple_commands(text, slashes):
         if item == OPEN:
             outside.append(base)
-            piped = False
+            piped, start = False, base
             continue
         if item == CLOSE:
             base = outside.pop() if outside else base
@@ -81,6 +82,10 @@ def _read(text, base, slashes):
         if part.program in CD_COMMANDS and not piped and item.ends not in IN_A_SUBSHELL:
             base = _moved(base, part.args)
         piped = item.ends in PIPES
+        if item.ends == "&":
+            base = start  # the whole list ran aside, its cd commands too
+        elif item.ends in (";", "\n"):
+            start = base
 
 
 def _part(words, base):
@@ -131,7 +136,7 @@ def _expanded(word):
 
 def _moved(base, args):
     """The directory after a cd with those arguments, or None when it cannot be known."""
-    target = _first_positional(args)
+    target = _first_positional([a for a in args if a not in CD_FLAGS])
     if target is None or not _resolvable(target) or base is None and not _absolute(target):
         return None
     return _joined(base, target).rstrip("/") + "/"
@@ -283,7 +288,7 @@ def _extracted(args):
     letters = set("".join(re.match(r"-([A-Za-z]+)|", a)[1] or "" for a in args))
     if {"--create", "--append", "--update"} & set(args) or "x" not in letters and letters & set("cru"):
         return _option(args, "f", "--file")
-    if not {"--extract", "--get"} & set(args) and "x" not in letters:
+    if not {"--extract", "--get"} & set(args) and "x" not in letters or "O" in letters or "--to-stdout" in args:
         return []
     return [f.rstrip("/") + "/" for f in _option(args, "C", "--directory") or ["."]]
 

@@ -119,7 +119,7 @@ For the main thread nothing changes: the error is shown and the call goes on. So
 - a command that deletes, moves or replaces a link is judged by where the link is, not by what it points to (`shell_writes.targets`), and one that deletes or moves a folder that holds the plan, the decision archive or the code map is refused;
 - the variable of a `for` over a path of the flow is that path; the archive `tar -c` writes and what `curl -O` or a plain `wget` saves are targets;
 - `find -exec` is judged by the files its command names, and by the starting folders only when it changes what it finds, in place too;
-- `stop` keeps an entry running, and ends with 1, when the process is alive and cannot be told apart: closing it would leave an agent that nothing stops. Named (`stop WP-01`), its entry closes;
+- `stop` keeps an entry running, and ends with 1, when the process is alive and cannot be told apart: closing it would leave an agent that nothing stops. With `--close` its entry closes;
 - where the mark takes another program (`ps`, PowerShell), it is read aside: the agent waits for its prompt no longer than before.
 
 **Protected paths** (`protected_refusal`, asked by `bash_rules` before `FORBIDDEN_BASH`, so for every agent with a zone). A part names a protected path when one of its words, without quotes, after a `NAME=` or an option's `=`:
