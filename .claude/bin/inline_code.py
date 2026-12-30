@@ -77,9 +77,9 @@ def inline_program(command, exempt=()):
         return None
 
 
-def exact_commands(manifest):
-    """The manifest's exact commands (acceptance.command, the verify commands, every `Bash(x)` rule without `:*` of
-    the top-level and each entity's allow_bash), each normalised into the word lists of its segments."""
+def manifest_commands(manifest):
+    """The manifest's exact commands: acceptance.command, the verify commands, and every `Bash(x)` rule without `:*` of
+    the top-level and each entity's allow_bash."""
     if not isinstance(manifest, dict):
         return []
     acceptance, verify = manifest.get("acceptance"), manifest.get("verify")
@@ -93,11 +93,20 @@ def exact_commands(manifest):
         pass  # a malformed entity gives no exemptions of its own
     commands += [r[len("Bash("):-1] for r in rules if isinstance(r, str) and r.startswith("Bash(")
                  and r.endswith(")") and not r.endswith(":*)")]
-    found = []
-    for cmd in commands:
-        if isinstance(cmd, str):
-            found += [w for w in (_segment_words(s) for s in _normalised(cmd)) if w]
-    return found
+    return [c for c in commands if isinstance(c, str)]
+
+
+def exact_commands(manifest):
+    """The manifest's exact commands, each normalised into the word lists of its segments."""
+    return [w for cmd in manifest_commands(manifest) for w in (_segment_words(s) for s in _normalised(cmd)) if w]
+
+
+def is_exact(command):
+    """Whether the command is, to the letter, one of the manifest's."""
+    try:
+        return command.strip() in {c.strip() for c in manifest_commands(load_manifest())}
+    except (ManifestError, OSError, ValueError):
+        return False
 
 
 def inline_refusal(owner_id, command):

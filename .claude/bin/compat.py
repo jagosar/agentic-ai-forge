@@ -16,6 +16,7 @@ from pathlib import Path
 
 IS_WINDOWS = os.name == "nt"
 MARK_TIMEOUT_S = 5
+MARK_IS_QUICK = os.path.exists("/proc/self/stat")  # elsewhere another program is asked, which may take seconds
 STAT_START_TIME = 18  # the 22nd field of /proc/<pid>/stat, counted after the state, which is the 3rd
 DEAD_STATES = ("Z", "X")
 LOCK_RETRY_S = 0.05  # msvcrt's LK_LOCK gives up after ~10 s with OSError: keep trying while another process holds it
@@ -125,7 +126,7 @@ def process_mark(pid: int):
             state, *fields = stat.rpartition(")")[2].split()  # the program's name, before it, may hold anything
             return None if state in DEAD_STATES else fields[STAT_START_TIME]
         except (OSError, IndexError, ValueError):
-            if Path("/proc/self/stat").exists():
+            if MARK_IS_QUICK:
                 return None
     ask = ["powershell", "-NoProfile", "-NonInteractive", "-Command", f"(Get-Process -Id {int(pid)}).StartTime.Ticks"] \
         if IS_WINDOWS else ["ps", "-o", "lstart=", "-p", str(pid)]
@@ -136,6 +137,25 @@ def process_mark(pid: int):
     except (OSError, subprocess.SubprocessError):
         return None
     return r.stdout.strip() or None if r.returncode == 0 else None
+
+
+def alive(pid: int) -> bool:
+    """Whether some process has that pid; True when it cannot be told."""
+    if not IS_WINDOWS:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except OSError:
+            pass  # another user's
+        return True
+    try:
+        r = subprocess.run(["tasklist", "/FI", f"PID eq {int(pid)}", "/NH", "/FO", "CSV"], capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", timeout=MARK_TIMEOUT_S,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return r.returncode != 0 or f'"{pid}"' in r.stdout
 
 
 def end(proc: subprocess.Popen, grace: float = 5) -> None:

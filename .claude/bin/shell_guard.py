@@ -7,9 +7,8 @@ import os
 import re
 
 from core import ROOT
-from shell_writes import (
-    CHANGERS, INNER_RE, JOINED_LINES_RE, _absolute, command_targets, parts,
-)
+from shell_lex import HIDDEN, JOINED_LINES_RE, plain
+from shell_writes import CHANGERS, _absolute, command_targets, parts
 
 FLOW, GIT = ".claude", ".git"
 PROTECTED = (GIT, FLOW)
@@ -27,16 +26,16 @@ TEST_MODULES = {"unittest", "pytest"}
 PYTHON_RE = re.compile(r"python[\d.]*")
 # A word with one of these is another one once the shell reads it.
 EXPANDED = set("$`*?~[{")
-VARIABLE_RE = re.compile(rf"\$\{{[^}}]*\}}|{INNER_RE.pattern}|\$\w+|\{{[^}}]*\}}")
+VARIABLE_RE = re.compile(rf"\$\{{[^}}]*\}}|{re.escape(HIDDEN)}|\$\w+|\{{[^}}]*\}}")
 IN_BRACES_RE = re.compile(r"[{,](\.(?:claude|git))(?=[/,}])", re.I)
 UNREADABLE_RE = re.compile(r"(?<![\w.-])\.(?:claude|git)(?![\w-])", re.I)  # in a part whose quotes do not close
 VALUE_RE = re.compile(r"[-\w.]+=(.*)", re.S)
-INPUT_RE = re.compile(r"\d*<+")
-LEFT_OUT = ("--exclude", "--exclude-dir")
+LEFT_OUT_RE = re.compile(r"--[\w-]*(?:exclude|ignore)[\w-]*(=.*)?", re.I | re.S)  # of a search, a linter, a copy
 FIND_PATTERNS = ("-path", "-ipath", "-wholename", "-name", "-iname")
 RG_LEFT_OUT_RE = re.compile(r"-(?:g|-i?glob=)!")
 RG_GLOBS = ("-g", "--glob", "--iglob")
 SCRATCH_RE = re.compile(r"(?:/tmp|\$TMPDIR|\$\{TMPDIR\}|(?:\./)?\.agentic-tmp)/")
+CHANGES_RE = re.compile(rf">|(?<![\w-])(?:{'|'.join(map(re.escape, CHANGERS))})(?![\w-])", re.I)
 GATE_COMMAND_RE = re.compile(
     r"""(?:cd[ \t]+(?:"[^"$`\n]+"|'[^'\n]+'|[^\s;&|<>()$`"'*?]+)[ \t]*&&[ \t]*)?"""
     r"python3[ \t]+\.claude/bin/agentic\.py(?:[ \t]+[A-Za-z0-9_,\-./:=@+]+)*")
@@ -54,7 +53,7 @@ def protected_refusal(command, cwd):
 
 def _touches(part, cwd):
     if part.program is None:
-        return bool(UNREADABLE_RE.search(part.words[0]))
+        return bool(UNREADABLE_RE.search(" ".join(part.words)))
     if any(_protected(w, part.base, cwd) for w in part.writes):
         return True
     named = {_protected(v, part.base, cwd) for w in _naming_words(part) for v in _values(w)} - {None}
@@ -66,7 +65,8 @@ def _naming_words(part):
     before = ""
     for word in part.words:
         searched, before = before, word
-        if searched in LEFT_OUT or word.startswith(tuple(o + "=" for o in LEFT_OUT)):
+        option = LEFT_OUT_RE.fullmatch(searched)
+        if option and not option[1] or LEFT_OUT_RE.fullmatch(word) or part.program == "tree" and searched == "-I":
             continue
         if part.program == "find" and searched in FIND_PATTERNS:
             continue
@@ -77,7 +77,6 @@ def _naming_words(part):
 
 def _values(word):
     """The paths a word may hold: itself, what follows its `=`, what is joined to an option's letter."""
-    word = INPUT_RE.sub("", word, count=1) if INPUT_RE.match(word) else word
     value = VALUE_RE.fullmatch(word)
     found = [value[1]] if value else []
     if not word.startswith("-"):
@@ -94,7 +93,7 @@ def _protected(word, base, cwd):
     if base is None and not _absolute(word) or EXPANDED & set(word):
         return _could_be(word[len(root) + 1:] if word.startswith(root + "/") else word) or (
             _under(os.path.join(cwd, base, word)) if base is not None else None)
-    path = os.path.join(cwd, base or "", word)
+    path = os.path.join(cwd, base or "", plain(word))
     return _under(path) or _under(_real(path))
 
 
@@ -110,7 +109,8 @@ def _under(path):
     path = os.path.normpath(path).replace("\\", "/")
     for root in {ROOT.as_posix(), _real(str(ROOT)).replace("\\", "/")}:
         if path.casefold().startswith(root.casefold() + "/"):
-            return _could_be(path[len(root) + 1:].split("/", 1)[0])
+            first = path[len(root) + 1:].split("/", 1)[0].casefold()
+            return first if first in PROTECTED else None
     return None
 
 
@@ -153,11 +153,13 @@ def blind_refusal(command):
     for part in parts(command):
         target = _blind_target(part)
         if target:
-            return BLIND_REFUSAL.format(program=part.program, target=INNER_RE.sub("$(...)", target))
+            return BLIND_REFUSAL.format(program=part.program or "it", target=plain(target.replace(HIDDEN, "$(...)")))
     return None
 
 
 def _blind_target(part):
+    if part.program is None and CHANGES_RE.search(part.words[0]):
+        return "a quote does not close"
     if part.program == "patch" or part.fed and part.program in CHANGERS:
         return ITS_INPUT
     if part.program not in CHANGERS:

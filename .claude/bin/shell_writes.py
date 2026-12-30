@@ -10,9 +10,10 @@ import shlex
 from collections import namedtuple
 from pathlib import Path
 
-HEREDOC_RE = re.compile(r"<<(?!<)-?\s*(['\"]?)([A-Za-z_][\w-]*)\1")
+from shell_lex import CLOSE, OPEN, plain, simple_commands
+
+HEREDOC_RE = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_][\w-]*)\1")
 SEPARATORS = ("&&", "||", ";", "|", "\n")
-DISCARDS = {"/dev/null", "$null", "nul"}
 UNRESOLVABLE = set("$`*~%")
 CD_COMMANDS = {"cd", "set-location", "pushd", "popd", "sl", "chdir"}
 CODE_SHELLS = {"powershell", "pwsh"}
@@ -25,79 +26,87 @@ SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish"}
 SHELL_KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "}"}
 ASSIGNMENT_RE = re.compile(r"[A-Za-z_]\w*=.*", re.S)
 # Wrappers that run the next program, and their options that take a value.
-WRAPPERS = {"env": {"-u", "-C", "-S", "--unset", "--chdir", "--split-string"}, "exec": {"-a"},
+WRAPPERS = {"env": {"-u", "-C", "--unset", "--chdir"}, "exec": {"-a"},
             "timeout": {"-s", "-k", "--signal", "--kill-after"}, "nice": {"-n", "--adjustment"},
-            "xargs": {"-I", "-n", "-L", "-P", "-d", "-E", "-s", "-a"}, "time": set(), "nohup": set(),
-            "stdbuf": set(), "command": set(),
-            "sudo": {"-u", "-g", "-C", "-h", "-p", "-U"}}
+            "xargs": {"-I", "-n", "-L", "-P", "-d", "-E", "-s", "-a", "--max-args", "--max-procs", "--max-chars",
+                      "--max-lines", "--delimiter", "--arg-file", "--replace", "--process-slot-var"},
+            "time": {"-f", "-o", "--format", "--output"}, "nohup": set(), "setsid": set(),
+            "ionice": {"-c", "-n", "--class", "--classdata"},
+            "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"}, "command": set(),
+            "sudo": {"-u", "-g", "-C", "-h", "-p", "-U", "-D", "-R", "-T", "-r", "-t", "--user", "--group", "--host",
+                     "--prompt", "--chdir", "--chroot", "--close-from", "--command-timeout", "--role", "--type"}}
 RUNNERS = {"uv", "poetry"}  # `uv run` and `poetry run` run the next program
 NAME_QUERIES = {"-v", "-V"}  # `command -v x` only looks a name up
-JOINED_LINES_RE = re.compile(r"\\\r?\n")
-WINDOWS_SEPARATOR_RE = re.compile(r"\\(?=[\w.\\-])")
-SUBSTITUTION_RE = re.compile(r"\$\(([^()`]*)\)|`([^`]*)`")
-INNER_RE = re.compile(r"\$\x02(\d+)\x02")  # stands for a command substitution, whose text is read on its own
-OPEN, CLOSE = "\x03", "\x04"  # a parenthesis outside quotes, as a part of its own
+ENV_SPLIT_RE = re.compile(r"(?:-S|--split-string)=?(.*)", re.S)
+PIPES = ("|", "|&")
+IN_A_SUBSHELL = (*PIPES, "&")  # a cd before one of these moves nobody else
 CURRENT_DIR_RE = re.compile(r"(^|=)\$(?:PWD(?!\w)|\{PWD\})(?=/|$)")
 PROJECT_DIR_RE = re.compile(r"(^|=)\$(?:CLAUDE_PROJECT_DIR(?!\w)|\{CLAUDE_PROJECT_DIR\})(?=/|$)")
 
 # One program of a command. `program`: its base name, "" when the part only assigns, None when its quotes do not
-# close; `args`: what follows it; `words`: every word of the part, what wraps the program included; `writes`: the
-# files its redirections write; `base`: the directory its cd commands add up to ("" or "a/b/"), None when it cannot be
-# known; `fed`: whether xargs gives it more arguments.
+# close; `args`: what follows it, with shell_lex's marks; `words`: every word of the part, what wraps the program and
+# the files it reads included; `writes`: the files its redirections write; `base`: the directory its cd commands
+# add up to ("" or "a/b/"), None when it cannot be known; `fed`: whether xargs gives it more arguments.
 Part = namedtuple("Part", "program args words writes base fed")
 
 
 def parts(command, slashes=True):
     """The parts of `command`, those of its substitutions and of the text given to a shell included. `slashes`: a
     backslash before a name is a Windows separator, not an escape."""
-    text = JOINED_LINES_RE.sub("", command)
-    text = _strip_heredocs(WINDOWS_SEPARATOR_RE.sub("/", text) if slashes else text)
-    inner = []
-    while True:
-        match = SUBSTITUTION_RE.search(text)
-        if not match:
-            return list(_read(text, "", inner))
-        inner.append(match[1] if match[1] is not None else match[2])
-        text = f"{text[:match.start()]}$\x02{len(inner) - 1}\x02{text[match.end():]}"
+    return list(_read(command, "", slashes))
 
 
-def _read(text, base, inner):
-    """The parts of a text whose substitutions are already out, from the directory `base`."""
-    outside = []
-    for segment in _segments(_plain_text(text)):
-        mark = segment.strip()
-        if mark == OPEN:
+def _read(text, base, slashes):
+    """The parts of `text`, from the directory `base`."""
+    outside, piped = [], False
+    for item in simple_commands(text, slashes):
+        if item == OPEN:
             outside.append(base)
+            piped = False
             continue
-        if mark == CLOSE:
+        if item == CLOSE:
             base = outside.pop() if outside else base
             continue
-        for index in INNER_RE.findall(segment):
-            yield from _read(inner[int(index)], base, inner)
-        part, code = _part(segment, base)
-        yield part
+        for inner in item.inner:
+            yield from _read(inner, base, slashes)
+        if not item.whole:
+            yield Part(None, [], item.words, item.writes, base, False)
+            continue
+        part, code = _part([_expanded(w) for w in item.words], base)
+        yield part._replace(words=part.words + [_expanded(r) for r in item.reads],
+                            writes=[_expanded(w) for w in item.writes])
         if code is not None:
-            yield from _read(code, base, inner)
-        if part.program in CD_COMMANDS:
+            yield from _read(code, base, slashes)
+        if part.program in CD_COMMANDS and not piped and item.ends not in IN_A_SUBSHELL:
             base = _moved(base, part.args)
+        piped = item.ends in PIPES
 
 
-def _part(segment, base):
-    """(the Part of one segment, the text it gives a shell to run or None)."""
-    rest, writes = _redirections(segment)
-    writes = [_expanded(w) for w in writes]
-    try:
-        words = [_expanded(w) for w in shlex.split(rest, posix=True)]
-    except ValueError:
-        return Part(None, [], [segment], writes, base, False), None
+def _part(words, base):
+    """(the Part of a command's words, the text it gives a shell to run or None)."""
+    words = _env_split(words)
     tokens = _unwrapped(words)
     wrapping = words[:len(words) - len(tokens)]
-    program, args = (_program(tokens[0]), tokens[1:]) if tokens else ("", [])
+    program, args = (_program(plain(tokens[0])), tokens[1:]) if tokens else ("", [])
     at, code = _shell_text(program, args)
     if code is not None:
         args = args[:at] + (args[at + 1:] if program in SHELLS else [])
         words = wrapping + tokens[:1] + args
-    return Part(program, args, words, writes, base, any(_program(w) == "xargs" for w in wrapping)), code
+        code = plain(code)
+    return Part(program, args, words, [], base, any(_program(w) == "xargs" for w in wrapping)), code
+
+
+def _env_split(words):
+    """The words with the text of `env -S` as the words it stands for."""
+    for i, word in enumerate(words):
+        value = ENV_SPLIT_RE.fullmatch(word) if "env" in map(_program, words[:i]) else None
+        if value:
+            text, rest = (value[1], words[i + 1:]) if value[1] else (" ".join(words[i + 1:i + 2]), words[i + 2:])
+            try:
+                return words[:i] + shlex.split(plain(text)) + rest
+            except ValueError:
+                return words[:i] + rest
+    return words
 
 
 def _shell_text(program, args):
@@ -110,38 +119,6 @@ def _shell_text(program, args):
         if program in CODE_SHELLS and arg.casefold() in ("-command", "-c"):
             return i + 1, " ".join(args[i + 1:])
     return 0, None
-
-
-def _plain_text(text):
-    """`text` with its escapes as quotes, without its comments, and with a lone & or a parenthesis outside quotes as a
-    separator, so that what splits it afterwards only has to know about quotes."""
-    out, quote, i = [], None, 0
-    while i < len(text):
-        ch, after = text[i], text[i + 1:i + 2]
-        step = 1
-        if ch == "\\" and quote != "'":
-            step = 2
-            if quote is None:
-                out.append("\"'\"" if after == "'" else f"'{after}'" if after else "")
-            else:
-                out.append("\"'\"'\"" if after == '"' else ch + after)
-        elif quote or ch in "'\"":
-            quote = (None if ch == quote else quote) if quote else ch
-            out.append(ch)
-        elif ch == "#" and (i == 0 or text[i - 1] in " \t\n;&|()"):
-            end = text.find("\n", i)
-            step = (len(text) if end < 0 else end) - i
-        elif ch in "()":
-            out.append(f"\n{OPEN if ch == '(' else CLOSE}\n")
-        elif ch == "&" and after == "&" or ch == ">" and after == "|":  # `>|` is a redirection
-            step = 2
-            out.append("&&" if ch == "&" else ">")
-        elif ch == "&" and after != ">" and text[i - 1:i] not in ("<", ">"):
-            out.append("\n")
-        else:
-            out.append(ch)
-        i += step
-    return "".join(out)
 
 
 def _expanded(word):
@@ -159,17 +136,24 @@ def _moved(base, args):
     return _joined(base, target).rstrip("/") + "/"
 
 
-def write_targets(command):
-    """The paths `command` writes, unquoted, with `/` for `\\`, in order and each once. Never raises."""
+def targets(command):
+    """[(path, how)] of what `command` writes: unquoted, with `/` for `\\`. `how`: "into" (what a link points to is
+    written), "itself" (the path, a link included, is changed whole), "tree" (the same, through a link) or "over" (a
+    link is replaced, a folder is written into). Never raises."""
     found = []
     try:
         for part in parts(command):
-            for target in part.writes + command_targets(part.program, part.args):
+            for target, how in [(w, "into") for w in part.writes] + _named(part.program, part.args):
                 if _resolvable(target) and (part.base is not None or _absolute(target)):
-                    found.append(_joined(part.base, target))
+                    found.append((plain(_joined(part.base, target)), how))
     except Exception:  # noqa: BLE001 - the entry point: a parse error leaves the rest to close-stage
         pass
     return list(dict.fromkeys(found))
+
+
+def write_targets(command):
+    """The paths of `targets`, in order and each once."""
+    return list(dict.fromkeys(path for path, _ in targets(command)))
 
 
 def _strip_heredocs(command):
@@ -209,53 +193,6 @@ def _segments(command):
     return [p for p in parts if p.strip()]
 
 
-def _redirections(segment):
-    """(the segment without its output redirections, their file targets)."""
-    kept, targets, quote, i = [], [], None, 0
-    while i < len(segment):
-        ch = segment[i]
-        if quote or ch in "'\"":
-            quote = (None if ch == quote else quote) if quote else ch
-            kept.append(ch)
-            i += 1
-            continue
-        if ch != ">":
-            kept.append(ch)
-            i += 1
-            continue
-        while kept and (kept[-1].isdigit() or kept[-1] == "&"):
-            kept.pop()  # 2> and &> belong to the operator
-        i += 2 if segment.startswith(">>", i) else 1
-        while i < len(segment) and segment[i] in " \t":
-            i += 1
-        if segment.startswith("&", i):
-            i += 1
-            while i < len(segment) and segment[i].isdigit():
-                i += 1
-            continue
-        word, i = _word(segment, i)
-        if word and word.casefold() not in DISCARDS:
-            targets.append(word)
-    return "".join(kept), targets
-
-
-def _word(text, i):
-    """The shell word that starts at `i`, unquoted, and the index after it."""
-    start, quote = i, None
-    while i < len(text) and (quote or text[i] not in " \t"):
-        if quote:
-            quote = None if text[i] == quote else quote
-        elif text[i] in "'\"":
-            quote = text[i]
-        i += 1
-    raw = text[start:i]
-    try:
-        parts = shlex.split(raw, posix=True)
-    except ValueError:
-        parts = [raw]
-    return (parts[0] if parts else ""), i
-
-
 def command_targets(name, args):
     """The files and folders a command names to write, change or delete them."""
     if name == "touch":
@@ -271,6 +208,14 @@ def command_targets(name, args):
         target = value if value is not None else (positional[1] if len(positional) > 1 else None)
         return [target] if target else []
     return []
+
+
+def _named(name, args):
+    """The targets of the command, each with how it is written."""
+    if name == "mv":
+        folder, sources = _into(args)
+        return [(s, "itself") for s in sources if folder] + [(f, "over") for f in folder]
+    return [(t, HOW.get(name, "into")) for t in command_targets(name, args)]
 
 
 def _plain(args, values=()):
@@ -342,23 +287,34 @@ def _extracted(args):
 def _found(args):
     """The folders a `find` that deletes or changes what it finds starts from, and the files it prints to."""
     printed = [v for a, v in zip(args, args[1:]) if a in ("-fprint", "-fprintf", "-fls", "-fprint0")]
-    changes = "-delete" in args or any(
-        _changes(args[i + 1:]) for i, a in enumerate(args) if a in ("-exec", "-execdir", "-ok", "-okdir"))
-    if not changes:
+    named = [_exec_targets(args[i + 1:]) for i, a in enumerate(args) if a in ("-exec", "-execdir", "-ok", "-okdir")]
+    printed += [t for found in named for t in found if "{}" not in plain(t)]
+    if "-delete" not in args and not any("{}" in plain(t) for found in named for t in found):
         return printed
     starts = []
     for arg in args:
-        if arg.startswith(("-", "!")) and arg not in ("-H", "-L", "-P"):
+        if (arg.startswith("-") or arg in ("!", "(")) and arg not in ("-H", "-L", "-P"):
             break
         starts += [] if arg.startswith("-") else [arg]
     return [s.rstrip("/") + "/" for s in starts or ["."]] + printed
 
 
-def _changes(tokens):
-    """Whether the command `find` runs, which starts at `tokens`, is one that changes files."""
+def _exec_targets(tokens):
+    """What the command `find` runs changes; `{}` stands for what it finds, and for all that cannot be told."""
     end = next((i for i, t in enumerate(tokens) if t in (";", "+")), len(tokens))
-    part, code = _part(shlex.join(tokens[:end]), "")
-    return part.program in CHANGERS or code is not None and any(p.program in CHANGERS for p in _read(code, "", []))
+    part, code = _part(tokens[:end], "")
+    inside = [part] if code is None else [part, *_read(code, "", True)]
+    if any(_in_place(p) or code is not None and p.program in CHANGERS for p in inside):
+        return ["{}"]
+    return command_targets(part.program, part.args)
+
+
+def _in_place(part):
+    """Whether it is a sed, a perl or an awk that edits its files."""
+    if part.program in ("awk", "gawk"):
+        return "-iinplace" in part.args or "inplace" in part.args
+    return part.program in ("sed", "perl", "ruby") and any(
+        re.match(r"--in-place|-[A-Za-z0-9]*i", a) for a in part.args)
 
 
 def _ps_changed(args):
@@ -370,7 +326,7 @@ CHANGERS = {
     "tee": _plain, "rm": _plain, "rmdir": _plain, "unlink": _plain, "mv": _move, "ln": _link, "install": _install,
     "truncate": lambda args: _plain(args, {"-s", "--size", "-r", "--reference"}),
     "cp": lambda args: _into(args)[0],
-    "rsync": lambda args: _into(args, {"-e", "--rsh", "--exclude", "--include", "-f", "--filter"})[0],
+    "rsync": lambda args: _plain(args, {"-e", "--rsh", "--exclude", "--include", "-f", "--filter"})[1:][-1:],
     "dd": lambda args: [a[len("of="):] for a in args if a.startswith("of=")],
     "tar": _extracted, "find": _found, "chmod": _permissions, "chown": _permissions,
     "curl": lambda args: _option(args, "o", "--output", "sSLfkgGiIvNjJRO#0-9"),
@@ -378,6 +334,8 @@ CHANGERS = {
     "sort": lambda args: _option(args, "o", "--output", "bdfgiMhnRrVcCmsuz"),
     **dict.fromkeys(PS_CHANGERS, _ps_changed),
 }
+HOW = {"rm": "itself", "rmdir": "itself", "unlink": "itself", "ln": "over", "chmod": "tree", "chown": "tree",
+       "find": "tree", "remove-item": "itself", "rename-item": "itself"}
 
 
 def _ps_param(args, names):

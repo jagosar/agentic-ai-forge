@@ -23,10 +23,10 @@ from core import (  # noqa: E402
 import command_log  # noqa: E402
 import gate_guard  # noqa: E402
 from reports import report_paths  # noqa: E402
-from inline_code import inline_refusal  # noqa: E402
+from inline_code import inline_refusal, is_exact  # noqa: E402
 from open_stdin import stdin_refusal  # noqa: E402
 from shell_guard import blind_refusal, commit_skips_hooks, gate_refusal, protected_refusal  # noqa: E402
-from shell_writes import FILE_TOOLS, write_targets, writes_here  # noqa: E402
+from shell_writes import FILE_TOOLS, targets, writes_here  # noqa: E402
 from stage import DEFAULT_IGNORE, FLOW_BUILDS, build_refused, gate_check, gate_denials, zone_gate_check  # noqa: E402
 from wave_commands import AGENT_ACCEPTANCE, head as command_head, is_whole, refused  # noqa: E402
 
@@ -383,7 +383,7 @@ def whole_suite_rule(owner_id, cmd):
 def bash_rules(owner_id, cmd, cwd=None):
     """The Bash rules for an agent with a zone."""
     from lang_packs import dependency_pack  # only an agent's call pays for it
-    why = protected_refusal(cmd, cwd) or blind_refusal(cmd)  # design 0127
+    why = None if is_exact(cmd) else protected_refusal(cmd, cwd) or blind_refusal(cmd)  # design 0127
     if why:
         block(f"{owner_id}: {why}")
     if dependency_pack(cmd.replace("\\\n", " ")):
@@ -402,7 +402,7 @@ def shell_write_rule(owner_id, cmd, cwd):
     try:
         manifest = load_manifest()
         ent = entities(manifest).get(owner_id)
-        targets = write_targets(cmd)
+        found = targets(cmd)
     except (ManifestError, OSError, ValueError) as e:
         print(f"[agentic guard] shell writes not checked: {e}", file=sys.stderr)
         return
@@ -410,15 +410,15 @@ def shell_write_rule(owner_id, cmd, cwd):
         return
     allowed = DEFAULT_IGNORE + manifest.get("ignore", [])
     zone = f"which is outside your zone ({', '.join(ent['files'])})"
-    for target in targets:
-        path, root = (Path(cwd or ROOT) / target).resolve(), ROOT.resolve()
+    for target, how in found:
+        path, root = written_path(Path(cwd or ROOT) / target, how), ROOT.resolve()
         if path == root or path in root.parents:
             block(f"{owner_id}: this command writes the repository's root, {zone}. Name the files.")
         try:
             rel = path.relative_to(root).as_posix() + ("/" if target.endswith("/") else "")
         except ValueError:
             continue  # outside the repository: temporary files
-        if refused_path(manifest, rel.rstrip("/")):
+        if refused_path(manifest, rel.rstrip("/")) or how in ("itself", "tree") and holds_refused(manifest, rel):
             block(f"{owner_id}: this command writes {rel}, {NOBODY_WRITES}")
         forms = [rel] if path.is_file() else [rel, rel.rstrip("/") + "/"]  # a folder may come without its slash
         if any(owns(f, r) for f in ent["files"] for r in forms) or any(ignored(r, allowed) for r in forms) \
@@ -426,6 +426,18 @@ def shell_write_rule(owner_id, cmd, cwd):
             continue
         block(f"{owner_id}: this command writes {rel}, {zone}. "
               "Write inside your zone, or put a scratch file (a report, a log) under .agentic-tmp/.")
+
+def written_path(path, how):
+    """The file that a command changes at `path`: a link itself, or what it points to (shell_writes.targets)."""
+    if how == "itself" or how == "over" and not path.is_dir():
+        if path.name not in ("", "..") and path.is_symlink():
+            return path.parent.resolve() / path.name
+    return path.resolve()
+
+def holds_refused(manifest, rel):
+    """Whether the folder is, or holds, something that no agent writes."""
+    folder = rel.rstrip("/").casefold() + "/"
+    return any(p.casefold().startswith(folder) for p in ("architecture.md", ARCHIVE_DIR, codemap_path(manifest) or ""))
 
 def refused_path(manifest, rel):
     """The plan, the flow's configuration, the decision archive and the generated code map."""

@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -39,6 +40,10 @@ class HookCase(unittest.TestCase):
     def setUp(self):
         self.repo = Repo()
         self.addCleanup(self.repo.cleanup)
+
+    def amend(self, old, new):
+        plan = self.repo.dir / "architecture.md"
+        plan.write_text(plan.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
 
     def judge(self, commands, wp="WP-01", **more):
         """{command: (exit, stderr)} of the hook for each command, several at a time."""
@@ -124,6 +129,11 @@ WRITES_THERE = [
     "rm ./.git/index.lock", "rm -rf .gi*", "echo x > ./.git/HEAD", "cd .git && rm HEAD", "D=.claude; rm -r $D/bin",
     "(cd .claude && rm x)", "echo $(rm .claude/x)", "cat `rm .claude/x`", "true & rm .claude/x",
     "cat .claude/x\nrm .claude/x", "rm .cla\\ude/x",
+    # read as the shell reads it: here-strings, arithmetic, heredocs that expand, `>&` and quotes
+    "cat <<< \"hello\"\nrm -rf .claude/bin", "echo $((1<<N))\nrm .claude/x", "grep '<<EOF' x\nrm .claude/x",
+    "cat > src/a.py <<EOF\n$(rm .claude/x)\nEOF", "cat > src/a.py <<EOF\nx\nEOF\nrm .claude/x",
+    "cat x >& .claude/x", "echo $'it\\'s'; rm .claude/x", "echo \"a\\\\\"; rm .claude/x", "env -S 'rm .claude/x'",
+    "echo \"$(rm .claude/x)\"", "echo \"${X:-$(rm .claude/x)}\"", "diff <(rm .claude/x) y", "rm $'.claude/x'",
 ]
 WRITES_BY_ANOTHER_WAY = [
     "cat src/a.py > .claude/x", "python3 .claude/bin/agentic.py acceptance > .claude/x",
@@ -151,6 +161,9 @@ NOT_THERE = [
     "find . -type f -not -path './.git/*'", "find . \\( -name .git -o -name .claude \\) -prune -o -print",
     "rg -g '!.git' x src", "ruff check src/*", "cat .gitignore", "ls .github/ .claude-plugin/", "cat src/.gitkeep",
     "echo \"see .claude/bin/x for more\"", "git diff HEAD -- src",
+    "grep -rn 'src/.*/index' src", "ls src | sed 's/.*\\///'", "grep -c '.*' src/a.py", "awk '/.*/' src/a.py",
+    "npm run lint -- --ignore-pattern .claude", "npx jest --testPathIgnorePatterns .claude", "tree -I .git",
+    "ruff check --extend-exclude=.claude src",
 ]
 
 
@@ -202,11 +215,20 @@ OTHER = ["rm other/x", "rm -f src/a.py other/x", "rmdir other/x", "unlink other/
          "chmod 600 other/x", "chown me other/x", "find other -delete", "find other/x -name y -exec rm {} \\;",
          "find other -type f -exec sh -c 'rm x' \\;", "find src -fprint other/x", "Remove-Item other/x",
          "Clear-Content -Path other/x", "Rename-Item other/x y", "sudo rm other/x", "command rm other/x", "rm x.txt",
-         "mv c.txt /tmp/", "rm other/x & true", "(cd /tmp); rm other/x", "echo x >| other/x", "rm -- other/x"]
+         "mv c.txt /tmp/", "rm other/x & true", "(cd /tmp); rm other/x",
+         "cd /tmp | true; rm other/x", "cd /tmp & rm other/x",
+         "echo \"$(cat <<'E'\nit's )\nE\n)\"; rm other/x", "echo \"$(cat <<E\nit's\nE\n)\" > other/x",
+         "rsync -at /tmp/x/ other/", "find src -name y -exec cp {} other/ \\;", "find src -exec mv {} other/ \\;",
+         "find other -name x -exec sed -i s/a/b/ {} +", "find other -name x -exec perl -i -pe s/a/b/ {} +",
+         "echo \"a\\\\\" && rm -rf other", "echo $'it\\'s'; rm other/x", "stdbuf -o L rm other/x", "echo x >& other/x",
+         "sudo --user root rm other/x", "env -S 'rm other/x'", "timeout --signal KILL 5 rm other/x",
+         "echo x >| other/x", "rm -- other/x"]
 ROOTS = ["rm -rf ..", "rm -rf .", "find . -delete", "rm -rf src/.."]
 BLIND_ONES = ["rm $X", "rm \"$X/a\"", "rm -rf build/*", "rm -rf src/b/*", "rm /tmp/$X/../y", "cp src/a.py $X",
               "ls | xargs rm", "xargs -0 rm -f < list.txt", "cd $X && rm other/x", "rm ~/x", "echo x | tee $X",
               "rm src/?.py", "git diff | patch -p1", "patch src/a.py x.diff", "mv $X src/a.py", "mv src/a.py{,.bak}",
+              "ls | xargs --max-args 1 rm", "ls | xargs -r --max-procs 4 rm", "rm 'src/b/'*", "rm \"src/$X\"",
+              "echo ' ; rm other/x",
               "rm {a,b}.py"]
 WRITES_ALLOWED = ["rm src/a.py", "truncate -s 0 src/a.py", "rm -f src/a.py tests/test_a.py", "chmod +x src/a.py",
                   "cp /tmp/x src/a.py", "tar -cf /tmp/a.tar -C other .", "tar tf a.tar", "echo x > $OUT",
@@ -215,7 +237,8 @@ WRITES_ALLOWED = ["rm src/a.py", "truncate -s 0 src/a.py", "rm -f src/a.py tests
                   "wget -qO- http://x",
                   "sort src/a.py", "find src -name '*.py'", "find src -name '*.py' -exec grep x {} +",
                   "(cd src && ls); touch src/a.py", "cat > src/a.py <<'EOF'\nrm other/x\npatch it\nEOF",
-                  "echo 'rm other/x'", "ls  # rm other/x", "ls | xargs grep x"]
+                  "echo 'rm other/x'", "ls  # rm other/x", "ls | xargs grep x",
+                  "cat src/a.py | (cd /tmp; rm x)", "echo \"$(cat <<'E'\nit's rm other/x\nE\n)\" > src/a.py"]
 
 
 class WriteTests(HookCase):
@@ -239,6 +262,40 @@ class WriteTests(HookCase):
         (self.repo.dir / "src/b").mkdir(parents=True)
         self.allowed(commands, wp="WP-02")
         self.refused(["rm -rf src"], OUTSIDE, wp="WP-02")
+
+    def test_ac_015_quoted_names_and_a_find_inside_the_zone(self):
+        self.allowed(["rm 'src/b/[id]/x'", "rm \"src/b/{a,b}~*.py\"", "rm src/b/\\[id\\]/x", "rm src/b/~x",
+                      "find src/b \\( -name '*.o' -o -name '*.d' \\) -delete",
+                      "find other -name x -exec cp {} src/b/ \\;", "rsync -avt other/ src/b/",
+                      "find src/b -name x -exec rm {} +"], wp="WP-02")
+        self.refused(["rm 'other/[id]/x'"], OUTSIDE, wp="WP-02")
+
+    def test_ac_015_a_link_is_judged_by_where_it_is(self):
+        (self.repo.dir / "src/b").mkdir(parents=True)
+        self.repo.write("other/x")
+        self.repo.write("src/b/y")
+        try:
+            os.symlink(self.repo.dir / "src/b/y", self.repo.dir / "other/link")
+            os.symlink(self.repo.dir / "other/x", self.repo.dir / "src/b/link")
+        except (OSError, NotImplementedError):
+            self.skipTest("no symbolic links here")
+        self.refused(["rm other/link", "mv other/link src/b/z", "ln -sf y other/link"], OUTSIDE, wp="WP-02")
+        self.refused(["echo x > src/b/link", "chmod +x src/b/link"], OUTSIDE, wp="WP-02")
+        self.allowed(["rm src/b/link", "ln -sf y src/b/link"], wp="WP-02")
+
+    def test_ac_015_the_decision_archive_goes_with_no_folder(self):
+        text = "is not written by any agent"
+        self.amend('"allow_bash": [', '"docs": {"files": ["docs/"]},\n  "allow_bash": [')
+        self.refused(["rm -rf docs/architecture", "rm -rf docs/architecture/", "rm -rf docs", "mv docs /tmp/x",
+                      "find docs -delete"], text, wp="DOCS")
+        self.allowed(["rm docs/x.md", "cp src/a.py docs/", "mv docs/x.md docs/y.md"], wp="DOCS")
+
+    def test_ac_015_a_command_of_the_manifest_runs_as_it_is(self):
+        lint = "eslint --config .claude/eslint.js src"
+        self.refused([lint], PROTECTED)
+        self.amend('"allow_bash": [', f'"verify": {{"lint": "{lint}"}},\n  "allow_bash": [')
+        self.allowed([lint])
+        self.refused([lint + " > .claude/x"], PROTECTED)
 
     def test_ac_015_the_main_thread_has_no_zone(self):
         self.allowed(["rm other/x", "rm -rf .claude/state", "npm install"], wp=None)
@@ -294,11 +351,11 @@ class StopTests(HookCase):
         self.addCleanup(lambda: (proc.poll() is None and proc.kill(), proc.wait()))
         return proc
 
-    def stop(self, **entry):
+    def stop(self, *ids, **entry):
         ledger = self.repo.dir / ".claude/state/ledger.json"
         ledger.parent.mkdir(parents=True, exist_ok=True)
         ledger.write_text(json.dumps({"_plan": "# A", "WP-01": {"state": "running", **entry}}), encoding="utf-8")
-        out = self.repo.run("stop").stdout
+        out = self.repo.run("stop", *ids).stdout
         return out, json.loads(ledger.read_text(encoding="utf-8"))["WP-01"]["state"]
 
     def test_ac_017_its_own_process_ends(self):
@@ -310,12 +367,36 @@ class StopTests(HookCase):
 
     def test_ac_017_another_process_is_left_alone(self):
         proc = self.child()
-        for entry in ({"mark": "another"}, {"mark": None}, {}):
+        for entry in ({"mark": "another"},):
             with self.subTest(entry):
                 out, state = self.stop(pid=proc.pid, **entry)
-                self.assertIn(f"WP-01: pid {proc.pid} is no longer that agent, or cannot be told: not killed", out)
+                self.assertIn(f"WP-01: pid {proc.pid} is no longer that agent: not killed", out)
                 self.assertIsNone(proc.poll())
                 self.assertEqual(state, "stopped")
+
+    def test_ac_017_one_that_cannot_be_told_stays_running(self):
+        proc = self.child()
+        for entry in ({"mark": None}, {}):
+            with self.subTest(entry):
+                out, state = self.stop(pid=proc.pid, **entry)
+                self.assertIn(f"WP-01: cannot tell whether pid {proc.pid} is still that agent", out)
+                self.assertEqual((proc.poll(), state), (None, "running"))
+        out, state = self.stop("WP-01", pid=proc.pid, mark=None)
+        self.assertEqual((proc.poll(), state), (None, "stopped"), "named, its entry closes")
+        self.assertIn("not killed", out)
+
+    def test_ac_017_the_mark_does_not_keep_the_agent_from_its_prompt(self):
+        ledger = self.repo.dir / ".claude/state/ledger.json"
+        with mock.patch.object(compat, "MARK_IS_QUICK", False), \
+                mock.patch.object(compat, "process_mark", lambda pid: time.sleep(1) or "m"), \
+                mock.patch.multiple(core, LEDGER_JSON=ledger, STATE=ledger.parent, LEDGER_MD=ledger.parent / "l.md",
+                                    USAGE=ledger.parent / "u.jsonl", ARCH=self.repo.dir / "architecture.md"):
+            started = time.monotonic()
+            asking = core.ledger_running("WP-01", "wave 1", 7)
+            self.assertLess(time.monotonic() - started, 0.9)
+            self.assertNotIn("mark", json.loads(ledger.read_text(encoding="utf-8"))["WP-01"])
+            asking.join()
+            self.assertEqual(json.loads(ledger.read_text(encoding="utf-8"))["WP-01"]["mark"], "m")
 
     def test_ac_017_a_process_that_is_gone(self):
         proc = self.child()
@@ -341,6 +422,7 @@ class StopTests(HookCase):
 REFUSED_BY_PACK = {
     "typescript": ["npm install", "npm i x", "pnpm add x", "yarn remove x", "bun uninstall x", "npm rm x", "npm ci",
                    "npm update", "yarn upgrade", "pnpm up", "npm link", "npm dedupe", "yarn", "yarn && ls",
+                   "cd web && yarn",
                    "npm --prefix web install"],
     "python": ["pip install x", "pip3 uninstall x", "uv pip install x", "uv add x", "uv remove x", "uv sync", "uv lock",
                "poetry add x", "poetry install", "poetry update", "poetry remove x", "poetry lock", "pipx install x",
@@ -360,7 +442,8 @@ REFUSED_BY_PACK = {
 }
 BUILDS = ["npm test", "npm run build", "npm run update-snapshots", "go test ./...", "go build ./...", "cargo build",
           "dotnet test", "bundle exec rspec", "composer test", "pip --version", "go mod verify", "yarn test",
-          "uv run x", "mvn test", "./gradlew test", "swift test", "npm --silent run up-check"]
+          "uv run x", "mvn test", "./gradlew test", "swift test", "npm --silent run up-check",
+          "npm run bundle", "yarn bundle", "ls dist/bundle", "cat build/yarn"]
 
 
 class PackTests(HookCase):
@@ -369,6 +452,13 @@ class PackTests(HookCase):
 
     def test_ac_018_a_build_or_a_test_goes_through(self):
         self.allowed(BUILDS)
+
+    def test_ac_018_many_options_take_no_time(self):
+        import lang_packs
+        started = time.monotonic()
+        for option in (" --prefix=x", " --prefix x", " --prefix", " -C", " +a"):
+            lang_packs.dependency_pack("npm" + option * 400 + " test")
+        self.assertLess(time.monotonic() - started, 5)
 
     def test_ac_018_a_pack_for_each_rules_file(self):
         import lang_packs
@@ -382,7 +472,7 @@ class PackTests(HookCase):
                     self.assertEqual(lang_packs.dependency_pack(command), pack)
 
     def test_ac_018_the_new_modules_are_installed(self):
-        for name in ("shell_guard", "lang_packs"):
+        for name in ("shell_guard", "shell_lex", "lang_packs"):
             self.assertIn(name, installer.INSTALL_BIN)
 
 

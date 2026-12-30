@@ -7,8 +7,10 @@ import re
 
 START = r"(?<![\w.-])"  # the program, alone or at the end of its path
 VALUED = "--prefix|--dir|--cwd|--filter|--workspace|--manifest-path|--project|--directory|-C|-w"
-OPTIONS = rf"(?:\s+(?:(?:{VALUED})[ =]\S+|[-+]\S+))*"
+# Each option reads one way only: with two, a long line of them would take the pattern minutes.
+OPTIONS = rf"(?:\s+(?:(?:{VALUED})\s+\S+|(?!(?:{VALUED})\s)[-+]\S+))*"
 END = r"(?![\w-])"
+FIRST = r"(?:^|[;&|\n(])\s*(?:\w+=\S*[ \t]+)*(?:[\w./-]*/)?"  # the program is what the command starts with
 NOTHING_ELSE = r"[ \t]*(?:$|[;&|\n)])"
 
 
@@ -23,7 +25,7 @@ PACKS = {
     "typescript": {"dependencies": (
         _verbs("npm|pnpm|yarn|bun", "install", "i", "add", "remove", "uninstall", "rm", "ci", "update", "upgrade", "up",
                "link", "dedupe"),
-        rf"{START}yarn{NOTHING_ELSE}")},
+        rf"{FIRST}yarn{NOTHING_ELSE}")},
     "python": {"dependencies": (
         _verbs(r"pip[\d.]*|uv\s+pip", "install", "uninstall"),
         _verbs("uv", "add", "remove", "sync", "lock"),
@@ -36,7 +38,7 @@ PACKS = {
     "rust": {"dependencies": (_verbs("cargo", "add", "remove", "install", "update"),)},
     "ruby": {"dependencies": (
         _verbs("bundle", "install", "add", "update", "remove"),
-        rf"{START}bundle{NOTHING_ELSE}",
+        rf"{FIRST}bundle{NOTHING_ELSE}",
         _verbs("gem", "install"))},
     "php": {"dependencies": (_verbs(r"composer(?:\.phar)?", "require", "install", "update", "remove"),)},
     "csharp": {"dependencies": (

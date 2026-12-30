@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -57,6 +58,7 @@ RUN_ID = STATE / "run-id"  # the current run's id, written when pipeline-plan st
 OWN_TESTS = STATE / "own-tests.json"  # the files this plan's runs wrote, for validate (design 0098)
 RUN_FILES = STATE / "acceptance-files.json"  # the acceptance files this run wrote, with its plan's hash and title
 FILES_TOKEN = "{files}"  # where they go in the manifest's acceptance.files_command
+MARK_POLL_S = 0.1
 GATE_TIMEOUT_S = 840  # below the hook's 900 s, so the gate times out before the CLI kills the hook
 GATE_STATUSES = ("DONE", "DONE_WITH_CONCERNS")
 ZONE_GATE_STATUSES = {"AT": ("DONE",), "QA": ("PASS", "FAIL")}  # a finished report, per zone (design 0029)
@@ -498,6 +500,21 @@ def ledger_update(jid, **fields):
     """Writes an entry of this plan: one an earlier plan left under the same id is replaced whole."""
     _ledger_write(jid, fields, lambda entry: {} if _earlier(entry) else entry)
 
+def ledger_running(jid, stage, pid):
+    """Notes a fallback agent that has just started. The mark of its process is read aside where that is slow: the
+    agent waits for its prompt. Returns the thread that reads it, or None."""
+    ledger_update(jid, state="running", stage=stage, mode="fallback", pid=pid, started=now_hm(), note="",
+                  **{"mark": compat.process_mark(pid)} if compat.MARK_IS_QUICK else {})
+    if compat.MARK_IS_QUICK:
+        return None
+
+    def ask():
+        mark = compat.process_mark(pid)
+        _ledger_write(jid, {"mark": mark}, lambda entry: entry if entry.get("pid") == pid else None)
+    thread = threading.Thread(target=ask, daemon=True)
+    thread.start()
+    return thread
+
 def ledger_note(jid, note):
     """Notes something on an entry the ledger holds, whichever plan's; with none, writes nothing."""
     _ledger_write(jid, {"note": note}, lambda entry: entry or None)
@@ -616,24 +633,46 @@ def ledger_render():
     LEDGER_MD.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 def stop(ids):
+    """Ends the agents that run. A process is killed only when it still is the one the ledger marked (design 0127)."""
     d = ledger_read(any_plan=True)  # an agent of an earlier plan may still run
-    targets = [k for k, v in d.items() if not k.startswith("_") and v.get("state") == "running"
-               and (not ids or k in ids)]
-    if not targets:
+    chosen = [k for k, v in d.items() if not k.startswith("_") and v.get("state") == "running"
+              and (not ids or k in ids)]
+    if not chosen:
         print("No agents are running" + (f" with those IDs: {', '.join(ids)}." if ids else "."))
         return
-    for jid in targets:
-        e = d[jid]
-        # Read before the entry closes. A pid alone may be another process's by now (design 0127).
-        its_own = bool(e.get("pid") and e.get("mark")) and compat.process_mark(e["pid"]) == e["mark"]
-        ledger_end(jid, e.get("pid"), state="stopped", note="stopped on request")
-        if e.get("pid") and not its_own:
-            print(f"{jid}: pid {e['pid']} is no longer that agent, or cannot be told: not killed.")
-        elif e.get("pid"):
-            compat.kill_tree(e["pid"])
-            print(f"{jid}: stopped (pid {e['pid']}).")
-        else:
-            print(f"{jid}: marked as stopped. It is a workflow agent: stop it from /workflows (key x).")
+    unknown = [jid for jid in chosen if not stop_one(jid, d[jid], named=bool(ids))]
+    if unknown:
+        sys.exit(1)
+
+def stop_one(jid, entry, named):
+    """Whether the entry was closed: one whose process is alive and cannot be told apart is not, unless it is named."""
+    pid = entry.get("pid")
+    if not pid:
+        ledger_end(jid, pid, state="stopped", note="stopped on request")
+        print(f"{jid}: marked as stopped. It is a workflow agent: stop it from /workflows (key x).")
+        return True
+    mark, now = marked(jid, entry), compat.process_mark(pid)
+    told = mark and now or not compat.alive(pid)
+    if not told and not named:
+        print(f"{jid}: cannot tell whether pid {pid} is still that agent, so it was not stopped. End that process if "
+              f"it is, then run `agentic.py stop {jid}` to close its entry.")
+        return False
+    ledger_end(jid, pid, state="stopped", note="stopped on request")
+    if told and mark and mark == now:
+        compat.kill_tree(pid)
+        print(f"{jid}: stopped (pid {pid}).")
+    else:
+        print(f"{jid}: pid {pid} is no longer that agent: not killed." if told else
+              f"{jid}: entry closed. Pid {pid} could not be told: not killed.")
+    return True
+
+def marked(jid, entry):
+    """The mark of the entry's process. An agent that has just started may not have it yet: it is waited for."""
+    deadline = time.monotonic() + compat.MARK_TIMEOUT_S
+    while "mark" not in entry and entry.get("mode") == "fallback" and time.monotonic() < deadline:
+        time.sleep(MARK_POLL_S)
+        entry = ledger_read(any_plan=True).get(jid, entry)
+    return entry.get("mark")
 
 
 # ---------- the flow's hook in a settings file ----------

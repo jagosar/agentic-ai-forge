@@ -36,6 +36,7 @@ Python 3.9+, standard library only. Tests: `unittest`. No new dependency.
 ```
 .claude/bin/hook.py                  maintainer  the launcher fails closed: no package may own it, so it is edited by hand with WP-01
 .claude/bin/shell_guard.py           WP-01  new: protected paths, blind targets, the gatekeeper's command
+.claude/bin/shell_lex.py             WP-01  new: a command cut into words as the shell does it
 .claude/bin/lang_packs.py            WP-01  new: what each language pack declares; here, its dependency commands
 .claude/bin/shell_writes.py          WP-01  how a command is read; more commands that write
 .claude/bin/inline_code.py           WP-01  takes _unwrapped from shell_writes
@@ -112,6 +113,13 @@ def process_mark(pid):
 For the main thread nothing changes: the error is shown and the call goes on. So `agentic.py`'s refusal for a drifted root, which ends with 1, blocks an agent too.
 
 **How a command is read** (`shell_writes.parts(command)`, which gives each part's program and words, for the three checks below and for `write_targets`; `inline_code._unwrapped`, which already takes the wrappers off, moves there and `inline_code` imports it). A backslash at the end of a line joins it to the next. The command is cut into parts as `shell_writes` cuts it, heredoc bodies left out. The string that `bash`, `sh` or `zsh` gets after `-c` is read as a command of its own, as PowerShell's `-Command` already is. The program of a part is its first word after the shell's own words (`do`, `then`, `else`, `!`, `time`, an opening brace or parenthesis) and after what only wraps it (`env`, `NAME=value`, `command`, `nice`, `timeout` and its time, `sudo`, `xargs` and its options), by its base name: `/bin/rm` is `rm`. A `for NAME in words` header is a reader of its words. A word cannot be resolved when it holds a dollar, a backquote, a star, a question mark, a tilde, a bracket or a brace; the variables `PWD` and `CLAUDE_PROJECT_DIR` are read as the directory they are, in a `cd` too. An option may carry its value after `=` or joined to its letter (`--output=x`, `-ox`).
+
+**What the review of the code added.** The first version cut a command with rules of its own, and a here-string, a heredoc that expands, `>&` or an escaped quote hid what came after. `shell_lex.py` now cuts it as the shell does, and keeps what the quotes protect: `rm 'a/[id]/x'` names one file, and a quoted expression is no wildcard. Also:
+- the manifest's exact commands are not judged for protected or blind paths, and the value of any option with `exclude` or `ignore` in its name names no path;
+- a command that deletes, moves or replaces a link is judged by where the link is, not by what it points to (`shell_writes.targets`), and one that deletes or moves a folder that holds the plan, the decision archive or the code map is refused;
+- `find -exec` is judged by the files its command names, and by the starting folders only when it changes what it finds, in place too;
+- `stop` keeps an entry running, and ends with 1, when the process is alive and cannot be told apart: closing it would leave an agent that nothing stops. Named (`stop WP-01`), its entry closes;
+- where the mark takes another program (`ps`, PowerShell), it is read aside: the agent waits for its prompt no longer than before.
 
 **Protected paths** (`protected_refusal`, asked by `bash_rules` before `FORBIDDEN_BASH`, so for every agent with a zone). A part names a protected path when one of its words, without quotes, after a `NAME=` or an option's `=`:
 - is `.claude` or `.git`, or lies under one of them, once resolved from `cwd` and the `cd` commands before it; or
@@ -253,7 +261,7 @@ The repository's own. When a control cannot judge, it refuses an agent and lets 
     {"file": "bench/test_bench.py", "reason": "it writes its own plugin.json"}]},
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
-     "files": [".claude/bin/shell_guard.py", ".claude/bin/lang_packs.py", ".claude/bin/shell_writes.py", ".claude/bin/inline_code.py",
+     "files": [".claude/bin/shell_guard.py", ".claude/bin/shell_lex.py", ".claude/bin/lang_packs.py", ".claude/bin/shell_writes.py", ".claude/bin/inline_code.py",
                ".claude/bin/guardrail.py", ".claude/bin/compat.py", ".claude/bin/launch.py", ".claude/bin/core.py",
                ".claude/bin/installer.py", ".claude/bin/stop_reasons.py", ".claude/bin/test_cycle_zzz.py", ".claude/bin/test_outside_zone.py"],
      "acs": ["AC-013", "AC-014", "AC-015", "AC-016", "AC-017", "AC-018"],
