@@ -1,4 +1,4 @@
-"""The release notes of the versions up to 2.16.0 (design 0105: moved out of upgrade_notes.py, which had reached
+"""The release notes of the versions up to 2.16.1 (design 0105: moved out of upgrade_notes.py, which had reached
 its limit of lines). upgrade_notes joins them to NOTES."""
 
 OLD = {
@@ -206,5 +206,11 @@ OLD = {
         "reports no login stops with exit 1, listing the inherited CLAUDE_*/ANTHROPIC_* names (no values); an "
         "unreadable status warns and goes on. The agents' environment drops CLAUDE_CODE_SIMPLE, which stops the "
         "saved login from being read; nothing else is removed. AGENTIC_CLAUDE names the CLI to use.",
+    ],
+    "2.16.1": [
+        "install adds .claude/settings.local.json to .gitignore: it holds one machine's permissions and, after "
+        "doctor --fix, its Git Bash path, so it is never committed by accident.",
+        "In a project installed from a clone (no .claude-plugin/plugin.json), the flow reads its version from the "
+        "install record: doctor no longer reports \"the installed flow is dev\".",
     ],
 }

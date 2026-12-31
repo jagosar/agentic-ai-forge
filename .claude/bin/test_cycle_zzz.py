@@ -14,6 +14,7 @@ from unittest import mock
 
 BIN = Path(__file__).resolve().parent
 sys.path.insert(0, str(BIN))
+import compat  # noqa: E402
 import core  # noqa: E402
 import pins_scan  # noqa: E402
 import test_pipeline  # noqa: E402
@@ -157,7 +158,7 @@ class LedgerTests(unittest.TestCase):
                 self.addCleanup(lambda p=proc: (p.poll() is None and p.kill(), p.wait()))
                 self.arch.write_text(self.arch.read_text(encoding="utf-8").replace("# B\n", "# A\n", 1),
                                      encoding="utf-8")
-                self.left_running(pid=proc.pid)
+                self.left_running(pid=proc.pid, mark=compat.process_mark(proc.pid))
                 if wrote:  # the new plan's first write keeps it within reach
                     self.repo.run("open-stage", "2")
                     self.assertNotIn("WP-01", self.status())

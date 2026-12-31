@@ -4,6 +4,16 @@ from upgrade_notes_old import OLD
 
 NOTES = {
     **OLD,
+    "2.51.1": [
+        "fix: the hook's launcher fails closed: a guard that is broken, missing or ends without a decision blocks an "
+        "agent's call. The main thread is never blocked by it.",
+        "fix: an agent's command may read `.claude/` and run the flow, and nothing else there; no command of an agent "
+        "names a path under `.git/`. `rm`, `ln`, `dd`, `install`, `tar`, `curl -o` and others are now judged by the "
+        "zone, as redirections were, and one whose target cannot be read (`rm $X`, `xargs rm`) is refused.",
+        "fix: `stop` ends only the process it started: a pid that is another process's by now is left alone. The hook "
+        "holds the gatekeeper to one `agentic.py` command.",
+        "fix: the commands that change dependencies are refused for every language of the rules library.",
+    ],
     "2.51.0": [
         "feat: a Standards finding whose fix only moves white space, or wraps a line of a document, is marked "
         "`layout`: it opens no fix cycle and goes along with the next fix of its package (`layout_sent`). A re-review "
@@ -641,12 +651,6 @@ NOTES = {
         "/implement runs agentic.py sessions-check: when another Claude Code session used the folder in the last 10 "
         "minutes it stops, asks whether that session is closed, and goes on with --ignore or recommends a git "
         "worktree. The hook now records main-thread session ids in its heartbeat.",
-    ],
-    "2.16.1": [
-        "install adds .claude/settings.local.json to .gitignore: it holds one machine's permissions and, after "
-        "doctor --fix, its Git Bash path, so it is never committed by accident.",
-        "In a project installed from a clone (no .claude-plugin/plugin.json), the flow reads its version from the "
-        "install record: doctor no longer reports \"the installed flow is dev\".",
     ],
     "2.2.0": [
         "The reviewer reads beyond the diff: a deterministic `callers` step lists, for every public symbol defined "

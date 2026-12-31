@@ -12,7 +12,8 @@ SAID = (*WHERE, "unsaid", "missing context", "no report")
 ABOUT = ("refused command", "another package", "test zone", "nobody", "own files", "no file", "other")
 CITED = ("architecture.md", ".claude/bin/agentic.py")  # a blocker cites them: they are not what is in the way
 HOOK_REFUSED_RE = re.compile(  # the hook's refusals of a command (guardrail, gate_guard, inline_code, open_stdin)
-    r"command blocked,|this command writes .+?, (?:which is outside your zone|is not written by any agent)|"
+    r"command blocked,|blocked for safety|gatekeeper: only an agentic\.py command|"
+    r"this command writes .+?, (?:which is outside your zone|is not written by any agent)|"
     r"characters cannot be checked: split it|bypassing git hooks \(|freeing a claim is for the main thread|"
     r"run the flow's commands \(agentic\.py\) in the foreground|this exact command already ran in this call|"
     r"Your shell is in .+?, not the repository root")

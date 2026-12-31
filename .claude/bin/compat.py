@@ -15,6 +15,10 @@ import time
 from pathlib import Path
 
 IS_WINDOWS = os.name == "nt"
+MARK_TIMEOUT_S = 5
+MARK_IS_QUICK = os.path.exists("/proc/self/stat")  # elsewhere another program is asked, which may take seconds
+STAT_START_TIME = 18  # the 22nd field of /proc/<pid>/stat, counted after the state, which is the 3rd
+DEAD_STATES = ("Z", "X")
 LOCK_RETRY_S = 0.05  # msvcrt's LK_LOCK gives up after ~10 s with OSError: keep trying while another process holds it
 # The errors that mean "someone else holds the lock". Any other OSError is real and must not be retried forever.
 LOCK_BUSY_ERRNOS = {errno.EDEADLK, getattr(errno, "EDEADLOCK", errno.EDEADLK), errno.EACCES}
@@ -111,6 +115,54 @@ def kill_tree(pid: int) -> None:
             os.killpg(pid, signal.SIGTERM)
     except (OSError, subprocess.SubprocessError):
         pass
+
+
+def _stat(pid):
+    """(the state, the fields after it) that Linux gives for a process; ("", []) when it gives none."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+        state, *fields = stat.rpartition(")")[2].split()  # the program's name, before it, may hold anything
+        return state, fields
+    except (OSError, ValueError):
+        return "", []
+
+
+def process_mark(pid: int):
+    """Something that tells this process from any later one with the same pid (its start time), or None when it cannot
+    be read: no such process, no tool to ask, or no answer in time."""
+    if not IS_WINDOWS and MARK_IS_QUICK:
+        state, fields = _stat(pid)
+        return None if state in DEAD_STATES or len(fields) <= STAT_START_TIME else fields[STAT_START_TIME]
+    ask = ["powershell", "-NoProfile", "-NonInteractive", "-Command", f"(Get-Process -Id {int(pid)}).StartTime.Ticks"] \
+        if IS_WINDOWS else ["ps", "-o", "lstart=", "-p", str(pid)]
+    try:
+        r = subprocess.run(ask, capture_output=True, text=True, timeout=MARK_TIMEOUT_S, stdin=subprocess.DEVNULL,
+                           encoding="utf-8", errors="replace",
+                           env=dict(os.environ, LC_ALL="C", TZ="UTC"))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.strip() or None if r.returncode == 0 else None
+
+
+def alive(pid: int) -> bool:
+    """Whether some process that has not ended has that pid; True when it cannot be told."""
+    if not IS_WINDOWS:
+        if _stat(pid)[0] in DEAD_STATES:
+            return False
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except OSError:
+            pass  # another user's
+        return True
+    try:
+        r = subprocess.run(["tasklist", "/FI", f"PID eq {int(pid)}", "/NH", "/FO", "CSV"], capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", timeout=MARK_TIMEOUT_S,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return r.returncode != 0 or f'"{pid}"' in r.stdout
 
 
 def end(proc: subprocess.Popen, grace: float = 5) -> None:

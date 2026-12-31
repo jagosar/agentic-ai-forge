@@ -21,7 +21,8 @@ import compat  # noqa: E402  - the operating-system layer, next to this file
 from core import (  # noqa: E402
     ARCH, BASE_TOOLS, ENTRY, NOT_STARTED, READ_ONLY_AGENTS, ROOT, STATE, USAGE, WORKER_MODEL, at_entity, child_env,
     codemap_path, die, docs_entity, entities, ledger_end, ledger_note, ledger_read, ledger_stage, ledger_stopped,
-    ledger_update, load_config, now_hm, qa_entity, sibling, stage_of, status_to_state, usage_records, usage_summary, wps
+    ledger_running, ledger_update, load_config,
+    qa_entity, sibling, stage_of, status_to_state, usage_records, usage_summary, wps
 )
 import command_log  # noqa: E402
 from stage import check_stage, snapshot, stage_owners  # noqa: E402
@@ -248,8 +249,7 @@ def run_agent(manifest, cfg, spec, agent_type, ident, label, prompt, out_path, f
             proc = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=out, stderr=err, stdin=subprocess.PIPE,
                                     **compat.group_kwargs())  # its own group: stop and timeout kill it whole
             if tracked:
-                ledger_update(ident, state="running", stage=stage_of(ident), mode="fallback", pid=proc.pid,
-                              started=now_hm(), note="")
+                ledger_running(ident, stage_of(ident), proc.pid)
             try:
                 proc.communicate(input=prompt.encode("utf-8"), timeout=cfg["timeout_s"])
                 if tracked and ledger_stopped(ident, proc.pid):

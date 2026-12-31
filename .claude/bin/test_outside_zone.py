@@ -84,7 +84,7 @@ ANNEX_A = [
     ("New-Item -ItemType File -Path qa/c.ps1", ["qa/c.ps1"]),
     ("echo x | tee -a log.txt other.txt", ["log.txt", "other.txt"]),
     ("cp src/a.py backup/a.py", ["backup/a.py"]),
-    ("mv -f a.txt b/", ["b/"]),
+    ("mv -f a.txt b/", ["a.txt", "b/"]),
     ("Copy-Item a.ps1 -Destination qa/a.ps1", ["qa/a.ps1"]),
     ("echo x > $OUT", []),
     ("cd qa && cat > t.ps1 <<EOF\nx\nEOF", ["qa/t.ps1"]),

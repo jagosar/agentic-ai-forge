@@ -20,6 +20,7 @@ GITDIR_PREFIX = "gitdir:"  # the first line of a linked worktree's .git file
 WORKTREES_DIR = "worktrees"  # a linked worktree's git dir is <common>/worktrees/<name>
 FLOW_ENTRY = Path(".claude") / "bin" / "agentic.py"
 SESSION_ROOTS = Path(".claude") / "state" / "worktree-roots.json"  # under the project (CLAUDE_PROJECT_DIR)
+BLOCK = 2  # the exit code that refuses a call
 SESSION_ROOTS_MAX = 20  # sessions remembered; the oldest are dropped
 
 
@@ -126,6 +127,37 @@ def choose_root(raw, project, env):
     return root if root is not None else project
 
 
+def restricted(raw, env):
+    """Whether the call is an agent's: AGENTIC_WP is set, or the payload is JSON with an agent_id."""
+    if env.get("AGENTIC_WP"):
+        return True
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return False
+    return isinstance(payload, dict) and bool(payload.get("agent_id"))
+
+
+def run_guard(script):
+    """Runs the guard for an agent's call, which only an answer of the guard lets through: an error, an exit it does
+    not have or no exit at all blocks (design 0127)."""
+    code = None
+    try:
+        runpy.run_path(str(script), run_name="__main__")
+        ended = "without a decision"
+    except SystemExit as e:
+        code = 0 if e.code is None else e.code
+        ended = f"with {code}"
+    except BaseException as e:  # noqa: BLE001 - whatever stopped the guard, it did not decide
+        print(f"[agentic hook.py] the guard could not run, blocked for safety: {type(e).__name__}: {e}",
+              file=sys.stderr)
+        sys.exit(BLOCK)
+    if code not in (0, BLOCK):
+        print(f"[agentic hook.py] the guard ended {ended}, blocked for safety", file=sys.stderr)
+        code = BLOCK
+    sys.exit(code)
+
+
 def main():
     try:
         raw = sys.stdin.buffer.read()
@@ -139,6 +171,8 @@ def main():
         os.environ["CLAUDE_PROJECT_DIR"] = str(root)
     sys.stdin = io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8")
     sys.argv = [str(script), "hook"]
+    if restricted(raw, os.environ):
+        run_guard(script)
     runpy.run_path(str(script), run_name="__main__")
 
 
