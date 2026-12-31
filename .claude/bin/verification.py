@@ -64,7 +64,7 @@ last_seconds = 0.0  # how long the last run_command took
 def run_command(cmd, timeout=None, scan=None):
     """Runs a manifest command (a string, or a list of arguments) without a shell. Returns (code, last lines of
     output). With a list in `scan`, `last_lines` are appended to it, to find the packages a failure mentions. One that
-    ended while a process it started keeps the output open is not waited for: its exit code comes, and a line says so."""
+    ended while a process it started holds the output is not waited for: its exit code comes, and a line says so."""
     global last_seconds
     start = time.monotonic()
     try:

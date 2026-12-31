@@ -613,7 +613,7 @@ def usage_lines():
     mandatory, so reading while an agent appends would raise PermissionError."""
     if not USAGE.exists():
         return [], 0
-    with open(USAGE, encoding="utf-8") as fh, compat.locked(fh):
+    with open(USAGE, encoding="utf-8", errors="replace") as fh, compat.locked(fh):
         text = fh.read()
     records = [_usage_record(line) for line in text.splitlines() if line.strip()]
     good = [r for r in records if r is not None]
@@ -637,7 +637,7 @@ def append_usage(records, unless=None):
     """Appends records under one lock, on a line of their own even after a damaged end, and returns how many. None when
     `unless`, given the file's text under that same lock, says so."""
     USAGE.parent.mkdir(parents=True, exist_ok=True)
-    with open(USAGE, "a+", encoding="utf-8") as fh, compat.locked(fh):  # agents finish in parallel threads
+    with open(USAGE, "a+", encoding="utf-8", errors="replace") as fh, compat.locked(fh):
         fh.seek(0)
         text = fh.read()
         if unless and unless(text):

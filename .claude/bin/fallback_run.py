@@ -58,6 +58,13 @@ def agent(proc, label):
         noted(lambda agents: {p: name for p, name in agents.items() if p != pid})
 
 
+def closed_waves(steps):
+    """The waves whose close is among those steps and went well: a run that halts right after one keeps it, or a
+    --resume would run it again."""
+    closes = (re.match(r"close-stage (\d+)\b", s["cmd"]) for s in steps if s["exit_code"] == 0)
+    return [int(m[1]) for m in closes if m]
+
+
 # ---------- the side of `stop` ----------
 
 def ask_runs():

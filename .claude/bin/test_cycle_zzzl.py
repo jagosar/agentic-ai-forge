@@ -149,6 +149,23 @@ class StopTests(unittest.TestCase):
         self.assertEqual(len(self.calls("implementer")), 2)
         self.assertIn("No agents are running", self.repo.run("stop").stdout)
 
+    def test_ac_013_a_wave_closed_before_the_stop_is_kept(self):
+        import fallback_run
+        import launch
+        seen = []
+
+        def before(done):
+            seen.append(fallback_run.closed_waves(done))
+            if done:
+                raise KeyboardInterrupt
+        with mock.patch.object(launch, "ENTRY", self.repo.dir / "ok.py"):
+            self.repo.write("ok.py", "")
+            with self.assertRaises(KeyboardInterrupt):
+                launch.run_steps([["close-stage", "2", "WP-03=done"], ["open-stage", "3"]], before=before)
+        self.assertEqual(seen, [[], [2]])
+        steps = [{"cmd": "close-stage 1 WP-01=done", "exit_code": 3}, {"cmd": "close-stage qa QA=pass", "exit_code": 0}]
+        self.assertEqual(fallback_run.closed_waves(steps), [])
+
     def child(self):
         proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], **compat.group_kwargs())
         self.addCleanup(lambda: (proc.poll() is None and proc.kill(), proc.wait()))
@@ -243,31 +260,46 @@ MARKS = {
     "tests/a.rs": ["#[ignore]", "#[ignore = \"slow\"]"],
     "spec/a_spec.rb": ["xit 'x' do", "xdescribe 'x' do", "xcontext 'x' do", "xspecify 'x' do", "xexample 'x' do",
                        "fit 'x' do", "fdescribe 'x' do", "fcontext 'x' do", "  skip 'later'", "  pending", "skip('x')",
-                       "it 'x', skip: true do", "it 'x', pending: 'why' do"],
+                       "it 'x', skip: true do", "it 'x', pending: 'why' do", "it 'can do it', :skip do",
+                       "skip \"fails if offline\"",
+                       "skip 'x' # later", "pending do", "skip()", "RSpec.describe A, skip: true do"],
     "tests/ATest.php": ["$this->markTestSkipped('x');", "$this->markTestIncomplete();", "})->skip();",
                         "})->todo();", "})->skip('later');"],
+    "BTests.cs": ["[Test, Ignore(\"x\")]", "[TestMethod, Ignore]", "[Fact(\n  DisplayName = \"a]\",\n  Skip = \"x\")]",
+                  "[TestCase(\"a\"), Explicit]"],
     "UserTests.cs": ["[Fact(Skip = \"x\")]", "[Theory(DisplayName = \"a\", Skip = \"x\")]", "[Ignore]",
                      "[Ignore(\"x\")]", "[Explicit]", "Assert.Ignore(\"x\");", "Assert.Inconclusive();",
                      "Assert.Skip(\"x\");"],
+    "src/test/BTest.java": ["@Test(\n  groups = \"a(b\",\n  enabled = false)", "@Test(enabled=false)"],
     "src/test/ATest.java": ["@Disabled", "@Disabled(\"x\")", "@Ignore", "@Test(enabled = false)", "assumeTrue(false);"],
     "src/test/ATest.kt": ["@Disabled", "@Ignore", "test(\"x\").config(enabled = false) {}"],
     "Tests/ATests.swift": ["throw XCTSkip(\"x\")", "@Test(.disabled(\"x\")) func a() {}",
                            "@Suite(\"s\", .disabled()) struct A {}"],
     "a.Tests.ps1": ["It 'x' -Skip {", "Describe \"x\" -Tag a -Skip {", "Context 'x' -Skip:$true {",
-                    "Set-ItResult -Skipped -Because 'x'", "Set-ItResult -Inconclusive", "Set-ItResult -Pending"],
+                    "Set-ItResult -Skipped -Because 'x'", "Set-ItResult -Inconclusive", "Set-ItResult -Pending",
+                    "It 'x' -ForEach @{ a = 1 } -Skip {"],
 }
 NOT_MARKS = {
     "a.test.ts": ["it.skipIf(a)('x', f)", "test.runIf(a)('x', f)", "list.skip(3)", "it('x', f)"],
     "test_a.py": ["@unittest.skipIf(a, 'x')", "@unittest.skipUnless(a, 'x')", "@pytest.mark.skipif(a, reason='x')",
                   "pytest.importorskip('x')"],
     "tests/a.rs": ["#[cfg(unix)]", "items.skip(3)", "// skip 'x'"],
-    "spec/a_spec.rb": ["skip 'x' if windows", "skip('x') unless linux", "skip = 3", "benefit 'x'", "it 'x' do"],
-    "tests/ATest.php": ["$this->markTestSkippedUnless($a, 'x');", "$query->skip(10);", "$q->where($a)->skip(10);"],
-    "UserTests.cs": ["[Fact(SkipUnless = nameof(A))]", "[Fact(SkipWhen = nameof(A))]", "items.Skip(3);", "[Fact]"],
-    "src/test/ATest.java": ["@DisabledOnOs(OS.WINDOWS)", "@DisabledIf(\"a\")", "@EnabledIf(\"a\")", "assumeTrue(a);"],
+    "spec/a_spec.rb": ["skip 'x' if windows", "skip('x') unless linux", "skip = 3", "benefit 'x'", "it 'x' do",
+                       "let(:o) { create(:order, :pending) }", "create(:order, pending: true)", "pending << order",
+                       "it('x') { create(:order, :pending) }", "it 'x' do create(:o, pending: 'a') end",
+                       "it 'says skip: true' do", "pending += 1"],
+    "tests/ATest.php": ["$this->markTestSkippedUnless($a, 'x');", "$query->skip(10);", "$q->where($a)->skip(10);",
+                        "$c = collect($a)->map(function ($x) { return $x; })->skip(2);", "})->skip($n);"],
+    "UserTests.cs": ["[Fact(SkipUnless = nameof(A))]", "[Fact(SkipWhen = nameof(A))]", "items.Skip(3);", "[Fact]",
+                     "[Fact(DisplayName = \"Skip = no\")]", "[TestCase(\"Ignore\")]", "int[] a = b[Ignored];"],
+    "src/test/ATest.java": ["@DisabledOnOs(OS.WINDOWS)", "@DisabledIf(\"a\")", "@EnabledIf(\"a\")", "assumeTrue(a);",
+                            "@SpringBootTest(properties = \"spring.flyway.enabled=false\")",
+                            "@Test(description = \"enabled = false\")", "@Config(enabled = false)"],
     "Tests/ATests.swift": ["try XCTSkipIf(a)", "try XCTSkipUnless(a)", "Button(\"a\").disabled(true)",
+                           "@Test(.disabled(if: isCI)) func a() {}",
                            "@Test(\"x\") func a() { b.disabled(true) }"],
-    "a.Tests.ps1": ["It 'x' -Skip:$cond {", "$a | Select-Object -Skip 5", "It 'x' -Skip:(-not $a) {", "It 'x' {"],
+    "a.Tests.ps1": ["It 'x' -Skip:$cond {", "$a | Select-Object -Skip 5", "It 'x' -Skip:(-not $a) {", "It 'x' {",
+                    "It \"x\" { $a | Select-Object -Skip $n }", "It 'uses -Skip here' {"],
 }
 CONFIGS = {
     "typescript": ["jest.config.json", ".mocharc.js", ".mocharc.cjs", ".mocharc.json", ".mocharc.jsonc", ".mocharc.yml",
@@ -493,6 +525,12 @@ class UsageTests(unittest.TestCase):
         self.assertEqual(core.append_usage([dict(GOOD, label="new")]), 1)
         self.assertEqual([r["label"] for r in core.usage_records()], ["WP-01", "new"])
         self.assertEqual(core.usage_lines()[1], 1)
+
+    def test_ac_018_bytes_that_are_no_text(self):
+        self.usage.write_bytes(json.dumps(GOOD).encode() + b"\n\xff\xfe{\n")
+        core.append_usage([dict(GOOD, label="new")])
+        records, damaged = core.usage_lines()
+        self.assertEqual(([r["label"] for r in records], damaged), (["WP-01", "new"], 1))
 
     def test_ac_018_a_run_is_recorded_once(self):
         found, wrote = {"by_agent": [GOOD, GOOD]}, []

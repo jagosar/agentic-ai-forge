@@ -26,9 +26,13 @@ def _verbs(programs, *verbs):
 
 JVM = (rf"{START}mvnw?(?:\.cmd)?\b[^;&|\n]*\bdependency:(?:get|resolve)\b",
        rf"{START}gradlew?(?:\.bat)?\b[^;&|\n]*\s--(?:refresh-dependencies|write-locks)\b")
-JVM_SKIPS = (r"@(?:Disabled|Ignore)\b", r"(?:@\w+|\bconfig)\([^)\n]*\benabled\s*=\s*false\b",
+# What may come before a mark inside the parentheses, the brackets or the line that hold it: a text goes whole, so that
+# what it says is no mark.
+TEXT, LINE_TEXT = r'"(?:[^"\\]|\\.)*"', r"""'[^'\n]*'|"[^"\n]*\""""
+IN_PARENTHESES = rf'(?:[^()"]|{TEXT}|\([^()]*\))*?'
+IN_BRACKETS = rf'(?:[^\[\]"]|{TEXT})*?'
+JVM_SKIPS = (r"@(?:Disabled|Ignore)\b", rf"(?:@Test|\bconfig)\s*\({IN_PARENTHESES}\benabled\s*=\s*false\b",
              r"\bassumeTrue\(\s*false\b")
-SWIFT_ARGUMENTS = r"(?:[^()]|\([^()]*\))*?"  # what may come before, inside the parentheses of an attribute
 PACKS = {
     "typescript": {"extensions": (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"), "skips": (
         r"(?<![\w.])(?:it|test|describe|context|suite|specify)(?:\.\w+)*?"
@@ -61,21 +65,25 @@ PACKS = {
     "ruby": {"extensions": (".rb", ".rake"), "skips": (
         r"(?<![\w.:])(?:x(?:it|describe|context|specify|example)|f(?:it|describe|context|specify))\b"
         r"(?=\s*[('\"]|\s+do\b)",
-        r"^[ \t]*(?:skip|pending)\b(?!\s*[=.,:\]])(?![^\n]*\b(?:if|unless)\b)",
-        r"\b(?:skip|pending):\s*(?:true\b|['\"])", r",\s*:(?:skip|pending)\b"),
+        rf"^[ \t]*(?:skip|pending)(?:[ \t]*\(?[ \t]*(?:{LINE_TEXT})[ \t]*\)?|\(\))?[ \t\r]*(?=$|do\b|[{{#;])",
+        r"^[ \t]*(?:RSpec\.)?(?:it|describe|context|specify|example|feature|scenario)\b"
+        rf"(?:{LINE_TEXT}|(?!\bdo\b)[^\n{{'\"])*?"
+        r"(?:\b(?:skip|pending):\s*(?:true\b|['\"])|,\s*:(?:skip|pending)\b)"),
         "configs": (
         r"\.rubocop(?:_todo)?\.yml", r"\.rspec", r"\.simplecov", r"\.reek\.yml", r"\.standard\.yml"),
         "dependencies": (
         _verbs("bundle", "install", "add", "update", "remove"),
         rf"{FIRST}bundle{NOTHING_ELSE}",
         _verbs("gem", "install"))},
-    "php": {"extensions": (".php",), "skips": (r"\bmarkTest(?:Skipped|Incomplete)\(", r"\}\s*\)\s*->(?:skip|todo)\("),
+    "php": {"extensions": (".php",), "skips": (
+        r"\bmarkTest(?:Skipped|Incomplete)\(", r"\}\s*\)\s*->(?:skip|todo)\(\s*[)'\"]"),
         "configs": (
         r"(?:phpunit|psalm|\.?phpcs)(?:\.dist)?\.xml(?:\.dist)?", r"phpstan(?:\.dist)?\.neon(?:\.dist)?",
         r"phpstan-baseline\.neon", r"\.php-cs-fixer(?:\.dist)?\.php", r"ecs\.php"),
         "dependencies": (_verbs(r"composer(?:\.phar)?", "require", "install", "update", "remove"),)},
     "csharp": {"extensions": (".cs",), "skips": (
-        r"\[[^\]\n]*\bSkip\s*=", r"\[\s*(?:Ignore|Explicit)\b", r"\bAssert\.(?:Ignore|Inconclusive|Skip)\("),
+        rf"\[{IN_BRACKETS}\bSkip\s*=", rf"\[(?:{IN_BRACKETS},)?\s*(?:Ignore|Explicit)\s*[\](,]",
+        r"\bAssert\.(?:Ignore|Inconclusive|Skip)\("),
         "configs": (
         r"stylecop\.json", r"\.globalconfig", r"xunit\.runner\.json", r".+\.ruleset", r".+\.runsettings"),
         "dependencies": (
@@ -90,13 +98,14 @@ PACKS = {
         "configs": (r"detekt(?:-[\w.-]+)?\.ya?ml", r"junit-platform\.properties"),
         "dependencies": JVM},
     "swift": {"extensions": (".swift",), "skips": (
-        r"\bXCTSkip\(", rf"@(?:Test|Suite)\({SWIFT_ARGUMENTS}\.disabled\("),
+        r"\bXCTSkip\(", rf"@(?:Test|Suite)\({IN_PARENTHESES}\.disabled\((?!\s*if\b)"),
         "configs": (r"\.swiftlint\.yml", r"\.swiftformat", r"\.swift-format", r".+\.xctestplan"),
         "dependencies": (
         _verbs("swift", r"package\s+(?:update|resolve|add-dependency)"),
         _verbs("pod", "install", "update"))},
     "powershell": {"extensions": (".ps1", ".psm1", ".psd1"), "skips": (
-        r"(?i:^[ \t]*(?:It|Describe|Context)\b[^\n]*\s-Skip(?=\s|$|:\s*\$true\b)(?!\s+\d))",
+        rf"(?i:^[ \t]*(?:It|Describe|Context)\b(?:{LINE_TEXT}|@\{{[^{{}}\n]*\}}|[^\n{{'\"])*?"
+        r"\s-Skip(?=\s|$|:\s*\$true\b))",
         r"(?i:\bSet-ItResult\b[^\n]*\s-(?:Skipped|Inconclusive|Pending)\b)"),
         "configs": (r"PSScriptAnalyzerSettings\.psd1", r"PesterConfiguration\.psd1"),
         "dependencies": (

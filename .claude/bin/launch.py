@@ -496,13 +496,13 @@ def cap_output(out):
 def run_steps(groups, env=None, before=None):
     """Runs each command (an argv list) as its own process, in order, and stops at the first that fails.
     `env`: the steps' environment (default: this process's, with CLAUDE_PROJECT_DIR). `before` is called before each
-    one, and what it raises goes through. Returns (ok, [{"cmd", "exit_code",
+    one with the results so far, and what it raises goes through. Returns (ok, [{"cmd", "exit_code",
     "output"}])."""
     results, ok = [], True
     env = env if env is not None else dict(os.environ, CLAUDE_PROJECT_DIR=str(ROOT))
     for g in groups:
         if before:
-            before()
+            before(results)
         r = subprocess.run([sys.executable, str(ENTRY), *g], cwd=ROOT, capture_output=True, text=True,
                            encoding="utf-8", errors="replace", env=env)
         out = (r.stdout + r.stderr).strip()
@@ -688,7 +688,6 @@ def run_pipeline(manifest, args):
     release_on_resume(start_wave)
     pipeline, spec, cfg = pipeline_module(), load_spec(), load_config()
     require_cli(cfg)
-    STATE.mkdir(parents=True, exist_ok=True)
     (STATE / "runs").mkdir(parents=True, exist_ok=True)
     counter, completed = iter(range(1, 10 ** 6)), []
     seen = len(usage_records())
@@ -696,11 +695,12 @@ def run_pipeline(manifest, args):
     # The fallback's own checks never take hooks-check's live branch: launched by /implement from a Bash tool whose
     # hook may be dead, a live check would close the way out. Its agents are `claude -p` processes, which load the
     # project's hooks; the stage check judges them by their AGENTIC_WP heartbeats.
-    gate_env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
-    gate_env["CLAUDE_PROJECT_DIR"] = str(ROOT)
+    gate_env = {**{k: v for k, v in os.environ.items() if k != "CLAUDECODE"}, "CLAUDE_PROJECT_DIR": str(ROOT)}
 
-    def go_on():
+    def go_on(done=()):
         if fallback_run.stopping():
+            for wave in fallback_run.closed_waves(done):
+                wave_done(wave)
             raise pipeline.Halted()
 
     def gate(cmds, label):
