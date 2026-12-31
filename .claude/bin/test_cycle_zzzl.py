@@ -267,6 +267,7 @@ MARKS = {
                   "collect_ignore = ['a.py']"],
     "a_test.go": ["t.Skip()", "t.SkipNow()", "t.Skipf(\"%d\", 1)", "b.Skip()", "f.Skipf(\"x\")"],
     "tests/a.rs": ["#[ignore]", "#[ignore = \"slow\"]"],
+    "spec/b_spec.rb": ["it 'x' do\n  a\n  skip 'later'\nend", "if a\n  b\nend\nskip 'later'"],
     "spec/a_spec.rb": ["xit 'x' do", "xdescribe 'x' do", "xcontext 'x' do", "xspecify 'x' do", "xexample 'x' do",
                        "fit 'x' do", "fdescribe 'x' do", "fcontext 'x' do", "  skip 'later'", "  pending", "skip('x')",
                        "it 'x', skip: true do", "it 'x', pending: 'why' do", "it 'can do it', :skip do",
@@ -274,7 +275,11 @@ MARKS = {
                        "skip 'x' # later", "pending do", "skip()", "RSpec.describe A, skip: true do",
                        "RSpec.xdescribe UserService do", "xdescribe User do", "fdescribe ::User do"],
     "tests/ATest.php": ["$this->markTestSkipped('x');", "$this->markTestIncomplete();", "})->skip();",
-                        "})->todo();", "})->skip('later');"],
+                        "})->todo();", "})->skip('later');",
+                        "// in case it is fixed\n$this->markTestSkipped('x');",
+                        "if (true) { $this->markTestSkipped('x'); }",
+                        "if ($a) { b(); }\n$this->markTestSkipped('x');",
+                        "if ($a) {\n  b(function () { $this->markTestSkipped('x'); });\n}"],
     "BTests.cs": ["[Test, Ignore(\"x\")]", "[TestMethod, Ignore]", "[Fact(\n  DisplayName = \"a]\",\n  Skip = \"x\")]",
                   "[TestCase(\"a\"), Explicit]"],
     "UserTests.cs": ["[Fact(Skip = \"x\")]", "[Theory(DisplayName = \"a\", Skip = \"x\")]", "[Ignore]",
@@ -283,10 +288,12 @@ MARKS = {
     "src/test/BTest.java": ["@Test(\n  groups = \"a(b\",\n  enabled = false)", "@Test(enabled=false)"],
     "src/test/ATest.java": ["@Disabled", "@Disabled(\"x\")", "@Ignore", "@Test(enabled = false)", "assumeTrue(false);"],
     "src/test/ATest.kt": ["@Disabled", "@Ignore", "test(\"x\").config(enabled = false) {}"],
-    "Tests/ATests.swift": ["throw XCTSkip(\"x\")", "@Test(.disabled(\"x\")) func a() {}",
+    "Tests/ATests.swift": ["throw XCTSkip(\"x\")", "let x = foo?.bar\nthrow XCTSkip(\"broken\")",
+                           "try? a()\nthrow XCTSkip(\"x\")", "@Test(.disabled(\"x\")) func a() {}",
                            "@Suite(\"s\", .disabled()) struct A {}"],
     "a.Tests.ps1": ["It 'x' -Skip {", "Describe \"x\" -Tag a -Skip {", "Context 'x' -Skip:$true {",
                     "Set-ItResult -Skipped -Because 'x'", "Set-ItResult -Inconclusive", "Set-ItResult -Pending",
+                    "It 'does x if y' {\n  Set-ItResult -Skipped\n}",
                     "It 'x' -ForEach @{ a = 1 } -Skip {"],
 }
 NOT_MARKS = {
@@ -295,17 +302,23 @@ NOT_MARKS = {
     "test_a.py": ["@unittest.skipIf(a, 'x')", "@unittest.skipUnless(a, 'x')", "@pytest.mark.skipif(a, reason='x')",
                   "pytest.importorskip('x')"],
     "tests/a.rs": ["#[cfg(unix)]", "items.skip(3)", "// skip 'x'"],
-    "spec/a_spec.rb": ["skip 'x' if windows", "skip('x') unless linux", "skip = 3", "benefit 'x'", "it 'x' do",
+    "spec/a_spec.rb": ["skip 'x' if windows", "skip('x') unless linux", "skip = 3", "benefit 'x'",
+                       "it 'x' do\n  if a\n    skip 'x'\n  end\nend", "it 'x' do",
                        "let(:o) { create(:order, :pending) }", "create(:order, pending: true)", "pending << order",
                        "it('x') { create(:order, :pending) }", "it 'x' do create(:o, pending: 'a') end",
                        "it 'says skip: true' do", "pending += 1"],
     "tests/ATest.php": ["$this->markTestSkippedUnless($a, 'x');", "$query->skip(10);", "$q->where($a)->skip(10);",
                         "if ($a) { $this->markTestSkipped('x'); }", "if (!$a) {\n  $this->markTestSkipped('x');\n}",
+                        "if ($a) {\n  log('x');\n  foreach ($b as $c) {\n    $this->markTestSkipped('x');\n  }\n}",
+                        "if ($a) {\n  for ($i = 0; $i < 3; $i++) {\n    $this->markTestSkipped('x');\n  }\n}",
                         "$c = collect($a)->map(function ($x) { return $x; })->skip(2);", "})->skip($n);"],
     "UserTests.cs": ["[Fact(SkipUnless = nameof(A))]", "[Fact(SkipWhen = nameof(A))]", "items.Skip(3);", "[Fact]",
                      "[Fact(DisplayName = \"Skip = no\")]", "[TestCase(\"Ignore\")]", "int[] a = b[Ignored];",
                      "List<Page> p = [new() { Skip = 10, Take = 5 }];", "[Fact(Skip == a)]",
-                     "if (a) Assert.Ignore(\"x\");"],
+                     "if (a) Assert.Ignore(\"x\");",
+                     "if (!IsWindows())\n{\n    Assert.Ignore(\"Windows only\");\n}",
+                     "if (a &&\n    b)\n    Assert.Ignore(\"x\");", "if (a) { b(); } else { Assert.Ignore(\"x\"); }"],
+    "conftest.py": ["skip_slow = pytest.mark.skip(reason='need --runslow')"],
     "src/test/ATest.kt": ["val a = Service(config(name = \"b\", enabled = false))"],
     "src/test/ATest.java": ["@DisabledOnOs(OS.WINDOWS)", "@DisabledIf(\"a\")", "@EnabledIf(\"a\")", "assumeTrue(a);",
                             "@SpringBootTest(properties = \"spring.flyway.enabled=false\")",
@@ -424,6 +437,21 @@ class PackTests(unittest.TestCase):
         (repo.dir / ".rspec").unlink()
         self.assertEqual(self.write(repo, ".rspec", "")[0], 2, "taken away or not")
 
+    def test_ac_015_one_that_git_ignores_or_in_a_subfolder_of_the_repository_is_protected(self):
+        repo = self.repo(["phpunit.xml", ".rspec"])
+        repo.write(".gitignore", "phpunit.xml\n")
+        repo.write("phpunit.xml", "<a/>")
+        repo.write("app/.rspec", "--color\n")
+        git(repo.dir, "add", "-A")
+        git(repo.dir, "commit", "-qm", "init")
+        self.assertEqual(repo.run("open-stage", "1").returncode, 0)
+        self.assertEqual(self.write(repo, "phpunit.xml", "<b/>")[0], 2, "ignored, and there")
+        with mock.patch.multiple(core, ROOT=repo.dir / "app", STATE=repo.dir / ".claude/state"), \
+                mock.patch.object(core, "stage_of", lambda owner: "1"):
+            self.assertTrue(core.was_there("WP-01", ".rspec"))
+            (repo.dir / "app/new.xml").write_text("x", encoding="utf-8")
+            self.assertFalse(core.was_there("WP-01", "new.xml"))
+
     def test_ac_015_the_close_of_a_stage_says_so_too(self):
         repo = self.repo(["src/", "phpunit.xml"])
         repo.write("src/ATest.java", "@Test void a() {}\n")
@@ -445,7 +473,7 @@ def function(name, lines):
 
 class FolderTests(unittest.TestCase):
     SEEN = ["build/tool.py", "env/e.py", "out/o.py", "target/t.py"]
-    HIDDEN = ["dist/d.js", "vendor/v.py", "coverage/c.js", "node_modules/n.js", "sub/env/x.py", "mine/x.py"]
+    HIDDEN = ["dist/d.js", "vendor/v.py", "coverage/c.js", "node_modules/n.js"]
 
     def setUp(self):
         self.repo = Repo()
@@ -455,20 +483,26 @@ class FolderTests(unittest.TestCase):
             self.repo.write(path, "x = 1\n")
         git(self.repo.dir, "add", "-A", "-f")
         git(self.repo.dir, "commit", "-qm", "init")
-        for path in ("build/new.py", "build/ignored.py", "lib/target/u.py", "sub/env/pyvenv.cfg", "mine/pyvenv.cfg",
-                     "pyvenv.cfg"):
+        for path in ("build/new.py", "build/ignored.py", "lib/target/u.py", "mine/pyvenv.cfg", "mine/x.py",
+                     "env/pyvenv.cfg", "src/a.py", "pyvenv.cfg"):
             self.repo.write(path, "x = 1\n")
 
     def test_ac_016_what_the_controls_read(self):
         found = set(core.source_files(self.repo.dir))
         self.assertLessEqual({*self.SEEN, "build/new.py"}, found)
-        self.assertFalse(found & {*self.HIDDEN, "build/ignored.py", "lib/target/u.py"}, found)
+        self.assertFalse(found & {*self.HIDDEN, "build/ignored.py", "lib/target/u.py", "mine/x.py"}, found)
+
+    def test_ac_016_nobody_hides_versioned_code_with_a_file(self):
+        self.repo.write("vis/a.py", "x = 1\n")
+        git(self.repo.dir, "add", "-f", "vis/a.py")
+        self.repo.write("vis/pyvenv.cfg", "")
+        self.assertIn("vis/a.py", core.source_files(self.repo.dir))
 
     def test_ac_016_the_changed_files_too(self):
         for path in self.SEEN + self.HIDDEN:
             self.repo.write(path, "x = 2\n")
         with mock.patch.object(repo_scan, "ROOT", self.repo.dir):
-            self.assertEqual(repo_scan.changed_code_files(), sorted([*self.SEEN, "build/new.py"]))
+            self.assertEqual(repo_scan.changed_code_files(), sorted([*self.SEEN, "build/new.py", "src/a.py"]))
 
     def test_ac_016_without_git_they_hide_as_before(self):
         shutil.rmtree(self.repo.dir / ".git")
@@ -592,7 +626,7 @@ class ReleaseTests(unittest.TestCase):
     @FLOW_REPO_ONLY
     def test_ac_019_the_guides(self):
         guide = (ROOT / "docs/how-it-works.md").read_text(encoding="utf-8")
-        for text in ("fallback-runs.json", "versioned_folders", "pyvenv.cfg"):
+        for text in ("fallback-runs.json", "versioned_folders", "virtual environment"):
             self.assertIn(text, guide)
         hub = (ROOT / "docs/how-to/README.md").read_text(encoding="utf-8")
         self.assertIn("lets the command of the flow that is running finish", hub)

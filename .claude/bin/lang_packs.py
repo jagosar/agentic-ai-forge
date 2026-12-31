@@ -35,8 +35,13 @@ JVM_SKIPS = (r"@(?:Disabled|Ignore)\b", rf"(?:@Test|[)\"]\.config)\s*\({IN_PAREN
              r"\bassumeTrue\(\s*false\b")
 JS_TEST = (r"(?<![\w.])(?:it|test|describe|context|suite|specify)"
            r"(?:\.(?:concurrent|sequential|serial|parallel|describe|each|extend|step))*")
-GUARD_RE = re.compile(r"\b(?:if|elseif|else|guard|unless|switch|case)\b|\?", re.I)
-GUARD_CHARS = 1000  # how far back the condition of a call is looked for
+# A comment or a text, which holds no code; what opens a condition, a loop; and a condition that is always true.
+NO_CODE_RE = re.compile(r"""/\*.*?\*/|<\#.*?\#>|//[^\n]*|\#[^\n]*|"(?:[^"\\]|\\.)*"|'(?:[^'\\\n]|\\.)*'""", re.S)
+CONDITION_RE = re.compile(r"^\s*(?:if|elseif|else|elsif|guard|unless|switch|when)\b", re.I | re.M)
+LOOP_RE = re.compile(r"^\s*(?:for|foreach|while|do|try|catch|finally|using|lock|repeat)\b", re.I | re.M)
+LOOK_BACK = 5000  # characters: a condition farther than that rules nothing a reader can follow
+EXAMPLE_RE = re.compile(r"^\s*(?:it|specify|example|scenario|before|after|let!?|describe|context)\b")
+ALWAYS_RE = re.compile(r"^\s*(?:if|elseif)\s*\(?\s*(?:\$?true|1)\s*\)?\s*$", re.I | re.M)
 PACKS = {
     "typescript": {"extensions": (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"), "skips": (
         rf"{JS_TEST}\.(?:skip|only|todo|failing|fails)(?:\.each)?\s*[(`]",
@@ -69,7 +74,7 @@ PACKS = {
     "ruby": {"extensions": (".rb", ".rake"), "skips": (
         r"(?:(?<![\w.:])|(?<=\bRSpec\.))(?:x(?:it|describe|context|specify|example)|f(?:it|describe|context|specify))\b"
         r"(?=\s*[('\"]|\s+(?:do\b|[A-Z:]))",
-        rf"^[ \t]*(?:skip|pending)(?:[ \t]*\(?[ \t]*(?:{LINE_TEXT})[ \t]*\)?|\(\))?[ \t\r]*(?=$|do\b|[{{#;])",
+        rf"^[ \t]*(?P<call>skip|pending)(?:[ \t]*\(?[ \t]*(?:{LINE_TEXT})[ \t]*\)?|\(\))?[ \t\r]*(?=$|do\b|[{{#;])",
         r"^[ \t]*(?:RSpec\.)?(?:it|describe|context|specify|example|feature|scenario)\b"
         rf"(?:{LINE_TEXT}|(?!\bdo\b)[^\n{{'\"])*?"
         r"(?:\b(?:skip|pending):\s*(?:true\b|['\"])|,\s*:(?:skip|pending)\b)"),
@@ -129,16 +134,50 @@ def dependency_pack(command):
 def skips(path, text):
     """[(start, end)] of what disables a test in the text, as the language of the file writes it; [] for a file of no
     pack. A `call` under a condition disables nothing by itself: PHPUnit, XCTest and Pester skip on a platform so."""
-    return [m.span() for pack in PACKS.values() if path.endswith(pack["extensions"])
-            for pattern in pack["skips"] for m in re.finditer(pattern, text, re.M)
-            if not (m.groupdict().get("call") and _guarded(text, m.start()))]
+    guarded = _in_ruby_condition if path.endswith((".rb", ".rake")) else _in_condition
+    marks = [m for pack in PACKS.values() if path.endswith(pack["extensions"])
+             for pattern in pack["skips"] for m in re.finditer(pattern, text, re.M)]
+    if not any(m.groupdict().get("call") for m in marks):
+        return [m.span() for m in marks]
+    code = NO_CODE_RE.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), text)
+    return [m.span() for m in marks if not (m.groupdict().get("call") and guarded(code, m.start("call")))]
 
 
-def _guarded(text, at):
-    """Whether what is at `at` follows a condition, on its line or on the one before."""
-    lines = text[max(at - GUARD_CHARS, 0):at].split("\n")
-    before = next((line for line in reversed(lines[:-1]) if line.strip()), "")
-    return bool(GUARD_RE.search(lines[-1]) or GUARD_RE.search(before) and not before.rstrip().endswith((";", "}")))
+def _in_condition(code, at):
+    """Whether a condition rules what is at `at`: that of its own statement, or of a block it is in, up to the
+    function's."""
+    closed = parentheses = 0  # the blocks and the parentheses that end before `at`, which hold nothing of it
+    end, judged, block = at, True, False  # what is before `end` may rule it; `block`: because it opens one around it
+    for i in range(at - 1, max(at - LOOK_BACK, -1) - 1, -1):
+        ch = code[i] if i >= 0 else ";"
+        if closed:
+            closed += (ch == "}") - (ch == "{")
+            continue
+        parentheses = max(0, parentheses + (ch == ")") - (ch == "("))
+        if ch not in "{};" or ch == ";" and parentheses:
+            continue
+        head = code[i + 1:end]
+        if judged and CONDITION_RE.search(head):
+            return not ALWAYS_RE.search(head)
+        if judged and block and not LOOP_RE.search(head):
+            return False  # the function, the test or the class
+        closed, judged = int(ch == "}"), ch == "{"
+        end, block = (i, True) if judged else (end, block)
+    return False
+
+
+def _in_ruby_condition(code, at):
+    """The same by indentation, up to the line of the example."""
+    lines = code[:at].split("\n")
+    indent = len(lines[-1])
+    for line in reversed(lines[:-1]):
+        if line.strip() and len(line) - len(line.lstrip()) < indent:
+            if CONDITION_RE.search(line):
+                return True
+            if not re.search(r"\bdo\b[^\n]*$|^\s*(?:begin|while|until|for)\b", line) or EXAMPLE_RE.search(line):
+                return False
+            indent = len(line) - len(line.lstrip())
+    return False
 
 
 def is_config(name):

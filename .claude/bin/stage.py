@@ -191,7 +191,7 @@ def content_problems(manifest, label, changes):
     tree = tree_file.read_text(encoding="utf-8").strip()
     problems = []
     for path, ent in changes:
-        r = subprocess.run(["git", "cat-file", "-p", f"{tree}:{path}"], cwd=ROOT, capture_output=True)
+        r = subprocess.run(["git", "cat-file", "-p", f"{tree}:./{path}"], cwd=ROOT, capture_output=True)
         existed = r.returncode == 0
         old = r.stdout.decode("utf-8", "replace") if existed else ""
         try:

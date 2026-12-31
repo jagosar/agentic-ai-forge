@@ -11,8 +11,8 @@ NOTES = {
         "fix: every language of the rules library declares how its tests are disabled (`@Disabled`, `Skip =`, "
         "`-Skip`...) and which files configure its quality tools (`.rubocop.yml`, `phpunit.xml`...). A package "
         "that changes one of these files needs `config_edit` in the plan.",
-        "fix: `build/`, `env/`, `out/` and `target/` are read when git tracks them, and a folder with a `pyvenv.cfg` "
-        "is not. A quality baseline sees them after `agentic.py quality --update`.",
+        "fix: `build/`, `env/`, `out/` and `target/` are read when git tracks them; an untracked folder with a "
+        "`pyvenv.cfg` is not. A quality baseline sees them after `agentic.py quality --update`.",
         "fix: `tail -n 20` with no file is refused, and a damaged line of usage.jsonl costs only itself.",
     ],
     "2.51.1": [

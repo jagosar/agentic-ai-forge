@@ -61,7 +61,7 @@ docs/architecture/0128-wrong-answers.md     maintainer (archive copy), with its 
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| What `stop` reaches | `.claude/bin/core.py:719-736`, `.claude/bin/core.py:738-759` | only the entries of the ledger that run; with none, `No agents are running` | read |
+| What `stop` reaches | `.claude/bin/core.py:724-741`, `.claude/bin/core.py:743-764` | only the entries of the ledger that run; with none, `No agents are running` | read |
 | Which agents the ledger holds | `.claude/bin/launch.py:237-278` | `tracked`: neither verifier nor test-auditor | read |
 | The fallback run | `.claude/bin/launch.py:681-740`, `.claude/bin/launch.py:496-514` | a gate is a subprocess per command; `launch` raises `Halted` for a `STOPPED` agent | read |
 | How a run halts | `.claude/bin/pipeline.py:239-243`, `.claude/bin/pipeline_parts.py:129-130` | `Halted` is a BaseException: `seq` and `call`, which catch Exception, let it through | read |
@@ -70,12 +70,12 @@ docs/architecture/0128-wrong-answers.md     maintainer (archive copy), with its 
 | Who reads those lines | `.claude/bin/verification.py:388-396`, `.claude/bin/verification.py:356-366` | the failing lines and the packages they name come from the 200 | read |
 | Disabled tests | `.claude/bin/core.py:135-140`, `.claude/bin/guardrail.py:233-261`, `.claude/bin/stage.py:184-209` | a change that adds a marker to a test file is refused by the hook, and by the close of the stage | read |
 | What a test file is | `.claude/bin/core.py:144-145`, `.claude/bin/unrun_scan.py:34-35` | `TEST_PATH_RE` misses `ATest.java` and `UserTests.cs`, which `TEST_NAME_RE` knows | read |
-| Protected configuration | `.claude/bin/core.py:123-128`, `.claude/bin/core.py:228-239` | an existing file of the list needs `config_edit` | read |
-| The packs | `.claude/bin/lang_packs.py:121-126`, `.claude/bin/repo_scan.py:18-32` | one entry for each file of `.claude/rules-library/` but `common.md`; the hook loads it only for an agent | read |
-| Hidden folders | `.claude/bin/core.py:84-86`, `.claude/bin/core.py:446-457`, `.claude/bin/repo_scan.py:210-221` | any component in `SKIP_DIRS` hides the file | read |
+| Protected configuration | `.claude/bin/core.py:123-128`, `.claude/bin/core.py:233-244` | an existing file of the list needs `config_edit` | read |
+| The packs | `.claude/bin/lang_packs.py:126-131`, `.claude/bin/repo_scan.py:18-32` | one entry for each file of `.claude/rules-library/` but `common.md`; the hook loads it only for an agent | read |
+| Hidden folders | `.claude/bin/core.py:84-86`, `.claude/bin/core.py:451-462`, `.claude/bin/repo_scan.py:210-221` | any component in `SKIP_DIRS` hides the file | read |
 | The quality ratchet | `.claude/bin/verification.py:247-255`, `.claude/bin/verification.py:295-318`, `.claude/bin/quality.py:249-265`, `.claude/bin/quality.py:277-284` | a file the baseline does not hold must respect the limits | read |
 | Commands that wait for input | `.claude/bin/open_stdin.py:120-135` | every word with no dash counts as a file | read |
-| Usage lines | `.claude/bin/core.py:642-644`, `.claude/bin/core.py:668-717`, `.claude/bin/core.py:537-549`, `.claude/bin/workflow_usage.py:129-137` | read under the lock; the ledger counts them to know which are this plan's | read |
+| Usage lines | `.claude/bin/core.py:647-649`, `.claude/bin/core.py:673-722`, `.claude/bin/core.py:542-554`, `.claude/bin/workflow_usage.py:129-137` | read under the lock; the ledger counts them to know which are this plan's | read |
 | A test that pins a short usage record | `.claude/bin/test_agentic.py:141-154` | it writes `{"id": "WP-01"}` and reads it back: it becomes a record with `label`, `input`, `cache_read` and `output` | read |
 | A test that pins the defect of the readers | `.claude/bin/test_cycle_zzzc.py:62-85` | `head -n 5` is in the list of what has its input: it moves to that of what waits | read |
 | Sizes | `.claude/bin/launch.py:1`, `.claude/bin/verification.py:1` | both at 800 lines of 800: `launch.py` gives its arguments to `fallback_run.py`; `verification.py` gains no line it does not lose: the merge of the baseline is in `quality.py` | read |
@@ -168,11 +168,11 @@ def is_config(name):
 
 `extensions` is what `repo_scan.STACK_SIGNALS` holds today for each pack, without its project files (`.csproj`, `.sln`), and `STACK_SIGNALS` takes it from there, and adds `.csproj` and `.sln` back for csharp; typescript's gain `.mts` and `.cts`.
 
-The review of the code made the marks stricter: a text inside the parentheses, the brackets or the line that hold a mark is no mark (`@SpringBootTest(properties = "a.enabled=false")`), an attribute may span lines and hold others (`[Test, Ignore]`), Ruby's metadata count only on the line of an example, before its block, and `skip` alone or with a text only; `.disabled(if: a)` and `->skip(2)` are no marks. A call that skips (`markTestSkipped(`, `XCTSkip(`, `Assert.Ignore(`, `Set-ItResult`) under an `if`, a `guard` or their like, on its line or on the one before, is no mark: PHPUnit, XCTest and Pester have no other form for a platform. `conftest.py` is a test file anywhere. `usage.jsonl` is read with the bytes that are no text replaced, so that they cost their line alone.
+The review of the code made the marks stricter: a text inside the parentheses, the brackets or the line that hold a mark is no mark (`@SpringBootTest(properties = "a.enabled=false")`), an attribute may span lines and hold others (`[Test, Ignore]`), Ruby's metadata count only on the line of an example, before its block, and `skip` alone or with a text only; `.disabled(if: a)` and `->skip(2)` are no marks. A call that skips (`markTestSkipped(`, `XCTSkip(`, `Assert.Ignore(`, `Set-ItResult`) that a condition rules is no mark: PHPUnit, XCTest and Pester have no other form for a platform. The condition is that of its statement or of a block around it, up to the function's, read without comments nor texts; by indentation in Ruby; `if (true)` is none. `conftest.py` is a test file anywhere; in one out of the test folders only the pack's marks count, since pytest adds its own there under an option. `usage.jsonl` is read with the bytes that are no text replaced, so that they cost their line alone.
 
 A baseline saves `scan_form: 2` with the failures of each phase: one without it kept other lines, so that phase is compared whole, not failure by failure, as an earlier change of form did (`.claude/bin/verification.py:730-756`).
 
-**Quality configuration.** The hook takes a file for existing when it was there at the opening of the agent's stage (`core.was_there`), as the close does: one the agent has just created is its own to correct. The hook's refusal (`.claude/bin/guardrail.py:233-261`) gains the way out, as its last sentence: `The plan allows it to a package with "config_edit": true.` `config_refused` also refuses a change to an existing file for which `lang_packs.is_config(name)` holds, compared without case. At least:
+**Quality configuration.** The hook takes a file for existing when it was there at the opening of the agent's stage (`core.was_there`), as the close does: one the agent has just created is its own to correct. One that git ignores is not in that tree, so the disk answers for it, as it does when git cannot. The hook's refusal (`.claude/bin/guardrail.py:233-261`) gains the way out, as its last sentence: `The plan allows it to a package with "config_edit": true.` `config_refused` also refuses a change to an existing file for which `lang_packs.is_config(name)` holds, compared without case. At least:
 
 | Pack | Files |
 |---|---|
@@ -188,7 +188,7 @@ A baseline saves `scan_form: 2` with the failures of each phase: one without it 
 | swift | `.swiftlint.yml`, `.swiftformat`, `.swift-format`, any `.xctestplan` |
 | powershell | `PSScriptAnalyzerSettings.psd1`, `PesterConfiguration.psd1` |
 
-**Versioned folders.** `SKIP_DIRS` keeps its value. Of its names, `build`, `env`, `out` and `target` hide a file only when git tracks nothing in that folder: one tracked file in `build/` makes every file of `build/` that is not ignored visible, a new one included. A folder of any name with a `pyvenv.cfg` on the disk, tracked or not, is hidden, whatever it holds: it is a virtual environment. For a name out of `SKIP_DIRS` that is new, and the notes say so. The root itself is never judged. Without git (`tracked` None), the four hide as today. `source_files` and `changed_code_files` apply the same rule through `hidden_filter`; a folder's answer is kept, so the disk is read once for each.
+**Versioned folders.** `SKIP_DIRS` keeps its value. Of its names, `build`, `env`, `out` and `target` hide a file only when git tracks nothing in that folder: one tracked file in `build/` makes every file of `build/` that is not ignored visible, a new one included. A folder of any name with a `pyvenv.cfg` on the disk is hidden when git tracks nothing in it: it is a virtual environment. One with versioned code is not, or a file would hide it from the controls. For a name out of `SKIP_DIRS` that is new, and the notes say so. The root itself is never judged. Without git (`tracked` None), the four hide as today. `source_files` and `changed_code_files` apply the same rule through `hidden_filter`; a folder's answer is kept, so the disk is read once for each.
 
 **The ratchet and those folders.** A baseline of today was measured without them, and its project did nothing wrong. While a baseline has no `versioned_folders`, `quality_files(state)` leaves those folders out, as today. `quality --update`, which only a person runs, then measures with them, passes the baseline through `quality.extended`, `wanted` being those folders, sets the key, and prints `<n> entries of versioned build folders added` before today's lines, `0` included; once the key is there, nothing; `tighten` adds nothing, as today. `quality --init` measures with them, and `initial` sets the key: `quality_files(None)` hides nothing that `source_files` gives. In the flow's own repository there is no such folder, and the maintainer adds the key to `.claude/quality-baseline.json`.
 
@@ -227,7 +227,7 @@ The repository's own. An answer that could not be read whole says so.
   - WP: WP-01
 
 - AC-016 · A versioned build folder is read
-  - Action: `source_files`, and `changed_code_files` after a change to every file, in a repository that tracks `build/tool.py`, `env/e.py`, `out/o.py`, `target/t.py`, `dist/d.js`, `vendor/v.py`, `coverage/c.js` and `node_modules/n.js`, with an untracked `build/new.py`, an ignored `build/ignored.py`, an untracked folder `lib/target/` with a file, and a tracked `sub/env/x.py` beside `sub/env/pyvenv.cfg`, which git ignores, and a tracked `mine/x.py` beside `mine/pyvenv.cfg`; the ratchet with a baseline without the key and a function over the limit in `build/tool.py`; `quality --update`, and the ratchet again after the function grows; and `quality --init` in the same repository.
+  - Action: `source_files`, and `changed_code_files` after a change to every file, in a repository that tracks `build/tool.py`, `env/e.py`, `out/o.py`, `target/t.py`, `dist/d.js`, `vendor/v.py`, `coverage/c.js` and `node_modules/n.js`, with an untracked `build/new.py`, an ignored `build/ignored.py`, an untracked folder `lib/target/` with a file, and an untracked `mine/x.py` beside `mine/pyvenv.cfg`; and with a `pyvenv.cfg` written into a versioned folder; the ratchet with a baseline without the key and a function over the limit in `build/tool.py`; `quality --update`, and the ratchet again after the function grows; and `quality --init` in the same repository.
   - Expected: the first four and `build/new.py` are given; the others are not. The ratchet passes with the old baseline; the update adds the entry and the key; the function that grows then fails. `--init` records the function of `build/tool.py` and the key.
   - Must not: make an old baseline fail for code nobody changed.
   - Check: `.claude/bin/test_cycle_zzzl.py`
@@ -258,7 +258,7 @@ The repository's own. An answer that could not be read whole says so.
 
 #### WP-01 · The controls
 - Wave: 1. Files: section 4. ACs: AC-013 to AC-018.
-- Patterns to mirror: `.claude/bin/core.py:761-767`, `.claude/bin/lang_packs.py:121-126`.
+- Patterns to mirror: `.claude/bin/core.py:766-772`, `.claude/bin/lang_packs.py:126-131`.
 - Gotchas:
   - `launch.py` and `verification.py` are at 800 lines of 800, `guardrail.py` and `stage.py` at 794, and `core.py`, at 690, takes most of what is new;
   - `fallback_run` imports `core`, so `core.stop` loads it inside the function, with `sibling`;
@@ -299,7 +299,7 @@ The repository's own. An answer that could not be read whole says so.
                ".claude/bin/unrun_scan.py", ".claude/bin/open_stdin.py", ".claude/bin/workflow_usage.py", ".claude/bin/installer.py", ".claude/bin/test_agentic.py", ".claude/bin/test_cycle_zzzc.py",
                ".claude/bin/test_cycle_zze.py"],
      "acs": ["AC-013", "AC-014", "AC-015", "AC-016", "AC-017", "AC-018"],
-     "mirror": [".claude/bin/core.py:761-767", ".claude/bin/lang_packs.py:121-126"]},
+     "mirror": [".claude/bin/core.py:766-772", ".claude/bin/lang_packs.py:126-131"]},
     {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"],
      "files": ["docs/how-it-works.md", "docs/how-to/README.md", ".claude/bin/upgrade_notes.py", ".claude/bin/upgrade_notes_old.py",
                ".claude/bin/test_cycle_zzp.py", ".claude/bin/test_releases.py", ".claude-plugin/plugin.json",

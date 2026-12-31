@@ -209,21 +209,26 @@ def disabled_tests(path, text):
     """How many marks that disable a test the text holds: those of SKIP_MARKER_RE, and those of the pack of the file's
     language. A place that both find counts once."""
     count, end = 0, -1
-    spans = [m.span() for m in SKIP_MARKER_RE.finditer(text)] + sibling("lang_packs").skips(path, text)
+    spans = sibling("lang_packs").skips(path, text)
+    if TEST_PATH_RE.search(path) or not path.endswith("conftest.py"):  # a root one adds its marks under a condition
+        spans += [m.span() for m in SKIP_MARKER_RE.finditer(text)]
     for start, stop in sorted(spans):
         count += start >= end
         end = max(end, stop)
     return count
 
 def was_there(owner, path):
-    """Whether the file was there when the stage of that agent opened, or is there now when that cannot be read: a
+    """Whether the file was there when the stage of that agent opened, or is there now when that cannot be told: a
     file the agent has just created is its own to correct (design 0128)."""
     tree = STATE / f"tree-{stage_of(owner)}.txt"
-    if not tree.exists():
-        return (ROOT / path).exists()
-    r = subprocess.run(["git", "cat-file", "-e", f"{tree.read_text(encoding='utf-8').strip()}:{path}"], cwd=ROOT,
-                       capture_output=True)
-    return r.returncode == 0
+
+    def git(*args):
+        return subprocess.run(["git", *args, "--", path], cwd=ROOT, capture_output=True)
+    if tree.exists():
+        listed = git("ls-tree", "--name-only", tree.read_text(encoding="utf-8").strip())
+        if listed.returncode == 0 and (listed.stdout.strip() or git("check-ignore", "-q").returncode == 1):
+            return bool(listed.stdout.strip())
+    return (ROOT / path).exists()  # no tree, or one that does not hold the files git ignores
 
 def config_refused(path, existed):
     """Whether a write there needs the package's config_edit. A file the security command names is its configuration."""
@@ -463,16 +468,16 @@ def _folders(path):
 
 def hidden_filter(root, tracked):
     """The test that tells whether a file of `root` is in a folder the controls do not read (design 0128): one of
-    SKIP_DIRS, but those of VERSIONED_DIRS where git tracks something, or a virtual environment. `tracked`: git's
-    tracked paths, or None without git. The root itself is never judged."""
-    versioned = {folder for path in tracked or () for folder in _folders(path)
-                 if folder.rsplit("/", 1)[-1] in VERSIONED_DIRS}
+    SKIP_DIRS, but those of VERSIONED_DIRS where git tracks something, or a virtual environment where it tracks
+    nothing. `tracked`: git's tracked paths, or None without git. The root itself is never judged."""
+    versioned = {folder for path in tracked or () for folder in _folders(path)}
     known = {}
 
     def skipped(folder):
         if folder not in known:
             name = folder.rsplit("/", 1)[-1]
-            known[folder] = name in SKIP_DIRS and folder not in versioned or (root / folder / "pyvenv.cfg").is_file()
+            known[folder] = name in SKIP_DIRS - VERSIONED_DIRS or folder not in versioned and (
+                name in SKIP_DIRS or (root / folder / "pyvenv.cfg").is_file())
         return known[folder]
     return lambda path: any(skipped(folder) for folder in _folders(path))
 
