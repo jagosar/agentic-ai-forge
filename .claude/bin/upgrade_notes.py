@@ -4,6 +4,17 @@ from upgrade_notes_old import OLD
 
 NOTES = {
     **OLD,
+    "2.51.2": [
+        "fix: `stop` ends a run of the fallback engine whatever it is on: its agents are ended, the command of the "
+        "flow that is running finishes, and nothing starts after it.",
+        "fix: a failing command keeps the last lines of stdout and of stderr: a long stderr hid the failures.",
+        "fix: every language of the rules library declares how its tests are disabled (`@Disabled`, `Skip =`, "
+        "`-Skip`...) and which files configure its quality tools (`.rubocop.yml`, `phpunit.xml`...). A package "
+        "that changes one of these files needs `config_edit` in the plan.",
+        "fix: `build/`, `env/`, `out/` and `target/` are read when git tracks them, and a folder with a `pyvenv.cfg` "
+        "is not. A quality baseline sees them after `agentic.py quality --update`.",
+        "fix: `tail -n 20` with no file is refused, and a damaged line of usage.jsonl costs only itself.",
+    ],
     "2.51.1": [
         "fix: the hook's launcher fails closed: a guard that is broken, missing or ends without a decision blocks an "
         "agent's call. The main thread is never blocked by it.",
@@ -637,20 +648,6 @@ NOTES = {
         "The flow's own tests keep it lean: the standard library only, no debt marker without an issue, and "
         ".claude/flow-budget.json, a budget of code lines and prompt bytes in the flow's repository that a release "
         "must raise, with a why, to grow, or lower when it shrinks. Projects are not affected.",
-    ],
-    "2.17.0": [
-        "Briefs keep annexes: any `## ` heading without a number (## Annex A, ## Anexo) is an annex that reaches "
-        "every agent's brief; before, an annex after section 8, 10 or 11 never reached an agent.",
-        "validate accepts section 4b references to dotfiles (.gitignore:1-8) and to existing files without an "
-        "extension (Makefile:1), and an escaped \\| no longer splits a table cell.",
-        "install deletes the kept copy in .claude/state/upgrade/ of any file it no longer keeps; doctor reports old "
-        "obsolete copies as upgrade-stale, which doctor --fix deletes, and upgrade-pending counts only live ones.",
-        "The fallback checks it can reach the API before the first agent when auth status reports the first-party "
-        "API: a DNS, connect or timeout failure, or a proxy asking for credentials, stops with the proxy variable "
-        "names that are set (never their values).",
-        "/implement runs agentic.py sessions-check: when another Claude Code session used the folder in the last 10 "
-        "minutes it stops, asks whether that session is closed, and goes on with --ignore or recommends a git "
-        "worktree. The hook now records main-thread session ids in its heartbeat.",
     ],
     "2.2.0": [
         "The reviewer reads beyond the diff: a deterministic `callers` step lists, for every public symbol defined "

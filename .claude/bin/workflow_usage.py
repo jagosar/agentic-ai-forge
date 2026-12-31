@@ -11,8 +11,7 @@ import os
 import re
 from pathlib import Path
 
-import compat
-from core import USAGE, usage_summary
+from core import append_usage, usage_summary
 
 RUN_ID_RE = re.compile(r"wf_[A-Za-z0-9-]+")  # matched whole: nothing that could leave the folder
 AGENT_ID_RE = re.compile(r"[A-Za-z0-9_-]+")  # matched whole: the record is not the flow's own file
@@ -133,15 +132,9 @@ def record_usage(found, run_id):
     Never raises: save-result saves the result whatever happens here."""
     lines = [dict(r, run=run_id) for r in found.get("by_agent") or [] if isinstance(r, dict)]
     try:
-        USAGE.parent.mkdir(parents=True, exist_ok=True)
-        with open(USAGE, "a+", encoding="utf-8") as f, compat.locked(f):
-            f.seek(0)
-            if _has_run(f.read(), run_id):
-                return 0
-            f.write("".join(json.dumps(line) + "\n" for line in lines))
+        return append_usage(lines, unless=lambda text: _has_run(text, run_id))
     except (OSError, ValueError):
         return 0
-    return len(lines)
 
 
 def usage_by_run(records):

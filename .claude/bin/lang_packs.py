@@ -1,5 +1,8 @@
-"""What the flow knows of each language, one entry for each pack of .claude/rules-library/ (design 0127). For now, the
-commands that change the project's dependencies: every pack's are refused to an agent, whatever the plan's stack.
+"""What the flow knows of each language, one entry for each pack of .claude/rules-library/ (designs 0127 and 0128):
+`extensions`, its code files; `dependencies`, the commands that change the project's dependencies; `skips`, what
+disables a test; `configs`, the names of the files that configure its quality tools. Every pack's commands and
+configurations are refused to an agent, whatever the plan's stack; its skips are looked for only in its own files, since
+`skip` is a word of many languages. A pack without the four cannot be released (test_cycle_zzzl).
 
 It imports nothing of the flow: the hook loads it.
 """
@@ -23,38 +26,80 @@ def _verbs(programs, *verbs):
 
 JVM = (rf"{START}mvnw?(?:\.cmd)?\b[^;&|\n]*\bdependency:(?:get|resolve)\b",
        rf"{START}gradlew?(?:\.bat)?\b[^;&|\n]*\s--(?:refresh-dependencies|write-locks)\b")
+JVM_SKIPS = (r"@(?:Disabled|Ignore)\b", r"(?:@\w+|\bconfig)\([^)\n]*\benabled\s*=\s*false\b",
+             r"\bassumeTrue\(\s*false\b")
+SWIFT_ARGUMENTS = r"(?:[^()]|\([^()]*\))*?"  # what may come before, inside the parentheses of an attribute
 PACKS = {
-    "typescript": {"dependencies": (
+    "typescript": {"extensions": (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"), "skips": (
+        r"(?<![\w.])(?:it|test|describe|context|suite|specify)(?:\.\w+)*?"
+        r"\.(?:skip|only|todo|fixme|failing|fails|fail)\b(?:\.\w+)*\s*[(`]",
+        r"(?<![\w.])(?:xcontext|xspecify|xsuite)\s*\("), "configs": (
+        r"jest\.config\.json", r"\.mocharc\.(?:[cm]?js|jsonc?|ya?ml)", r"\.nycrc(?:\.json)?", r"\.c8rc\.json",
+        r"karma\.conf\.[cm]?[jt]s", r"cypress\.config\.[cm]?[jt]s", r"\.oxlintrc\.json", r"tslint\.json"),
+        "dependencies": (
         _verbs("npm|pnpm|yarn|bun", "install", "i", "add", "remove", "uninstall", "rm", "ci", "update", "upgrade", "up",
                "link", "dedupe"),
         _verbs("npm", "install-(?:ci-)?test", "clean-install(?:-test)?", "it", "cit", "ic", "in", "un", "r", "unlink",
                r"audit\s+fix"),
         rf"{FIRST}yarn{NOTHING_ELSE}")},
-    "python": {"dependencies": (
+    "python": {"extensions": (".py", ".pyi"), "skips": (r"^\s*collect_ignore(?:_glob)?\s*\+?=",),
+        "configs": (r"pyrightconfig\.json",),
+        "dependencies": (
         _verbs(r"pip[\d.]*|uv\s+pip", "install", "uninstall"),
         _verbs("uv", "add", "remove", "sync", "lock"),
         _verbs("poetry", "add", "install", "update", "remove", "lock"),
         _verbs("pipx|conda", "install"),
         _verbs("pdm", "add"))},
-    "go": {"dependencies": (
+    "go": {"extensions": (".go",), "skips": (r"\b[tbf]\.Skip(?:Now|f)?\(",),
+        "configs": (r"\.golangci\.(?:toml|json)", r"staticcheck\.conf", r"revive\.toml"),
+        "dependencies": (
         _verbs("go", "get", "install"),
         _verbs("go", r"mod\s+(?:tidy|download|vendor|edit)"))},
-    "rust": {"dependencies": (_verbs("cargo", "add", "remove", "install", "update"),)},
-    "ruby": {"dependencies": (
+    "rust": {"extensions": (".rs",), "skips": (r"#\[\s*ignore\b",),
+        "configs": (r"\.clippy\.toml", r"deny\.toml", r"nextest\.toml"),
+        "dependencies": (_verbs("cargo", "add", "remove", "install", "update"),)},
+    "ruby": {"extensions": (".rb", ".rake"), "skips": (
+        r"(?<![\w.:])(?:x(?:it|describe|context|specify|example)|f(?:it|describe|context|specify))\b"
+        r"(?=\s*[('\"]|\s+do\b)",
+        r"^[ \t]*(?:skip|pending)\b(?!\s*[=.,:\]])(?![^\n]*\b(?:if|unless)\b)",
+        r"\b(?:skip|pending):\s*(?:true\b|['\"])", r",\s*:(?:skip|pending)\b"),
+        "configs": (
+        r"\.rubocop(?:_todo)?\.yml", r"\.rspec", r"\.simplecov", r"\.reek\.yml", r"\.standard\.yml"),
+        "dependencies": (
         _verbs("bundle", "install", "add", "update", "remove"),
         rf"{FIRST}bundle{NOTHING_ELSE}",
         _verbs("gem", "install"))},
-    "php": {"dependencies": (_verbs(r"composer(?:\.phar)?", "require", "install", "update", "remove"),)},
-    "csharp": {"dependencies": (
+    "php": {"extensions": (".php",), "skips": (r"\bmarkTest(?:Skipped|Incomplete)\(", r"\}\s*\)\s*->(?:skip|todo)\("),
+        "configs": (
+        r"(?:phpunit|psalm|\.?phpcs)(?:\.dist)?\.xml(?:\.dist)?", r"phpstan(?:\.dist)?\.neon(?:\.dist)?",
+        r"phpstan-baseline\.neon", r"\.php-cs-fixer(?:\.dist)?\.php", r"ecs\.php"),
+        "dependencies": (_verbs(r"composer(?:\.phar)?", "require", "install", "update", "remove"),)},
+    "csharp": {"extensions": (".cs",), "skips": (
+        r"\[[^\]\n]*\bSkip\s*=", r"\[\s*(?:Ignore|Explicit)\b", r"\bAssert\.(?:Ignore|Inconclusive|Skip)\("),
+        "configs": (
+        r"stylecop\.json", r"\.globalconfig", r"xunit\.runner\.json", r".+\.ruleset", r".+\.runsettings"),
+        "dependencies": (
         _verbs("dotnet", r"(?:add|remove)(?:\s+(?!package\b)[^\s;&|]+)?\s+package", r"package\s+(?:add|remove|update)",
                "restore", r"tool\s+install"),
         _verbs("nuget", "install"))},
-    "java": {"dependencies": JVM},
-    "kotlin": {"dependencies": JVM},
-    "swift": {"dependencies": (
+    "java": {"extensions": (".java",), "skips": JVM_SKIPS,
+        "configs": (
+        r"(?:checkstyle|pmd|spotbugs)(?:-[\w.-]+)?\.xml", r"testng\.xml", r"junit-platform\.properties"),
+        "dependencies": JVM},
+    "kotlin": {"extensions": (".kt",), "skips": JVM_SKIPS,
+        "configs": (r"detekt(?:-[\w.-]+)?\.ya?ml", r"junit-platform\.properties"),
+        "dependencies": JVM},
+    "swift": {"extensions": (".swift",), "skips": (
+        r"\bXCTSkip\(", rf"@(?:Test|Suite)\({SWIFT_ARGUMENTS}\.disabled\("),
+        "configs": (r"\.swiftlint\.yml", r"\.swiftformat", r"\.swift-format", r".+\.xctestplan"),
+        "dependencies": (
         _verbs("swift", r"package\s+(?:update|resolve|add-dependency)"),
         _verbs("pod", "install", "update"))},
-    "powershell": {"dependencies": (
+    "powershell": {"extensions": (".ps1", ".psm1", ".psd1"), "skips": (
+        r"(?i:^[ \t]*(?:It|Describe|Context)\b[^\n]*\s-Skip(?=\s|$|:\s*\$true\b)(?!\s+\d))",
+        r"(?i:\bSet-ItResult\b[^\n]*\s-(?:Skipped|Inconclusive|Pending)\b)"),
+        "configs": (r"PSScriptAnalyzerSettings\.psd1", r"PesterConfiguration\.psd1"),
+        "dependencies": (
         rf"(?i:{START}(?:Install-Module|Update-Module|Install-Package|Install-PSResource)){END}",)},
 }
 
@@ -65,3 +110,15 @@ def dependency_pack(command):
         if any(re.search(pattern, command) for pattern in declared["dependencies"]):
             return pack
     return None
+
+
+def skips(path, text):
+    """[(start, end)] of what disables a test in the text, as the language of the file writes it; [] for a file of no
+    pack."""
+    return [m.span() for pack in PACKS.values() if path.endswith(pack["extensions"])
+            for pattern in pack["skips"] for m in re.finditer(pattern, text, re.M)]
+
+
+def is_config(name):
+    """Whether a file of that name configures a quality tool of some pack."""
+    return any(re.fullmatch(pattern, name, re.I) for pack in PACKS.values() for pattern in pack["configs"])

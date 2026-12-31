@@ -7,7 +7,7 @@ reports cannot tell (none, unreadable, or one case per command), nothing is said
 import re
 import subprocess
 
-from core import ROOT, TEST_PATH_RE, at_entity, ignored, source_files
+from core import ROOT, at_entity, ignored, is_test_path, source_files
 from reports import all_names, has_cases, report_path
 
 EACH = r"(?:\.each\s*(?:\((?:[^()]|\([^()]*\))*\)|`[^`]*`))?"  # it.each([...])('name')
@@ -31,8 +31,6 @@ NAME_RES = (  # (extensions, the pattern whose last group is the test's name)
     ((".php",), re.compile(r"function\s+(test\w+)\s*\(", re.I)),
     ((".swift",), re.compile(r"func\s+(test\w+)\s*\(")),
 )
-# Test files that name themselves otherwise than TEST_PATH_RE expects: ATest.java, UserTests.cs, a.Tests.ps1.
-TEST_NAME_RE = re.compile(r"(?:Tests?|IT)\.(?:java|kt|cs|php|swift)$|\.Tests\.ps1$")
 
 
 def test_names(text, path):
@@ -48,10 +46,6 @@ def test_names(text, path):
             name = name.replace(m.group(1) * 2, m.group(1))
         names += [] if FILLED_RE.search(name) else [name]
     return names
-
-
-def _is_test(path):
-    return bool(TEST_PATH_RE.search(path) or TEST_NAME_RE.search(path))
 
 
 def _names_in(path):
@@ -107,7 +101,7 @@ def unrun_tests(manifest, phases=()):
     def runs(names):
         return any(name in ran and re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", ran) for name in names)
 
-    files = [f for f in source_files() if _is_test(f) and not ignored(f, manifest.get("ignore", []))]
+    files = [f for f in source_files() if is_test_path(f) and not ignored(f, manifest.get("ignore", []))]
     new = {f: names for f in files if f not in head for names in [_names_in(f)] if names}
     unrun = sorted(f for f, names in new.items() if not runs(names))
     if not unrun or not (len(unrun) < len(new) or any(runs(_names_in(f)) for f in files if f in head)):

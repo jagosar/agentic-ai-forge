@@ -56,7 +56,7 @@ class HookTests(unittest.TestCase):
     def test_ac_013_what_waits(self):
         for command in (FILLER, "cat", "cat -", "cat a.txt -", "timeout 9 cat", "A=1 cat", "true && cat > src/a.py",
                         "cat /dev/stdin", "false || cat", "ls | wc -l; cat", "/bin/cat -n", "tr a b", "sort -u",
-                        "cat > a 2>&1", "cat > a <<!\nx\n!\ncat", "echo '|'; cat", "wc -l\ntrue"):
+                        "cat > a 2>&1", "cat > a <<!\nx\n!\ncat", "head -n 5", "echo '|'; cat", "wc -l\ntrue"):
             with self.subTest(command=command):
                 self.assertIsNotNone(open_stdin.waiting_program(command))
 
@@ -68,7 +68,7 @@ class InputTests(unittest.TestCase):
                 "ls |\n\n  # sorted\n  sort", "cat < a", "cat <<< x", HEREDOC, "cat <<A - <<B\ncat\nA\ncat\nB\n",
                 "while read x; do cat; done < a", "ls | while read x; do cat; done", "ls | (read a; cat; true)",
                 "{ cat; true; } < a", "if true; then cat; fi < a", "f() {\ncat\n}\nls | f",
-                "case a in a) cat;; esac < b", "exec < a; cat", "echo 'x; cat'", 'echo "a\ncat\nb"', "head -n 5",
+                "case a in a) cat;; esac < b", "exec < a; cat", "echo 'x; cat'", 'echo "a\ncat\nb"',
                 "cat --help", "sort --files0-from=a", "sort -t - -k 2 a.txt", "if cat; then true; fi < a",
                 "xargs -a list cat", "ls | xargs cat",
                 "git commit -m \"$(cat <<'EOF'\nfix: x\n\ncat\nEOF\n)\"", "x=$(ls | cat; true)", "x=`ls; cat`",

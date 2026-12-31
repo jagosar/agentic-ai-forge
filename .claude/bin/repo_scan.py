@@ -12,23 +12,18 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from core import (  # noqa: E402
     ARCHIVE_DIR, DEFAULT_CODEMAP, ManifestError, ROOT, RULES_DIR, RULES_LIBRARY, SKIP_DIRS, at_entity, codemap_path,
-    STATE, die, docs_entity, ledger_stage, load_manifest, owns, qa_entity, source_files, symbol_re
+    STATE, die, docs_entity, hidden_filter, ledger_stage, load_manifest, owns, qa_entity, source_files, symbol_re
 )
+from lang_packs import PACKS  # noqa: E402
 
 # Signals for each rules pack: project files (in any folder) and code extensions.
-STACK_SIGNALS = {
-    "python": (("pyproject.toml", "setup.py", "setup.cfg", "Pipfile", "requirements.txt"), (".py", ".pyi")),
-    "typescript": (("package.json", "tsconfig.json", "deno.json"), (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")),
-    "go": (("go.mod",), (".go",)),
-    "rust": (("Cargo.toml",), (".rs",)),
-    "java": (("pom.xml", "build.gradle"), (".java",)),
-    "kotlin": ((), (".kt",)),
-    "csharp": ((), (".cs", ".csproj", ".sln")),
-    "ruby": (("Gemfile",), (".rb", ".rake")),
-    "php": (("composer.json",), (".php",)),
-    "swift": (("Package.swift",), (".swift",)),
-    "powershell": ((), (".ps1", ".psm1", ".psd1")),
+PROJECT_FILES = {
+    "python": ("pyproject.toml", "setup.py", "setup.cfg", "Pipfile", "requirements.txt"),
+    "typescript": ("package.json", "tsconfig.json", "deno.json"), "go": ("go.mod",), "rust": ("Cargo.toml",),
+    "java": ("pom.xml", "build.gradle"), "ruby": ("Gemfile",), "php": ("composer.json",), "swift": ("Package.swift",),
 }
+STACK_SIGNALS = {name: (PROJECT_FILES.get(name, ()), pack["extensions"]) for name, pack in PACKS.items()}
+STACK_SIGNALS["csharp"] = ((), (".cs", ".csproj", ".sln"))
 
 
 # ---------- language rules ----------
@@ -216,10 +211,10 @@ def changed_code_files():
     """Code files modified since HEAD or untracked, filtered like source_files(): sorted, relative, existing."""
     modified = _git_paths(["diff", "--name-only", "--relative", "HEAD"]) or []
     untracked = _git_paths(["ls-files", "--others", "--exclude-standard"]) or []
-    found = set()
+    found, hidden = set(), hidden_filter(ROOT, _git_paths(["ls-files"]))
     for rel in modified + untracked:
         rel = rel.replace("\\", "/")
-        if set(rel.split("/")[:-1]) & SKIP_DIRS or symbol_re(rel) is None:
+        if hidden(rel) or symbol_re(rel) is None:
             continue
         if (ROOT / rel).is_file():
             found.add(rel)

@@ -16,8 +16,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from core import (  # noqa: E402
     ARCHIVE_DIR, BASELINE, CLAIMS, GATE, GATE_MAX_DENIALS, GATE_MAX_LINES, GATE_STATUSES, GATE_TIMEOUT_S, ARCH,
-    HOOK_SEEN, LEDGER_STATES, ManifestError, OWN_TESTS, ROOT, config_refused, RUN_FILES, SECRET_RES,
-    SKIP_MARKER_RE, STATE, TEST_PATH_RE, WP_ID_RE, ZONE_GATE_STATUSES, at_entity, at_opened, codemap_path, die,
+    HOOK_SEEN, LEDGER_STATES, ManifestError, OWN_TESTS, ROOT, config_refused, disabled_tests, is_test_path,
+    RUN_FILES, SECRET_RES,
+    STATE, WP_ID_RE, ZONE_GATE_STATUSES, at_entity, at_opened, codemap_path, die,
     docs_entity, entities, flow_path_refused, ignored, ledger_read, ledger_stage, ledger_update, load_manifest,
     locked_json, owns, qa_entity, review_entity, shortcut_problems, sibling, stage_of, wps
 )
@@ -200,7 +201,7 @@ def content_problems(manifest, label, changes):
         for rx, what in SECRET_RES:
             if len(rx.findall(new)) > len(rx.findall(old)):
                 problems.append(f"{path}: looks like {what}")
-        if TEST_PATH_RE.search(path) and len(SKIP_MARKER_RE.findall(new)) > len(SKIP_MARKER_RE.findall(old)):
+        if is_test_path(path) and disabled_tests(path, new) > disabled_tests(path, old):
             problems.append(f"{path}: a test was disabled (skip, xfail, only…)")
         if config_refused(path, existed) and not ent.get("config_edit"):
             problems.append(f"{path}: existing quality configuration changed without config_edit")

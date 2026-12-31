@@ -10,6 +10,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from inline_code import LINE_CONTINUATION, _program, _segment_words, _unwrapped  # noqa: E402
 
 READERS = {"cat", "tac", "nl", "rev", "head", "tail", "wc", "sort", "uniq"}  # they read stdin when no file is named
+VALUED = {  # their options whose value is the next word
+    "head": {"-n", "-c", "--lines", "--bytes"},
+    "tail": {"-n", "-c", "-s", "--lines", "--bytes", "--sleep-interval", "--pid"},
+    "sort": {"-k", "-t", "-S", "-T", "-o", "--key", "--field-separator", "--buffer-size", "--temporary-directory",
+             "--output", "--parallel", "--batch-size", "--compress-program"},
+    "uniq": {"-f", "-s", "-w", "--skip-fields", "--skip-chars", "--check-chars"},
+    "nl": {"-b", "-d", "-f", "-h", "-i", "-l", "-n", "-s", "-v", "-w"},
+    "tac": {"-s", "--separator"}}
 DASH_IS_STDIN = {"cat", "tac", "nl"}  # beside other files too; to `sort -t -` it may be a value
 ALWAYS = {"tee", "tr"}  # they read it whatever they are given
 GROUPS = {"if", "while", "until", "for", "select", "case", "function"}  # and any word that ends with {
@@ -95,6 +103,20 @@ def _past_bodies(command, at, ends):
     return at
 
 
+def _without_values(name, args):
+    """The arguments but those that are the value of the option before them (design 0128)."""
+    kept, taken = [], False
+    for i, word in enumerate(args):
+        if taken:
+            taken = False
+        elif word == "--":
+            return kept + args[i:]
+        else:
+            kept.append(word)
+            taken = word in VALUED.get(name, ())
+    return kept
+
+
 def _waits(words):
     """The program of a piece with no input of its own when it reads stdin, or None."""
     if any(_program(w) == "xargs" for w in words) or any(w.startswith(HAS_ITS_INPUT) for w in words):
@@ -104,6 +126,7 @@ def _waits(words):
     if not tokens or folder + slash not in SYSTEM_PATHS:
         return None
     name, args = _program(tokens[0]), tokens[1:]
+    args = _without_values(name, args)
     ends = args.index("--") if "--" in args else len(args)  # after it, every word is a file
     files = [w for w in args[:ends] if w == "-" or not w.startswith("-")] + args[ends + 1:]
     if name in ALWAYS or name in READERS and set(files) <= STDIN_NAMES or \

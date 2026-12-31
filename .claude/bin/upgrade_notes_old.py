@@ -1,4 +1,4 @@
-"""The release notes of the versions up to 2.16.1 (design 0105: moved out of upgrade_notes.py, which had reached
+"""The release notes of the versions up to 2.17.0 (design 0105: moved out of upgrade_notes.py, which had reached
 its limit of lines). upgrade_notes joins them to NOTES."""
 
 OLD = {
@@ -212,5 +212,19 @@ OLD = {
         "doctor --fix, its Git Bash path, so it is never committed by accident.",
         "In a project installed from a clone (no .claude-plugin/plugin.json), the flow reads its version from the "
         "install record: doctor no longer reports \"the installed flow is dev\".",
+    ],
+    "2.17.0": [
+        "Briefs keep annexes: any `## ` heading without a number (## Annex A, ## Anexo) is an annex that reaches "
+        "every agent's brief; before, an annex after section 8, 10 or 11 never reached an agent.",
+        "validate accepts section 4b references to dotfiles (.gitignore:1-8) and to existing files without an "
+        "extension (Makefile:1), and an escaped \\| no longer splits a table cell.",
+        "install deletes the kept copy in .claude/state/upgrade/ of any file it no longer keeps; doctor reports old "
+        "obsolete copies as upgrade-stale, which doctor --fix deletes, and upgrade-pending counts only live ones.",
+        "The fallback checks it can reach the API before the first agent when auth status reports the first-party "
+        "API: a DNS, connect or timeout failure, or a proxy asking for credentials, stops with the proxy variable "
+        "names that are set (never their values).",
+        "/implement runs agentic.py sessions-check: when another Claude Code session used the folder in the last 10 "
+        "minutes it stops, asks whether that session is closed, and goes on with --ignore or recommends a git "
+        "worktree. The hook now records main-thread session ids in its heartbeat.",
     ],
 }

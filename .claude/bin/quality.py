@@ -15,8 +15,11 @@ import fnmatch
 import re
 from pathlib import Path
 
+from core import VERSIONED_DIRS
+
 DEFAULT_LIMITS = {"function_lines": 60, "test_function_lines": 100, "nesting": 4,
                   "file_lines": 800, "file_growth": 30, "line_chars": 120}
+VERSIONED_KEY = "versioned_folders"  # the baseline was measured with the versioned folders of core.VERSIONED_DIRS
 PY_EXTS = (".py", ".pyi")
 JS_EXTS = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx")
 TEST_DIRS = {"tests", "test", "__tests__"}
@@ -277,8 +280,39 @@ def initial(current, limits, flow_repo):
     functions = {key: {"lines": v["lines"], "nesting": v["nesting"]}
                  for key, v in sorted(current["functions"].items()) if _over_function(limits, v, v.get("test"))}
     files = {rel: dict(v) for rel, v in sorted(current["files"].items()) if _over_file(limits, v)}
-    return {"version": 1, "flow_repo": bool(flow_repo), "limits": limits, "exclude": [], "files": files,
-            "functions": functions}
+    return {"version": 1, "flow_repo": bool(flow_repo), VERSIONED_KEY: True, "limits": limits, "exclude": [],
+            "files": files, "functions": functions}
+
+
+def in_versioned(rel):
+    """Whether a file is in one of the folders that a baseline without VERSIONED_KEY was measured without."""
+    return bool(VERSIONED_DIRS & set(rel.split("/")[:-1]))
+
+
+def unseen(baseline, rel):
+    """Whether the baseline was measured without that file's folder, which its check then leaves out."""
+    return baseline is not None and not baseline.get(VERSIONED_KEY) and in_versioned(rel)
+
+
+def extended(baseline, current, wanted):
+    """The baseline with the entries of `current` over a limit, as `initial` records them, for the files `wanted`
+    accepts and the baseline does not hold. Nothing it holds changes."""
+    fresh = initial(current, limits_of(baseline), baseline.get("flow_repo"))
+    out = dict(baseline, **{VERSIONED_KEY: True})
+    for kind in ("files", "functions"):
+        held = baseline.get(kind) or {}
+        out[kind] = {**{k: v for k, v in fresh[kind].items() if wanted(k.split("::")[0]) and k not in held}, **held}
+    return out
+
+
+def with_versioned(baseline, measure):
+    """(the baseline seeing the versioned folders, what to print of it), or (the baseline, None) when it does already.
+    `measure`: what measures the files a baseline sees."""
+    if baseline.get(VERSIONED_KEY):
+        return baseline, None
+    out = extended(baseline, measure({**baseline, VERSIONED_KEY: True}), in_versioned)
+    added = sum(len(out[kind]) - len(baseline.get(kind) or {}) for kind in ("files", "functions"))
+    return out, f"{added} entries of versioned build folders added"
 
 
 def tighten(baseline, current):
