@@ -60,8 +60,8 @@ def agent(proc, label):
 
 def closed_waves(steps):
     """The waves whose close is among those steps and went well: a run that halts right after one keeps it, or a
-    --resume would run it again."""
-    closes = (re.match(r"close-stage (\d+)\b", s["cmd"]) for s in steps if s["exit_code"] == 0)
+    --resume would run it again. The close of a fix is of a wave that was kept already."""
+    closes = (re.match(r"close-stage (\d+)\b(?!.*--fix\b)", s["cmd"]) for s in steps if s["exit_code"] == 0)
     return [int(m[1]) for m in closes if m]
 
 

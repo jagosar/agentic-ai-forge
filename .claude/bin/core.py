@@ -147,7 +147,7 @@ AC_MENTION_RE = re.compile(r"(?<![A-Za-z0-9])AC[-_ ]?(\d+)", re.I)
 TEST_PATH_RE = re.compile(r"(^|/)(tests?|spec|__tests__|acceptance|qa)/|(^|/)test_[^/]*$|"
                           r"_test\.\w+$|\.(test|spec)\.\w+$")
 # Test files that name themselves otherwise than TEST_PATH_RE expects: ATest.java, UserTests.cs, a.Tests.ps1.
-TEST_NAME_RE = re.compile(r"(?:Tests?|IT)\.(?:java|kt|cs|php|swift)$|\.Tests\.ps1$|_spec\.rb$")
+TEST_NAME_RE = re.compile(r"(?:Tests?|IT)\.(?:java|kt|cs|php|swift)$|\.Tests\.ps1$|_spec\.rb$|(?:^|/)conftest\.py$")
 SECRET_RES = [
     (re.compile(r"AKIA[0-9A-Z]{16}"), "an AWS access key"),
     (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,}"), "a GitHub token"),
@@ -214,6 +214,16 @@ def disabled_tests(path, text):
         count += start >= end
         end = max(end, stop)
     return count
+
+def was_there(owner, path):
+    """Whether the file was there when the stage of that agent opened, or is there now when that cannot be read: a
+    file the agent has just created is its own to correct (design 0128)."""
+    tree = STATE / f"tree-{stage_of(owner)}.txt"
+    if not tree.exists():
+        return (ROOT / path).exists()
+    r = subprocess.run(["git", "cat-file", "-e", f"{tree.read_text(encoding='utf-8').strip()}:{path}"], cwd=ROOT,
+                       capture_output=True)
+    return r.returncode == 0
 
 def config_refused(path, existed):
     """Whether a write there needs the package's config_edit. A file the security command names is its configuration."""

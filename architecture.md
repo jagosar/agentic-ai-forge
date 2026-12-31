@@ -41,6 +41,7 @@ Python 3.9 or later, standard library only. Tests: `python3 -m unittest discover
 .claude/bin/workflow_usage.py        WP-01  appends through core
 .claude/bin/installer.py             WP-01  INSTALL_BIN
 .claude/bin/test_cycle_zzzc.py       WP-01  `head -n 5` goes from what has its input to what waits
+.claude/bin/test_cycle_zze.py        WP-01  its baseline of now gets scan_form
 .claude/bin/test_agentic.py          WP-01  its usage record gets the keys that every record has
 docs/how-it-works.md                 WP-02
 docs/how-to/README.md                WP-02  what a stop of the fallback does (line 150), and which configuration is protected (line 223)
@@ -60,7 +61,7 @@ docs/architecture/0128-wrong-answers.md     maintainer (archive copy), with its 
 
 | What an implementer needs to know | Where it is (`file:lines`) | Pattern or rule | Source |
 |---|---|---|---|
-| What `stop` reaches | `.claude/bin/core.py:709-726`, `.claude/bin/core.py:728-749` | only the entries of the ledger that run; with none, `No agents are running` | read |
+| What `stop` reaches | `.claude/bin/core.py:719-736`, `.claude/bin/core.py:738-759` | only the entries of the ledger that run; with none, `No agents are running` | read |
 | Which agents the ledger holds | `.claude/bin/launch.py:237-278` | `tracked`: neither verifier nor test-auditor | read |
 | The fallback run | `.claude/bin/launch.py:681-740`, `.claude/bin/launch.py:496-514` | a gate is a subprocess per command; `launch` raises `Halted` for a `STOPPED` agent | read |
 | How a run halts | `.claude/bin/pipeline.py:239-243`, `.claude/bin/pipeline_parts.py:129-130` | `Halted` is a BaseException: `seq` and `call`, which catch Exception, let it through | read |
@@ -69,12 +70,12 @@ docs/architecture/0128-wrong-answers.md     maintainer (archive copy), with its 
 | Who reads those lines | `.claude/bin/verification.py:388-396`, `.claude/bin/verification.py:356-366` | the failing lines and the packages they name come from the 200 | read |
 | Disabled tests | `.claude/bin/core.py:135-140`, `.claude/bin/guardrail.py:233-261`, `.claude/bin/stage.py:184-209` | a change that adds a marker to a test file is refused by the hook, and by the close of the stage | read |
 | What a test file is | `.claude/bin/core.py:144-145`, `.claude/bin/unrun_scan.py:34-35` | `TEST_PATH_RE` misses `ATest.java` and `UserTests.cs`, which `TEST_NAME_RE` knows | read |
-| Protected configuration | `.claude/bin/core.py:123-128`, `.claude/bin/core.py:218-229` | an existing file of the list needs `config_edit` | read |
-| The packs | `.claude/bin/lang_packs.py:116-121`, `.claude/bin/repo_scan.py:18-32` | one entry for each file of `.claude/rules-library/` but `common.md`; the hook loads it only for an agent | read |
-| Hidden folders | `.claude/bin/core.py:84-86`, `.claude/bin/core.py:436-447`, `.claude/bin/repo_scan.py:210-221` | any component in `SKIP_DIRS` hides the file | read |
+| Protected configuration | `.claude/bin/core.py:123-128`, `.claude/bin/core.py:228-239` | an existing file of the list needs `config_edit` | read |
+| The packs | `.claude/bin/lang_packs.py:121-126`, `.claude/bin/repo_scan.py:18-32` | one entry for each file of `.claude/rules-library/` but `common.md`; the hook loads it only for an agent | read |
+| Hidden folders | `.claude/bin/core.py:84-86`, `.claude/bin/core.py:446-457`, `.claude/bin/repo_scan.py:210-221` | any component in `SKIP_DIRS` hides the file | read |
 | The quality ratchet | `.claude/bin/verification.py:247-255`, `.claude/bin/verification.py:295-318`, `.claude/bin/quality.py:249-265`, `.claude/bin/quality.py:277-284` | a file the baseline does not hold must respect the limits | read |
 | Commands that wait for input | `.claude/bin/open_stdin.py:120-135` | every word with no dash counts as a file | read |
-| Usage lines | `.claude/bin/core.py:632-634`, `.claude/bin/core.py:658-707`, `.claude/bin/core.py:527-539`, `.claude/bin/workflow_usage.py:129-137` | read under the lock; the ledger counts them to know which are this plan's | read |
+| Usage lines | `.claude/bin/core.py:642-644`, `.claude/bin/core.py:668-717`, `.claude/bin/core.py:537-549`, `.claude/bin/workflow_usage.py:129-137` | read under the lock; the ledger counts them to know which are this plan's | read |
 | A test that pins a short usage record | `.claude/bin/test_agentic.py:141-154` | it writes `{"id": "WP-01"}` and reads it back: it becomes a record with `label`, `input`, `cache_read` and `output` | read |
 | A test that pins the defect of the readers | `.claude/bin/test_cycle_zzzc.py:62-85` | `head -n 5` is in the list of what has its input: it moves to that of what waits | read |
 | Sizes | `.claude/bin/launch.py:1`, `.claude/bin/verification.py:1` | both at 800 lines of 800: `launch.py` gives its arguments to `fallback_run.py`; `verification.py` gains no line it does not lose: the merge of the baseline is in `quality.py` | read |
@@ -167,9 +168,11 @@ def is_config(name):
 
 `extensions` is what `repo_scan.STACK_SIGNALS` holds today for each pack, without its project files (`.csproj`, `.sln`), and `STACK_SIGNALS` takes it from there, and adds `.csproj` and `.sln` back for csharp; typescript's gain `.mts` and `.cts`.
 
-The review of the code made the marks stricter: a text inside the parentheses, the brackets or the line that hold a mark is no mark (`@SpringBootTest(properties = "a.enabled=false")`), an attribute may span lines and hold others (`[Test, Ignore]`), Ruby's metadata count only on the line of an example, before its block, and `skip` alone or with a text only; `.disabled(if: a)` and `->skip(2)` are no marks. `usage.jsonl` is read with the bytes that are no text replaced, so that they cost their line alone.
+The review of the code made the marks stricter: a text inside the parentheses, the brackets or the line that hold a mark is no mark (`@SpringBootTest(properties = "a.enabled=false")`), an attribute may span lines and hold others (`[Test, Ignore]`), Ruby's metadata count only on the line of an example, before its block, and `skip` alone or with a text only; `.disabled(if: a)` and `->skip(2)` are no marks. A call that skips (`markTestSkipped(`, `XCTSkip(`, `Assert.Ignore(`, `Set-ItResult`) under an `if`, a `guard` or their like, on its line or on the one before, is no mark: PHPUnit, XCTest and Pester have no other form for a platform. `conftest.py` is a test file anywhere. `usage.jsonl` is read with the bytes that are no text replaced, so that they cost their line alone.
 
-**Quality configuration.** The hook's refusal (`.claude/bin/guardrail.py:233-261`) gains the way out, as its last sentence: `The plan allows it to a package with "config_edit": true.` `config_refused` also refuses a change to an existing file for which `lang_packs.is_config(name)` holds, compared without case. At least:
+A baseline saves `scan_form: 2` with the failures of each phase: one without it kept other lines, so that phase is compared whole, not failure by failure, as an earlier change of form did (`.claude/bin/verification.py:730-756`).
+
+**Quality configuration.** The hook takes a file for existing when it was there at the opening of the agent's stage (`core.was_there`), as the close does: one the agent has just created is its own to correct. The hook's refusal (`.claude/bin/guardrail.py:233-261`) gains the way out, as its last sentence: `The plan allows it to a package with "config_edit": true.` `config_refused` also refuses a change to an existing file for which `lang_packs.is_config(name)` holds, compared without case. At least:
 
 | Pack | Files |
 |---|---|
@@ -255,7 +258,7 @@ The repository's own. An answer that could not be read whole says so.
 
 #### WP-01 · The controls
 - Wave: 1. Files: section 4. ACs: AC-013 to AC-018.
-- Patterns to mirror: `.claude/bin/core.py:751-757`, `.claude/bin/lang_packs.py:116-121`.
+- Patterns to mirror: `.claude/bin/core.py:761-767`, `.claude/bin/lang_packs.py:121-126`.
 - Gotchas:
   - `launch.py` and `verification.py` are at 800 lines of 800, `guardrail.py` and `stage.py` at 794, and `core.py`, at 690, takes most of what is new;
   - `fallback_run` imports `core`, so `core.stop` loads it inside the function, with `sibling`;
@@ -293,9 +296,10 @@ The repository's own. An answer that could not be read whole says so.
     {"id": "WP-01", "wave": 1, "depends_on": [],
      "files": [".claude/bin/fallback_run.py", ".claude/bin/launch.py", ".claude/bin/core.py", ".claude/bin/lang_packs.py",
                ".claude/bin/verification.py", ".claude/bin/quality.py", ".claude/bin/repo_scan.py", ".claude/bin/guardrail.py", ".claude/bin/stage.py",
-               ".claude/bin/unrun_scan.py", ".claude/bin/open_stdin.py", ".claude/bin/workflow_usage.py", ".claude/bin/installer.py", ".claude/bin/test_agentic.py", ".claude/bin/test_cycle_zzzc.py"],
+               ".claude/bin/unrun_scan.py", ".claude/bin/open_stdin.py", ".claude/bin/workflow_usage.py", ".claude/bin/installer.py", ".claude/bin/test_agentic.py", ".claude/bin/test_cycle_zzzc.py",
+               ".claude/bin/test_cycle_zze.py"],
      "acs": ["AC-013", "AC-014", "AC-015", "AC-016", "AC-017", "AC-018"],
-     "mirror": [".claude/bin/core.py:751-757", ".claude/bin/lang_packs.py:116-121"]},
+     "mirror": [".claude/bin/core.py:761-767", ".claude/bin/lang_packs.py:121-126"]},
     {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"],
      "files": ["docs/how-it-works.md", "docs/how-to/README.md", ".claude/bin/upgrade_notes.py", ".claude/bin/upgrade_notes_old.py",
                ".claude/bin/test_cycle_zzp.py", ".claude/bin/test_releases.py", ".claude-plugin/plugin.json",

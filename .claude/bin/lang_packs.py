@@ -31,12 +31,16 @@ JVM = (rf"{START}mvnw?(?:\.cmd)?\b[^;&|\n]*\bdependency:(?:get|resolve)\b",
 TEXT, LINE_TEXT = r'"(?:[^"\\]|\\.)*"', r"""'[^'\n]*'|"[^"\n]*\""""
 IN_PARENTHESES = rf'(?:[^()"]|{TEXT}|\([^()]*\))*?'
 IN_BRACKETS = rf'(?:[^\[\]"]|{TEXT})*?'
-JVM_SKIPS = (r"@(?:Disabled|Ignore)\b", rf"(?:@Test|\bconfig)\s*\({IN_PARENTHESES}\benabled\s*=\s*false\b",
+JVM_SKIPS = (r"@(?:Disabled|Ignore)\b", rf"(?:@Test|[)\"]\.config)\s*\({IN_PARENTHESES}\benabled\s*=\s*false\b",
              r"\bassumeTrue\(\s*false\b")
+JS_TEST = (r"(?<![\w.])(?:it|test|describe|context|suite|specify)"
+           r"(?:\.(?:concurrent|sequential|serial|parallel|describe|each|extend|step))*")
+GUARD_RE = re.compile(r"\b(?:if|elseif|else|guard|unless|switch|case)\b|\?", re.I)
+GUARD_CHARS = 1000  # how far back the condition of a call is looked for
 PACKS = {
     "typescript": {"extensions": (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"), "skips": (
-        r"(?<![\w.])(?:it|test|describe|context|suite|specify)(?:\.\w+)*?"
-        r"\.(?:skip|only|todo|fixme|failing|fails|fail)\b(?:\.\w+)*\s*[(`]",
+        rf"{JS_TEST}\.(?:skip|only|todo|failing|fails)(?:\.each)?\s*[(`]",
+        rf"{JS_TEST}\.(?:fixme|fail)\(\s*[)'\"`]",  # Playwright's take a condition too
         r"(?<![\w.])(?:xcontext|xspecify|xsuite)\s*\("), "configs": (
         r"jest\.config\.json", r"\.mocharc\.(?:[cm]?js|jsonc?|ya?ml)", r"\.nycrc(?:\.json)?", r"\.c8rc\.json",
         r"karma\.conf\.[cm]?[jt]s", r"cypress\.config\.[cm]?[jt]s", r"\.oxlintrc\.json", r"tslint\.json"),
@@ -63,8 +67,8 @@ PACKS = {
         "configs": (r"\.clippy\.toml", r"deny\.toml", r"nextest\.toml"),
         "dependencies": (_verbs("cargo", "add", "remove", "install", "update"),)},
     "ruby": {"extensions": (".rb", ".rake"), "skips": (
-        r"(?<![\w.:])(?:x(?:it|describe|context|specify|example)|f(?:it|describe|context|specify))\b"
-        r"(?=\s*[('\"]|\s+do\b)",
+        r"(?:(?<![\w.:])|(?<=\bRSpec\.))(?:x(?:it|describe|context|specify|example)|f(?:it|describe|context|specify))\b"
+        r"(?=\s*[('\"]|\s+(?:do\b|[A-Z:]))",
         rf"^[ \t]*(?:skip|pending)(?:[ \t]*\(?[ \t]*(?:{LINE_TEXT})[ \t]*\)?|\(\))?[ \t\r]*(?=$|do\b|[{{#;])",
         r"^[ \t]*(?:RSpec\.)?(?:it|describe|context|specify|example|feature|scenario)\b"
         rf"(?:{LINE_TEXT}|(?!\bdo\b)[^\n{{'\"])*?"
@@ -76,14 +80,15 @@ PACKS = {
         rf"{FIRST}bundle{NOTHING_ELSE}",
         _verbs("gem", "install"))},
     "php": {"extensions": (".php",), "skips": (
-        r"\bmarkTest(?:Skipped|Incomplete)\(", r"\}\s*\)\s*->(?:skip|todo)\(\s*[)'\"]"),
+        r"(?P<call>\bmarkTest(?:Skipped|Incomplete)\()", r"\}\s*\)\s*->(?:skip|todo)\(\s*[)'\"]"),
         "configs": (
         r"(?:phpunit|psalm|\.?phpcs)(?:\.dist)?\.xml(?:\.dist)?", r"phpstan(?:\.dist)?\.neon(?:\.dist)?",
         r"phpstan-baseline\.neon", r"\.php-cs-fixer(?:\.dist)?\.php", r"ecs\.php"),
         "dependencies": (_verbs(r"composer(?:\.phar)?", "require", "install", "update", "remove"),)},
     "csharp": {"extensions": (".cs",), "skips": (
-        rf"\[{IN_BRACKETS}\bSkip\s*=", rf"\[(?:{IN_BRACKETS},)?\s*(?:Ignore|Explicit)\s*[\](,]",
-        r"\bAssert\.(?:Ignore|Inconclusive|Skip)\("),
+        rf"\[(?:{IN_BRACKETS},)?\s*[\w.]+\s*\({IN_PARENTHESES}\bSkip\s*=(?!=)",
+        rf"\[(?:{IN_BRACKETS},)?\s*(?:Ignore|Explicit)\s*[\](,]",
+        r"(?P<call>\bAssert\.(?:Ignore|Inconclusive|Skip)\()"),
         "configs": (
         r"stylecop\.json", r"\.globalconfig", r"xunit\.runner\.json", r".+\.ruleset", r".+\.runsettings"),
         "dependencies": (
@@ -98,7 +103,7 @@ PACKS = {
         "configs": (r"detekt(?:-[\w.-]+)?\.ya?ml", r"junit-platform\.properties"),
         "dependencies": JVM},
     "swift": {"extensions": (".swift",), "skips": (
-        r"\bXCTSkip\(", rf"@(?:Test|Suite)\({IN_PARENTHESES}\.disabled\((?!\s*if\b)"),
+        r"(?P<call>\bXCTSkip\()", rf"@(?:Test|Suite)\({IN_PARENTHESES}\.disabled\((?!\s*if\b)"),
         "configs": (r"\.swiftlint\.yml", r"\.swiftformat", r"\.swift-format", r".+\.xctestplan"),
         "dependencies": (
         _verbs("swift", r"package\s+(?:update|resolve|add-dependency)"),
@@ -106,7 +111,7 @@ PACKS = {
     "powershell": {"extensions": (".ps1", ".psm1", ".psd1"), "skips": (
         rf"(?i:^[ \t]*(?:It|Describe|Context)\b(?:{LINE_TEXT}|@\{{[^{{}}\n]*\}}|[^\n{{'\"])*?"
         r"\s-Skip(?=\s|$|:\s*\$true\b))",
-        r"(?i:\bSet-ItResult\b[^\n]*\s-(?:Skipped|Inconclusive|Pending)\b)"),
+        r"(?P<call>(?i:\bSet-ItResult\b[^\n]*\s-(?:Skipped|Inconclusive|Pending)\b))"),
         "configs": (r"PSScriptAnalyzerSettings\.psd1", r"PesterConfiguration\.psd1"),
         "dependencies": (
         rf"(?i:{START}(?:Install-Module|Update-Module|Install-Package|Install-PSResource)){END}",)},
@@ -123,9 +128,17 @@ def dependency_pack(command):
 
 def skips(path, text):
     """[(start, end)] of what disables a test in the text, as the language of the file writes it; [] for a file of no
-    pack."""
+    pack. A `call` under a condition disables nothing by itself: PHPUnit, XCTest and Pester skip on a platform so."""
     return [m.span() for pack in PACKS.values() if path.endswith(pack["extensions"])
-            for pattern in pack["skips"] for m in re.finditer(pattern, text, re.M)]
+            for pattern in pack["skips"] for m in re.finditer(pattern, text, re.M)
+            if not (m.groupdict().get("call") and _guarded(text, m.start()))]
+
+
+def _guarded(text, at):
+    """Whether what is at `at` follows a condition, on its line or on the one before."""
+    lines = text[max(at - GUARD_CHARS, 0):at].split("\n")
+    before = next((line for line in reversed(lines[:-1]) if line.strip()), "")
+    return bool(GUARD_RE.search(lines[-1]) or GUARD_RE.search(before) and not before.rstrip().endswith((";", "}")))
 
 
 def is_config(name):

@@ -163,7 +163,8 @@ class StopTests(unittest.TestCase):
             with self.assertRaises(KeyboardInterrupt):
                 launch.run_steps([["close-stage", "2", "WP-03=done"], ["open-stage", "3"]], before=before)
         self.assertEqual(seen, [[], [2]])
-        steps = [{"cmd": "close-stage 1 WP-01=done", "exit_code": 3}, {"cmd": "close-stage qa QA=pass", "exit_code": 0}]
+        steps = [{"cmd": "close-stage 1 WP-01=done", "exit_code": 3}, {"cmd": "close-stage qa QA=pass", "exit_code": 0},
+                 {"cmd": "close-stage 1 WP-01=done --fix", "exit_code": 0}]
         self.assertEqual(fallback_run.closed_waves(steps), [])
 
     def child(self):
@@ -244,6 +245,14 @@ class OutputTests(unittest.TestCase):
         self.assertEqual((len(scan), scan[0], scan[200]), (400, "o 200", "e 200"))
         self.assertEqual(tail, [f"o {i}" for i in range(396, 400)] + [f"e {i}" for i in range(396, 400)])
 
+    def test_ac_014_a_baseline_of_an_earlier_version_is_compared_by_phase(self):
+        phase = {"name": "tests", "passed": False, "tail": [], "_scan": ["FAILED old", "FAILED older"]}
+        old = {"passed": False, "failures": ["FAILED old"]}
+        for base, status in ((old, "pre-existing failure"), (dict(old, scan_form=2), "regression")):
+            ph = dict(phase)
+            verification._classify(ph, {"tests": base})
+            self.assertEqual(ph["status"], status)
+
     def test_ac_014_stdout_alone_as_before(self):
         scan, tail = self.output("for i in range(400): print('o', i)")
         self.assertEqual((len(scan), scan[0]), (200, "o 200"))
@@ -262,7 +271,8 @@ MARKS = {
                        "fit 'x' do", "fdescribe 'x' do", "fcontext 'x' do", "  skip 'later'", "  pending", "skip('x')",
                        "it 'x', skip: true do", "it 'x', pending: 'why' do", "it 'can do it', :skip do",
                        "skip \"fails if offline\"",
-                       "skip 'x' # later", "pending do", "skip()", "RSpec.describe A, skip: true do"],
+                       "skip 'x' # later", "pending do", "skip()", "RSpec.describe A, skip: true do",
+                       "RSpec.xdescribe UserService do", "xdescribe User do", "fdescribe ::User do"],
     "tests/ATest.php": ["$this->markTestSkipped('x');", "$this->markTestIncomplete();", "})->skip();",
                         "})->todo();", "})->skip('later');"],
     "BTests.cs": ["[Test, Ignore(\"x\")]", "[TestMethod, Ignore]", "[Fact(\n  DisplayName = \"a]\",\n  Skip = \"x\")]",
@@ -280,7 +290,8 @@ MARKS = {
                     "It 'x' -ForEach @{ a = 1 } -Skip {"],
 }
 NOT_MARKS = {
-    "a.test.ts": ["it.skipIf(a)('x', f)", "test.runIf(a)('x', f)", "list.skip(3)", "it('x', f)"],
+    "a.test.ts": ["it.skipIf(a)('x', f)", "test.runIf(a)('x', f)", "list.skip(3)", "it('x', f)",
+                  "context.prisma.todo.create({ data })", "context.todo.findMany()", "test.fixme(isCI, 'why')"],
     "test_a.py": ["@unittest.skipIf(a, 'x')", "@unittest.skipUnless(a, 'x')", "@pytest.mark.skipif(a, reason='x')",
                   "pytest.importorskip('x')"],
     "tests/a.rs": ["#[cfg(unix)]", "items.skip(3)", "// skip 'x'"],
@@ -289,17 +300,24 @@ NOT_MARKS = {
                        "it('x') { create(:order, :pending) }", "it 'x' do create(:o, pending: 'a') end",
                        "it 'says skip: true' do", "pending += 1"],
     "tests/ATest.php": ["$this->markTestSkippedUnless($a, 'x');", "$query->skip(10);", "$q->where($a)->skip(10);",
+                        "if ($a) { $this->markTestSkipped('x'); }", "if (!$a) {\n  $this->markTestSkipped('x');\n}",
                         "$c = collect($a)->map(function ($x) { return $x; })->skip(2);", "})->skip($n);"],
     "UserTests.cs": ["[Fact(SkipUnless = nameof(A))]", "[Fact(SkipWhen = nameof(A))]", "items.Skip(3);", "[Fact]",
-                     "[Fact(DisplayName = \"Skip = no\")]", "[TestCase(\"Ignore\")]", "int[] a = b[Ignored];"],
+                     "[Fact(DisplayName = \"Skip = no\")]", "[TestCase(\"Ignore\")]", "int[] a = b[Ignored];",
+                     "List<Page> p = [new() { Skip = 10, Take = 5 }];", "[Fact(Skip == a)]",
+                     "if (a) Assert.Ignore(\"x\");"],
+    "src/test/ATest.kt": ["val a = Service(config(name = \"b\", enabled = false))"],
     "src/test/ATest.java": ["@DisabledOnOs(OS.WINDOWS)", "@DisabledIf(\"a\")", "@EnabledIf(\"a\")", "assumeTrue(a);",
                             "@SpringBootTest(properties = \"spring.flyway.enabled=false\")",
                             "@Test(description = \"enabled = false\")", "@Config(enabled = false)"],
     "Tests/ATests.swift": ["try XCTSkipIf(a)", "try XCTSkipUnless(a)", "Button(\"a\").disabled(true)",
+                           "guard a else { throw XCTSkip(\"x\") }",
+                           "if !a {\n  throw XCTSkip(\"x\")\n}",
                            "@Test(.disabled(if: isCI)) func a() {}",
                            "@Test(\"x\") func a() { b.disabled(true) }"],
     "a.Tests.ps1": ["It 'x' -Skip:$cond {", "$a | Select-Object -Skip 5", "It 'x' -Skip:(-not $a) {", "It 'x' {",
-                    "It \"x\" { $a | Select-Object -Skip $n }", "It 'uses -Skip here' {"],
+                    "It \"x\" { $a | Select-Object -Skip $n }", "It 'uses -Skip here' {",
+                    "if ($a) {\n  Set-ItResult -Skipped\n}"],
 }
 CONFIGS = {
     "typescript": ["jest.config.json", ".mocharc.js", ".mocharc.cjs", ".mocharc.json", ".mocharc.jsonc", ".mocharc.yml",
@@ -336,7 +354,8 @@ class PackTests(unittest.TestCase):
                     self.assertEqual(core.disabled_tests(path, f"a\n{text}\nb\n"), 0)
 
     def test_ac_015_the_names_of_test_files(self):
-        for path in ("src/ATest.java", "UserTests.cs", "a.Tests.ps1", "lib/user_spec.rb", "tests/x.py", "a.test.ts"):
+        for path in ("src/ATest.java", "UserTests.cs", "a.Tests.ps1", "lib/user_spec.rb", "tests/x.py", "a.test.ts",
+                     "conftest.py"):
             self.assertTrue(core.is_test_path(path), path)
         for path in ("src/a.py", "src/Contest.java2", "lib/user.rb"):
             self.assertFalse(core.is_test_path(path), path)
@@ -390,6 +409,20 @@ class PackTests(unittest.TestCase):
         self.assertEqual(code, 2, stderr)
         self.assertIn('The plan allows it to a package with "config_edit": true.', stderr)
         self.assertEqual(self.write(allowed, "phpunit.xml", "<a/>")[0], 0)
+
+    def test_ac_015_a_file_the_agent_has_just_created_is_its_own_to_correct(self):
+        repo = self.repo(["phpunit.xml", ".rspec"])
+        repo.write(".rspec", "--color\n")
+        git(repo.dir, "add", "-A")
+        git(repo.dir, "commit", "-qm", "init")
+        self.assertEqual(repo.run("open-stage", "1").returncode, 0)
+        for content in ("<a/>", "<b/>"):
+            code, stderr = self.write(repo, "phpunit.xml", content)
+            self.assertEqual(code, 0, stderr)
+            repo.write("phpunit.xml", content)
+        self.assertEqual(self.write(repo, ".rspec", "")[0], 2, "this one was there")
+        (repo.dir / ".rspec").unlink()
+        self.assertEqual(self.write(repo, ".rspec", "")[0], 2, "taken away or not")
 
     def test_ac_015_the_close_of_a_stage_says_so_too(self):
         repo = self.repo(["src/", "phpunit.xml"])

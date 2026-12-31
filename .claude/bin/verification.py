@@ -646,7 +646,7 @@ def baseline(manifest):
     for ph in phases:
         scan, _ = ph.pop("_scan", None), ph.pop("_names", None)
         failures = failure_lines(scan, ph.get("name")) if ph.get("passed") is False else None
-        mark = {"lint_form": 2} if ph.get("name") in NO_CUT_PHASES else {}  # designs 0093, 0118: how lines read
+        mark = {"scan_form": 2, **({"lint_form": 2} if ph.get("name") in NO_CUT_PHASES else {})}  # how lines read
         if failures is not None and ph.get("report") == "read":  # design 0097: every failure a case holds is known
             known = failure_lines(known_lines(ROOT / report_path(manifest, ph["name"])), ph["name"])
             failures, mark = sorted({*failures, *known}), dict(mark, message_form=MESSAGE_FORM)
@@ -729,15 +729,15 @@ def _print_verify(manifest, phases, scoped, tests, acceptance, head=False):
 
 def _classify(ph, base):
     """Sets a run phase's status against the baseline: ok, pre-existing failure, regression or fails."""
-    was = base.get(ph["name"], {}).get("passed")
-    ph["baseline_passed"] = was
+    was = ph["baseline_passed"] = base.get(ph["name"], {}).get("passed")
     known = base.get(ph["name"], {}).get("failures")  # absent in a baseline from an earlier version
     if base.get(ph["name"], {}).get("report") != ph.get("report"):
         known = None  # a report read on one side only: the lines differ in form, compare the phase
     if ph["name"] == "lint" and base.get("lint", {}).get("lint_form") != 2:
         known = None  # a baseline from before design 0093 kept lint's lines in another form
-    if ph.get("report") == "read" and base.get(ph["name"], {}).get("message_form") != MESSAGE_FORM:
-        known = None  # a baseline from before design 0097 kept each case's first line, not its informative one
+    form = ("message_form", MESSAGE_FORM) if ph.get("report") == "read" else ("scan_form", 2)
+    if ph["name"] != "quality" and base.get(ph["name"], {}).get(form[0]) != form[1]:
+        known = None  # from before design 0097 (each case's first line) or 0128 (not the last lines of each stream)
     found = failure_lines(ph["_scan"], ph["name"])
     known = security_scan.known(ph["name"], known, base.get(ph["name"], {}).get("lint_form") == 2, found)
     new = [f for f in found if f not in set(known)] if known is not None else []
