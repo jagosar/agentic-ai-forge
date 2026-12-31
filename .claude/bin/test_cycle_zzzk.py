@@ -203,6 +203,16 @@ class PathTests(HookCase):
             self.skipTest("no symbolic links here")
         self.refused(["rm flow/bin/x", "cd flow && rm x"], PROTECTED)
 
+    def test_ac_014_a_root_whose_own_name_looks_like_a_glob(self):
+        import shell_guard
+        root = self.repo.dir / "RUNNER~1 [x]"
+        (root / ".claude").mkdir(parents=True)
+        with mock.patch.object(shell_guard, "ROOT", root):
+            for command in ("cd .claude && rm *", "rm .cl*/x", "rm .claude/*", f"rm '{root.as_posix()}/.claude/'*"):
+                self.assertTrue(shell_guard.protected_refusal(command, root), command)
+            for command in ("ruff check src/*.py", f"ruff check '{root.as_posix()}'/src/*.py"):
+                self.assertIsNone(shell_guard.protected_refusal(command, root), command)
+
     def test_ac_014_a_worktree_is_not_protected_from_itself(self):
         inner = self.repo.dir / ".claude/worktrees/x"
         inner.mkdir(parents=True)
@@ -214,6 +224,22 @@ class PathTests(HookCase):
         with mock.patch.object(self.repo, "dir", inner):  # so that the cleanup still removes the outer one
             self.allowed([f"echo x > {where}/src/a.py", "touch src/a.py", f"ruff check {where}/src/*.py"])
             self.refused([f"rm {where}/.claude/x"], PROTECTED)
+
+    def test_ac_014_a_glob_under_another_name_of_the_root(self):
+        """As the short names of Windows (RUNNER~1), or a link to a folder above the repository."""
+        inner = self.repo.dir / ".claude/worktrees/x"
+        inner.mkdir(parents=True)
+        link = self.repo.dir / "other-name/.claude/worktrees/x"
+        try:
+            os.symlink(self.repo.dir, self.repo.dir / "other-name", target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("no symbolic links here")
+        import shell_guard
+        with mock.patch.object(shell_guard, "ROOT", inner):
+            for word in (f"{inner.as_posix()}/src/*.py", f"{link.as_posix()}/src/*.py", "src/*.py"):
+                self.assertIsNone(shell_guard.protected_refusal(f"ruff check {word}", inner), word)
+            for word in (f"{link.as_posix()}/.claude/*.py", f"{link.as_posix()}/.cl*/x", "$X/.claude/x"):
+                self.assertTrue(shell_guard.protected_refusal(f"ruff check {word}", inner), word)
 
 
 OTHER = ["rm other/x", "rm -f src/a.py other/x", "rmdir other/x", "unlink other/x", "truncate -s 0 other/x",

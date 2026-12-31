@@ -7,7 +7,7 @@ import os
 import re
 
 from core import ROOT
-from shell_lex import HIDDEN, JOINED_LINES_RE, plain
+from shell_lex import HIDDEN, JOINED_LINES_RE, LITERAL, plain
 from shell_writes import CHANGERS, _absolute, _plain, command_targets, parts
 
 FLOW, GIT = ".claude", ".git"
@@ -123,12 +123,21 @@ def _values(word):
 def _protected(word, base, cwd):
     """FLOW or GIT when the word names that folder of the repository or a path under it, else None."""
     word = word.replace("\\", "/")
-    root = ROOT.as_posix()
-    if base is None and not _absolute(word) or EXPANDED & set(word):
-        return _could_be(word[len(root) + 1:] if word.startswith(root + "/") else word) or (
-            _under(os.path.join(cwd, base, word)) if base is not None else None)
-    path = os.path.join(cwd, base or "", plain(word))
-    return _under(path) or _under(_real(path))
+    if base is None and not _absolute(word):
+        return _could_be(word)
+    path = os.path.join(cwd.translate(LITERAL), base or "", word).replace("\\", "/")
+    if not EXPANDED & set(word):
+        return _under(plain(path)) or _under(_real(plain(path)))
+    # What comes before the first component to expand is a folder, which may be written in another way than the root:
+    # through a link, or with the short names of Windows.
+    names = path.split("/")
+    known = next(i for i, name in enumerate(names) if EXPANDED & set(name))
+    folder, rest = plain("/".join(names[:known])) or "/", "/".join(names[known:])
+    if _under(folder) or _under(_real(folder)):
+        return _under(folder) or _under(_real(folder))
+    root, real = _real(str(ROOT)).replace("\\", "/"), _real(folder).replace("\\", "/")
+    inside = (real.casefold() + "/").startswith(root.casefold() + "/")
+    return _could_be(rest if inside else word)
 
 
 def _real(path):
