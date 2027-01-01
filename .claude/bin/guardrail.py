@@ -16,7 +16,7 @@ import compat  # noqa: E402  - the operating-system layer, next to this file
 from core import (  # noqa: E402
     ARCHIVE_DIR, BACKGROUND_REFUSAL, FLOW_COMMAND_RE, GATE_MAX_DENIALS, HOOK_SEEN, HOOK_SEEN_COMMAND_CHARS,
     HOOK_SEEN_MAX_AGE_S, ManifestError, SESSION_SHOWN_CHARS, SESSION_WINDOW_S,
-    READ_ONLY_AGENTS, config_refused, ROOT, SECRET_RES, SKIP_MARKER_RE, TEST_PATH_RE, WP_ID_RE, at_entity,
+    READ_ONLY_AGENTS, config_refused, disabled_tests, is_test_path, ROOT, was_there, SECRET_RES, WP_ID_RE, at_entity,
     codemap_path, entities, flow_hooks, flow_path_refused, ledger_update, load_manifest, locked_json,
     ignored, now_hm, outside_repo_hint, owns, shortcut_problems, sibling_worktree_hint, stage_of, with_claims, wps
 )
@@ -239,10 +239,11 @@ def content_checks(owner_id, ent, rel, abs_path, tool, tinput):
         if len(rx.findall(new)) > len(rx.findall(old or "")):
             block(f"{owner_id}: what you are about to write to {rel} looks like {what}. "
                   "Use a synthetic value or an environment variable; never a real secret.")
-    if config_refused(rel, abs_path.exists()) and not ent.get("config_edit"):
+    if config_refused(rel, True) and config_refused(rel, was_there(owner_id, rel)) and not ent.get("config_edit"):
         block(f"{owner_id}: {rel} is existing quality configuration, or a security scanner's. A rule is not "
               "relaxed to pass a check: fix the code. If it has to change, return the blocked status your schema "
-              "allows (BLOCKED for an implementer, BLOCKER for the others).")
+              "allows (BLOCKED for an implementer, BLOCKER for the others). The plan allows it to a package with "
+              '"config_edit": true.')
     if old is None:
         try:
             existed = tool == "Write" and abs_path.exists()
@@ -252,8 +253,8 @@ def content_checks(owner_id, ent, rel, abs_path, tool, tinput):
     for what in shortcut_problems(rel, old, new):
         block(f"{owner_id}: {what} in {rel}. Shortcuts hide failures instead of fixing them: remove it, or return the "
               "blocked status your schema allows (BLOCKED for an implementer, BLOCKER for the others) and say why.")
-    if TEST_PATH_RE.search(rel):
-        if len(SKIP_MARKER_RE.findall(new)) > len(SKIP_MARKER_RE.findall(old)):
+    if is_test_path(rel):
+        if disabled_tests(rel, new) > disabled_tests(rel, old):
             block(f"{owner_id}: tests are not disabled to turn them green (skip, xfail, only…) in {rel}. "
                   "A failing test is fixed or reported: return the blocked status your schema allows (BLOCKED for an "
                   "implementer, BLOCKER for the others). "

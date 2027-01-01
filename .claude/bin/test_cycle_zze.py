@@ -59,7 +59,8 @@ class LintFindingTests(unittest.TestCase):
         phase = {"name": "lint", "passed": False, "_scan": [LINT_LINE, "src/b.py:1:1: E999 new"]}
         verification._classify(phase, old)
         self.assertEqual(phase["status"], "pre-existing failure")
-        marked = {"lint": dict(old["lint"], failures=verification.failure_lines([LINT_LINE], "lint"), lint_form=2)}
+        marked = {"lint": dict(old["lint"], failures=verification.failure_lines([LINT_LINE], "lint"), lint_form=2,
+                               scan_form=2)}
         phase = {"name": "lint", "passed": False, "_scan": [LINT_LINE, "src/b.py:1:1: E999 new"]}
         verification._classify(phase, marked)
         self.assertEqual(phase["status"], "regression")

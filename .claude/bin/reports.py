@@ -239,3 +239,19 @@ def failure_text(tests):
         line = f"FAILED {t['name']}" + (f" [{t['file']}]" if t.get("file") else "")
         lines.append(line + (f" {t['message']}" if t.get("message") else ""))
     return lines
+
+
+# ---------- the console ----------
+
+MAX_SCAN_LINES = 200  # of each output stream
+MAX_TAIL_LINES = 8  # of both together
+
+
+def last_lines(out, err):
+    """(the last 200 lines of stdout and then those of stderr, the last 8 of both). Each stream has its own share: a
+    long stderr once left out the lines that name the failures (design 0128). They are not mixed by time of arrival,
+    which would cut lines and change from run to run."""
+    streams = [text.strip().splitlines() for text in (out, err)]
+    rooms = [max(MAX_TAIL_LINES // 2, MAX_TAIL_LINES - len(other)) for other in reversed(streams)]
+    return ([line for lines in streams for line in lines[-MAX_SCAN_LINES:]],
+            [line for lines, room in zip(streams, rooms) for line in lines[-room:]])

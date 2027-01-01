@@ -18,7 +18,8 @@ import security_scan  # noqa: E402
 import path_forms  # noqa: E402
 import compat  # noqa: E402  - the operating-system layer, next to this file
 from reports import (  # noqa: E402
-    AT_ONLY_RE, MESSAGE_FORM, failed_tests, failure_positions, failure_text, known_lines, positions_in, report_path
+    AT_ONLY_RE, MESSAGE_FORM, failed_tests, failure_positions, failure_text, known_lines, last_lines, positions_in,
+    report_path
 )
 from scoping import run_tests_suspected, scope_argv as _scope_argv, scope_of, scoped_selection  # noqa: E402, F401
 from unrun_scan import unrun_tests  # noqa: E402
@@ -51,11 +52,8 @@ PESTER_FAILED_RE = re.compile(r"^\s*\[-\]")
 MAX_FAILING_LINES = 10  # as new_failures
 SUSPECT_MAX_LINES = 20  # the failing lines a suspect package is shown as its own (issue 157)
 MAX_POSITION_LINES = 40  # file positions added to a report's scan (design 0070)
-
 DURATION_RE = re.compile(r"\(?\b\d+(?:\.\d+)?\s?(?:ms|s|sec|secs|seconds)\b\)?|\b0x[0-9a-fA-F]+\b")  # and addresses
-
 MAX_TAIL_LINE = 300  # a failure line can be thousands of characters long; the JSON report keeps it short
-
 
 # ---------- commands and acceptance ----------
 
@@ -65,9 +63,8 @@ last_seconds = 0.0  # how long the last run_command took
 
 def run_command(cmd, timeout=None, scan=None):
     """Runs a manifest command (a string, or a list of arguments) without a shell. Returns (code, last lines of
-    output). With a list in `scan`, the last 200 lines are appended to it, for attributing a failure to the packages
-    that own what it mentions. A command that ended while a process it started keeps its output open is not waited
-    for: its own exit code is returned, and the last line says so."""
+    output). With a list in `scan`, `last_lines` are appended to it, to find the packages a failure mentions. One that
+    ended while a process it started holds the output is not waited for: its exit code comes, and a line says so."""
     global last_seconds
     start = time.monotonic()
     try:
@@ -87,8 +84,8 @@ def _run(cmd, timeout, scan):
     except (OSError, ValueError) as e:  # not executable, or quotes that do not close
         return 126, [f"the command cannot be run: {cmd} ({e})"]
     out, err = [], []
-    pipes = ((proc.stdout, out), (proc.stderr, err))
-    readers = [threading.Thread(target=_drain, args=pair, daemon=True) for pair in pipes]
+    readers = [threading.Thread(target=_drain, args=pair, daemon=True)
+               for pair in ((proc.stdout, out), (proc.stderr, err))]
     for reader in readers:
         reader.start()
     try:
@@ -97,10 +94,10 @@ def _run(cmd, timeout, scan):
         _end_tree(proc, readers)
         return 124, [f"timed out after {timeout} s"]
     note = [] if _joined(readers) else [_end_leftovers(proc, readers)]
-    lines = "".join(out + err).strip().splitlines()
+    seen, tail = last_lines("".join(out), "".join(err))
     if scan is not None:
-        scan.extend(lines[-200:])
-    return proc.returncode, [line[:MAX_TAIL_LINE] for line in lines[-8:]] + note
+        scan.extend(seen)
+    return proc.returncode, [line[:MAX_TAIL_LINE] for line in tail] + note
 
 def _drain(pipe, sink):
     """Reads a pipe line by line, so what was printed is kept even if the pipe never closes."""
@@ -250,7 +247,7 @@ def quality_state():
 def quality_files(state=None):
     """The code files the ratchet measures. The flow's own scripts only count in the flow's repo: in a project they
     are installed code, not the project's to keep clean."""
-    files = [f for f in source_files() if symbol_re(f) is not None]
+    files = [f for f in source_files() if symbol_re(f) is not None and not quality_module().unseen(state, f)]
     if is_flow_repo(ROOT):
         own = [(".claude/bin", "*.py"), (".claude/workflows", "*.js")]
         files += [p.relative_to(ROOT).as_posix() for folder, pattern in own for p in (ROOT / folder).glob(pattern)]
@@ -309,6 +306,9 @@ def quality(args):
         if state is None or state.get("unreadable"):
             print(f"{QUALITY_BASELINE} is missing or unreadable: create it with --init.", file=sys.stderr)
             return 1
+        state, said = quality_module().with_versioned(state, quality_measure)
+        if said:
+            print(said)
         write_quality_baseline(quality_module().tighten(state, quality_measure(state)))
         state = quality_state()
     ok, lines, summary = quality_check(state)
@@ -646,7 +646,7 @@ def baseline(manifest):
     for ph in phases:
         scan, _ = ph.pop("_scan", None), ph.pop("_names", None)
         failures = failure_lines(scan, ph.get("name")) if ph.get("passed") is False else None
-        mark = {"lint_form": 2} if ph.get("name") in NO_CUT_PHASES else {}  # designs 0093, 0118: how lines read
+        mark = {"scan_form": 2, **({"lint_form": 2} if ph.get("name") in NO_CUT_PHASES else {})}  # how lines read
         if failures is not None and ph.get("report") == "read":  # design 0097: every failure a case holds is known
             known = failure_lines(known_lines(ROOT / report_path(manifest, ph["name"])), ph["name"])
             failures, mark = sorted({*failures, *known}), dict(mark, message_form=MESSAGE_FORM)
@@ -729,15 +729,15 @@ def _print_verify(manifest, phases, scoped, tests, acceptance, head=False):
 
 def _classify(ph, base):
     """Sets a run phase's status against the baseline: ok, pre-existing failure, regression or fails."""
-    was = base.get(ph["name"], {}).get("passed")
-    ph["baseline_passed"] = was
+    was = ph["baseline_passed"] = base.get(ph["name"], {}).get("passed")
     known = base.get(ph["name"], {}).get("failures")  # absent in a baseline from an earlier version
     if base.get(ph["name"], {}).get("report") != ph.get("report"):
         known = None  # a report read on one side only: the lines differ in form, compare the phase
     if ph["name"] == "lint" and base.get("lint", {}).get("lint_form") != 2:
         known = None  # a baseline from before design 0093 kept lint's lines in another form
-    if ph.get("report") == "read" and base.get(ph["name"], {}).get("message_form") != MESSAGE_FORM:
-        known = None  # a baseline from before design 0097 kept each case's first line, not its informative one
+    form = ("message_form", MESSAGE_FORM) if ph.get("report") == "read" else ("scan_form", 2)
+    if ph["name"] != "quality" and base.get(ph["name"], {}).get(form[0]) != form[1]:
+        known = None  # from before design 0097 (each case's first line) or 0128 (not the last lines of each stream)
     found = failure_lines(ph["_scan"], ph["name"])
     known = security_scan.known(ph["name"], known, base.get(ph["name"], {}).get("lint_form") == 2, found)
     new = [f for f in found if f not in set(known)] if known is not None else []

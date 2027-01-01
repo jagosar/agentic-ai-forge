@@ -1,6 +1,7 @@
 {
   "version": 1,
   "flow_repo": true,
+  "versioned_folders": true,
   "limits": {
     "function_lines": 60,
     "test_function_lines": 100,

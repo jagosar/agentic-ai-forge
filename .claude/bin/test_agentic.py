@@ -143,7 +143,7 @@ class UsageLockTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="usage-lock-"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         usage = tmp / "usage.jsonl"
-        usage.write_text('{"id": "WP-01"}\n', encoding="utf-8")
+        usage.write_text(json.dumps(dict.fromkeys(core.USAGE_KEYS)), encoding="utf-8")
         locked_paths, real_locked = [], agentic.compat.locked
 
         def spy(fh):
@@ -151,7 +151,7 @@ class UsageLockTests(unittest.TestCase):
             return real_locked(fh)
 
         with mock.patch.object(core, "USAGE", usage), mock.patch.object(agentic.compat, "locked", spy):
-            self.assertEqual(agentic.usage_records(), [{"id": "WP-01"}])
+            self.assertEqual(agentic.usage_records(), [dict.fromkeys(core.USAGE_KEYS)])
         self.assertIn("usage.jsonl", locked_paths)
 
 

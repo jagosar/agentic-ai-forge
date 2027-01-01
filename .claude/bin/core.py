@@ -42,6 +42,8 @@ ROOT = project_root()
 ARCH = ROOT / "architecture.md"
 STATE = ROOT / ".claude" / "state"
 USAGE = STATE / "usage.jsonl"
+USAGE_KEYS = ("label", "input", "cache_read", "output")  # what the ledger prints of every record
+USAGE_NUMBERS = ("input", "cache_read", "output", "cost_usd", "cache_write", "turns")
 CLAIMS = STATE / "claims.json"
 LEDGER_JSON = STATE / "ledger.json"
 LEDGER_MD = STATE / "ledger.md"
@@ -84,6 +86,7 @@ RULES_DIR = ROOT / ".claude" / "rules" / "agentic"  # Claude Code carga .claude/
 SKIP_DIRS = {".git", ".claude", ".agentic-tmp", "node_modules", "vendor", ".venv", "venv", "env", "dist", "build",
              "target", "out",
              "__pycache__", ".tox", ".mypy_cache", ".pytest_cache", ".next", "coverage"}
+VERSIONED_DIRS = {"build", "env", "out", "target"}  # of those, the ones that are read when git tracks something there
 # Top-level public symbols, by extension, for the code map. One regex per line; private ones are skipped.
 SYMBOL_RES = {
     (".py", ".pyi"): re.compile(r"^(?:async\s+)?(?:def|class)\s+([A-Za-z]\w*)"),
@@ -143,6 +146,8 @@ SKIP_MARKER_RE = re.compile(
 AC_MENTION_RE = re.compile(r"(?<![A-Za-z0-9])AC[-_ ]?(\d+)", re.I)
 TEST_PATH_RE = re.compile(r"(^|/)(tests?|spec|__tests__|acceptance|qa)/|(^|/)test_[^/]*$|"
                           r"_test\.\w+$|\.(test|spec)\.\w+$")
+# Test files that name themselves otherwise than TEST_PATH_RE expects: ATest.java, UserTests.cs, a.Tests.ps1.
+TEST_NAME_RE = re.compile(r"(?:Tests?|IT)\.(?:java|kt|cs|php|swift)$|\.Tests\.ps1$|_spec\.rb$|(?:^|/)conftest\.py$")
 SECRET_RES = [
     (re.compile(r"AKIA[0-9A-Z]{16}"), "an AWS access key"),
     (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,}"), "a GitHub token"),
@@ -196,9 +201,40 @@ def assertless_tests(text):
     return sum(1 for fn in tests if not _asserts(fn))
 
 
+def is_test_path(path):
+    """A test file by its folder or by its name, as each language names them."""
+    return bool(TEST_PATH_RE.search(path) or TEST_NAME_RE.search(path))
+
+def disabled_tests(path, text):
+    """How many marks that disable a test the text holds: those of SKIP_MARKER_RE, and those of the pack of the file's
+    language. A place that both find counts once."""
+    count, end = 0, -1
+    spans = sibling("lang_packs").skips(path, text)
+    if TEST_PATH_RE.search(path) or not path.endswith("conftest.py"):  # a root one adds its marks under a condition
+        spans += [m.span() for m in SKIP_MARKER_RE.finditer(text)]
+    for start, stop in sorted(spans):
+        count += start >= end
+        end = max(end, stop)
+    return count
+
+def was_there(owner, path):
+    """Whether the file was there when the stage of that agent opened, or is there now when that cannot be told: a
+    file the agent has just created is its own to correct (design 0128)."""
+    tree = STATE / f"tree-{stage_of(owner)}.txt"
+
+    def git(*args):
+        return subprocess.run(["git", *args, "--", path], cwd=ROOT, capture_output=True)
+    if tree.exists():
+        listed = git("ls-tree", "--name-only", tree.read_text(encoding="utf-8").strip())
+        if listed.returncode == 0 and (listed.stdout.strip() or git("check-ignore", "-q").returncode == 1):
+            return bool(listed.stdout.strip())
+    return (ROOT / path).exists()  # no tree, or one that does not hold the files git ignores
+
 def config_refused(path, existed):
     """Whether a write there needs the package's config_edit. A file the security command names is its configuration."""
-    if SCANNER_CONFIG_RE.search(path) or existed and PROTECTED_CONFIG_RE.match(Path(path).name):
+    name = Path(path).name
+    if SCANNER_CONFIG_RE.search(path) or existed and (PROTECTED_CONFIG_RE.match(name)
+                                                      or sibling("lang_packs").is_config(name)):
         return True
     try:
         verify = load_manifest().get("verify")
@@ -417,12 +453,33 @@ def source_files(root=None):
     or builds."""
     root = root or ROOT
     try:
-        out = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "-z"], cwd=root,
+        out = subprocess.run(["git", "ls-files", "-cot", "--exclude-standard", "-z"], cwd=root,  # -t: ? is untracked
                              capture_output=True, check=True).stdout.decode()
-        files = [p for p in out.split("\0") if p]
+        files, tracked = [p[2:] for p in out.split("\0") if p], [p[2:] for p in out.split("\0") if p[:2] != "? "]
     except (subprocess.CalledProcessError, FileNotFoundError):
-        files = [p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()]
-    return sorted(f for f in files if not set(f.split("/")[:-1]) & SKIP_DIRS and (root / f).is_file())
+        files, tracked = [p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()], None
+    hidden = hidden_filter(root, tracked)
+    return sorted({f for f in files if not hidden(f) and (root / f).is_file()})
+
+def _folders(path):
+    """The folders a file is in, from the outermost."""
+    names = path.split("/")[:-1]
+    return ["/".join(names[:i + 1]) for i in range(len(names))]
+
+def hidden_filter(root, tracked):
+    """The test that tells whether a file of `root` is in a folder the controls do not read (design 0128): one of
+    SKIP_DIRS, but those of VERSIONED_DIRS where git tracks something, or a virtual environment where it tracks
+    nothing. `tracked`: git's tracked paths, or None without git. The root itself is never judged."""
+    versioned = {folder for path in tracked or () for folder in _folders(path)}
+    known = {}
+
+    def skipped(folder):
+        if folder not in known:
+            name = folder.rsplit("/", 1)[-1]
+            known[folder] = name in SKIP_DIRS - VERSIONED_DIRS or folder not in versioned and (
+                name in SKIP_DIRS or (root / folder / "pyvenv.cfg").is_file())
+        return known[folder]
+    return lambda path: any(skipped(folder) for folder in _folders(path))
 
 def symbol_re(name):
     return next((rx for exts, rx in SYMBOL_RES.items() if name.endswith(exts)), None)
@@ -566,14 +623,42 @@ def stage_of(jid):
     except ManifestError:
         return "?"
 
-def usage_records():
-    """The usage lines, read under the lock: on Windows a lock is mandatory, so reading while an agent appends would
-    raise PermissionError."""
+def usage_lines():
+    """(the records of usage.jsonl, how many damaged lines were left out). Read under the lock: on Windows a lock is
+    mandatory, so reading while an agent appends would raise PermissionError."""
     if not USAGE.exists():
-        return []
-    with open(USAGE, encoding="utf-8") as fh, compat.locked(fh):
+        return [], 0
+    with open(USAGE, encoding="utf-8", errors="replace") as fh, compat.locked(fh):
         text = fh.read()
-    return [json.loads(line) for line in text.splitlines() if line.strip()]
+    records = [_usage_record(line) for line in text.splitlines() if line.strip()]
+    good = [r for r in records if r is not None]
+    return good, len(records) - len(good)
+
+def _usage_record(line):
+    """The record of a line, or None for a damaged one: no object, a key missing, or a text where a number goes."""
+    try:
+        record = json.loads(line)
+    except ValueError:
+        return None
+    whole = isinstance(record, dict) and all(k in record for k in USAGE_KEYS) and all(
+        isinstance(record.get(k), (int, float, type(None))) for k in USAGE_NUMBERS)
+    return record if whole else None
+
+def usage_records():
+    """The records of usage.jsonl that can be read."""
+    return usage_lines()[0]
+
+def append_usage(records, unless=None):
+    """Appends records under one lock, on a line of their own even after a damaged end, and returns how many. None when
+    `unless`, given the file's text under that same lock, says so."""
+    USAGE.parent.mkdir(parents=True, exist_ok=True)
+    with open(USAGE, "a+", encoding="utf-8", errors="replace") as fh, compat.locked(fh):
+        fh.seek(0)
+        text = fh.read()
+        if unless and unless(text):
+            return 0
+        fh.write("\n" * bool(text and not text.endswith("\n")) + "".join(json.dumps(r) + "\n" for r in records))
+    return len(records)
 
 def usage_summary(records):
     costs = [r["cost_usd"] for r in records if r.get("cost_usd") is not None]
@@ -625,35 +710,45 @@ def ledger_render():
         lines.append(" — ".join(parts))
     if not agents:
         lines.append("- (none)")
-    records, before = usage_records(), d.get("_usage", 0)
+    (records, damaged), before = usage_lines(), d.get("_usage", 0)
     records = records[before if before <= len(records) else 0:]  # fewer: the file was started again
-    if records:
+    if records or damaged:
         lines += ["", "## Usage", ""] + [f"- {r['label']}: {usage_line(r)}" for r in records]
+    if records:
         lines.append("Total: " + usage_line(usage_summary(records)["total"]))
+    if damaged:
+        lines.append(f"{damaged} damaged line(s) of usage.jsonl left out")
     STATE.mkdir(parents=True, exist_ok=True)
     LEDGER_MD.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 def stop(ids):
-    """Ends the agents that run. A process is killed only when it still is the one the ledger marked (design 0127)."""
+    """Ends the agents that run. A process is killed only when it still is the one the ledger marked (design 0127), or
+    when a fallback run told apart has it. With no ID, those runs end too, after the command they are on (0128)."""
+    fallback = sibling("fallback_run")
+    runs = {} if [i for i in ids if i != "--close"] else fallback.ask_runs()
     d = ledger_read(any_plan=True)  # an agent of an earlier plan may still run
     close, ids = "--close" in ids, [i for i in ids if i != "--close"]
     chosen = [k for k, v in d.items() if not k.startswith("_") and v.get("state") == "running"
               and (not ids or k in ids)]
-    if not chosen:
+    if not chosen and not runs:
         print("No agents are running" + (f" with those IDs: {', '.join(ids)}." if ids else "."))
         return
-    unknown = [jid for jid in chosen if not stop_one(jid, d[jid], close)]
+    theirs = fallback.agents_of(runs)
+    unknown = [jid for jid in chosen if not stop_one(jid, d[jid], close, d[jid].get("pid") in theirs)]
+    for line in fallback.end_agents(runs, {d[jid].get("pid") for jid in chosen if jid not in unknown}):
+        print(line)
     if unknown:
         sys.exit(1)
 
-def stop_one(jid, entry, close):
-    """Whether the entry was closed: one that is alive and cannot be told apart is not, unless `close` says so."""
+def stop_one(jid, entry, close, known=False):
+    """Whether the entry was closed: one that is alive and cannot be told apart is not, unless `close` says so.
+    `known`: a run told apart has the process."""
     pid = entry.get("pid")
     if not pid:
         ledger_end(jid, pid, state="stopped", note="stopped on request")
         print(f"{jid}: marked as stopped. It is a workflow agent: stop it from /workflows (key x).")
         return True
-    mark, now = marked(jid, entry), compat.process_mark(pid)
+    mark, now = (True, True) if known else (marked(jid, entry), compat.process_mark(pid))
     told = mark and now or not compat.alive(pid)
     if not told and not close:
         print(f"{jid}: cannot tell whether pid {pid} is still that agent, so it was not stopped. End that process if "

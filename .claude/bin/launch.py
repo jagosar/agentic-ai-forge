@@ -21,10 +21,12 @@ import compat  # noqa: E402  - the operating-system layer, next to this file
 from core import (  # noqa: E402
     ARCH, BASE_TOOLS, ENTRY, NOT_STARTED, READ_ONLY_AGENTS, ROOT, STATE, USAGE, WORKER_MODEL, at_entity, child_env,
     codemap_path, die, docs_entity, entities, ledger_end, ledger_note, ledger_read, ledger_stage, ledger_stopped,
-    ledger_running, ledger_update, load_config,
-    qa_entity, sibling, stage_of, status_to_state, usage_records, usage_summary, wps
+    append_usage, ledger_running, ledger_update, load_config, qa_entity, sibling, stage_of, status_to_state,
+    usage_records, usage_summary, wps
 )
 import command_log  # noqa: E402
+import fallback_run  # noqa: E402
+from fallback_run import AMENDED_FLAG, amended_args, pipeline_args  # noqa: E402, F401
 from stage import check_stage, snapshot, stage_owners  # noqa: E402
 from verification import quality_limits_text  # noqa: E402
 from repo_scan import (  # noqa: E402
@@ -223,6 +225,15 @@ def session_of(path):
     sid = _output(path).get("session_id")
     return sid if isinstance(sid, str) and sid else None
 
+def _waited(proc, prompt, timeout):
+    """Gives the agent its prompt and waits for it. None, or the status of one that took too long."""
+    try:
+        proc.communicate(input=prompt.encode("utf-8"), timeout=timeout)
+        return None
+    except subprocess.TimeoutExpired:
+        compat.end(proc)
+        return f"TIMEOUT ({timeout}s)"
+
 def run_agent(manifest, cfg, spec, agent_type, ident, label, prompt, out_path, final=False, entity=None,
               model=None, resume=None, spent=0.0, schema_name=None):
     """One `claude -p` run with the agent's JSON schema. Returns {"report", "status", "usage", "session_id"} and never
@@ -248,23 +259,18 @@ def run_agent(manifest, cfg, spec, agent_type, ident, label, prompt, out_path, f
                 open(out_path.with_suffix(".log"), "w", encoding="utf-8") as err:
             proc = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=out, stderr=err, stdin=subprocess.PIPE,
                                     **compat.group_kwargs())  # its own group: stop and timeout kill it whole
-            if tracked:
-                ledger_running(ident, stage_of(ident), proc.pid)
-            try:
-                proc.communicate(input=prompt.encode("utf-8"), timeout=cfg["timeout_s"])
-                if tracked and ledger_stopped(ident, proc.pid):
-                    status = "STOPPED"
-                else:
+            with fallback_run.agent(proc, label):
+                if tracked:
+                    ledger_running(ident, stage_of(ident), proc.pid)
+                ended = _waited(proc, prompt, cfg["timeout_s"])
+                if ended is None and not (tracked and ledger_stopped(ident, proc.pid)):
                     report = structured_report(out_path, schema)
-                    status = report.get("status", "DONE") if report else "NO REPORT"
-            except subprocess.TimeoutExpired:
-                compat.end(proc)
-                status = f"TIMEOUT ({cfg['timeout_s']}s)"
+                    ended = report.get("status", "DONE") if report else "NO REPORT"
+                status = ended or "STOPPED"
     except OSError as e:
         status = f"ERROR ({e})"
     usage = usage_of(out_path, spent if resume else 0.0)
-    with open(USAGE, "a", encoding="utf-8") as f, compat.locked(f):  # agents finish in parallel threads
-        f.write(json.dumps({"id": ident or agent_type, "agent": agent_type, "label": label, **usage}) + "\n")
+    append_usage([{"id": ident or agent_type, "agent": agent_type, "label": label, **usage}])
     if final and tracked:
         ledger_end(ident, proc.pid if proc else NOT_STARTED, state=status_to_state(status), pid=None, note=status)
     print(f"{label}: {status}", flush=True)
@@ -487,13 +493,16 @@ def cap_output(out):
         return "[truncated]\n" + (head[-room:] + "\n" if room else "") + last
     return "[truncated]\n" + out[-SEQ_OUTPUT_CAP:]
 
-def run_steps(groups, env=None):
+def run_steps(groups, env=None, before=None):
     """Runs each command (an argv list) as its own process, in order, and stops at the first that fails.
-    `env`: the steps' environment (default: this process's, with CLAUDE_PROJECT_DIR). Returns (ok, [{"cmd", "exit_code",
+    `env`: the steps' environment (default: this process's, with CLAUDE_PROJECT_DIR). `before` is called before each
+    one with the results so far, and what it raises goes through. Returns (ok, [{"cmd", "exit_code",
     "output"}])."""
     results, ok = [], True
     env = env if env is not None else dict(os.environ, CLAUDE_PROJECT_DIR=str(ROOT))
     for g in groups:
+        if before:
+            before(results)
         r = subprocess.run([sys.executable, str(ENTRY), *g], cwd=ROOT, capture_output=True, text=True,
                            encoding="utf-8", errors="replace", env=env)
         out = (r.stdout + r.stderr).strip()
@@ -669,32 +678,6 @@ def release_on_resume(start_wave):
         print(f"Released {jid} (agent {agent_id}).")
         ledger_note(jid, "claim released on resume")
 
-def pipeline_args(args):
-    """(start_wave, only_wps, resume) of `run-pipeline [--start-wave N [--only ID,ID]] [--resume]` (design 0077)."""
-    resume = "--resume" in args
-    rest = [a for a in args if a != "--resume"]
-    if rest[:1] == ["--start-wave"] and len(rest) in (2, 4) and rest[1].isdigit() \
-            and (len(rest) == 2 or rest[2] == "--only"):
-        return int(rest[1]), rest[3].split(",") if len(rest) == 4 else [], resume
-    if rest:
-        die("Uso: run-pipeline [--start-wave N [--only ID,ID]] [--resume]")
-    return None, [], resume
-
-AMENDED_FLAG = "--amended"
-
-
-def amended_args(args):
-    """Design 0091 (issue 291): (the other args, the amended criteria) of `run-pipeline ... --amended AC-1,AC-2`. The
-    criteria need a --start-wave: wave 0 then rewrites only their acceptance tests before that wave."""
-    if AMENDED_FLAG not in args:
-        return list(args), []
-    i = args.index(AMENDED_FLAG)
-    acs = args[i + 1].split(",") if i + 1 < len(args) else []
-    if "--start-wave" not in args or not acs or not all(re.fullmatch(r"AC-\d+", a) for a in acs):
-        die("Uso: run-pipeline --start-wave N [--only ID,ID] --amended AC-NNN,AC-NNN")
-    return list(args[:i]) + list(args[i + 2:]), acs
-
-
 def run_pipeline(manifest, args):
     """run-pipeline [--start-wave N] [--resume]: the agentic-implement pipeline with one `claude -p` per agent. The
     same stages, prompts, schemas and limits as the native workflow; it only changes who runs the agents."""
@@ -705,27 +688,32 @@ def run_pipeline(manifest, args):
     release_on_resume(start_wave)
     pipeline, spec, cfg = pipeline_module(), load_spec(), load_config()
     require_cli(cfg)
-    STATE.mkdir(parents=True, exist_ok=True)
     (STATE / "runs").mkdir(parents=True, exist_ok=True)
-    counter = iter(range(1, 10 ** 6))
-    completed = []
+    counter, completed = iter(range(1, 10 ** 6)), []
     seen = len(usage_records())
 
     # The fallback's own checks never take hooks-check's live branch: launched by /implement from a Bash tool whose
     # hook may be dead, a live check would close the way out. Its agents are `claude -p` processes, which load the
     # project's hooks; the stage check judges them by their AGENTIC_WP heartbeats.
-    gate_env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
-    gate_env["CLAUDE_PROJECT_DIR"] = str(ROOT)
+    gate_env = {**{k: v for k, v in os.environ.items() if k != "CLAUDECODE"}, "CLAUDE_PROJECT_DIR": str(ROOT)}
+
+    def go_on(done=()):
+        if fallback_run.stopping():
+            for wave in fallback_run.closed_waves(done):
+                wave_done(wave)
+            raise pipeline.Halted()
 
     def gate(cmds, label):
-        _, results = run_steps([shlex.split(c) for c in cmds], env=gate_env)
+        _, results = run_steps([shlex.split(c) for c in cmds], env=gate_env, before=go_on)
         return {"steps": results}
 
     def launch(prompt, agent_type, label, ident, **opts):
+        go_on()
         res = run_agent(manifest, cfg, spec, agent_type, ident, label, prompt,
                         STATE / "runs" / f"{ident or agent_type}-{next(counter)}.json", **opts)
         if res["status"] == "STOPPED":
             raise pipeline.Halted()
+        go_on()  # `stop` may have ended it: no report of its own is no failure
         return res
     agent = resuming(launch, set(wps(manifest)) | {"QA"})  # QA's re-check continues its session too
 
@@ -736,7 +724,8 @@ def run_pipeline(manifest, args):
     engine = pipeline.Pipeline(spec, gate, agent, log=lambda m: print(m, flush=True), start_wave=start_wave,
                                phase=lambda t: print(f"== {t}", flush=True), wave_done=wave_done, only_wps=only,
                                amended_acs=amended)
-    result = engine.execute()
+    with fallback_run.registered():
+        result = engine.execute()
     result["usage"] = usage_summary(usage_records()[seen:])
     result["timings"] = command_log.timings()
     import run_history
