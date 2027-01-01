@@ -505,7 +505,7 @@ class FolderTests(unittest.TestCase):
             self.assertEqual(repo_scan.changed_code_files(), sorted([*self.SEEN, "build/new.py", "src/a.py"]))
 
     def test_ac_016_without_git_they_hide_as_before(self):
-        shutil.rmtree(self.repo.dir / ".git")
+        (self.repo.dir / ".git").rename(self.repo.dir / "node_modules/git")  # Windows does not delete its objects
         found = set(core.source_files(self.repo.dir))
         self.assertFalse(found & {*self.SEEN, "build/new.py"}, found)
 
