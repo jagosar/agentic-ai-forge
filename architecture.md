@@ -32,11 +32,12 @@ Python 3.9 or later, standard library only. Tests: `python3 -m unittest discover
 .claude/bin/stage_tree.py            WP-01  new: git_tree, from stage.py, with what it may add
 .claude/bin/stage.py                 WP-01  the seal at open and close; content not checked
 .claude/bin/agentic.py               WP-01  the commands seal and sandbox; pipeline-plan takes the seal
-.claude/bin/shell_guard.py           WP-01  the commands that only a person runs (RELEASE_RE and runs_release come from guardrail.py)
+.claude/bin/shell_guard.py           WP-01  the commands that only a person runs (QUOTED_RE, SCRIPT_PATH_RE, RELEASE_RE and runs_release come from guardrail.py)
 .claude/bin/guardrail.py             WP-01  asks it
 .claude/bin/run_history.py           WP-01  the seal goes with the run; _save_result_args comes from agentic.py
 .claude/bin/installer.py             WP-01  INSTALL_BIN; sync-permissions and install inside the sandbox; install lifts the seal
-.claude/bin/stop_reasons.py          WP-01  the new refusal, and the new mark of a close
+.claude/bin/stop_reasons.py          WP-01  the two new refusals (`is for the main thread`, `the flow changed since this run began`), and the new mark of a close
+.claude/commands/implement.md        WP-02  what the launcher does when the flow changed
 docs/how-it-works.md                 WP-02
 docs/how-to/sandbox.md               WP-02  new guide
 docs/how-to/README.md                WP-02  one line names the guide, in place
@@ -68,6 +69,8 @@ docs/architecture/0129-seal-and-sandbox.md  maintainer (archive copy), with its 
 | What install refuses | `.claude/bin/installer.py:249-265` | problems end it with 3 before anything is written | read |
 | What the flow installs | `.claude/bin/installer.py:29-36` | `INSTALL_GLOBS` | read |
 | Sizes | `.claude/bin/agentic.py:1`, `.claude/bin/stage.py:1`, `.claude/bin/guardrail.py:1` | 800, 795 and 795 lines of 800 | read |
+| What a refused `pipeline-plan` says | `.claude/bin/pipeline.py:254-260` | exit 1 reads as a manifest that is not valid, which sends to `/architect`; any other, with its output | read |
+| The launcher's rules | `.claude/commands/implement.md:115-118` | `architect.md` and `implement.md` have 48607 bytes of 48610 together: a rule goes in only for words that go out | read |
 | The hub of the guides | `docs/how-to/README.md:1` | 260 lines, its limit (`.claude/bin/test_cycle_zzt.py:59`) | read |
 
 ## 5. Data model
@@ -75,16 +78,18 @@ docs/architecture/0129-seal-and-sandbox.md  maintainer (archive copy), with its 
 ```json
 {"files": {".claude/bin/agentic.py": "<sha256>", "settings": "<sha256>"}, "agents": ["implementer", "..."], "broken": []}
 ```
-`files`: every `.py` of `.claude/bin/` but `test_*.py` and `testutil.py`, every `.md` of `.claude/agents/` and `.claude/commands/`, every `.js` and `.json` of `.claude/workflows/`, and `settings`: the `hooks` and `disableAllHooks` of `settings.json` and of `settings.local.json`, and nothing else of them, since Claude Code writes permissions there while a run goes on. `agents`: the names of the files of `.claude/agents/`, without `gatekeeper`. `broken`: what was found changed, kept until a person accepts it.
+`files`: every entry of `.claude/bin/` that Python can import, which is each `.py` but `test_*.py` and `testutil.py`, each `.pyc`, `.so` and `.pyd`, and each folder but `__pycache__` (its name ends in `/` and its value is empty), every `.md` of `.claude/agents/` and `.claude/commands/`, every `.js` and `.json` of `.claude/workflows/`, and `settings`: the `hooks` and `disableAllHooks` of `settings.json` and of `settings.local.json`, and nothing else of them, since Claude Code writes permissions there while a run goes on. `agents`: the names of the files of `.claude/agents/`, without `gatekeeper`. `broken`: what was found changed, kept until a person accepts it.
 
 In the feedback report a close with `THE FLOW CHANGED` is `flow changed` (`CLOSE_MARKS`), and one with `CONTENT NOT CHECKED` keeps the mark of what made it fail: it makes none fail itself.
 
 `settings.local.json` gains, with `sandbox on`:
 ```json
 {"sandbox": {"enabled": true, "failIfUnavailable": true, "allowUnsandboxedCommands": false,
-  "excludedCommands": ["python3 .claude/bin/agentic.py run-pipeline *", "python3 .claude/bin/agentic.py sync-permissions *"],
+  "excludedCommands": ["python3 .claude/bin/agentic.py run-pipeline", "python3 .claude/bin/agentic.py run-pipeline *",
+    "python3 .claude/bin/agentic.py sync-permissions"],
   "filesystem": {"denyWrite": [".claude/bin", ".claude/agents", ".claude/commands", ".claude/workflows", ".claude/rules-library", ".claude/skills", ".claude/quality-baseline.json"]}}}
 ```
+`.claude/state/sandbox.json` keeps what `on` changed: `{"before": {<the booleans that were there, of the three>}, "added": {"excludedCommands": [...], "denyWrite": [...]}}`.
 
 ## 6. Contracts between modules
 ```python
@@ -100,7 +105,7 @@ def note_broken(root, names):
 
 # .claude/bin/seal.py
 def take():
-    """Seals the flow as it is, for the run that starts. Dies when an earlier seal was found broken and still is."""
+    """Seals the flow as it is, for the run that starts. Ends with 3 when an earlier seal was found broken and still is."""
 def changes():
     """flow_changes(ROOT), noted in the seal as `broken`."""
 def lift(root=ROOT, checked=True):
@@ -130,15 +135,15 @@ def person_command(command):
 - `check_stage` prints the same title with one name on each line, and gives False, so the close ends in `RESULT: REVIEW`. A tracked file is under `OUTSIDE OWNERSHIP` too, as today.
 - How to go on, one line for each kind there is: for a file git tracks, `git diff -- <name>`, and `git checkout -- <name>` puts it back; for one it does not track and the seal did not hold, `delete it`; for `settings`, `look at hooks and disableAllHooks in .claude/settings.json and .claude/settings.local.json`; for any other, `install the flow again`; and always last, `if the change is yours: python3 .claude/bin/agentic.py seal --accept`.
 
-**The life of a seal.** `cmd_pipeline_plan` calls `seal.take()` after the plan is found runnable. With an earlier seal whose `broken` is not empty and that still does not match, it dies with the text above: a relaunch does not seal what an agent left. Any other earlier seal is replaced. `run_history.record` calls `seal.lift()`, which looks once more: a change that only the last agent left is found there. `install` calls `seal.lift(target, checked=False)` once it has written. `seal` alone prints whether there is one and what changed, exit 0 or 3; `seal --accept` takes a new one whatever `broken` says, and only when there is one.
+**The life of a seal.** `cmd_pipeline_plan` calls `seal.take()` after the plan is found runnable. With an earlier seal whose `broken` is not empty and that still does not match, it prints the text above and ends with 3, not 1, which both engines read as a manifest that is not valid: a relaunch does not seal what an agent left. Any other earlier seal is replaced. `run_history.record` calls `seal.lift()`, which looks once more: a change that only the last agent left is found there. `install` calls `seal.lift(target, checked=False)` once it has written. `seal` alone prints whether there is one and what changed, exit 0 or 3; `seal --accept` takes a new one whatever `broken` says, and only when there is one.
 
 **Commands that only a person runs.** The pattern of `release` becomes that of `release`, `seal`, `sandbox`, `stop`, `install`, `update`, `sync-permissions`, `run-pipeline`, `run-wave`, `run-review`, `run-qa`, `run-acceptance`, `run-docs` and `quality` with `--init` or `--update`. The refusal for an agent: `agentic.py <command> is for the main thread (a person, or /implement): report BLOCKER and say why it is needed`; that of `release` keeps its text. The gatekeeper is an agent: the engines give it none of them. `FORBIDDEN_BASH` keeps its line of `quality`.
 
-**The tree of a stage.** `git_tree` adds the paths that `git ls-files -co --exclude-standard -z` gives and that are a regular file, a link, a folder or nothing at all (a deletion), by `--pathspec-from-file` with `--pathspec-file-nul`, literally (`GIT_LITERAL_PATHSPECS=1`). A path that is a folder is a submodule or a repository of its own, and goes too, as today. With no path, it adds nothing. The sandbox puts devices in the place of the files it protects (`.bashrc`, `.gitconfig`, `.claude/hooks`), which git refuses.
+**The tree of a stage.** `git_tree` runs `git add -A` as today, but for the paths that git cannot add: those that `git ls-files -co --exclude-standard -z` gives, that exist (`lstat`) and that are not a regular file, a link or a folder. With any, the command is `git add -A -- . ":(top,exclude,literal)<path>"`, one for each. Naming what goes in, instead, fails where `git add -A` does not: a tracked folder that is now a link gives `pathspec 'd/f' is beyond a symbolic link`. A tracked path left out keeps in the tree what the index had. The sandbox puts devices in the place of the files it protects (`.bashrc`, `.gitconfig`, `.claude/hooks`), which git refuses.
 
 **Content not checked.** `snapshot` deletes the tree of an earlier run before it makes its own, so that a tree that could not be made is none, and not an old one. When a stage of a git repository has no tree, `check_stage` prints `CONTENT NOT CHECKED: the state of this stage was not saved when it opened (secrets, disabled tests and quality configuration were not looked at)`. It changes no result.
 
-**`sandbox on`.** `missing()`: on native Windows, `Claude Code has no sandbox on native Windows: use WSL2`; on Linux without `bwrap` or `socat`, or when `bwrap --ro-bind / / --dev /dev --proc /proc true` fails, what is missing and `sudo apt-get install bubblewrap socat`; on macOS, None. With a reason, it prints it, writes nothing and ends with 1. Else it merges section 5 into `settings.local.json`: the flow's values for the three booleans, and its entries added to the two lists, what the person has there kept; only paths that exist go into `denyWrite`. It prints that Claude Code has to be started again, and what changes: `install`, `update` and `quality --update` go in a terminal of its own; tests that reach another host, or docker, need `allowedDomains` or `excludedCommands`, which are the person's. `off` takes away the flow's entries and the three keys, and an empty `sandbox`. `status` prints on or off, and the reason when it cannot run; exit 0. `on` and `off` inside the sandbox cannot write: they say `run it in a terminal`.
+**`sandbox on`.** `missing()`: on native Windows, `Claude Code has no sandbox on native Windows: use WSL2`; on Linux without `bwrap` or `socat`, or when `bwrap --ro-bind / / --dev /dev --proc /proc true` fails, what is missing and `sudo apt-get install bubblewrap socat`; on macOS, None. With a reason, it prints it, writes nothing and ends with 1. Else it merges section 5 into `settings.local.json`: the flow's values for the three booleans, and its entries added to the two lists, what the person has there kept; only paths that exist go into `denyWrite`. It prints that Claude Code has to be started again, and what changes: `install`, `update` and `quality --update` go in a terminal of its own; tests that reach another host, or docker, need `allowedDomains` or `excludedCommands`, which are the person's. What it changes goes to `.claude/state/sandbox.json` first: the booleans that were there and the entries it really added. A second `on` keeps `before` and joins what it adds to `added`. `off` puts the booleans back as `before` says, or takes them away, takes away the entries of `added`, then any list or object that is left empty, and then the file. Without that file, `off` takes away only the booleans that have the flow's value and the flow's entries, and says that it could not know which were the person's. With no `sandbox` in the settings it says so, exit 0. `status` prints on or off, and the reason when it cannot run; exit 0. `on` and `off` inside the sandbox cannot write: they end with 1 and `.claude/settings.local.json cannot be written: run it in a terminal`.
 
 **Inside the sandbox.** `sync_permissions` writes only when something changes, and an `OSError` ends it with 1 and `.claude/settings.local.json cannot be written: run this command in a terminal`. `install_guard` has one more problem, when `.claude/bin` of the target is there and cannot be written (`os.access`): `.claude/bin cannot be written: Claude Code's sandbox protects it. Run it in a terminal`.
 
@@ -151,7 +156,7 @@ The repository's own. When a control cannot judge, it refuses an agent and lets 
 
 - AC-013 · A changed flow stops its agents at once
   - Scenario: a copy of the flow in a temporary repository, sealed by `pipeline-plan`.
-  - Action: the hook, for an agent with `AGENTIC_WP`, for one with `agent_type` `implementer`, for the gatekeeper, for `Explore` and for the main thread, with the flow whole, and after each of: `shell_guard.py` rewritten, `guardrail.py` deleted, a new `json.py` in `.claude/bin/`, `implementer.md` changed, `disableAllHooks` in `settings.local.json`, and `seal.json` cut short; a `json.py` that raises, for the main thread; then with the file put back; and with a permission added to `settings.local.json`, a test file of the flow changed and a file of `.claude/state/` changed.
+  - Action: the hook, for an agent with `AGENTIC_WP`, for one with `agent_type` `implementer`, for the gatekeeper, for `Explore` and for the main thread, with the flow whole, and after each of: `shell_guard.py` rewritten, `guardrail.py` deleted, a new `json.py` in `.claude/bin/`, a new folder `guardrail/` there, `implementer.md` changed, `disableAllHooks` in `settings.local.json`, and `seal.json` cut short; a `json.py` that raises, for the main thread; then with the file put back; and with a permission added to `settings.local.json`, a test file of the flow changed and a file of `.claude/state/` changed.
   - Expected: whole, what the guard decides; changed, 2 with `the flow changed since this run began` and the name for the first two, and no such text for the other three; put back, what the guard decides; for the last three changes, nothing. The main thread's call goes on with the planted file.
   - Must not: stop the main thread; run a changed guard for an agent of the flow.
   - Check: `.claude/bin/test_cycle_zzzm.py`
@@ -159,7 +164,7 @@ The repository's own. When a control cannot judge, it refuses an agent and lets 
 
 - AC-014 · The stages and the next run say so too
   - Action: `open-stage 1` and `close-stage 1` after a change; `pipeline-plan` again with the change still there; with the file put back; after `seal --accept`; the end of a run with the seal whole, and with it broken; `install` over it; `seal` with none, whole and broken; a second `pipeline-plan` after an edit nobody had found, and after one that only the hook had found; the end of a run after a change that nobody had found.
-  - Expected: 3 with `THE FLOW CHANGED` and nothing opened; 3 with `RESULT: REVIEW`; 1 with the text; 0; 0; the seal gone; the seal there; gone; 0, 0 and 3; 0, sealed again; 1; the seal there, broken.
+  - Expected: 3 with `THE FLOW CHANGED` and nothing opened; 3 with `RESULT: REVIEW`; 3 with the text; 0; 0; the seal gone; the seal there; gone; 0, 0 and 3; 0, sealed again; 3; the seal there, broken.
   - Must not: seal again what was found broken without a person.
   - Check: `.claude/bin/test_cycle_zzzm.py`
   - WP: WP-01
@@ -172,15 +177,15 @@ The repository's own. When a control cannot judge, it refuses an agent and lets 
   - WP: WP-01
 
 - AC-016 · A stage keeps its tree whatever is in the folder
-  - Action: `git_tree` in a repository with a changed, a deleted, a new, an ignored and an oddly named file (`[a].txt`, `:(top)b`, a space), a link, a submodule, and a named pipe; with nothing changed; the same inside `bwrap` with `/dev/null` bound over `.bashrc`, where `bwrap` runs; and a close of a stage whose tree could not be made, with the tree of an earlier run there.
-  - Expected: the tree holds what `git add -A` gives without the pipe and the device, the deletion included; the close prints `CONTENT NOT CHECKED` and gives the result it would have given.
+  - Action: `git_tree` in a repository with a changed, a deleted, a new, an ignored and an oddly named file (`[a].txt`, `:(top)b`, a space), a link, a submodule, a tracked folder that is now a link, and a tracked and a new named pipe; in a sparse checkout; with nothing changed; the same inside `bwrap` with `/dev/null` bound over `.bashrc`, where `bwrap` runs; and a close of a stage whose tree could not be made, with the tree of an earlier run there.
+  - Expected: the tree holds what `git add -A` gives where there is no pipe nor device, the deletion included, and the tracked pipe's earlier content; the close prints `CONTENT NOT CHECKED` and gives the result it would have given.
   - Must not: touch the person's index.
   - Check: `.claude/bin/test_cycle_zzzm.py`
   - WP: WP-01
 
 - AC-017 · `sandbox` writes what it says, where it can
-  - Action: `sandbox on`, `status`, `off` over an empty and a full `settings.local.json`; `on` twice; with the system taken for Windows; on Linux with no `bwrap`; with one that fails; with a `settings.local.json` that cannot be written; `sandbox` with no argument.
-  - Expected: the settings of section 5, with what the person had; the same after the second; the person's alone after `off`; 1 with the reason and nothing written for the three that cannot; the usage text, 1.
+  - Action: `sandbox on`, `status`, `off` over an empty `settings.local.json`, and over one with `enabled: true`, `allowUnsandboxedCommands: true`, `.claude/bin` in `denyWrite` and a host and a command of the person's; `on` twice and `off`; `off` without `.claude/state/sandbox.json`; `off` with no sandbox; with `sandbox.sys.platform` patched to `win32`, and to `linux` with a `PATH` with no `bwrap`, and with a `bwrap` in it that ends with 1; with the write patched to raise `OSError`; `sandbox` with no argument.
+  - Expected: the settings of section 5, with what the person had; the same after the second; after `off`, in both, the file as it was before the first `on`; what section 6 says; 0; 1 with the reason and nothing written for the three systems; 1 with `run it in a terminal`; the usage text, 1. No test runs the real `bwrap` but those of AC-016.
   - Must not: take away a value of the person's.
   - Check: `.claude/bin/test_cycle_zzzm.py`
   - WP: WP-01
@@ -194,7 +199,7 @@ The repository's own. When a control cannot judge, it refuses an agent and lets 
 
 - AC-019 · Release
   - Action: read the repository's files; `agentic.py version-check`.
-  - Expected: `NOTES["2.52.0"]` has `feat:` notes on the seal and on `sandbox`, and a `fix:` one on the tree of a stage; `docs/how-to/sandbox.md` says what it stops, what it needs by system, what changes and how to turn it off, and that it does not exist on native Windows; `how-it-works.md` says what the seal is and that a script of an agent's zone could change the guard; the hub names the guide.
+  - Expected: `NOTES["2.52.0"]` has `feat:` notes on the seal and on `sandbox`, and a `fix:` one on the tree of a stage; `docs/how-to/sandbox.md` says what it stops, what it needs by system, what changes and how to turn it off, and that it does not exist on native Windows; `how-it-works.md` says what the seal is and that a script of an agent's zone could change the guard; the hub names the guide; `implement.md` says to show the person what changed and to ask, and never to run `seal --accept` before they say so.
   - Must not: say that either of the two stops a determined agent.
   - Check: `.claude/bin/test_cycle_zzzm.py`, marked `FLOW_REPO_ONLY`; `version-check`.
   - WP: WP-02
@@ -208,18 +213,18 @@ The repository's own. When a control cannot judge, it refuses an agent and lets 
   - the maintainer's change to `hook.py` lands first: every test of AC-013 and AC-014 needs it;
   - `hook.py` imports nothing of the flow and runs at every call: `flow_files` reads about ninety files, and its time is measured with the change (section 9); `validate` lets no package own it, so the maintainer changes it with this package;
   - an older `hook.py` may be beside a newer flow: `seal.py` imports `flow_files` inside a `try`, and with none there is no seal, which `seal` says;
-  - `agentic.py` is at 800 lines, `stage.py` and `guardrail.py` at 795: `_save_result_args` goes to `run_history.py`, `git_tree` to `stage_tree.py`, `RELEASE_RE`, `SCRIPT_PATH_RE` and `runs_release` to `shell_guard.py`, each imported back under its name where a test or another module asks for it;
+  - `agentic.py` is at 800 lines, `stage.py` and `guardrail.py` at 795: `_save_result_args` goes to `run_history.py`, `git_tree` to `stage_tree.py`, `QUOTED_RE`, `SCRIPT_PATH_RE`, `RELEASE_RE` and `runs_release` to `shell_guard.py`, each imported back under its name where a test or another module asks for it;
   - a new `.py` in `.claude/bin/` shadows a module of the standard library for every script there: that is why a file that the seal does not hold is a change;
   - `__pycache__` is not in the seal;
   - `take` runs after `require_runnable`, which may end the command;
   - the session's root may be a worktree: the seal is of the root the launcher chose;
   - git reads `:(top)b` and `[a].txt` as patterns unless told otherwise;
   - on Windows there is no named pipe and no `bwrap`: those parts of AC-016 are skipped there.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzzm.py -k SealTests -k StageTests -k PersonTests -k TreeTests -k SandboxTests -k InsideTests`; the same with `-p` `test_cycle_zzzk.py`, `test_guardrail.py`, `test_agentic.py`, `test_worktree_hook.py`, `test_lean_hook.py` (`-k HookPathTests`), `test_install.py`, `test_release_claims.py`, `test_pipeline.py` and `test_cycle_zzzf.py`, with no other `-k`.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzzm.py -k SealTests -k StageTests -k PersonTests -k TreeTests -k SandboxTests -k InsideTests`; the same with `-p` `test_cycle_zzzk.py`, `test_guardrail.py`, `test_agentic.py`, `test_worktree_hook.py`, `test_lean_hook.py` (`-k HookPathTests`), `test_install.py`, `test_release_claims.py`, `test_pipeline.py`, `test_hook_path.py`, `test_core_root.py` and `test_cycle_zzzf.py`, with no other `-k`.
 
 #### WP-02 · Texts and release
 - Wave: 2, after WP-01: the budget is measured with both in place. Files: section 4. ACs: AC-019.
-- Gotchas: `upgrade_notes.py` has 695 lines of 700, so 2.18.0 leaves first; then `ADJACENT_FROM` is `(2, 18, 2)`, since 2.18.1 has no version below it in the new file, and `"2.18.0"` ends the list of `test_cycle_zzp.py:338-340`; the hub is at its limit of 260 lines, so a line changes in place.
+- Gotchas: `upgrade_notes.py` has 695 lines of 700, so 2.18.0 leaves first; then `ADJACENT_FROM` is `(2, 18, 2)`, since 2.18.1 has no version below it in the new file, and `"2.18.0"` ends the list of `test_cycle_zzp.py:338-340`; the hub is at its limit of 260 lines, so a line changes in place; `implement.md` gains one rule in its last section (`THE FLOW CHANGED`: show the names and the way to go on, ask whose change it is, and run `seal --accept` only when the person says it is theirs) and loses as many bytes of words that repeat others.
 - Patterns to mirror: `docs/how-to/terminal.md:1-20`.
 - Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzzm.py -k ReleaseTests`; the same with `-p` `test_releases.py`, `test_lean.py`, `test_cycle_zzp.py`, `test_cycle_zzt.py` and `test_definitions.py`, with no `-k`; `python3 .claude/bin/agentic.py version-check`.
 
@@ -243,7 +248,7 @@ The repository's own. When a control cannot judge, it refuses an agent and lets 
      "acs": ["AC-013", "AC-014", "AC-015", "AC-016", "AC-017", "AC-018"],
      "mirror": [".claude/bin/fallback_run.py:70-86", ".claude/bin/guardrail.py:179-184"]},
     {"id": "WP-02", "wave": 2, "depends_on": ["WP-01"],
-     "files": ["docs/how-it-works.md", "docs/how-to/sandbox.md", "docs/how-to/README.md", ".claude/bin/upgrade_notes.py",
+     "files": [".claude/commands/implement.md", "docs/how-it-works.md", "docs/how-to/sandbox.md", "docs/how-to/README.md", ".claude/bin/upgrade_notes.py",
                ".claude/bin/upgrade_notes_old.py", ".claude/bin/test_cycle_zzp.py", ".claude/bin/test_releases.py",
                ".claude-plugin/plugin.json", ".claude/flow-budget.json"],
      "acs": ["AC-019"],
@@ -263,6 +268,7 @@ Acceptance first, in `test_cycle_zzzm.py`, seen red. The hook runs in copies of 
 - **Not a boundary.** An agent that means to can rewrite the seal with the guard. The seal finds accidents and clumsy attempts at once; the sandbox is the one that refuses, and Claude Code's own documentation says it is no security boundary either.
 - **The sandbox by machine**, in `settings.local.json`. The user's decision: it does not exist on native Windows, and a team may test with docker or other hosts.
 - **Two commands stay out of the sandbox.** `run-pipeline` starts sessions that make a sandbox of their own, which cannot be made inside another (`bwrap: Creating new namespace failed`), and `sync-permissions` writes a file the sandbox always protects. Both are refused to agents.
+- **The person accepts a change, not the launcher.** The main thread is a model too and can run `seal --accept`: nothing but its instructions keeps it from that, and they say to ask first.
 - **2.52.0, MINOR.** Nothing a plan or a project holds has to change.
 - Written with Opus 5.6, the model the user confirmed.
 
