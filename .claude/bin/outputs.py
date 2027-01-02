@@ -7,11 +7,16 @@ can read it. A long failure is only counted: Claude Code does not document repla
 run's `timings.outputs`. Like waiting.py it only loads the standard library, compat and hook.py, the heavier modules
 only for a long output, and it always exits 0.
 """
-import json
-import os
-import re
 import sys
-from pathlib import Path
+
+if __name__ == "__main__" and not (sys.flags.isolated or getattr(sys.flags, "safe_path", False)):
+    del sys.path[0]  # a json.py planted beside this file would run here, out of the agent's sandbox (design 0129)
+
+import json  # noqa: E402
+import os  # noqa: E402
+import re  # noqa: E402
+import contextlib, errno, hashlib, shutil, subprocess, time  # noqa: E401, E402, F401  - compat's, before its folder
+from pathlib import Path  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compat  # noqa: E402  - the operating-system layer, next to this file

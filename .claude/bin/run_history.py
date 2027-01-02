@@ -4,10 +4,11 @@ first-run OK rate per plan and the stops by class and by version. Deterministic;
 """
 import json
 import re
+import sys
 import time
 
 import command_log
-from core import STATE
+from core import OPEN_STAGE, STATE, UNCHECKED_STAGES, die, ledger_read
 
 HISTORY = STATE / "runs" / "history.jsonl"
 RESULTS = STATE / "runs" / "results"  # design 0092 (issue 296): each run's full result, by run id
@@ -88,6 +89,7 @@ def record(result, engine=None):
     """Appends the result's history line to HISTORY, creating its folder; an OSError is ignored. Then writes the
     feedback report (design 0101), and returns its path or None. The fallback's record then offers it at a terminal."""
     import feedback
+    import seal
     import stage
     timings = result.get("timings") if isinstance(result.get("timings"), dict) else {}
     seconds = timings.get("seconds")
@@ -104,11 +106,50 @@ def record(result, engine=None):
         keep_result(result)
     except OSError:
         pass
+    # Design 0129: the run ended; a change that nobody had found is found here.
+    changed = seal.lift(engine == "fallback" or _run_ended(result))
+    if changed:  # the engines' stops do not carry it: this is where the person reads it
+        print("\n".join(seal.told(changed)), file=sys.stderr)
+    if (STATE / UNCHECKED_STAGES).exists():  # a close says it in its text, which nobody reads in a good run
+        stages = sorted(set((STATE / UNCHECKED_STAGES).read_text(encoding="utf-8").split()))
+        print(f"{stage.NOT_CHECKED}: stage {', '.join(stages)} was not searched for secrets, disabled tests or changed "
+              "quality configuration. Look at its diff before you commit.", file=sys.stderr)
     path = feedback.record(result, engine or "native")
     if engine == "fallback" and path:  # design 0106: a person at the terminal gets the offer /implement makes
         import feedback_issue
         feedback_issue.terminal_offer()
     return path
+
+
+SAVE_RESULT_USAGE = "Uso: save-result [FILE | --from TASK_OUTPUT] [--run RUN_ID]"
+
+
+def save_result_args(args):
+    """(FILE or None, RUN_ID or None, TASK_OUTPUT or None) of save-result's command line: at most one of each, in any
+    order, and never both FILE and --from."""
+    rest, found = list(args), {}
+    for flag in ("--run", "--from"):
+        if flag in rest:
+            i = rest.index(flag)
+            if i + 1 >= len(rest) or rest[i + 1].startswith("--"):
+                die(SAVE_RESULT_USAGE)
+            found[flag] = rest[i + 1]
+            del rest[i:i + 2]
+    if len(rest) > 1 or any(a.startswith("--") for a in rest) or (rest and "--from" in found):
+        die(SAVE_RESULT_USAGE)
+    return (rest[0] if rest else None), found.get("--run"), found.get("--from")
+
+
+def _run_ended(result):
+    """Whether the run that pipeline-plan started last is the one of this result: it closed some stage, and has none
+    open but the one where the result says it stopped. The result of an earlier run may be saved while another goes on,
+    and that one keeps its seal (design 0129)."""
+    if not command_log.ran_step("close-stage"):
+        return False
+    stages = ledger_read().get("_stages") or {}
+    stopped = re.sub(r"^(?:fix )?wave ", "", str(result.get("failed_stage") or ""))
+    still_open = {label for label, v in stages.items() if OPEN_STAGE in str(v)}
+    return still_open <= {"acceptance" if stopped == "0" else stopped}
 
 
 def keep_result(result):

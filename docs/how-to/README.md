@@ -29,7 +29,7 @@
    ```
 
 3. **`git` and `python3` 3.9 or later.**
-4. **macOS, Linux, WSL 2 or Windows with Git for Windows.** On Windows, see [below](#windows).
+4. **macOS, Linux, WSL 2 or Windows with Git for Windows.** On Windows, see [below](#windows). On the others, an optional [sandbox](sandbox.md) keeps the agents' commands out of the flow's files.
 
 Check your setup:
 

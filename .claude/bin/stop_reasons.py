@@ -15,13 +15,14 @@ HOOK_REFUSED_RE = re.compile(  # the hook's refusals of a command (guardrail, ga
     r"command blocked,|blocked for safety|gatekeeper: only an agentic\.py command|"
     r"this command writes .+?, (?:which is outside your zone|is not written by any agent)|"
     r"characters cannot be checked: split it|bypassing git hooks \(|freeing a claim is for the main thread|"
+    r"agentic\.py \S+(?: --fix)? is for the main thread|the flow changed since this run began|"
     r"run the flow's commands \(agentic\.py\) in the foreground|this exact command already ran in this call|"
     r"Your shell is in .+?, not the repository root")
 ENDED_BY_TIMEOUT = ("prepare", "after-wave")  # the calls whose timeout ends the run, by how their label begins
 CLOSE_MARKS = (  # what stage.py prints at a close
     ("OUTSIDE OWNERSHIP", "outside zone"), ("git state changed during the stage", "git changed"),
     ("GUARDRAIL HOOK SAW NO FLOW AGENT", "hook silent"), ("CONTENT NOT ALLOWED", "content not allowed"),
-    ("no state given", "no state"))
+    ("no state given", "no state"), ("THE FLOW CHANGED", "flow changed"))
 CLOSE = (*(word for _, word in CLOSE_MARKS), "no answer")
 NOT_DONE_RE = re.compile(r"^NOT DONE: (.*)$", re.M)  # what close-stage prints of not_done()
 ENDED = "RESULT:"  # the last line of every close

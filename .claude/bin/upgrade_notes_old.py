@@ -1,4 +1,4 @@
-"""The release notes of the versions up to 2.17.0 (design 0105: moved out of upgrade_notes.py, which had reached
+"""The release notes of the versions up to 2.18.0 (design 0105: moved out of upgrade_notes.py, which had reached
 its limit of lines). upgrade_notes joins them to NOTES."""
 
 OLD = {
@@ -226,5 +226,13 @@ OLD = {
         "/implement runs agentic.py sessions-check: when another Claude Code session used the folder in the last 10 "
         "minutes it stops, asks whether that session is closed, and goes on with --ignore or recommends a git "
         "worktree. The hook now records main-thread session ids in its heartbeat.",
+    ],
+    "2.18.0": [
+        "The guardrail hook loads only the guard: it no longer imports the launcher, the installer or the network "
+        "modules on every tool call (100 to 58 ms per call where it was measured), and a test pins that import "
+        "budget.",
+        "The flow's own tests keep it lean: the standard library only, no debt marker without an issue, and "
+        ".claude/flow-budget.json, a budget of code lines and prompt bytes in the flow's repository that a release "
+        "must raise, with a why, to grow, or lower when it shrinks. Projects are not affected.",
     ],
 }

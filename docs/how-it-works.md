@@ -258,11 +258,16 @@ The hook also reads what a Bash command writes, changes or deletes (redirections
 
 Protected paths: a command of an agent with a zone may name a path under `.claude/` only to read it (`cat`, `head`, `tail`, `grep`, `ls`, `find`, `git diff` and a few more), to run `agentic.py` or to run the flow's tests, and never a path under `.git/` (`.claude/bin/shell_guard.py`). The gatekeeper runs nothing but one `agentic.py` command. The commands that change dependencies are refused for every language of the rules library, whatever the plan's stack (`.claude/bin/lang_packs.py`).
 
-It also refuses a command that runs code written inline (`python -c`, a program or a shell read from stdin, `node -e`, `deno eval`, `ruby -e`, `perl -e`, `php -r`, `pwsh -Command`, also inside `bash -c`) or edits a file in place (`sed -i`, `perl -i`), and points the agent to Write or Edit; a line that is exactly one of the manifest's commands still runs. It refuses too a command that would wait for input nobody gives (`cat`, `tee`, `sort`... with no file, pipe or redirection, such as a filler `cat > file` after a heredoc), which would block the agent until the Bash time limit (`.claude/bin/open_stdin.py`); from a loop, an `if` or a function on, nothing is judged. The hook's Bash rules are regular expressions: they stop mistakes, not a determined agent. The second line of defence does not depend on how a change was made. Closing each stage compares every file before and after, and leaves the stage in `REVIEW` on:
+It also refuses a command that runs code written inline (`python -c`, a program or a shell read from stdin, `node -e`, `deno eval`, `ruby -e`, `perl -e`, `php -r`, `pwsh -Command`, also inside `bash -c`) or edits a file in place (`sed -i`, `perl -i`), and points the agent to Write or Edit; a line that is exactly one of the manifest's commands still runs. It refuses too a command that would wait for input nobody gives (`cat`, `tee`, `sort`... with no file, pipe or redirection, such as a filler `cat > file` after a heredoc), which would block the agent until the Bash time limit (`.claude/bin/open_stdin.py`); from a loop, an `if` or a function on, nothing is judged. The hook's Bash rules are regular expressions: they stop mistakes, not a determined agent.
+
+The hook judges a command's text, so a script of an agent's own zone could change the hook. That is what the **seal** is for: `pipeline-plan` notes in `.claude/state/seal.json` what the flow is made of (`.claude/bin/`, the agents, the commands, the workflows, and what the settings say of hooks), and the launcher compares it before the guard runs. Once something changed, every call of an agent of the flow is refused but its report, `open-stage` opens nothing, the close leaves the stage in `REVIEW`, and a relaunch is refused until the file is put back or a person accepts the change (`agentic.py seal --accept`). A run that ends with the flow whole lifts the seal. It finds accidents and clumsy attempts: who can rewrite the hook can rewrite the seal. On macOS, Linux and WSL2, [Claude Code's sandbox](how-to/sandbox.md) makes the write itself fail, but for what the flow runs by itself: the stop gate's tests and those of `run-pipeline` load the agents' code outside it. The commands that decide something for a person, start agents or write the flow (`release`, `seal`, `sandbox`, `stop`, `install`, `update`, `sync-permissions`, `save-result`, `pipeline-plan`, `open-stage`, `close-stage`, `snapshot`, `mark`, `baseline` and every `run-…`) are refused to agents; the gatekeeper runs only those the engine asks it for.
+
+The second line of defence does not depend on how a change was made. Closing each stage compares every file before and after, and leaves the stage in `REVIEW` on:
 
 - a change outside the stage's zones, or to `architecture.md`, `.claude/`, the decision archive or the code map even inside a zone that covers them by prefix;
+- a file of the flow that is not what the run sealed (`THE FLOW CHANGED`), tracked by git or not;
 - a commit or ref change, or a change to git's own `config`, hooks or excludes, or to the baseline;
-- a secret, an unconditional test skip, a relaxed quality configuration or an agent shortcut in code (an exception swallowed with `pass`, an empty `catch`, an always-true assertion, a debug log tagged `[DEBUG-`, a Python test without an assertion) added during the stage (compared with each file's content when the stage opened, so a fixture that was already there is not blamed).
+- a secret, an unconditional test skip, a relaxed quality configuration or an agent shortcut in code (an exception swallowed with `pass`, an empty `catch`, an always-true assertion, a debug log tagged `[DEBUG-`, a Python test without an assertion) added during the stage (compared with each file's content when the stage opened, so a fixture that was already there is not blamed). When that content could not be saved, the close says `CONTENT NOT CHECKED`.
 
 **Changing the flow itself.** The agentic-flow repository is changed by hand: Claude Code does not let the agents the flow starts write under `.claude/`, where the flow lives. A plan for it carries `"maintainer": true`, which lets its packages own `.claude/` files except the never-owned ones (the settings, `.claude/state/`, `hook.py`, `waiting.py` and the quality baseline). `validate` accepts the flag only in the agentic-flow repository, and `pipeline-plan`, `run-pipeline` and every `run-*` command refuse such a plan before writing anything, so no agent is started for work it cannot do.
 
@@ -367,6 +372,9 @@ The two engines are kept identical on purpose. The schemas, prompts and limits l
 │   ├── installer.py        install with its intact-file rule, settings, sync-permissions, flow-history and its check
 │   ├── launch.py           the claude -p launchers, run-*, seq, run-pipeline and pipeline-plan
 │   ├── guardrail.py        the PreToolUse hook: guard, claims, content checks, the heartbeat, hooks-check
+│   ├── seal.py             what the flow was when the run began: taken, lifted, accepted (hook.py compares it)
+│   ├── sandbox.py          sandbox on|off|status: Claude Code's sandbox on this machine
+│   ├── stage_tree.py       the git tree of a stage, without what git cannot add
 │   ├── gate_guard.py       the hook's checks on agentic.py: no state-changing command twice per agent, never from outside the root
 │   ├── brief.py            slices architecture.md into the briefs the agents read
 │   ├── findings.py         tiers, waivers, what blocks and fingerprints
@@ -398,6 +406,7 @@ The two engines are kept identical on purpose. The schemas, prompts and limits l
     ├── runs/<ID>.fix-N.diff  what a package changed in its fix attempt N, for the next one
     ├── pipeline.json       waves finished by run-pipeline, for --resume
     ├── snapshot-*.json     fingerprints for the ownership check
+    ├── seal.json           what the flow was when the run began
     └── tree-*.txt          git tree before each stage, to diff a fix attempt
 architecture.md             the current contract
 docs/architecture/          approved designs + decision index

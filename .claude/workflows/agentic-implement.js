@@ -544,7 +544,7 @@ const handOver = (byWp, wpIds, reports) => {
     findings: byWp[wp].map(d => d.fingerprint), blocker: reports[wpIds.indexOf(wp)].blocker })
   return handed
 }
-const OTHER_CLOSE_FAILURES = ['git state changed during the stage', 'GUARDRAIL HOOK SAW NO FLOW AGENT', 'CONTENT NOT ALLOWED']
+const OTHER_CLOSE_FAILURES = ['git state changed during the stage', 'GUARDRAIL HOOK SAW NO FLOW AGENT', 'CONTENT NOT ALLOWED', 'THE FLOW CHANGED']
 const closeRefused = out => ['OUTSIDE OWNERSHIP', ...OTHER_CLOSE_FAILURES].some(x => String(out || '').includes(x))
 const outsideZoneFiles = out => { const lines = String(out || '').replace(/\r/g, '').split('\n')
   const start = lines.findIndex(l => l.includes('OUTSIDE OWNERSHIP')), after = start < 0 ? [] : lines.slice(start + 1)

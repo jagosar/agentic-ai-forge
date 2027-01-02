@@ -44,6 +44,21 @@ RG_LEFT_OUT_RE = re.compile(r"-(?:g|-i?glob=)!")
 RG_GLOBS = ("-g", "--glob", "--iglob")
 READ_WITHOUT_OPTIONS = {"sort", "curl", "find", "tar"}
 ASSIGNED_RE = re.compile(r"(?<![\w$-])([A-Za-z_]\w*)=(\S*)")
+QUOTED_RE = re.compile(r"'[^']*'|\"[^\"]*\"")
+# `agentic.py release` in a command that cannot be read by its parts: a quoted script path still counts, any other
+# quoted text (a grep pattern) does not.
+RELEASE_RE = re.compile(r"(?:^|[\s;&|(])(?:(?:python3?|sh)\s+)?[\w./\\-]*agentic(?:\.py)?\s+release(?![\w-])")
+SCRIPT_PATH_RE = re.compile(r"[\w./\\-]*agentic(?:\.py)?")
+# The commands of agentic.py that decide something for a person, start agents or write the flow (designs 0040 and 0129).
+PERSON_COMMANDS = {"release", "seal", "sandbox", "stop", "install", "update", "sync-permissions", "run-pipeline",
+                   "run-wave", "run-review", "run-qa", "run-acceptance", "run-docs", "pipeline-plan", "save-result",
+                   # what a stage is judged against
+                   "snapshot", "open-stage", "close-stage", "mark", "baseline", "flow-history", "doctor --fix"}
+GATEKEEPER_RUNS = {"pipeline-plan", "open-stage", "close-stage", "baseline"}  # the engines ask it for them
+OTHERS_HAVE = {"install", "update", "release", "mark", "baseline", "snapshot"}  # common words of a project's scripts
+FED = "$(xargs)"  # the command is what xargs gives: it cannot be read
+FLOW_SCRIPT_RE = re.compile(r"(?:^|[/\\])agentic(?:\.py)?$")  # whatever its folder is: a space, a drive, a `$(...)`
+RUNS_A_SCRIPT_RE = re.compile(r"python[\d.]*|py|sh|bash")
 SCRATCH_RE = re.compile(r"(?:/tmp|\$TMPDIR|\$\{TMPDIR\}|(?:\./)?\.agentic-tmp)/")
 CHANGES_RE = re.compile(rf">|(?<![\w-])(?:{'|'.join(map(re.escape, CHANGERS))})(?![\w-])", re.I)
 # A command that the harness moved to the background leaves its output in a file, which the gatekeeper reads.
@@ -65,6 +80,55 @@ def protected_refusal(command, cwd):
             if part.program == "for" and any(_protected(w, part.base, cwd) for w in part.args[2:]):
                 loops.add(part.args[0])
     return None
+
+
+def person_command(command, agent_type):
+    """The first command of agentic.py in `command`, the steps of a `seq` included, that an agent of this type may not
+    run, or None. Those of GATEKEEPER_RUNS are for every type but `gatekeeper`; the rest, for all.
+    Neither may one run a command whose name the shell would put there (`agentic.py $X`)."""
+    refused = PERSON_COMMANDS - (GATEKEEPER_RUNS if agent_type == "gatekeeper" else set())
+    for slashes in (True, False) if "\\" in command else (True,):
+        for part in parts(command, slashes):
+            found = next((name for name in _flow_commands(part) if name in refused or EXPANDED & set(name)), None)
+            if found:
+                return found
+    return "release" if _runs_release(command) else None
+
+
+def _flow_commands(part):
+    """The commands of agentic.py that the part runs: one, or those of a `seq`."""
+    words = [part.program or "", *map(plain, part.args)]
+    script, runs = next((i for i, w in enumerate(words) if FLOW_SCRIPT_RE.search(w)), None), \
+        RUNS_A_SCRIPT_RE.fullmatch(words[0])
+    if script is None and runs:  # `python3 $F stop`: some script, which counts only with a command of the flow's own
+        first = next((i for i, w in enumerate(words) if i and not w.startswith("-")), 0)
+        return [name for name in words[first + 1:first + 2] if first and _may_be_the_flow(words[first])
+                and name in PERSON_COMMANDS - OTHERS_HAVE]
+    if script is None or script and not runs:
+        return []
+    said = words[script + 1:]
+    if part.fed and said[:1] in ([], ["seq"]):
+        return [FED]
+    if said[:1] == ["doctor"] and "--fix" in said:
+        return ["doctor --fix"]
+    if said[:1] != ["seq"]:
+        return said[:1]
+    said = said[3:] if said[1:2] == ["--tag"] else said[1:]
+    return said[:1] + [after for plus, after in zip(said, said[1:]) if plus == "+"]
+
+
+def _may_be_the_flow(word):
+    """Whether the shell may read a name like that as agentic.py: `agentic.p?`, `$F`."""
+    name = re.split(r"[/\\]", word)[-1]
+    return bool(set("$`{") & set(name)) or bool(set("*?[") & set(name)) and fnmatch.fnmatch("agentic.py", name)
+
+
+def _runs_release(cmd):
+    """The command runs `agentic.py release`: a quoted script path is read as a path, other quoted text is blanked."""
+    def unquote(m):
+        inner = m.group(0)[1:-1]
+        return inner if SCRIPT_PATH_RE.fullmatch(inner) else "''"
+    return bool(RELEASE_RE.search(QUOTED_RE.sub(unquote, cmd)))
 
 
 def program_lines(command):

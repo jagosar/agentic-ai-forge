@@ -25,7 +25,7 @@ INSTALL_BIN = ("agentic core manifest_check repo_scan verification stage install
                "plan_text scoping unrun_scan feedback feedback_issue path_forms run_base upgrade_notes_old "
                "build_output old_tests verify_rest security_scan open_stdin after_wave seq_short "
                "wave_commands stop_reasons reuse known_problems "
-               "owner_change kept_green shell_guard shell_lex lang_packs fallback_run")
+               "owner_change kept_green shell_guard shell_lex lang_packs fallback_run seal sandbox stage_tree")
 INSTALL_GLOBS = [f".claude/bin/{name}.py" for name in INSTALL_BIN.split()] + [
     ".claude/agents/*.md",
     ".claude/commands/*.md",
@@ -131,13 +131,18 @@ def sync_permissions(manifest):
         if cmd:
             rules |= {f"Bash({cmd})"} if cmd in exact_only else {f"Bash({cmd})", f"Bash({cmd}:*)"}
     local = ROOT / ".claude" / "settings.local.json"
-    data = json.loads(local.read_text(encoding="utf-8")) if local.exists() else {}
+    was = local.read_text(encoding="utf-8") if local.is_file() else ""  # inside the sandbox a missing one is a device
+    data = json.loads(was or "{}")
     allow = data.setdefault("permissions", {}).setdefault("allow", [])
     removed = [r for r in allow if r in {f"Bash({cmd}:*)" for cmd in exact_only}]
     allow[:] = [r for r in allow if r not in removed]
     added = sorted(r for r in rules if r not in allow)
     allow.extend(added)
-    local.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    if added or removed:  # Claude Code's sandbox protects the file (design 0129): with nothing new, it is not needed
+        try:
+            local.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        except OSError:
+            die(".claude/settings.local.json cannot be written: run this command in a terminal")
     print(f"{len(added)} rule(s) added to .claude/settings.local.json" + (": " + ", ".join(added) if added else ""))
     if removed:
         print(f"{len(removed)} rule(s) removed from .claude/settings.local.json: " + ", ".join(removed))
@@ -153,7 +158,12 @@ def install(target, force=False, dry_run=False, allow_dirty=False):
     target = target.resolve()
     prep = install_plan(target, upgrade, force)
     problems = install_guard(target, prep, dry_run, allow_dirty)
+    seal = sibling("seal")
+    changed = [] if dry_run else seal.differing(target)
     written = install_write(target, prep, dry_run)
+    if not dry_run:
+        kept = written[0]["modified by you (left alone)"]
+        seal.installed(target, [name for name in changed if name not in prep["sources"] or name in kept])
     install_report(target, prep, written, dry_run, problems)
 
 
@@ -246,12 +256,25 @@ def install_plan(target, upgrade, force):
     return {"record": record, "previous": previous, "record_path": record_path,
             "sources": sources, "plan": plan, "removed": removed}
 
+def not_writable(target, sources):
+    """The folders install writes in, or the nearest that exists, and the settings, that cannot be written: found before
+    the first write, or it would end half way."""
+    found, always = set(), {target / ".claude" / "bin", target / ".claude" / "settings.json"}
+    for path in {(target / rel).parent for rel in sources} | always:
+        while not path.exists() and path != target:
+            path = path.parent
+        if not os.access(path, os.W_OK) or not (path.is_dir() or path.is_file()):  # the sandbox puts devices there
+            found.add(path.relative_to(target).as_posix() if path != target else str(target))
+    return sorted(found)
+
 def install_guard(target, prep, dry_run, allow_dirty):
     """Refuses to write over uncommitted changes or a run in progress; returns the problems found."""
     sources, removed, upgrade = prep["sources"], prep["removed"], sibling("upgrade")
     guarded = [r for r in sources if (target / r).exists()] + removed + [
         ".claude/settings.json", ".gitignore", ".claude/agentic.json", INSTALL_RECORD]
     problems = upgrade.guard_problems(target, guarded)
+    problems += [f"{path} cannot be written: Claude Code's sandbox protects it. Run it in a terminal"
+                 for path in not_writable(target, sources)]
     if not dry_run:
         if "not a git repository" in problems:
             die(f"install: {target} is not a git repository: the flow needs git to undo an upgrade and to check what "

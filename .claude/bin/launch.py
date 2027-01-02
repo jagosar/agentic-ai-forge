@@ -27,7 +27,7 @@ from core import (  # noqa: E402
 import command_log  # noqa: E402
 import fallback_run  # noqa: E402
 from fallback_run import AMENDED_FLAG, amended_args, pipeline_args  # noqa: E402, F401
-from stage import check_stage, snapshot, stage_owners  # noqa: E402
+from stage import check_stage, flow_is_whole, snapshot, stage_owners  # noqa: E402
 from verification import quality_limits_text  # noqa: E402
 from repo_scan import (  # noqa: E402
     injected_by_claude_code, render_rules, rule_files, rules_text, save_run_json
@@ -299,16 +299,23 @@ def brief_rules(manifest, ident):
 def run_stage(manifest, label, jobs, expected):
     """A one-off stage: snapshot, the agents of `jobs` ([(id, agent type, prompt[, entity])]) in parallel, ownership
     check. The id names the report, the summary line and the ledger entry; the entity (default: the id) is the zone."""
+    if not flow_is_whole():  # before any agent is paid for: the hook would refuse all it does (design 0129)
+        sys.exit(3)
     cfg, spec = load_config(), load_spec()
     require_cli(cfg)
     (STATE / "runs").mkdir(parents=True, exist_ok=True)
     sibling("old_tests").forget()  # what a repair of a run that died left open (design 0117)
-    snapshot(label)
-    runs = pipeline_module().threaded([
-        (lambda j=j: run_agent(manifest, cfg, spec, j[1], j[0], j[0], j[2], STATE / "runs" / f"{j[0]}.json",
-                               final=True, entity=j[3] if len(j) > 3 else None))
-        for j in jobs])
-    finish(manifest, label, {j[0]: r["status"] for j, r in zip(jobs, runs)}, expected)
+    seal = sibling("seal")
+    covered = seal.cover()
+    try:
+        snapshot(label)
+        runs = pipeline_module().threaded([
+            (lambda j=j: run_agent(manifest, cfg, spec, j[1], j[0], j[0], j[2], STATE / "runs" / f"{j[0]}.json",
+                                   final=True, entity=j[3] if len(j) > 3 else None))
+            for j in jobs])
+        finish(manifest, label, {j[0]: r["status"] for j, r in zip(jobs, runs)}, expected)
+    finally:
+        seal.lift(covered)
 
 def finish(manifest, label, statuses, expected):
     ownership_ok = check_stage(manifest, label)
@@ -436,6 +443,8 @@ def run_wave(manifest, wave, only=None, fix=False, include_all=False):
     for wp_id in [w for w, d in defects.items() if not d]:
         die(f"{wp_id}: no {'' if include_all else 'blocking '}defect from review or QA is attributed to it. "
             f"Read from {origins}.")
+    if not flow_is_whole():  # before a fix is counted
+        sys.exit(3)
     if fix:
         cap = int(cfg.get("max_fix_cycles", 2))
         ledger = ledger_read()

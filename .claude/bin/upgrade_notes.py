@@ -4,6 +4,16 @@ from upgrade_notes_old import OLD
 
 NOTES = {
     **OLD,
+    "2.52.0": [
+        "feat: a run seals the flow when it starts. A file of the flow that changes meanwhile stops its agents at "
+        "their next command, and a relaunch waits for the file to be put back or for `agentic.py seal --accept`.",
+        "feat: `agentic.py sandbox on` turns on Claude Code's sandbox on this machine (macOS, Linux, WSL2): the "
+        "agents' commands cannot write in the flow. See docs/how-to/sandbox.md.",
+        "fix: the git tree of a stage is made inside that sandbox too; without it secrets and disabled tests were not "
+        "looked at, and nothing said so. A close now says CONTENT NOT CHECKED.",
+        "fix: agents are refused the commands that are a person's or the engine's: `stop`, `install`, `run-pipeline`, "
+        "`open-stage`...",
+    ],
     "2.51.2": [
         "fix: `stop` ends a run of the fallback engine whatever it is on: its agents are ended, the command of the "
         "flow that is running finishes, and nothing starts after it.",
@@ -640,14 +650,6 @@ NOTES = {
         "file is kept). A verify command that ignores the timeout's request to end is killed.",
         "On Windows, AGENTIC_CLAUDE and the manifest's commands keep their backslashes (C:\\Tools\\claude.exe, "
         ".\\gradlew.bat).",
-    ],
-    "2.18.0": [
-        "The guardrail hook loads only the guard: it no longer imports the launcher, the installer or the network "
-        "modules on every tool call (100 to 58 ms per call where it was measured), and a test pins that import "
-        "budget.",
-        "The flow's own tests keep it lean: the standard library only, no debt marker without an issue, and "
-        ".claude/flow-budget.json, a budget of code lines and prompt bytes in the flow's repository that a release "
-        "must raise, with a why, to grow, or lower when it shrinks. Projects are not affected.",
     ],
     "2.2.0": [
         "The reviewer reads beyond the diff: a deterministic `callers` step lists, for every public symbol defined "

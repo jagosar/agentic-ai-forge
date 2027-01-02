@@ -215,7 +215,8 @@ def failing_lines(phase):
 
 
 OUTSIDE_ZONE = "OUTSIDE OWNERSHIP"
-OTHER_CLOSE_FAILURES = ("git state changed during the stage", "GUARDRAIL HOOK SAW NO FLOW AGENT", "CONTENT NOT ALLOWED")
+OTHER_CLOSE_FAILURES = ("git state changed during the stage", "GUARDRAIL HOOK SAW NO FLOW AGENT", "CONTENT NOT ALLOWED",
+                        "THE FLOW CHANGED")
 OUTSIDE_ZONE_PROBLEM = "QA wrote files outside its zone: move or delete them, then rerun QA"
 
 
