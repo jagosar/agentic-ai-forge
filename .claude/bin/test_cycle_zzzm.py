@@ -538,7 +538,8 @@ class PersonTests(HookCase):
         self.allowed([f"python3 {ENTRY} {c}"
                       for c in ("acceptance", "suite", "quality", "status", "release-notes", "doctor")]
                      + [f'grep -rn "agentic.py stop" {ENTRY}', "echo 'agentic.py seal'", "grep stop src/a.py",
-                        "python3 $SCRIPT x", '"$MVN" install', "$COMPOSE stop db", "python3 manage.py $ENV update", "python3 $TOOL install",
+                        "python3 $SCRIPT x", '"$MVN" install', "$COMPOSE stop db", "python3 manage.py $ENV update",
+                        "python3 $TOOL install",
                         f"echo x | xargs python3 {ENTRY} status"])
 
     def test_ac_015_the_main_thread_runs_them_all(self):
