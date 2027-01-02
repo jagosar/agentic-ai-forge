@@ -256,15 +256,25 @@ def install_plan(target, upgrade, force):
     return {"record": record, "previous": previous, "record_path": record_path,
             "sources": sources, "plan": plan, "removed": removed}
 
+def not_writable(target, sources):
+    """The folders install writes in, or the nearest that exists, and the settings, that cannot be written: found before
+    the first write, or it would end half way."""
+    found, always = set(), {target / ".claude" / "bin", target / ".claude" / "settings.json"}
+    for path in {(target / rel).parent for rel in sources} | always:
+        while not path.exists() and path != target:
+            path = path.parent
+        if not os.access(path, os.W_OK) or not (path.is_dir() or path.is_file()):  # the sandbox puts devices there
+            found.add(path.relative_to(target).as_posix() if path != target else str(target))
+    return sorted(found)
+
 def install_guard(target, prep, dry_run, allow_dirty):
     """Refuses to write over uncommitted changes or a run in progress; returns the problems found."""
     sources, removed, upgrade = prep["sources"], prep["removed"], sibling("upgrade")
     guarded = [r for r in sources if (target / r).exists()] + removed + [
         ".claude/settings.json", ".gitignore", ".claude/agentic.json", INSTALL_RECORD]
     problems = upgrade.guard_problems(target, guarded)
-    flow_bin = target / ".claude" / "bin"
-    if flow_bin.exists() and not os.access(flow_bin, os.W_OK):
-        problems.append(".claude/bin cannot be written: Claude Code's sandbox protects it. Run it in a terminal")
+    problems += [f"{path} cannot be written: Claude Code's sandbox protects it. Run it in a terminal"
+                 for path in not_writable(target, sources)]
     if not dry_run:
         if "not a git repository" in problems:
             die(f"install: {target} is not a git repository: the flow needs git to undo an upgrade and to check what "

@@ -55,6 +55,8 @@ PERSON_COMMANDS = {"release", "seal", "sandbox", "stop", "install", "update", "s
                    # what a stage is judged against
                    "snapshot", "open-stage", "close-stage", "mark", "baseline", "flow-history", "doctor --fix"}
 GATEKEEPER_RUNS = {"pipeline-plan", "open-stage", "close-stage", "baseline"}  # the engines ask it for them
+OTHERS_HAVE = {"install", "update", "release", "mark", "baseline", "snapshot"}  # common words of a project's scripts
+FED = "$(xargs)"  # the command is what xargs gives: it cannot be read
 FLOW_SCRIPT_RE = re.compile(r"(?:^|[/\\])agentic(?:\.py)?$")  # whatever its folder is: a space, a drive, a `$(...)`
 RUNS_A_SCRIPT_RE = re.compile(r"python[\d.]*|py|sh|bash")
 SCRATCH_RE = re.compile(r"(?:/tmp|\$TMPDIR|\$\{TMPDIR\}|(?:\./)?\.agentic-tmp)/")
@@ -96,12 +98,17 @@ def person_command(command, agent_type):
 def _flow_commands(part):
     """The commands of agentic.py that the part runs: one, or those of a `seq`."""
     words = [part.program or "", *map(plain, part.args)]
-    script = next((i for i, w in enumerate(words) if FLOW_SCRIPT_RE.search(w) or _may_be_the_flow(w)), None)
-    if script is None or script and not RUNS_A_SCRIPT_RE.fullmatch(words[0]):
+    script, runs = next((i for i, w in enumerate(words) if FLOW_SCRIPT_RE.search(w)), None), \
+        RUNS_A_SCRIPT_RE.fullmatch(words[0])
+    if script is None and runs:  # `python3 $F stop`: some script, which counts only with a command of the flow's own
+        first = next((i for i, w in enumerate(words) if i and not w.startswith("-")), 0)
+        return [name for name in words[first + 1:first + 2] if first and _may_be_the_flow(words[first])
+                and name in PERSON_COMMANDS - OTHERS_HAVE]
+    if script is None or script and not runs:
         return []
     said = words[script + 1:]
-    if not FLOW_SCRIPT_RE.search(words[script]):  # some script: it counts only with a command that is the flow's
-        return [name for name in said[:1] if name in PERSON_COMMANDS]
+    if part.fed and said[:1] in ([], ["seq"]):
+        return [FED]
     if said[:1] == ["doctor"] and "--fix" in said:
         return ["doctor --fix"]
     if said[:1] != ["seq"]:

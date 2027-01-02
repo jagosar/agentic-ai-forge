@@ -200,7 +200,8 @@ def flow_files(root):
     for path in _entries(base / "bin"):
         name = f".claude/bin/{path.name}"
         if path.is_dir():
-            files.update({f"{name}/": ""} if path.name != "__pycache__" else {})
+            if path.name.isidentifier() and path.name != "__pycache__":  # the cache of a tool is no module
+                files[f"{name}/"] = ""
         elif path.suffix in IMPORTABLE and not (path.suffix == ".py" and path.name.startswith(("test_", "testutil."))):
             files[name] = _hash(path)
     for folder, suffix in SEALED_TEXTS:

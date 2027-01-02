@@ -88,6 +88,14 @@ def _remove(root):
             pass
 
 
+def cover():
+    """Seals the flow for a command that runs one stage by hand, when no run has: whether it did."""
+    if flow_changes is None or read_seal(ROOT) is not None:
+        return False
+    _write()
+    return True
+
+
 def differing(root):
     """What is not as the seal of `root` says, noted nowhere."""
     return flow_changes(root) if flow_changes else []

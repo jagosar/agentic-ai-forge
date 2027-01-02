@@ -106,7 +106,8 @@ def record(result, engine=None):
         keep_result(result)
     except OSError:
         pass
-    changed = seal.lift(_run_ended())  # design 0129: the run ended; a change that nobody had found is found here
+    # Design 0129: the run ended; a change that nobody had found is found here.
+    changed = seal.lift(engine == "fallback" or _run_ended(result))
     if changed:  # the engines' stops do not carry it: this is where the person reads it
         print("\n".join(seal.told(changed)), file=sys.stderr)
     if (STATE / UNCHECKED_STAGES).exists():  # a close says it in its text, which nobody reads in a good run
@@ -139,13 +140,16 @@ def save_result_args(args):
     return (rest[0] if rest else None), found.get("--run"), found.get("--from")
 
 
-def _run_ended():
-    """Whether the run that pipeline-plan started last is the one that ended: it closed some stage and has none open.
-    The result of an earlier run may be saved while another goes on, and that one keeps its seal (design 0129)."""
+def _run_ended(result):
+    """Whether the run that pipeline-plan started last is the one of this result: it closed some stage, and has none
+    open but the one where the result says it stopped. The result of an earlier run may be saved while another goes on,
+    and that one keeps its seal (design 0129)."""
     if not command_log.ran_step("close-stage"):
         return False
     stages = ledger_read().get("_stages") or {}
-    return not any(OPEN_STAGE in str(v) for v in stages.values())
+    stopped = re.sub(r"^(?:fix )?wave ", "", str(result.get("failed_stage") or ""))
+    still_open = {label for label, v in stages.items() if OPEN_STAGE in str(v)}
+    return still_open <= {"acceptance" if stopped == "0" else stopped}
 
 
 def keep_result(result):

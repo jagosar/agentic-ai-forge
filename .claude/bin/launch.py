@@ -305,12 +305,17 @@ def run_stage(manifest, label, jobs, expected):
     require_cli(cfg)
     (STATE / "runs").mkdir(parents=True, exist_ok=True)
     sibling("old_tests").forget()  # what a repair of a run that died left open (design 0117)
-    snapshot(label)
-    runs = pipeline_module().threaded([
-        (lambda j=j: run_agent(manifest, cfg, spec, j[1], j[0], j[0], j[2], STATE / "runs" / f"{j[0]}.json",
-                               final=True, entity=j[3] if len(j) > 3 else None))
-        for j in jobs])
-    finish(manifest, label, {j[0]: r["status"] for j, r in zip(jobs, runs)}, expected)
+    seal = sibling("seal")
+    covered = seal.cover()
+    try:
+        snapshot(label)
+        runs = pipeline_module().threaded([
+            (lambda j=j: run_agent(manifest, cfg, spec, j[1], j[0], j[0], j[2], STATE / "runs" / f"{j[0]}.json",
+                                   final=True, entity=j[3] if len(j) > 3 else None))
+            for j in jobs])
+        finish(manifest, label, {j[0]: r["status"] for j, r in zip(jobs, runs)}, expected)
+    finally:
+        seal.lift(covered)
 
 def finish(manifest, label, statuses, expected):
     ownership_ok = check_stage(manifest, label)

@@ -163,6 +163,12 @@ class SealTests(FlowCase):
             self.seal_file.write_bytes(whole)
         self.passes("all put back")
 
+    def test_ac_013_the_cache_of_a_tool_is_no_change(self):
+        self.sealed()
+        for name in (".pytest_cache", ".ruff_cache"):
+            (self.project / ".claude/bin" / name).mkdir()
+        self.assertEqual(self.flow("seal")[0], 0)
+
     def test_ac_013_a_seal_cut_short_stops_them_at_every_call(self):
         self.sealed()
         for who in STOPPED:
@@ -309,6 +315,30 @@ class StageTests(FlowCase):
         out = self.flow("open-stage", "1")[1]
         self.assertNotIn("git checkout", out)
         self.assertIn(f"undo by hand only what is not yours: git diff -- {GUARD}", out)
+
+    def test_ac_014_a_stage_by_hand_has_a_seal_of_its_own(self):
+        import launch
+        import seal
+        for taken, lifted in ((True, True), (False, False)):
+            with self.subTest(taken), mock.patch.object(seal, "cover", return_value=taken), \
+                    mock.patch.object(seal, "lift") as lift, mock.patch.object(launch, "require_cli"), \
+                    mock.patch.object(launch, "snapshot", side_effect=OSError), \
+                    mock.patch.object(launch, "flow_is_whole", lambda: True), \
+                    mock.patch.object(launch, "STATE", self.project / ".claude/state"), self.assertRaises(OSError):
+                launch.run_stage({}, "1", [], "DONE")
+            lift.assert_called_once_with(lifted)
+        with mock.patch.object(seal, "ROOT", self.project):
+            self.assertEqual([seal.cover(), seal.cover()], [True, False])
+        self.assertTrue(self.seal_file.exists())
+
+    def test_ac_014_a_run_that_stopped_in_an_open_stage_has_ended(self):
+        for stopped, lifted in (("review", False), ("qa", True)):
+            self.sealed()
+            self.flow("open-stage", "1")
+            self.flow("close-stage", "1", "WP-01=done", "WP-02=done")
+            self.flow("open-stage", "qa")
+            self.flow("save-result", stdin=json.dumps({"result": "REVIEW", "failed_stage": stopped}))
+            self.assertEqual(not self.seal_file.exists(), lifted)
 
     def test_ac_014_a_stage_by_hand_starts_no_agent(self):
         self.sealed()
@@ -490,7 +520,8 @@ class PersonTests(HookCase):
         self.refused([f'python3 {ENTRY} "stop"', f"S=stop; python3 {ENTRY} $S", f"python3 {ENTRY} s{{to,}}p",
                       f"for c in stop; do python3 {ENTRY} \"$c\"; done", f"python3 {ENTRY} $(echo stop)",
                       "python3 .claude/bin/agentic.p? seal --accept", f"F={ENTRY}; python3 $F stop",
-                      f"python3 {ENTRY} doctor --fix"],
+                      f"python3 {ENTRY} doctor --fix", f"echo stop | xargs python3 {ENTRY}",
+                      f"echo seal --accept | xargs python3 {ENTRY}", f"echo pipeline-plan | xargs python3 {ENTRY} seq"],
                      "is for the main thread")
         self.refused([f'python3 "{folder}/{ENTRY}" {c}' for c in ("stop", "seal --accept") for folder in (
             "/srv/My Project", "C:/work/app", "$CLAUDE_PROJECT_DIR", "$(git rev-parse --show-toplevel)",
@@ -504,8 +535,11 @@ class PersonTests(HookCase):
         self.refused(others, "is for the main thread", **GATEKEEPER)
 
     def test_ac_015_what_an_agent_runs_today(self):
-        self.allowed([f"python3 {ENTRY} {c}" for c in ("acceptance", "suite", "quality", "status", "release-notes", "doctor")]
-                     + [f'grep -rn "agentic.py stop" {ENTRY}', "echo 'agentic.py seal'", "grep stop src/a.py", "python3 $SCRIPT x"])
+        self.allowed([f"python3 {ENTRY} {c}"
+                      for c in ("acceptance", "suite", "quality", "status", "release-notes", "doctor")]
+                     + [f'grep -rn "agentic.py stop" {ENTRY}', "echo 'agentic.py seal'", "grep stop src/a.py",
+                        "python3 $SCRIPT x", '"$MVN" install', "$COMPOSE stop db", "python3 manage.py $ENV update", "python3 $TOOL install",
+                        f"echo x | xargs python3 {ENTRY} status"])
 
     def test_ac_015_the_main_thread_runs_them_all(self):
         self.allowed([f"python3 {ENTRY} {c}" for c in PERSON], wp=None)
@@ -714,15 +748,22 @@ class InsideTests(FlowCase):
         self.assertEqual(code, 0, out)
 
     def test_ac_018_install_says_it_goes_in_a_terminal(self):
-        err = io.StringIO()
-        real = os.access
-        target = self.project / ".claude/bin"
+        for rel in (".claude/bin", ".claude/agents", ".claude/settings.json"):
+            with self.subTest(rel):
+                self.not_written(rel)
+        for name in ("agents", "settings.json"):  # a first install: what would hold it
+            path = self.project / ".claude" / name
+            shutil.rmtree(path) if path.is_dir() else path.unlink()
+        self.not_written(".claude")
+
+    def not_written(self, rel):
+        err, real, target = io.StringIO(), os.access, self.project / rel
         with mock.patch.object(installer.os, "access", lambda p, m, **k: False if Path(p) == target else real(p, m)), \
                 mock.patch.object(installer, "sibling", lambda name: mock.Mock(guard_problems=lambda *a: [])), \
                 contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as end:
-            installer.install_guard(self.project, {"sources": [], "removed": []}, False, True)
+            installer.install_guard(self.project, {"sources": [".claude/agents/qa.md"], "removed": []}, False, True)
         self.assertEqual(end.exception.code, 3)
-        self.assertIn(".claude/bin cannot be written: Claude Code's sandbox protects it. Run it in a terminal",
+        self.assertIn(f"{rel} cannot be written: Claude Code's sandbox protects it. Run it in a terminal",
                       err.getvalue())
 
 

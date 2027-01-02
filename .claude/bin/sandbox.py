@@ -25,7 +25,7 @@ EXCLUDED = [*(f"{ENTRY} {c}{rest}" for c in OUTSIDE for rest in ("", " *")), f"{
 PROTECTED = (".claude/bin", ".claude/agents", ".claude/commands", ".claude/workflows", ".claude/rules-library",
              ".claude/skills", ".claude/quality-baseline.json")
 PACKAGES = "sudo apt-get install bubblewrap socat"
-TRIAL = ("bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "true")
+TRIAL = ("bwrap", "--unshare-net", "--unshare-pid", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "true")
 TRIAL_TIMEOUT_S = 20
 TURNED_ON = """sandbox: on, in .claude/settings.local.json. Close and start Claude Code again for it to work.
 What changes:
