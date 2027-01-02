@@ -44,6 +44,16 @@ RG_LEFT_OUT_RE = re.compile(r"-(?:g|-i?glob=)!")
 RG_GLOBS = ("-g", "--glob", "--iglob")
 READ_WITHOUT_OPTIONS = {"sort", "curl", "find", "tar"}
 ASSIGNED_RE = re.compile(r"(?<![\w$-])([A-Za-z_]\w*)=(\S*)")
+QUOTED_RE = re.compile(r"'[^']*'|\"[^\"]*\"")
+# `agentic.py release` in a command that cannot be read by its parts: a quoted script path still counts, any other
+# quoted text (a grep pattern) does not.
+RELEASE_RE = re.compile(r"(?:^|[\s;&|(])(?:(?:python3?|sh)\s+)?[\w./\\-]*agentic(?:\.py)?\s+release(?![\w-])")
+SCRIPT_PATH_RE = re.compile(r"[\w./\\-]*agentic(?:\.py)?")
+# The commands of agentic.py that decide something for a person, start agents or write the flow (designs 0040 and 0129).
+PERSON_COMMANDS = {"release", "seal", "sandbox", "stop", "install", "update", "sync-permissions", "run-pipeline",
+                   "run-wave", "run-review", "run-qa", "run-acceptance", "run-docs", "pipeline-plan", "save-result"}
+GATEKEEPER_RUNS = {"pipeline-plan"}  # the engines start a run through it
+RUNS_A_SCRIPT_RE = re.compile(r"python[\d.]*|py|sh|bash")
 SCRATCH_RE = re.compile(r"(?:/tmp|\$TMPDIR|\$\{TMPDIR\}|(?:\./)?\.agentic-tmp)/")
 CHANGES_RE = re.compile(rf">|(?<![\w-])(?:{'|'.join(map(re.escape, CHANGERS))})(?![\w-])", re.I)
 # A command that the harness moved to the background leaves its output in a file, which the gatekeeper reads.
@@ -65,6 +75,39 @@ def protected_refusal(command, cwd):
             if part.program == "for" and any(_protected(w, part.base, cwd) for w in part.args[2:]):
                 loops.add(part.args[0])
     return None
+
+
+def person_command(command, agent_type):
+    """The first command of agentic.py in `command`, the steps of a `seq` included, that an agent of this type may not
+    run, or None. `pipeline-plan` is one for every type but `gatekeeper`; `save-result` and the rest, for all."""
+    refused = PERSON_COMMANDS - (GATEKEEPER_RUNS if agent_type == "gatekeeper" else set())
+    for slashes in (True, False) if "\\" in command else (True,):
+        for part in parts(command, slashes):
+            found = next((name for name in _flow_commands(part) if name in refused), None)
+            if found:
+                return found
+    return "release" if _runs_release(command) else None
+
+
+def _flow_commands(part):
+    """The commands of agentic.py that the part runs: one, or those of a `seq`."""
+    words = [part.program or "", *map(plain, part.args)]
+    script = next((i for i, w in enumerate(words) if SCRIPT_PATH_RE.fullmatch(w)), None)
+    if script is None or script and not RUNS_A_SCRIPT_RE.fullmatch(words[0]):
+        return []
+    said = words[script + 1:]
+    if said[:1] != ["seq"]:
+        return said[:1]
+    said = said[3:] if said[1:2] == ["--tag"] else said[1:]
+    return said[:1] + [after for plus, after in zip(said, said[1:]) if plus == "+"]
+
+
+def _runs_release(cmd):
+    """The command runs `agentic.py release`: a quoted script path is read as a path, other quoted text is blanked."""
+    def unquote(m):
+        inner = m.group(0)[1:-1]
+        return inner if SCRIPT_PATH_RE.fullmatch(inner) else "''"
+    return bool(RELEASE_RE.search(QUOTED_RE.sub(unquote, cmd)))
 
 
 def program_lines(command):

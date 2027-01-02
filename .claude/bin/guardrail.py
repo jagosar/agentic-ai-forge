@@ -25,7 +25,9 @@ import gate_guard  # noqa: E402
 from reports import report_paths  # noqa: E402
 from inline_code import inline_refusal, is_exact  # noqa: E402
 from open_stdin import stdin_refusal  # noqa: E402
-from shell_guard import blind_refusal, commit_skips_hooks, gate_refusal, program_lines, protected_refusal  # noqa: E402
+from shell_guard import (  # noqa: E402
+    QUOTED_RE, blind_refusal, commit_skips_hooks, gate_refusal, person_command, program_lines, protected_refusal
+)
 from shell_writes import FILE_TOOLS, targets, writes_here  # noqa: E402
 from stage import DEFAULT_IGNORE, FLOW_BUILDS, build_refused, gate_check, gate_denials, zone_gate_check  # noqa: E402
 from wave_commands import AGENT_ACCEPTANCE, head as command_head, is_whole, refused  # noqa: E402
@@ -89,12 +91,6 @@ GIT_HOOK_BYPASS_RE = re.compile(
     r"|\bGIT_CONFIG_(?:KEY_\d+\s*=\s*[\"']?core\.hookspath\b|PARAMETERS\s*=[^\n]*core\.hookspath)", re.I)
 
 MAX_CHECKED_COMMAND = 10_000  # longer agent commands are refused: the rules are regexes, and the hook has a time limit
-
-QUOTED_RE = re.compile(r"'[^']*'|\"[^\"]*\"")
-# `agentic.py release` frees a claim: a person's decision, never an agent's (design 0040). A quoted script path still
-# counts; any other quoted text (a grep pattern) does not.
-RELEASE_RE = re.compile(r"(?:^|[\s;&|(])(?:(?:python3?|sh)\s+)?[\w./\\-]*agentic(?:\.py)?\s+release(?![\w-])")
-SCRIPT_PATH_RE = re.compile(r"[\w./\\-]*agentic(?:\.py)?")
 
 # What each of the flow's agent types may claim; an implementer (or a WP's own agent type) claims its packages.
 CLAIM_KINDS = {"qa": {"QA"}, "test-author": {"AT"}, "doc-updater": {"DOCS"}, "reviewer": {"REVIEW"},
@@ -176,13 +172,6 @@ def release_claims(ids):
     with_claims(update)
     return freed
 
-def runs_release(cmd):
-    """The command runs `agentic.py release`: a quoted script path is read as a path, other quoted text is blanked."""
-    def unquote(m):
-        inner = m.group(0)[1:-1]
-        return inner if SCRIPT_PATH_RE.fullmatch(inner) else "''"
-    return bool(RELEASE_RE.search(QUOTED_RE.sub(unquote, cmd)))
-
 def claim_required_types():
     """The flow's agents with a zone of their own, including those a WP declares in "agent": without a claim, they
     do not write."""
@@ -263,7 +252,7 @@ def content_checks(owner_id, ent, rel, abs_path, tool, tinput):
 
 # ---------- the guard ----------
 
-def universal_checks(tool, tinput, agent_id, owner_id, cwd=None):
+def universal_checks(tool, tinput, agent_id, owner_id, cwd=None, agent_type=None):
     """What no agent may do, claimed or not: unverifiable commands and git hook bypasses."""
     # A backslash at the end of a line continues the command on the next one.
     bash_cmd = tinput.get("command", "").replace("\\\n", " ") if tool == "Bash" else ""
@@ -273,7 +262,11 @@ def universal_checks(tool, tinput, agent_id, owner_id, cwd=None):
     if bash_cmd and (GIT_HOOK_BYPASS_RE.search(bash_cmd) or commit_skips_hooks(QUOTED_RE.sub("''", bash_cmd))):
         block("bypassing git hooks (--no-verify, commit -n, core.hooksPath) is not allowed for any agent. "
               "If a hook fails, fix the cause or ask the user to decide.")
-    if bash_cmd and (agent_id or owner_id) and runs_release(bash_cmd):
+    persons = person_command(bash_cmd, agent_type) if bash_cmd and (agent_id or owner_id) else None
+    if persons and persons != "release":
+        block(f"agentic.py {persons} is for the main thread (a person, or /implement): report BLOCKER and say why it "
+              "is needed")
+    if persons:
         block("freeing a claim is for the main thread (a person, or /implement when it resumes a run): report "
               "BLOCKER and name the claim; agents never run agentic.py release.")
     if bash_cmd and (agent_id or owner_id) and tinput.get("run_in_background") and FLOW_COMMAND_RE.search(bash_cmd):
@@ -479,7 +472,7 @@ def guard(data):
     tinput = data.get("tool_input", {}) or {}
     agent_id = data.get("agent_id")
     owner_id = os.environ.get("AGENTIC_WP")
-    universal_checks(tool, tinput, agent_id, owner_id, data.get("cwd"))
+    universal_checks(tool, tinput, agent_id, owner_id, data.get("cwd"), data.get("agent_type"))
     if data.get("agent_type") == "gatekeeper" and tool in ("Bash", *FILE_TOOLS):  # design 0127
         why = gate_refusal(tinput.get("command", "") if tool == "Bash" else "")
         if why:

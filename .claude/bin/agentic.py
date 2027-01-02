@@ -89,6 +89,9 @@ Subcommands:
                       Updates the ledger by hand: running, done, blocker, pass, fail, stopped.
   stop [ID...]        Stops the running agents (all of them if none is given) and records it in the ledger.
   release [ID...]     Frees the claims of those ids (all, without one): only for an agent that was stopped.
+  seal [--accept]     Whether the flow is what it was when the run began; --accept: the change is the person's (0129).
+  sandbox on|off|status
+                      Claude Code's sandbox on this machine: the agents' commands cannot write in the flow (0129).
   hook                PreToolUse hook (reads JSON from stdin).
   hooks-check         JSON: whether the guardrail hook runs in this session (exit 3 if it does not).
   sessions-check [--ignore ID]...
@@ -325,7 +328,16 @@ def cmd_pipeline_plan(args):
     command_log.reset()  # a run starts here: its timings and its reused results are its own
     manifest = require_runnable()
     plan_provenance(references=False)
+    sibling("seal").take()  # design 0129: what the flow is now is what judges the run
     pipeline_plan(manifest)
+
+
+def cmd_seal(args):
+    return sibling("seal").cmd_seal(args)
+
+
+def cmd_sandbox(args):
+    return sibling("sandbox").cmd_sandbox(args)
 
 
 def cmd_quality(args):
@@ -395,25 +407,6 @@ def cmd_baseline(args):
     baseline(manifest)
 
 
-SAVE_RESULT_USAGE = "Uso: save-result [FILE | --from TASK_OUTPUT] [--run RUN_ID]"
-
-
-def _save_result_args(args):
-    """(FILE or None, RUN_ID or None, TASK_OUTPUT or None) of save-result's command line: at most one of each, in any
-    order, and never both FILE and --from."""
-    rest, found = list(args), {}
-    for flag in ("--run", "--from"):
-        if flag in rest:
-            i = rest.index(flag)
-            if i + 1 >= len(rest) or rest[i + 1].startswith("--"):
-                die(SAVE_RESULT_USAGE)
-            found[flag] = rest[i + 1]
-            del rest[i:i + 2]
-    if len(rest) > 1 or any(a.startswith("--") for a in rest) or (rest and "--from" in found):
-        die(SAVE_RESULT_USAGE)
-    return (rest[0] if rest else None), found.get("--run"), found.get("--from")
-
-
 def _result_in(text):
     """Design 0085 (issue 267): the run's result in a Workflow task's output, which also holds other lines: the whole
     text when it is that JSON, else the last JSON object starting a line that holds "result", the Workflow wrapper
@@ -461,7 +454,7 @@ def cmd_save_result(args):
     # The launcher cannot write in .claude/ (a protected path): this saves the workflow JSON here, read from stdin.
     # With FILE (e.g. .agentic-result.json at the root), it reads and deletes it; without it, it reads stdin.
     # With --run, the workflow run's token usage is read from Claude Code's files and saved with it.
-    name, run, task_output = _save_result_args(args)
+    name, run, task_output = run_history.save_result_args(args)
     src = (ROOT / name) if name else None  # an absolute name stays absolute
     if src is not None and (src.resolve() != (ROOT / RESULT_FILE).resolve() or not src.is_file()):
         die(f"save-result: only {RESULT_FILE}, at the repo root, is read (and then deleted).")
@@ -749,7 +742,7 @@ def cmd_run_wave(args):
 
 COMMANDS = {
     "hook": cmd_hook, "hooks-check": cmd_hooks_check, "claim": cmd_claim, "status": cmd_status, "mark": cmd_mark,
-    "stop": cmd_stop, "release": cmd_release,
+    "stop": cmd_stop, "release": cmd_release, "seal": cmd_seal, "sandbox": cmd_sandbox,
     "validate": cmd_validate, "run-qa": cmd_run_qa, "pipeline-plan": cmd_pipeline_plan,
     "quality": cmd_quality, "open-stage": cmd_open_stage, "seq-result": cmd_seq_result, "stats": cmd_stats,
     "usage": cmd_usage,

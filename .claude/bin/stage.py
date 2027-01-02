@@ -25,6 +25,7 @@ from core import (  # noqa: E402
 import command_log  # noqa: E402
 import path_forms  # noqa: E402
 from reports import report_paths  # noqa: E402
+from stage_tree import git_tree  # noqa: E402
 from verification import (  # noqa: E402
     acceptance_argv, acceptance_result, attribute, normal_failure, zone_quality_lines
 )
@@ -76,25 +77,6 @@ def stage_owners(manifest, label):
     kept = json.loads(only.read_text(encoding="utf-8")) if only.is_file() else None
     return [wp for wp in wps(manifest).values() if wp["wave"] == int(label) and (kept is None or wp["id"] in kept)]
 
-def git_tree():
-    """Hash of a tree holding the whole working state (tracked, modified and new files), built in a temporary index so
-    that the real one is left alone. None if this is not a git repo."""
-    try:
-        git_index = subprocess.run(["git", "rev-parse", "--git-path", "index"], cwd=ROOT, capture_output=True,
-                                   text=True, encoding="utf-8", errors="replace", check=True).stdout.strip()
-        tmp = STATE / "tree.idx"
-        tmp.unlink(missing_ok=True)
-        if (ROOT / git_index).exists():
-            shutil.copyfile(ROOT / git_index, tmp)
-        env = dict(os.environ, GIT_INDEX_FILE=str(tmp))
-        subprocess.run(["git", "add", "-A"], cwd=ROOT, env=env, capture_output=True, check=True)
-        tree = subprocess.run(["git", "write-tree"], cwd=ROOT, env=env, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", check=True).stdout.strip()
-        tmp.unlink(missing_ok=True)
-        return tree
-    except (subprocess.CalledProcessError, FileNotFoundError, OSError):
-        return None
-
 def note_opening(label):
     """Tells the builds of the flow that a stage opens (design 0114): `run-wave` opens one too."""
     try:
@@ -109,6 +91,7 @@ def snapshot(label):
     STATE.mkdir(parents=True, exist_ok=True)
     note_opening(label)
     (STATE / f"snapshot-{label}.json").write_text(json.dumps(digest()), encoding="utf-8")
+    (STATE / f"tree-{label}.txt").unlink(missing_ok=True)  # of an earlier run: none is better than an old one
     tree = git_tree()
     if tree:  # what a fix attempt changed is later diffed against this
         (STATE / f"tree-{label}.txt").write_text(tree, encoding="utf-8")
@@ -181,12 +164,16 @@ def index_files():
     r = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True)
     return set(r.stdout.decode().split("\0")) - {""} if r.returncode == 0 else set()
 
+CONTENT_NOT_CHECKED = ("CONTENT NOT CHECKED: the state of this stage was not saved when it opened (secrets, disabled "
+                       "tests and quality configuration were not looked at)")
+
 def content_problems(manifest, label, changes):
     """Secrets, unconditional test skips and relaxed quality configuration in what a stage changed, compared with the
     content each file had when the stage opened. It catches what the hook cannot see (a write through Bash).
     changes: [(path, owner entity)]."""
     tree_file = STATE / f"tree-{label}.txt"
     if not tree_file.exists():
+        print(CONTENT_NOT_CHECKED)
         return []
     tree = tree_file.read_text(encoding="utf-8").strip()
     problems = []
@@ -234,6 +221,14 @@ def without_built(changed, after, owners):
         print(f"Written by the build that acceptance ran: {', '.join(built)}")
     return [p for p in changed if p not in built]
 
+def flow_is_whole():
+    """Whether the flow is still what the run sealed (design 0129); says what changed and how to go on."""
+    seal = sibling("seal")
+    changed = seal.changes()
+    if changed:
+        print("\n".join(seal.told(changed)))
+    return not changed
+
 def check_stage(manifest, label):
     snap_file = STATE / f"snapshot-{label}.json"
     if not snap_file.exists():
@@ -263,7 +258,7 @@ def check_stage(manifest, label):
     remember_tests([path for path, _ in owned])
     for oid, files in report.items():
         print(f"{oid}: {len(files)} file(s) changed" + (": " + ", ".join(files) if files else ""))
-    ok = True
+    ok = flow_is_whole()
     if violations:
         print("OUTSIDE OWNERSHIP (no owner of this stage owns these files):")
         for v in violations:
@@ -518,6 +513,8 @@ def only_refusal(manifest, label, only):
     return None
 
 def open_stage(manifest, label, only=None, old=False):
+    if not flow_is_whole():
+        sys.exit(3)
     refused = sibling("old_tests").refusal(old) or (only_refusal(manifest, label, only) if only else None)
     if refused:
         print(refused)

@@ -7,7 +7,7 @@ import re
 import time
 
 import command_log
-from core import STATE
+from core import STATE, die
 
 HISTORY = STATE / "runs" / "history.jsonl"
 RESULTS = STATE / "runs" / "results"  # design 0092 (issue 296): each run's full result, by run id
@@ -88,6 +88,7 @@ def record(result, engine=None):
     """Appends the result's history line to HISTORY, creating its folder; an OSError is ignored. Then writes the
     feedback report (design 0101), and returns its path or None. The fallback's record then offers it at a terminal."""
     import feedback
+    import seal
     import stage
     timings = result.get("timings") if isinstance(result.get("timings"), dict) else {}
     seconds = timings.get("seconds")
@@ -104,11 +105,31 @@ def record(result, engine=None):
         keep_result(result)
     except OSError:
         pass
+    seal.lift()  # design 0129: the run ended; a change that nobody had found is found here
     path = feedback.record(result, engine or "native")
     if engine == "fallback" and path:  # design 0106: a person at the terminal gets the offer /implement makes
         import feedback_issue
         feedback_issue.terminal_offer()
     return path
+
+
+SAVE_RESULT_USAGE = "Uso: save-result [FILE | --from TASK_OUTPUT] [--run RUN_ID]"
+
+
+def save_result_args(args):
+    """(FILE or None, RUN_ID or None, TASK_OUTPUT or None) of save-result's command line: at most one of each, in any
+    order, and never both FILE and --from."""
+    rest, found = list(args), {}
+    for flag in ("--run", "--from"):
+        if flag in rest:
+            i = rest.index(flag)
+            if i + 1 >= len(rest) or rest[i + 1].startswith("--"):
+                die(SAVE_RESULT_USAGE)
+            found[flag] = rest[i + 1]
+            del rest[i:i + 2]
+    if len(rest) > 1 or any(a.startswith("--") for a in rest) or (rest and "--from" in found):
+        die(SAVE_RESULT_USAGE)
+    return (rest[0] if rest else None), found.get("--run"), found.get("--from")
 
 
 def keep_result(result):
