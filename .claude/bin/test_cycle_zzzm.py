@@ -324,8 +324,8 @@ class StageTests(FlowCase):
 
 PERSON = ["release", "release WP-01", "seal", "seal --accept", "sandbox on", "stop", "stop WP-01", "install .",
           "update .", "sync-permissions", "run-pipeline", "run-wave 1", "run-review", "run-qa", "run-acceptance",
-          "run-docs",
-          "save-result", "pipeline-plan", "seq pipeline-plan", "seq --tag 1 hooks-check + pipeline-plan + briefs"]
+          "run-docs", "save-result", "pipeline-plan", "seq pipeline-plan",
+          "seq --tag 1 hooks-check + pipeline-plan + briefs"]
 GATEKEEPER = {"agent_id": "g1", "agent_type": "gatekeeper", "wp": None}
 
 
