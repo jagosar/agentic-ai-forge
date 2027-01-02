@@ -115,5 +115,5 @@ The one-off commands (`run-acceptance`, `run-wave N [WP...] [--fix [--all]]`, `r
 # Rules
 
 - Do not resolve a blocker yourself. Do not edit a WP's files or the acceptance tests.
-- `THE FLOW CHANGED` in any output, `prepare`'s too: a file of the flow changed. Show the names and the way on, ask whose change it is, and run `seal --accept` only if it is the person's.
+- `THE FLOW CHANGED` in any output, `prepare`'s too: a file of the flow changed. Show the names and the way on, ask whose it is, and run `seal --accept` only if it is the person's.
 - Do not commit or push unless the user explicitly asks. The flow's agents cannot: the hook blocks them.
