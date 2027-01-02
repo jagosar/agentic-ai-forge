@@ -138,8 +138,10 @@ def save_result_args(args):
 def _run_ended():
     """Whether the run that pipeline-plan started last is the one that ended: it closed some stage and has none open.
     The result of an earlier run may be saved while another goes on, and that one keeps its seal (design 0129)."""
+    if not command_log.ran_step("close-stage"):
+        return False
     stages = ledger_read().get("_stages") or {}
-    return command_log.ran_step("close-stage") and not any("in progress" in str(v) for v in stages.values())
+    return not any("in progress" in str(v) for v in stages.values())
 
 
 def keep_result(result):
