@@ -27,7 +27,7 @@ from core import (  # noqa: E402
 import command_log  # noqa: E402
 import fallback_run  # noqa: E402
 from fallback_run import AMENDED_FLAG, amended_args, pipeline_args  # noqa: E402, F401
-from stage import check_stage, snapshot, stage_owners  # noqa: E402
+from stage import check_stage, flow_is_whole, snapshot, stage_owners  # noqa: E402
 from verification import quality_limits_text  # noqa: E402
 from repo_scan import (  # noqa: E402
     injected_by_claude_code, render_rules, rule_files, rules_text, save_run_json
@@ -299,6 +299,8 @@ def brief_rules(manifest, ident):
 def run_stage(manifest, label, jobs, expected):
     """A one-off stage: snapshot, the agents of `jobs` ([(id, agent type, prompt[, entity])]) in parallel, ownership
     check. The id names the report, the summary line and the ledger entry; the entity (default: the id) is the zone."""
+    if not flow_is_whole():  # before any agent is paid for: the hook would refuse all it does (design 0129)
+        sys.exit(3)
     cfg, spec = load_config(), load_spec()
     require_cli(cfg)
     (STATE / "runs").mkdir(parents=True, exist_ok=True)

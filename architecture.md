@@ -36,6 +36,9 @@ Python 3.9 or later, standard library only. Tests: `python3 -m unittest discover
 .claude/bin/guardrail.py             WP-01  asks it
 .claude/bin/run_history.py           WP-01  the seal goes with the run; _save_result_args comes from agentic.py
 .claude/bin/installer.py             WP-01  INSTALL_BIN; sync-permissions and install inside the sandbox; install lifts the seal
+.claude/bin/launch.py                WP-01  run_stage asks the seal
+.claude/bin/outputs.py               WP-01  no module of its folder before the standard ones
+.claude/bin/waiting.py               maintainer  the same: no package may own it
 .claude/bin/stop_reasons.py          WP-01  the two new refusals (`is for the main thread`, `the flow changed since this run began`), and the new mark of a close
 .claude/bin/pipeline_parts.py        WP-01  OTHER_CLOSE_FAILURES: one more mark
 .claude/workflows/agentic-implement.js  WP-01  the same, in the same line
@@ -51,6 +54,7 @@ docs/how-to/README.md                WP-03  one line names the guide, in place
 .claude-plugin/plugin.json           WP-03  2.52.0
 .claude/flow-budget.json             WP-03  measured last
 .claude/bin/test_cycle_zzzm.py       AT
+.claude/bin/test_cycle_zzzn.py       AT  AC-017
 .claude/flow-history.json            maintainer (last commit)
 docs/architecture/0129-seal-and-sandbox.md  maintainer (archive copy), with its row in docs/architecture/README.md
 ```
@@ -115,11 +119,13 @@ def note_broken(root, names):
 
 # .claude/bin/seal.py
 def take():
-    """Seals the flow as it is, for the run that starts. Ends with 3 when an earlier seal was found broken and still is."""
+    """Seals the flow as it is, for the run that starts. Ends with 3 when it is not what an earlier seal says."""
 def changes():
     """flow_changes(ROOT), noted in the seal as `broken`."""
+def found():
+    """changes(), or else the names noted before: a file that was put back does not clean what ran meanwhile."""
 def lift(root=ROOT, checked=True):
-    """The run ended: the seal goes, unless changes() finds something or it was broken already. Never raises: a seal it cannot remove stays. `checked` False, for
+    """The run ended: the seal goes, unless found() gives something, which is returned. Never raises: a seal it cannot remove stays. `checked` False, for
     install, which has just written the flow of `root`: it goes whatever it says."""
 def cmd_seal(args):      # seal [--accept]
 
@@ -137,16 +143,16 @@ def person_command(command, agent_type):
     run, or None. `pipeline-plan` is one for every type but `gatekeeper`; `save-result` and the rest, for all."""
 ```
 
-**The launcher reads nothing from its own folder.** Python puts the folder of a script first in `sys.path`, so a `json.py` planted in `.claude/bin/` would run before any check. When it runs as a script, `hook.py` takes that folder out of `sys.path` before it imports anything but `sys`, which is built in; `agentic.py` puts it back for itself. By then the modules of the standard library that the launcher needs are loaded, for the main thread too.
+**The launcher reads nothing from its own folder.** `outputs.py` and `waiting.py`, which run after each call, do the same, with that folder last. Python puts the folder of a script first in `sys.path`, so a `json.py` planted in `.claude/bin/` would run before any check. When it runs as a script, `hook.py` takes that folder out of `sys.path` before it imports anything but `sys`, which is built in; `agentic.py` puts it back for itself. By then the modules of the standard library that the launcher needs are loaded, for the main thread too.
 
 **Who is stopped.** In `hook.main`, for a `restricted` call, before the guard runs: when `AGENTIC_WP` is set or the payload's `agent_type` is in the seal's `agents`, and `flow_changes(root)` gives something, it notes the names with `note_broken` and ends with 2 and `[agentic hook.py] the flow changed since this run began, so its guard cannot be trusted: <names>. Do nothing more: answer with the blocked status your schema allows.` At most five names, then `and <n> more`. A report (`tool_name` `StructuredOutput`) is the exception: it notes the names and ends with 0 without running the guard, whatever status it gives, since an agent that could not report would try again and again; the close of its stage refuses the stage. When the seal cannot be read, its `agents` are the names of the files of `.claude/agents/` without `gatekeeper`. The gatekeeper is not in the list: the stages it opens and closes check by themselves, and the run that takes a new seal starts through it. An agent that is not in the list, and the main thread, are never stopped by it; only with a seal that cannot be read, an agent of the project's own in that folder is too. An error while it reads is a change: the call is refused.
 
 **The stages.**
-- `open_stage` asks `seal.changes()` first: when there is something it prints `THE FLOW CHANGED since this run began: <names>` and how to go on, and ends with 3. Nothing is opened.
+- `open_stage`, and `launch.run_stage` for the commands that run one stage by hand, ask `seal.found()` first: when there is something it prints `THE FLOW CHANGED since this run began: <names>` and how to go on, and ends with 3. Nothing is opened.
 - `check_stage` prints the same title with one name on each line, and gives False, so the close ends in `RESULT: REVIEW`. Both engines have the title among `OTHER_CLOSE_FAILURES`, so a close of QA with it is not told as QA's own files outside its zone. A tracked file is under `OUTSIDE OWNERSHIP` too, as today.
-- How to go on, one line for each kind there is: for a file git tracks, `git diff -- <name>`, and `git checkout -- <name>` puts it back; for one it does not track and the seal did not hold, `delete it`; for `seal.json`, `the seal cannot be read, so nothing says what changed: look at git status`; for `settings`, `look at hooks and disableAllHooks in .claude/settings.json and .claude/settings.local.json`; for any other, `install the flow again`; and always last, `if the change is yours: python3 .claude/bin/agentic.py seal --accept`.
+- How to go on, one line for each kind there is: for a file git tracks, `git diff -- <name>`, and `git checkout -- <name>` puts it back, when git's index has what was sealed; when it does not, the person had an edit of their own, and the text says to undo by hand only what is not theirs; with everything put back, `it is whole again, but what ran meanwhile cannot be trusted: relaunch the run`; for one the seal did not hold, `delete it, unless it is yours`; for `seal.json`, `the seal cannot be read, so nothing says what changed: look at git status`; for `settings`, `look at hooks and disableAllHooks in .claude/settings.json and .claude/settings.local.json`; for any other, `install the flow again`; and always last, `if the change is yours: python3 .claude/bin/agentic.py seal --accept`.
 
-**The life of a seal.** `cmd_pipeline_plan` calls `seal.take()` after the plan is found runnable. With an earlier seal whose `broken` is not empty and that still does not match, it prints the text above and ends with 3, not 1, which both engines read as a manifest that is not valid: a relaunch does not seal what an agent left. One that cannot be read is broken too, noted or not. Any other earlier seal is replaced; one that cannot be written ends the command with 1. The commands that run one stage by hand do not lift the seal that `pipeline-plan` took: it stays until the next `pipeline-plan` or `install`. `run_history.record` calls `seal.lift()`, which looks once more: a change that only the last agent left is found there. `install` calls `seal.lift(target, checked=False)` once it has written. `seal` alone prints whether there is one and what differs now: 3 when something does, else 0. One that was broken and matches again is 0, with `it was changed and is whole again: <names>`; `lift` leaves it, and the next `pipeline-plan` replaces it. `seal --accept` takes a new one whatever `broken` says, and only when there is one.
+**The life of a seal.** `cmd_pipeline_plan` calls `seal.take()` after the plan is found runnable. With an earlier seal that does not match, noted or not, it prints the text above and ends with 3, not 1, which both engines read as a manifest that is not valid: a relaunch does not seal what an agent left. One that cannot be read does not match either. Any other earlier seal is replaced; one that cannot be written ends the command with 1. The commands that run one stage by hand do not lift the seal that `pipeline-plan` took: it stays until the next `pipeline-plan` or `install`. `run_history.record` calls `seal.lift()`, which looks once more: a change that only the last agent left is found there, and `record` prints the text: the engines' own stops do not carry it, and `save-result` is what the launcher runs next. `install` calls `seal.lift(target, checked=False)` once it has written. `seal` alone prints whether there is one and what differs now: 3 when something does, else 0. One that was broken and matches again is 0, with `it was changed and is whole again: <names>`; `lift` leaves it, and the next `pipeline-plan` replaces it. `seal --accept` takes a new one whatever `broken` says, and only when there is one.
 
 **Commands that only a person runs.** The pattern of `release` becomes that of `release`, `seal`, `sandbox`, `stop`, `install`, `update`, `sync-permissions`, `run-pipeline`, `run-wave`, `run-review`, `run-qa`, `run-acceptance` and `run-docs`. The refusal for an agent: `agentic.py <command> is for the main thread (a person, or /implement): report BLOCKER and say why it is needed`; that of `release` keeps its text. `pipeline-plan` and `save-result`, which take and lift the seal, are refused in the same way to every agent but the gatekeeper, whom the engine sends the first; the second is refused to the gatekeeper too. The gatekeeper gets none of the others either: the engines never send them. In a `seq`, each step is read as a command of its own: `seq pipeline-plan` is refused to an implementer, and `seq --tag N hooks-check + pipeline-plan + briefs` is not to the gatekeeper. `quality --init` and `--update` are refused as today, by `FORBIDDEN_BASH`.
 
@@ -179,8 +185,10 @@ The repository's own. When a control cannot judge, it refuses an agent and lets 
     - `open-stage 1` after a change: 3, `THE FLOW CHANGED`, nothing opened.
     - `close-stage 1` after a change: 3, `RESULT: REVIEW`, the same title; `CLOSE_MARKS` reads it as `flow changed`, and `OTHER_CLOSE_FAILURES` has it in both engines.
     - then `pipeline-plan` with the change still there: 3 with the text; with the file put back: 0; after `seal --accept`: 0.
-    - `pipeline-plan` after an edit that nobody had found: 0, sealed again; after one that only the hook had found: 3; with a `seal.json` cut short that nobody had noted: 3.
+    - `pipeline-plan` after an edit that nobody had found, and after one that only the hook had found: 3; with a `seal.json` cut short that nobody had noted: 3.
     - the end of a run (`record`): with the seal whole, it goes; with it broken, or after a change nobody had found, it stays, broken.
+    - a file changed and put back during a stage: its close and the next `open-stage` end with 3; the next `pipeline-plan`, 0.
+    - `run-wave 1` and `run-acceptance` after a change: 3, and no agent starts.
     - `install` over any seal: it goes.
     - `seal` with none: 0; whole: 0; changed: 3; changed and put back: 0, with `is whole again`. `seal --accept` with none: 1, and it makes none.
     - `take`, `changes` and `lift` with a `settings.local.json` that is not JSON: no traceback, and no change unless its bytes change.
@@ -206,7 +214,7 @@ The repository's own. When a control cannot judge, it refuses an agent and lets 
   - Action: `sandbox on`, `status`, `off` over an empty `settings.local.json`, and over one with `enabled: true`, `allowUnsandboxedCommands: true`, `.claude/bin` in `denyWrite` and a host and a command of the person's; `on` twice and `off`; `off` without `.claude/state/sandbox.json`; `off` with no sandbox; with `sandbox.sys.platform` patched to `win32`, and to `linux` with a `PATH` with no `bwrap`, and with a `bwrap` in it that ends with 1; with the write patched to raise `OSError`, and then `on` again with other booleans and `off`; with `os.access` patched to refuse and a `bwrap` that ends with 1, `on`, `off` and `status` with it on; `sandbox` with no argument.
   - Expected: the settings of section 5, with what the person had; the same after the second; after `off`, in both, the file as it was before the first `on`; what section 6 says; 0; 1 with the reason and nothing written for the three systems; 1 with `run it in a terminal`, and the later `off` gives those other booleans back; 1 with `run it in a terminal`, twice, and on with no reason; the usage text, 1. No test runs the real `bwrap` but those of AC-016.
   - Must not: take away a value of the person's.
-  - Check: `.claude/bin/test_cycle_zzzm.py`
+  - Check: `.claude/bin/test_cycle_zzzn.py`
   - WP: WP-02
 
 - AC-018 · The flow's own writes inside the sandbox
@@ -249,7 +257,7 @@ The repository's own. When a control cannot judge, it refuses an agent and lets 
 - Wave: 1. Files: section 4. ACs: AC-017. It uses nothing of WP-01: only `core`, as it is today.
 - Patterns to mirror: `.claude/bin/installer.py:123-143`.
 - Gotchas: a `settings.local.json` that is not JSON is left as it is, with 1 and its name; the tests patch `sandbox.sys.platform` and `PATH`, and never run the real `bwrap`.
-- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzzm.py -k SandboxTests`.
+- Validation: `python3 -m unittest discover -s .claude/bin -p test_cycle_zzzn.py`.
 
 #### WP-03 · Texts and release
 - Wave: 2, after the other two: the budget is measured with all in place. Files: section 4. ACs: AC-019.
@@ -263,7 +271,7 @@ The repository's own. When a control cannot judge, it refuses an agent and lets 
   "flow_version": "2.51.2",
   "stack": ["python"],
   "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(python3 .claude/bin/agentic.py version-check)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_zzzm.py"], "command": "python3 -m unittest discover -s .claude/bin -p test_cycle_zzzm.py"},
+  "acceptance": {"files": [".claude/bin/test_cycle_zzzm.py", ".claude/bin/test_cycle_zzzn.py"], "command": "python3 -m unittest discover -s .claude/bin -p \"test_cycle_zzz[mn].py\""},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": [], "codemap": null},
   "pins": {"literals": ["len(agentic.COMMANDS), 52"], "untouched": [
@@ -273,7 +281,7 @@ The repository's own. When a control cannot judge, it refuses an agent and lets 
   "work_packages": [
     {"id": "WP-01", "wave": 1, "depends_on": [],
      "files": [".claude/bin/seal.py", ".claude/bin/stage_tree.py", ".claude/bin/stage.py",
-               ".claude/bin/agentic.py", ".claude/bin/shell_guard.py", ".claude/bin/guardrail.py", ".claude/bin/run_history.py", ".claude/bin/installer.py", ".claude/bin/stop_reasons.py",
+               ".claude/bin/agentic.py", ".claude/bin/shell_guard.py", ".claude/bin/guardrail.py", ".claude/bin/run_history.py", ".claude/bin/installer.py", ".claude/bin/stop_reasons.py", ".claude/bin/launch.py", ".claude/bin/outputs.py",
                ".claude/bin/pipeline_parts.py", ".claude/workflows/agentic-implement.js", ".claude/bin/test_definitions.py"],
      "acs": ["AC-013", "AC-014", "AC-015", "AC-016", "AC-018"],
      "mirror": [".claude/bin/fallback_run.py:70-86", ".claude/bin/guardrail.py:179-184"]},
@@ -296,7 +304,7 @@ Acceptance first, in `test_cycle_zzzm.py`, seen red. The hook runs in copies of 
 - **The flow stays in the repository.** The assignment asked to move it out. Run by hand: the script that rewrites the guard in the repository would rewrite it in the user's home as well, and there the close of the stage, which compares the repository's files, would not see it. It would also need an install on each machine, in CI and in cloud sessions, which do not load a machine's plugins. The user chose the seal and the sandbox.
 - **The seal is checked by the launcher, before the guard runs.** A check inside the guard would be made by the files it doubts. The launcher can be rewritten too; then the stage sees it, which runs apart. What the hook finds it writes down, so that a run that dies before its close still asks a person.
 - **The seal stops agents of the flow only.** An upgrade after a run that crashed leaves an old seal: it must not stop an agent that has nothing to do with a run.
-- **A seal found broken is not replaced without a person.** Else a relaunch, which is what a stopped run proposes, would seal the change.
+- **A seal that does not match is not replaced without a person**, whether something had found it or not (changed in the code review: a run stopped by hand right after the change would have been sealed again). Else a relaunch, which is what a stopped run proposes, would seal the change.
 - **Not a boundary.** An agent that means to can rewrite the seal with the guard. The seal finds accidents and clumsy attempts at once; the sandbox is the one that refuses, and Claude Code's own documentation says it is no security boundary either.
 - **The sandbox by machine**, in `settings.local.json`. The user's decision: it does not exist on native Windows, and a team may test with docker or other hosts.
 - **Three kinds of command stay out of the sandbox.** Those that start `claude -p` (`run-*`), since each session makes a sandbox of its own and one cannot be made inside another (`bwrap: Creating new namespace failed`); `stop`, which looks for those processes by their pid, and the sandbox may have pids of its own (not measured: the check by hand looks); and `sync-permissions`, which writes a file the sandbox always protects. All are refused to agents.
@@ -310,6 +318,7 @@ Acceptance first, in `test_cycle_zzzm.py`, seen red. The hook runs in copies of 
 - The sandbox was run on Linux alone, as root, in a container. macOS and WSL2: not measured.
 - A module planted in `.claude/bin/` is also loaded by `agentic.py` at the next stage, which may end with a traceback: the run stops there without the text that explains it. Its agents were already stopped by the hook, which gives it.
 - Python loads a file of `__pycache__` whose header has the time and size of its source: a script that writes one changes the guard and no sealed file. Only the sandbox stops that one; sealing that folder would take each first import for a change.
+- In a session that moved into a linked worktree, the seal is the worktree's: the `hook.py` and the settings of the checkout where the session began, which Claude Code goes on using, are not in it. As before this version, nothing sees a change there.
 - `doctor --fix` also writes `settings.local.json`, and inside the sandbox it ends with a traceback. What it writes there is for native Windows, which has no sandbox.
 - Claude Code may change what it protects or how: the tests hold the flow's side, not its.
 - Rollback: `sandbox off` and revert the release; 2.51.2 ignores `seal.json`.

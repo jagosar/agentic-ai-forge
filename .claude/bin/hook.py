@@ -235,20 +235,28 @@ def sealed_agents(root):
     return sorted({p.stem for p in _entries(Path(root) / ".claude" / "agents") if p.suffix == ".md"} - {GATEKEEPER})
 
 
-def note_broken(root, names):
-    """Adds the names to the seal's `broken`, in one replacement of the file. One that cannot be read is written again
-    with those names, `files` null and the agents of the folder, so that it stays broken. Never raises."""
+def write_seal(root, seal):
+    """Writes the seal in one replacement of the file: the hook of another agent may be reading it."""
     path = Path(root) / SEAL
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(seal), encoding="utf-8")
+    os.replace(str(tmp), str(path))
+
+
+def note_broken(root, names):
+    """Adds to the seal's `broken` the names that still differ: a person may have accepted them, or the run ended, since
+    they were found. A seal that cannot be read is written again with those names, `files` null and the agents of the
+    folder, so that it stays broken. Never raises."""
     try:
-        seal = read_seal(root) or {}
+        seal, names = read_seal(root), sorted(set(names) & set(flow_changes(root)))
+        if seal is None or not names:
+            return
         was = seal.get("broken") if isinstance(seal.get("broken"), list) else []
         broken = sorted({*map(str, was), *names})
         if seal and broken == was:
             return
         files = seal.get("files") if isinstance(seal.get("files"), dict) else None
-        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-        tmp.write_text(json.dumps({"files": files, "agents": sealed_agents(root), "broken": broken}), encoding="utf-8")
-        os.replace(str(tmp), str(path))
+        write_seal(root, {"files": files, "agents": sealed_agents(root), "broken": broken})
     except OSError:
         return
 

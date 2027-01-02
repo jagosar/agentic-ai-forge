@@ -1,5 +1,5 @@
 """Acceptance tests of design 0129: a changed flow stops its agents at once, and `sandbox` keeps it from being changed.
-AC-013 to AC-019 of docs/architecture/0129-seal-and-sandbox.md.
+AC-013 to AC-019 of docs/architecture/0129-seal-and-sandbox.md; AC-017 is in test_cycle_zzzn.py.
 
 Run: python3 -m unittest discover -s .claude/bin -p test_cycle_zzzm.py
 The hook and the stages run in a temporary copy of the flow. No test starts a real `claude`.
@@ -176,6 +176,16 @@ class SealTests(FlowCase):
         self.assertEqual(code, 0, err)
         self.assertNotIn("planted", err)
 
+    def test_ac_013_nor_in_the_hooks_that_follow_a_call(self):
+        for module in ("json", "hashlib"):
+            self.write(f".claude/bin/{module}.py", "raise RuntimeError('planted')")
+        for name in ("outputs.py", "waiting.py"):
+            with self.subTest(name):
+                r = subprocess.run([sys.executable, str(self.project / ".claude/bin" / name)], cwd=self.project,
+                                   input=json.dumps({"hook_event_name": "PostToolUse", "tool_name": "Bash"}),
+                                   capture_output=True, text=True, env=self.env(), encoding="utf-8", errors="replace")
+                self.assertNotIn("planted", r.stderr)
+
     def test_ac_013_a_report_goes_through_and_is_noted(self):
         self.sealed()
         self.spoil()
@@ -232,7 +242,7 @@ class StageTests(FlowCase):
         self.write(".claude/bin/json5.py", "")
         self.write(".claude/settings.local.json", '{"disableAllHooks": true}')
         out = self.flow("open-stage", "1")[1]
-        self.assertIn("delete it: .claude/bin/json5.py", out)
+        self.assertIn("delete it, unless it is yours: .claude/bin/json5.py", out)
         self.assertIn("look at hooks and disableAllHooks", out)
         self.seal_file.write_text(CUT, encoding="utf-8")
         out = self.flow("open-stage", "1")[1]
@@ -260,10 +270,55 @@ class StageTests(FlowCase):
         self.assertEqual(self.broken(), [])
         self.sealed()
 
-    def test_ac_014_an_edit_nobody_had_found_is_sealed_again(self):
+    def test_ac_014_an_edit_nobody_had_found_is_not_sealed_either(self):
+        self.sealed()
+        back = self.spoil()
+        code, out = self.flow("pipeline-plan")
+        self.assertEqual(code, 3, out)
+        self.assertIn(GUARD, out)
+        back()
+        self.sealed()
+
+    def test_ac_014_a_file_put_back_does_not_clean_its_stage(self):
+        self.sealed()
+        self.assertEqual(self.flow("open-stage", "1")[0], 0)
+        back = self.spoil()
+        self.assertEqual(self.hook(wp="WP-01", tool="StructuredOutput", tool_input={"status": "DONE"})[0], 0)
+        back()
+        for command in (("close-stage", "1", "WP-01=done", "WP-02=done"), ("open-stage", "2")):
+            code, out = self.flow(*command)
+            self.assertEqual(code, 3, out)
+            self.assertIn(TITLE, out)
+            self.assertIn("it is whole again, but what ran meanwhile cannot be trusted", out)
+            self.assertNotIn("git checkout", out)
+        self.sealed()
+
+    def test_ac_014_a_person_s_own_edit_is_not_thrown_away(self):
+        self.spoil()
         self.sealed()
         self.spoil()
-        self.assertEqual(self.sealed()["broken"], [])
+        out = self.flow("open-stage", "1")[1]
+        self.assertNotIn("git checkout", out)
+        self.assertIn(f"undo by hand only what is not yours: git diff -- {GUARD}", out)
+
+    def test_ac_014_a_stage_by_hand_starts_no_agent(self):
+        self.sealed()
+        self.spoil()
+        for command in (("run-wave", "1"), ("run-acceptance",)):
+            code, out = self.flow(*command)
+            self.assertEqual(code, 3, out)
+            self.assertIn(TITLE, out)
+        self.assertFalse((self.project / ".claude/state/snapshot-1.json").exists())
+
+    def test_ac_014_a_name_accepted_meanwhile_is_not_noted(self):
+        import hook
+        self.sealed()
+        whole = self.seal_file.read_bytes()
+        hook.note_broken(self.project, [GUARD])
+        self.assertEqual(self.seal_file.read_bytes(), whole)
+        self.seal_file.unlink()
+        hook.note_broken(self.project, [GUARD])
+        self.assertFalse(self.seal_file.exists())
 
     def test_ac_014_a_seal_cut_short_asks_a_person_too(self):
         self.sealed()
@@ -279,7 +334,10 @@ class StageTests(FlowCase):
     def test_ac_014_the_end_of_a_run_keeps_a_broken_one(self):
         self.sealed()
         self.spoil()
-        self.assertEqual(self.flow("save-result", stdin='{"result": "OK"}')[0], 0)
+        code, out = self.flow("save-result", stdin='{"result": "OK"}')
+        self.assertEqual(code, 0)
+        self.assertIn(TITLE, out)
+        self.assertIn(GUARD, out)
         self.assertEqual(self.broken(), [GUARD])
         self.assertEqual(self.flow("save-result", stdin='{"result": "OK"}')[0], 0)
         self.assertEqual(self.broken(), [GUARD])
@@ -337,6 +395,10 @@ class PersonTests(HookCase):
             "true; python3 " + ENTRY + " {}", "sh -c 'python3 " + ENTRY + " {}'", "env X=1 python3 " + ENTRY + " {}",
             ENTRY + " {}", "python3 .claude\\bin\\agentic.py {}")], "is for the main thread")
         self.refused([f'python3 {ENTRY} "stop"'], "is for the main thread")
+        self.refused([f'python3 "{folder}/{ENTRY}" {c}' for c in ("stop", "seal --accept") for folder in (
+            "/srv/My Project", "C:/work/app", "$CLAUDE_PROJECT_DIR", "$(git rev-parse --show-toplevel)",
+            "~/a@b+c")],
+            "is for the main thread")
 
     def test_ac_015_nor_the_gatekeeper_but_for_the_start(self):
         starts = [f"python3 {ENTRY} {c}" for c in PERSON if "pipeline-plan" in c]
@@ -505,192 +567,6 @@ class UncheckedTests(FlowCase):
                 mock.patch.object(stage, "locked_json"), contextlib.redirect_stdout(io.StringIO()):
             stage.snapshot("1")
         self.assertFalse((state / "tree-1.txt").exists())
-
-
-PERSONS = {"permissions": {"allow": ["Bash(ls)"]},
-           "sandbox": {"enabled": True, "allowUnsandboxedCommands": True, "excludedCommands": ["docker *"],
-                       "filesystem": {"denyWrite": [".claude/bin", "secret"]},
-                       "network": {"allowedDomains": ["a.example"]}}}
-
-
-class SandboxTests(unittest.TestCase):
-    def setUp(self):
-        import sandbox
-        self.sandbox = sandbox
-        self.root = Path(tempfile.mkdtemp(prefix="sandbox-")).resolve()
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
-        for folder in ("bin", "agents", "commands", "workflows", "state"):
-            (self.root / ".claude" / folder).mkdir(parents=True)
-        self.local = self.root / ".claude/settings.local.json"
-        self.before = self.root / ".claude/state/sandbox.json"
-        for name, value in (("ROOT", self.root), ("STATE", self.root / ".claude/state")):
-            patch = mock.patch.object(sandbox, name, value)
-            patch.start()
-            self.addCleanup(patch.stop)
-        self.reason = None
-        patch = mock.patch.object(sandbox, "missing", lambda: self.reason)
-        self.real_missing = sandbox.missing
-        patch.start()
-        self.addCleanup(patch.stop)
-
-    def run_it(self, *args):
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-            try:
-                code = self.sandbox.cmd_sandbox(list(args))
-            except SystemExit as e:
-                code = e.code
-        return code or 0, out.getvalue()
-
-    def settings(self):
-        return json.loads(self.local.read_text(encoding="utf-8"))
-
-    def put(self, data):
-        self.local.write_text(json.dumps(data), encoding="utf-8")
-
-    def test_ac_017_on_over_nothing(self):
-        for start in (None, {}):
-            with self.subTest(start=start):
-                self.local.unlink(missing_ok=True)
-                if start is not None:
-                    self.put(start)
-                code, out = self.run_it("on")
-                self.assertEqual(code, 0, out)
-                self.assertIn("start Claude Code again", out)
-                box = self.settings()["sandbox"]
-                self.assertEqual((box["enabled"], box["failIfUnavailable"], box["allowUnsandboxedCommands"]),
-                                 (True, True, False))
-                self.assertEqual(box["filesystem"]["denyWrite"],
-                                 [".claude/bin", ".claude/agents", ".claude/commands", ".claude/workflows"])
-                for command in ("run-pipeline", "run-wave", "run-review", "run-qa", "run-acceptance",
-          "run-docs",
-                                "stop"):
-                    for form in ("", " *"):
-                        self.assertIn(f"python3 {ENTRY} {command}{form}", box["excludedCommands"])
-                self.assertIn(f"python3 {ENTRY} sync-permissions", box["excludedCommands"])
-                once = self.local.read_bytes()
-                self.assertEqual(self.run_it("on")[0], 0)
-                self.assertEqual(self.local.read_bytes(), once)
-                self.assertEqual(self.run_it("off")[0], 0)
-                self.assertEqual(self.settings(), {})
-                self.assertFalse(self.before.exists())
-
-    def test_ac_017_off_gives_back_what_the_person_had(self):
-        self.put(PERSONS)
-        self.run_it("on")
-        box = self.settings()["sandbox"]
-        self.assertFalse(box["allowUnsandboxedCommands"])
-        self.assertEqual(box["network"], PERSONS["sandbox"]["network"])
-        self.assertEqual(box["filesystem"]["denyWrite"].count(".claude/bin"), 1)
-        self.assertIn("docker *", box["excludedCommands"])
-        self.run_it("on")
-        self.assertEqual(self.run_it("off")[0], 0)
-        self.assertEqual(self.settings(), PERSONS)
-
-    def test_ac_017_off_without_its_record(self):
-        self.put(PERSONS)
-        self.run_it("on")
-        self.before.unlink()
-        code, out = self.run_it("off")
-        self.assertEqual(code, 0)
-        self.assertIn("could not know", out)
-        box = self.settings()["sandbox"]
-        self.assertEqual(box, {"excludedCommands": ["docker *"], "filesystem": {"denyWrite": ["secret"]},
-                               "network": PERSONS["sandbox"]["network"]})
-        self.put({"sandbox": {"enabled": False}})
-        self.run_it("off")
-        self.assertEqual(self.settings(), {"sandbox": {"enabled": False}})
-
-    def test_ac_017_off_with_none(self):
-        code, out = self.run_it("off")
-        self.assertEqual(code, 0)
-        self.assertIn("no sandbox", out)
-        self.assertFalse(self.local.exists())
-
-    def test_ac_017_status(self):
-        self.assertEqual(self.run_it("status"), (0, "sandbox: off\n"))
-        self.reason = "no bwrap"
-        self.assertEqual(self.run_it("status"), (0, "sandbox: off\nit cannot run here: no bwrap\n"))
-        self.put({"sandbox": {"enabled": True}})
-        self.assertEqual(self.run_it("status"), (0, "sandbox: on\nit cannot run here: no bwrap\n"))
-
-    def test_ac_017_usage(self):
-        for args in ((), ("maybe",), ("on", "off")):
-            with self.subTest(args):
-                code, out = self.run_it(*args)
-                self.assertEqual(code, 1)
-                self.assertIn("sandbox on|off|status", out)
-
-    def test_ac_017_where_it_cannot_run_nothing_is_written(self):
-        self.reason = "no bwrap"
-        code, out = self.run_it("on")
-        self.assertEqual(code, 1)
-        self.assertIn("no bwrap", out)
-        self.assertFalse(self.local.exists() or self.before.exists())
-
-    def test_ac_017_why_it_cannot_run(self):
-        with mock.patch.object(self.sandbox.sys, "platform", "win32"):
-            self.assertIn("WSL2", self.real_missing())
-        with mock.patch.object(self.sandbox.sys, "platform", "darwin"):
-            self.assertIsNone(self.real_missing())
-        empty = self.root / "empty"
-        empty.mkdir()
-        with mock.patch.object(self.sandbox.sys, "platform", "linux"), \
-                mock.patch.dict(os.environ, {"PATH": str(empty)}):
-            self.assertIn("bubblewrap socat", self.real_missing())
-
-    @POSIX_ONLY
-    def test_ac_017_a_bwrap_that_fails(self):
-        from testutil import fake_exe
-        tools = self.root / "tools"
-        for name, source in (("bwrap", "import sys; sys.exit(1)"), ("socat", "")):
-            fake_exe(tools, name, source)
-        with mock.patch.object(self.sandbox.sys, "platform", "linux"), \
-                mock.patch.dict(os.environ, {"PATH": str(tools)}):
-            self.assertIn("bwrap", self.real_missing())
-            fake_exe(tools, "bwrap", "")
-            self.assertIsNone(self.real_missing())
-
-    def test_ac_017_a_write_that_fails_leaves_no_record(self):
-        self.put({})
-        real = Path.write_text
-
-        def fails(path, *args, **kw):
-            if path.name.startswith("settings.local.json"):
-                raise OSError("read-only")
-            return real(path, *args, **kw)
-        with mock.patch.object(Path, "write_text", fails):
-            code, out = self.run_it("on")
-        self.assertEqual(code, 1)
-        self.assertIn("run it in a terminal", out)
-        self.assertFalse(self.before.exists())
-        others = {"sandbox": {"enabled": False, "failIfUnavailable": False}}
-        self.put(others)
-        self.run_it("on")
-        self.run_it("off")
-        self.assertEqual(self.settings(), others)
-
-    def test_ac_017_inside_the_sandbox(self):
-        self.put({"sandbox": {"enabled": True}})
-        self.reason = "bwrap ended with 1"
-        with mock.patch.object(self.sandbox.os, "access", lambda *a, **k: False):
-            for command in ("on", "off"):
-                code, out = self.run_it(command)
-                self.assertEqual(code, 1)
-                self.assertIn(".claude/settings.local.json cannot be written: run it in a terminal", out)
-                self.assertNotIn("bwrap", out)
-            self.assertEqual(self.run_it("status"), (0, "sandbox: on\n"))
-
-    def test_ac_017_settings_that_are_not_json_are_left(self):
-        for text in ("{ not json", "[]", '{"sandbox": 3}', '{"sandbox": {"filesystem": []}}',
-                     '{"sandbox": {"excludedCommands": "x"}}'):
-            with self.subTest(text):
-                self.local.write_text(text, encoding="utf-8")
-                for command in ("on", "off"):
-                    code, out = self.run_it(command)
-                    self.assertEqual(code, 1)
-                    self.assertIn("settings.local.json", out)
-                self.assertEqual(self.local.read_text(encoding="utf-8"), text)
 
 
 class InsideTests(FlowCase):

@@ -4,6 +4,7 @@ first-run OK rate per plan and the stops by class and by version. Deterministic;
 """
 import json
 import re
+import sys
 import time
 
 import command_log
@@ -105,7 +106,9 @@ def record(result, engine=None):
         keep_result(result)
     except OSError:
         pass
-    seal.lift()  # design 0129: the run ended; a change that nobody had found is found here
+    changed = seal.lift()  # design 0129: the run ended; a change that nobody had found is found here
+    if changed:  # the engines' stops do not carry it: this is where the person reads it
+        print("\n".join(seal.told(changed)), file=sys.stderr)
     path = feedback.record(result, engine or "native")
     if engine == "fallback" and path:  # design 0106: a person at the terminal gets the offer /implement makes
         import feedback_issue

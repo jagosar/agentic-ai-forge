@@ -2,13 +2,13 @@
 seen at once. The launcher hook.py holds the reading, since it checks before any module of the flow is loaded; here it
 is taken, lifted and accepted. It finds accidents and clumsy attempts: who rewrites the guard can rewrite the seal.
 """
-import json
+import hashlib
 import subprocess
 import sys
 
 from core import READ_ONLY_AGENTS, ROOT, die
 try:  # an older hook.py may be beside a newer flow: then there is no seal
-    from hook import SEAL, SEAL_ITSELF, SETTINGS, flow_changes, flow_files, note_broken, read_seal, shown
+    from hook import SEAL, SEAL_ITSELF, SETTINGS, flow_changes, flow_files, note_broken, read_seal, shown, write_seal
 except ImportError:
     flow_changes = None
 
@@ -20,13 +20,12 @@ REFUSED = 3
 
 
 def take():
-    """Seals the flow as it is, for the run that starts. Ends with 3 when an earlier seal was found broken and still is,
-    or cannot be read: a relaunch does not seal what an agent left."""
+    """Seals the flow as it is, for the run that starts. Ends with 3 when it is not what an earlier seal says, found
+    before or not: a run that was stopped leaves its seal, and a relaunch does not seal what an agent left."""
     if flow_changes is None:
         return
-    names = flow_changes(ROOT)
-    if names and (names == [SEAL_ITSELF] or read_seal(ROOT).get("broken")):
-        note_broken(ROOT, names)
+    names = changes()
+    if names:
         print("\n".join(told(names)), file=sys.stderr)
         sys.exit(REFUSED)
     _write()
@@ -37,7 +36,7 @@ def _write():
     seal = {"files": flow_files(ROOT), "agents": sorted(claim_required_types() | READ_ONLY_AGENTS), "broken": []}
     try:
         (ROOT / SEAL).parent.mkdir(parents=True, exist_ok=True)
-        (ROOT / SEAL).write_text(json.dumps(seal), encoding="utf-8")
+        write_seal(ROOT, seal)
     except OSError as e:
         die(f"the seal of the flow cannot be written: {e}")
 
@@ -50,15 +49,22 @@ def changes():
     return names
 
 
+def found():
+    """The names that changed since the run began, those put back included: what ran meanwhile ran with them."""
+    now = changes()
+    return now or ((read_seal(ROOT) or {}).get("broken") or [] if flow_changes else [])
+
+
 def lift(root=ROOT, checked=True):
-    """The run ended: the seal goes, unless changes() finds something or it was broken already. `checked` False, for
-    install, which has just written the flow of `root`: it goes whatever it says. Never raises."""
-    if flow_changes is None or checked and (changes() or (read_seal(root) or {}).get("broken")):
-        return
-    try:
-        (root / SEAL).unlink(missing_ok=True)
-    except OSError:
-        pass
+    """The run ended: the seal goes, unless something changed; then it stays, and the names are returned. `checked`
+    False, for install, which has just written the flow of `root`: it goes whatever it says. Never raises."""
+    names = found() if checked else []
+    if flow_changes is not None and not names:
+        try:
+            (root / SEAL).unlink(missing_ok=True)
+        except OSError:
+            pass
+    return names
 
 
 def told(names):
@@ -68,17 +74,24 @@ def told(names):
 
 def how_to_go_on(names):
     """One line for each kind of name there is, and last how a person accepts the change."""
+    if not flow_changes(ROOT):
+        return ["it is whole again, but what ran meanwhile cannot be trusted: relaunch the run", ACCEPT]
     held = (read_seal(ROOT) or {}).get("files") or {}
     files = [n for n in names if n not in (SEAL_ITSELF, SETTINGS)]
-    tracked = [n for n in files if _tracked(n)]
-    planted = [n for n in files if n not in tracked and n not in held]
-    others = [n for n in files if n not in tracked and n in held]
+    index = {n: _in_index(n) for n in files}
+    planted = [n for n in files if n not in held]
+    tracked = [n for n in files if n in held and index[n] == held[n]]
+    edited = [n for n in files if n in held and index[n] not in (None, held[n])]
+    others = [n for n in files if n in held and index[n] is None]
     lines = []
     if tracked:
         paths = " ".join(tracked)
         lines.append(f"to see the change: git diff -- {paths}; to put it back: git checkout -- {paths}")
+    if edited:  # a checkout would lose the person's own edit, and would not match the seal
+        lines.append("it had changes of yours that are not committed when the run began, so undo by hand only what is "
+                     f"not yours: git diff -- {' '.join(edited)}")
     if planted:
-        lines.append(f"delete it: {' '.join(planted)}")
+        lines.append(f"delete it, unless it is yours: {' '.join(planted)}")
     if SEAL_ITSELF in names:
         lines.append("the seal cannot be read, so nothing says what changed: look at git status")
     if SETTINGS in names:
@@ -88,9 +101,10 @@ def how_to_go_on(names):
     return [*lines, ACCEPT]
 
 
-def _tracked(name):
-    r = subprocess.run(["git", "--literal-pathspecs", "ls-files", "-z", "--", name], cwd=ROOT, capture_output=True)
-    return bool(r.stdout)
+def _in_index(name):
+    """The sha256 of what git's index has for that file, or None when it has none."""
+    r = subprocess.run(["git", "cat-file", "blob", f":./{name}"], cwd=ROOT, capture_output=True)
+    return hashlib.sha256(r.stdout).hexdigest() if r.returncode == 0 else None
 
 
 def cmd_seal(args):

@@ -222,9 +222,10 @@ def without_built(changed, after, owners):
     return [p for p in changed if p not in built]
 
 def flow_is_whole():
-    """Whether the flow is still what the run sealed (design 0129); says what changed and how to go on."""
+    """Whether the flow is what the run sealed, and has been all along (design 0129): an agent's report that came
+    while it was changed was not judged. Says what changed and how to go on."""
     seal = sibling("seal")
-    changed = seal.changes()
+    changed = seal.found()
     if changed:
         print("\n".join(seal.told(changed)))
     return not changed

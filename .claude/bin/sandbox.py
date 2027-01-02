@@ -63,8 +63,10 @@ def _on():
     reason = missing()
     if reason:
         die(f"sandbox: {reason}. Nothing was written.")
-    data, record = _settings(), _record()
-    box, kept = data.setdefault("sandbox", {}), record or {"before": {}, "added": {}}
+    data = _settings()
+    box = data.setdefault("sandbox", {})
+    record = _record() or _earlier_on(box)
+    kept = record or {"before": {}, "added": {}}
     ours = {k for k, v in VALUES.items() if record and box.get(k) is v}  # set by an earlier `on`
     before = {k: kept["before"][k] for k in ours if k in kept["before"]}
     before.update({k: box[k] for k in VALUES if k in box and k not in ours})
@@ -77,6 +79,13 @@ def _on():
     _write(data, {"before": before, "added": added})
     print(TURNED_ON)
     return 0
+
+
+def _earlier_on(box):
+    """The record of an `on` whose file was lost, as far as it can be told: what the flow writes is the flow's."""
+    if EXCLUDED[-1] not in box.get("excludedCommands", []) or any(box.get(k) is not v for k, v in VALUES.items()):
+        return None
+    return {"before": {}, "added": {name: [e for e in wanted if e in entries] for name, entries, wanted in _lists(box)}}
 
 
 def _off():
@@ -174,13 +183,15 @@ def _forget():
 def _write(data, record):
     """Writes the settings, and the record before them, so that none of the person's values is lost; when the settings
     cannot be written the record is what it was."""
-    path, local = STATE / "sandbox.json", ROOT / LOCAL
+    path, local = STATE / "sandbox.json", (ROOT / LOCAL).resolve()
     was = path.read_bytes() if path.exists() else None
     try:
         if record:
             STATE.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(record, indent=2), encoding="utf-8")
-        local.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        tmp = local.with_name(f"{local.name}.tmp")  # whole or not at all: git does not keep this file
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(str(tmp), str(local))
     except OSError:
         if was is None:
             _forget()

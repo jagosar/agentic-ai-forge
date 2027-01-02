@@ -6,13 +6,17 @@ It only observes: it always exits 0 and prints nothing to stdout (an exit 2 on P
 permission, and a hook's stdout can reach the agent). It loads the standard library and compat, never agentic.py, so
 the hook that runs after every tool call stays short.
 """
-import json
-import os
 import sys
-import time
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+if __name__ == "__main__" and not (sys.flags.isolated or getattr(sys.flags, "safe_path", False)):
+    del sys.path[0]  # a json.py planted beside this file would run here, out of the agent's sandbox (design 0129)
+
+import json  # noqa: E402
+import os  # noqa: E402
+import time  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+sys.path.append(str(Path(__file__).resolve().parent))  # last, so that no file there hides a standard module
 import compat  # noqa: E402  - the operating-system layer, next to this file
 
 WAITING_FILE = "waiting.json"

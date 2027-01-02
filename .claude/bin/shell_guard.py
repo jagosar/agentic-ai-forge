@@ -53,6 +53,7 @@ SCRIPT_PATH_RE = re.compile(r"[\w./\\-]*agentic(?:\.py)?")
 PERSON_COMMANDS = {"release", "seal", "sandbox", "stop", "install", "update", "sync-permissions", "run-pipeline",
                    "run-wave", "run-review", "run-qa", "run-acceptance", "run-docs", "pipeline-plan", "save-result"}
 GATEKEEPER_RUNS = {"pipeline-plan"}  # the engines start a run through it
+FLOW_SCRIPT_RE = re.compile(r"(?:^|[/\\])agentic(?:\.py)?$")  # whatever its folder is: a space, a drive, a `$(...)`
 RUNS_A_SCRIPT_RE = re.compile(r"python[\d.]*|py|sh|bash")
 SCRATCH_RE = re.compile(r"(?:/tmp|\$TMPDIR|\$\{TMPDIR\}|(?:\./)?\.agentic-tmp)/")
 CHANGES_RE = re.compile(rf">|(?<![\w-])(?:{'|'.join(map(re.escape, CHANGERS))})(?![\w-])", re.I)
@@ -92,7 +93,7 @@ def person_command(command, agent_type):
 def _flow_commands(part):
     """The commands of agentic.py that the part runs: one, or those of a `seq`."""
     words = [part.program or "", *map(plain, part.args)]
-    script = next((i for i, w in enumerate(words) if SCRIPT_PATH_RE.fullmatch(w)), None)
+    script = next((i for i, w in enumerate(words) if FLOW_SCRIPT_RE.search(w)), None)
     if script is None or script and not RUNS_A_SCRIPT_RE.fullmatch(words[0]):
         return []
     said = words[script + 1:]
