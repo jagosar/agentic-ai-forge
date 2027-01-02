@@ -55,6 +55,7 @@ docs/how-to/README.md                WP-03  one line names the guide, in place
 .claude/flow-budget.json             WP-03  measured last
 .claude/bin/test_cycle_zzzm.py       AT
 .claude/bin/test_cycle_zzzn.py       AT  AC-017
+.claude/bin/test_cycle_zzzo.py       AT  AC-016, the tree
 .claude/flow-history.json            maintainer (last commit)
 docs/architecture/0129-seal-and-sandbox.md  maintainer (archive copy), with its row in docs/architecture/README.md
 ```
@@ -273,7 +274,7 @@ The repository's own. When a control cannot judge, it refuses an agent and lets 
   "flow_version": "2.51.2",
   "stack": ["python"],
   "allow_bash": ["Bash(python3 -m unittest:*)", "Bash(python3 .claude/bin/agentic.py version-check)"],
-  "acceptance": {"files": [".claude/bin/test_cycle_zzzm.py", ".claude/bin/test_cycle_zzzn.py"], "command": "python3 -m unittest discover -s .claude/bin -p \"test_cycle_zzz[mn].py\""},
+  "acceptance": {"files": [".claude/bin/test_cycle_zzzm.py", ".claude/bin/test_cycle_zzzn.py", ".claude/bin/test_cycle_zzzo.py"], "command": "python3 -m unittest discover -s .claude/bin -p \"test_cycle_zzz[mno].py\""},
   "verify": {"build": "python3 -m unittest discover -s acceptance", "lint": "node .claude/bin/test_workflow.mjs", "types": "python3 -m unittest discover -s qa", "tests": "python3 -m unittest discover -s .claude/bin -p \"test_*.py\""},
   "docs": {"files": [], "codemap": null},
   "pins": {"literals": ["len(agentic.COMMANDS), 52"], "untouched": [
