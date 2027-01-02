@@ -13,8 +13,10 @@ from core import ROOT, STATE, die
 USAGE = "Usage: sandbox on|off|status"
 LOCAL = ".claude/settings.local.json"
 NOT_WRITTEN = f"{LOCAL} cannot be written: run it in a terminal"
-# No way round: a command that the sandbox stops would else be tried again outside it.
-VALUES = {"enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False}
+# No way round: a command that the sandbox stops would else be tried again outside it. And no command is approved for
+# being in the sandbox, as Claude Code does by default: the permissions of the agents stay what they are.
+VALUES = {"enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False,
+          "autoAllowBashIfSandboxed": False}
 ENTRY = "python3 .claude/bin/agentic.py"
 # They start `claude -p`, and one sandbox cannot be made inside another; `stop` looks for those processes by their pid.
 OUTSIDE = ("run-pipeline", "run-wave", "run-review", "run-qa", "run-acceptance", "run-docs", "stop")

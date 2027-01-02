@@ -46,6 +46,7 @@ USAGE_KEYS = ("label", "input", "cache_read", "output")  # what the ledger print
 USAGE_NUMBERS = ("input", "cache_read", "output", "cost_usd", "cache_write", "turns")
 CLAIMS = STATE / "claims.json"
 LEDGER_JSON = STATE / "ledger.json"
+OPEN_STAGE = "in progress"  # what the ledger says of a stage until it closes
 LEDGER_MD = STATE / "ledger.md"
 LEDGER_STATES = ("running", "done", "blocker", "pass", "fail", "timeout", "stopped", "error")
 GATE = STATE / "gate.json"

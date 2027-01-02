@@ -82,6 +82,7 @@ class SandboxTests(unittest.TestCase):
                     for form in ("", " *"):
                         self.assertIn(f"python3 {ENTRY} {command}{form}", box["excludedCommands"])
                 self.assertIn(f"python3 {ENTRY} sync-permissions", box["excludedCommands"])
+                self.assertIs(box["autoAllowBashIfSandboxed"], False)
                 once = self.local.read_bytes()
                 self.assertEqual(self.run_it("on")[0], 0)
                 self.assertEqual(self.local.read_bytes(), once)

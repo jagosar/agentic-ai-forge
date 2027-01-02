@@ -39,6 +39,7 @@ Then close Claude Code and start it again. The command writes only `.claude/sett
 - The commands that Claude runs cannot write in `.claude/bin`, `.claude/agents`, `.claude/commands`, `.claude/workflows`, `.claude/rules-library`, `.claude/skills` or the quality baseline, nor outside the project. They get `Read-only file system`.
 - `install`, `update`, `quality --update` and `doctor --fix` write there, so they go in a terminal of your own.
 - There is no way round for a command that does not work inside (`allowUnsandboxedCommands` is `false`), and Claude Code does not start when the sandbox cannot (`failIfUnavailable` is `true`).
+- No command is approved only because it runs inside (`autoAllowBashIfSandboxed` is `false`): the permissions stay as they were. Set it to `true` yourself if you want fewer questions.
 - A test that reaches another host needs it in `sandbox.network.allowedDomains`. `localhost` works.
 - A command that cannot run inside, such as `docker`, goes in `sandbox.excludedCommands`. It works only when it is the whole command, with no `cd … &&` before it. The flow puts there its own commands that start other Claude sessions.
 

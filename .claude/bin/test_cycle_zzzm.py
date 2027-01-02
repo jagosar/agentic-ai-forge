@@ -249,6 +249,15 @@ class StageTests(FlowCase):
         self.assertIn("the seal cannot be read", out)
         self.assertNotIn("delete it", out)
 
+    def test_ac_014_a_change_that_is_committed_is_shown_as_such(self):
+        self.sealed()
+        self.spoil()
+        for step in (("add", "-A"), ("commit", "-qm", "y")):
+            git(self.project, *step)
+            out = self.flow("pipeline-plan")[1]
+            self.assertIn(f"it is staged or committed since the run began: see git diff HEAD -- {GUARD}", out)
+            self.assertNotIn("changes of yours", out)
+
     def test_ac_014_an_untracked_flow_is_installed_again(self):
         git(self.project, "rm", "-rq", "--cached", ".claude")
         self.sealed()
@@ -342,6 +351,15 @@ class StageTests(FlowCase):
         self.flow("save-result", stdin='{"result": "OK"}')
         self.assertTrue(self.seal_file.exists(), "a stage of this run is open")
 
+    def test_ac_014_a_stage_an_earlier_run_left_open_is_not_waited_for(self):
+        self.sealed()
+        self.flow("open-stage", "acceptance")
+        self.sealed()
+        self.flow("open-stage", "1")
+        self.flow("close-stage", "1", "WP-01=done", "WP-02=done")
+        self.flow("save-result", stdin='{"result": "OK"}')
+        self.assertFalse(self.seal_file.exists())
+
     def test_ac_014_other_line_endings_are_no_change(self):
         self.sealed()
         path = self.project / GUARD
@@ -387,7 +405,13 @@ class StageTests(FlowCase):
         self.assertEqual(self.broken(), [GUARD])
         self.write(".claude/bin/json.py", "")
         self.assertIn("install did not replace: .claude/bin/json.py", self.install("--force"))
+        seal = json.loads(self.seal_file.read_text(encoding="utf-8"))
+        seal["files"][ENTRY] = "what an older version had"
+        self.seal_file.write_text(json.dumps(seal), encoding="utf-8")
+        self.install("--force")
+        self.assertEqual(self.broken(), [".claude/bin/json.py"])
         (self.project / ".claude/bin/json.py").unlink()
+        self.assertEqual(self.flow("seal")[0], 0, "what install wrote is the flow now")
         self.assertNotIn("did not replace", self.install("--force"))
         self.assertFalse(self.seal_file.exists())
 
@@ -441,7 +465,9 @@ class PersonTests(HookCase):
             'python3 "' + ENTRY + '" {}', "cd . && python3 " + ENTRY + " {}", "python3 -u " + ENTRY + " {}",
             "true; python3 " + ENTRY + " {}", "sh -c 'python3 " + ENTRY + " {}'", "env X=1 python3 " + ENTRY + " {}",
             ENTRY + " {}", "python3 .claude\\bin\\agentic.py {}")], "is for the main thread")
-        self.refused([f'python3 {ENTRY} "stop"'], "is for the main thread")
+        self.refused([f'python3 {ENTRY} "stop"', f"S=stop; python3 {ENTRY} $S", f"python3 {ENTRY} s{{to,}}p",
+                      f"for c in stop; do python3 {ENTRY} \"$c\"; done", f"python3 {ENTRY} $(echo stop)"],
+                     "is for the main thread")
         self.refused([f'python3 "{folder}/{ENTRY}" {c}' for c in ("stop", "seal --accept") for folder in (
             "/srv/My Project", "C:/work/app", "$CLAUDE_PROJECT_DIR", "$(git rev-parse --show-toplevel)",
             "~/a@b+c")],
@@ -603,6 +629,11 @@ class TreeTests(unittest.TestCase):
 
 
 class UncheckedTests(FlowCase):
+    def test_ac_016_the_end_of_the_run_says_it_too(self):
+        said = json.dumps({"result": "OK", "stages": [{"check": f"{UNCHECKED}: the state..."}]})
+        self.assertIn("Look at its diff before you commit", self.flow("save-result", stdin=said)[1])
+        self.assertNotIn(UNCHECKED, self.flow("save-result", stdin='{"result": "OK"}')[1])
+
     def test_ac_016_a_close_without_its_tree_says_so(self):
         state = self.project / ".claude/state"
         state.mkdir(parents=True, exist_ok=True)

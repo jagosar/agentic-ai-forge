@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from core import (  # noqa: E402
     ARCHIVE_DIR, BASELINE, CLAIMS, GATE, GATE_MAX_DENIALS, GATE_MAX_LINES, GATE_STATUSES, GATE_TIMEOUT_S, ARCH,
-    HOOK_SEEN, LEDGER_STATES, ManifestError, OWN_TESTS, ROOT, config_refused, disabled_tests, is_test_path,
+    HOOK_SEEN, LEDGER_STATES, ManifestError, OPEN_STAGE, OWN_TESTS, ROOT, config_refused, disabled_tests, is_test_path,
     RUN_FILES, SECRET_RES,
     STATE, WP_ID_RE, ZONE_GATE_STATUSES, at_entity, at_opened, codemap_path, die,
     docs_entity, entities, flow_path_refused, ignored, ledger_read, ledger_stage, ledger_update, load_manifest,
@@ -102,7 +102,7 @@ def snapshot(label):
         sibling("waiting").clear(STATE)
     except Exception:  # noqa: BLE001 - a missing or broken waiting.py must not stop a stage from opening
         pass
-    ledger_stage(label, "in progress")
+    ledger_stage(label, OPEN_STAGE)
     print(f"Snapshot of stage {label} saved.")
 
 # The current branch's own keys a stage protects: VS Code and other sessions write the rest (design 0059, issue 214).
@@ -164,7 +164,8 @@ def index_files():
     r = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True)
     return set(r.stdout.decode().split("\0")) - {""} if r.returncode == 0 else set()
 
-CONTENT_NOT_CHECKED = ("CONTENT NOT CHECKED: the state of this stage was not saved when it opened (secrets, disabled "
+NOT_CHECKED = "CONTENT NOT CHECKED"
+CONTENT_NOT_CHECKED = (f"{NOT_CHECKED}: the state of this stage was not saved when it opened (secrets, disabled "
                        "tests and quality configuration were not looked at)")
 
 def content_problems(manifest, label, changes):

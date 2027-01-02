@@ -82,11 +82,12 @@ def protected_refusal(command, cwd):
 
 def person_command(command, agent_type):
     """The first command of agentic.py in `command`, the steps of a `seq` included, that an agent of this type may not
-    run, or None. Those of GATEKEEPER_RUNS are for every type but `gatekeeper`; the rest, for all."""
+    run, or None. Those of GATEKEEPER_RUNS are for every type but `gatekeeper`; the rest, for all.
+    Neither may one run a command whose name the shell would put there (`agentic.py $X`)."""
     refused = PERSON_COMMANDS - (GATEKEEPER_RUNS if agent_type == "gatekeeper" else set())
     for slashes in (True, False) if "\\" in command else (True,):
         for part in parts(command, slashes):
-            found = next((name for name in _flow_commands(part) if name in refused), None)
+            found = next((name for name in _flow_commands(part) if name in refused or EXPANDED & set(name)), None)
             if found:
                 return found
     return "release" if _runs_release(command) else None

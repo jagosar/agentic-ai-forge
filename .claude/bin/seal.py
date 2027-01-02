@@ -5,7 +5,7 @@ is taken, lifted and accepted. It finds accidents and clumsy attempts: who rewri
 import subprocess
 import sys
 
-from core import READ_ONLY_AGENTS, ROOT, die
+from core import LEDGER_JSON, OPEN_STAGE, READ_ONLY_AGENTS, ROOT, die, locked_json
 try:  # an older hook.py may be beside a newer flow: then there is no seal
     from hook import (
         SEAL, SEAL_ITSELF, SETTINGS, flow_changes, flow_files, note_broken, read_seal, shown, text_hash, write_seal
@@ -31,6 +31,17 @@ def take():
         print("\n".join(told(names)), file=sys.stderr)
         sys.exit(REFUSED)
     _write()
+    _close_stages()
+
+
+def _close_stages():
+    """A stage that an earlier run of the plan left open is not this one's: the end of this run would wait for it."""
+    def closed(ledger):
+        stages = ledger.get("_stages") or {}
+        left = {k: "stopped" for k, v in stages.items() if OPEN_STAGE in str(v)}
+        return dict(ledger, _stages={**stages, **left}) if left else None
+    if LEDGER_JSON.exists():
+        locked_json(LEDGER_JSON, closed)
 
 
 def _write():
@@ -84,7 +95,14 @@ def installed(root, left):
     left = sorted(set(left) & set(differing(root)))
     if not left:
         return _remove(root)
-    note_broken(root, left)
+    seal, now = read_seal(root), flow_files(root)
+    if isinstance(seal.get("files"), dict):  # what install has written is the flow now; only what is left differs
+        was = {name: seal["files"][name] for name in left if name in seal["files"]}
+        try:
+            files = {**{name: h for name, h in now.items() if name not in left}, **was}
+            write_seal(root, {**seal, "files": files, "broken": left})
+        except OSError:
+            pass  # the earlier one stays, which says more
     print(f"{TITLE}, and install did not replace: {shown(left)}. Look at them; install --force replaces a file of the "
           "flow, and one that is not of the flow is deleted by hand. Then, in that project: agentic.py seal --accept")
 
@@ -100,15 +118,19 @@ def how_to_go_on(names):
         return ["it is whole again, but what ran meanwhile cannot be trusted: relaunch the run", ACCEPT]
     held = (read_seal(ROOT) or {}).get("files") or {}
     files = [n for n in names if n not in (SEAL_ITSELF, SETTINGS)]
-    index = {n: _in_index(n) for n in files}
+    index, now = {n: _in_index(n) for n in files}, flow_files(ROOT)
     planted = [n for n in files if n not in held]
     tracked = [n for n in files if n in held and index[n] == held[n]]
-    edited = [n for n in files if n in held and index[n] not in (None, held[n])]
+    kept = [n for n in files if n in held and index[n] not in (None, held[n]) and index[n] == now.get(n)]
+    edited = [n for n in files if n in held and index[n] not in (None, held[n]) and n not in kept]
     others = [n for n in files if n in held and index[n] is None]
     lines = []
     if tracked:
         paths = " ".join(tracked)
         lines.append(f"to see the change: git diff -- {paths}; to put it back: git checkout -- {paths}")
+    if kept:  # git diff alone would show nothing
+        lines.append("it is staged or committed since the run began: see git diff HEAD -- {0} and git log -p -3 -- {0}"
+                     .format(" ".join(kept)))
     if edited:  # a checkout would lose the person's own edit, and would not match the seal
         lines.append("it had changes of yours that are not committed when the run began, so undo by hand only what is "
                      f"not yours: git diff -- {' '.join(edited)}")
