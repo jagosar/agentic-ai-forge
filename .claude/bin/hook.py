@@ -185,7 +185,7 @@ def _settings_hash(root):
     for name in SETTINGS_FILES:
         path = root / ".claude" / name
         try:
-            data = json.loads(path.read_bytes()) if path.exists() else {}
+            data = json.loads(path.read_bytes()) if path.is_file() else {}  # or a device of the sandbox
             said.append({key: data[key] for key in SEALED_SETTINGS if data.get(key)})
         except (OSError, ValueError, AttributeError):
             said.append(_hash(path))

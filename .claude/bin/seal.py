@@ -5,7 +5,7 @@ is taken, lifted and accepted. It finds accidents and clumsy attempts: who rewri
 import subprocess
 import sys
 
-from core import LEDGER_JSON, OPEN_STAGE, READ_ONLY_AGENTS, ROOT, die, locked_json
+from core import LEDGER_JSON, OPEN_STAGE, READ_ONLY_AGENTS, ROOT, STATE, UNCHECKED_STAGES, die, locked_json
 try:  # an older hook.py may be beside a newer flow: then there is no seal
     from hook import (
         SEAL, SEAL_ITSELF, SETTINGS, flow_changes, flow_files, note_broken, read_seal, shown, text_hash, write_seal
@@ -23,6 +23,7 @@ REFUSED = 3
 def take():
     """Seals the flow as it is, for the run that starts. Ends with 3 when it is not what an earlier seal says, found
     before or not: a run that was stopped leaves its seal, and a relaunch does not seal what an agent left."""
+    _forget_the_run_before()
     if flow_changes is None:
         print(OLD_LAUNCHER, file=sys.stderr)
         return
@@ -31,15 +32,18 @@ def take():
         print("\n".join(told(names)), file=sys.stderr)
         sys.exit(REFUSED)
     _write()
-    _close_stages()
 
 
-def _close_stages():
-    """A stage that an earlier run of the plan left open is not this one's: the end of this run would wait for it."""
+def _forget_the_run_before():
+    """The stages an earlier run left unchecked or open, of this plan or of one set aside in the ledger, are not this
+    run's: its end would tell the first, and wait for the others."""
     def closed(ledger):
+        if ledger.get("_previous"):
+            ledger = {**ledger, "_previous": closed(ledger["_previous"])}
         stages = ledger.get("_stages") or {}
         left = {k: "stopped" for k, v in stages.items() if OPEN_STAGE in str(v)}
-        return dict(ledger, _stages={**stages, **left}) if left else None
+        return dict(ledger, _stages={**stages, **left})
+    (STATE / UNCHECKED_STAGES).unlink(missing_ok=True)
     if LEDGER_JSON.exists():
         locked_json(LEDGER_JSON, closed)
 

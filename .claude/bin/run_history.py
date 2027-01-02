@@ -8,7 +8,7 @@ import sys
 import time
 
 import command_log
-from core import OPEN_STAGE, STATE, die, ledger_read
+from core import OPEN_STAGE, STATE, UNCHECKED_STAGES, die, ledger_read
 
 HISTORY = STATE / "runs" / "history.jsonl"
 RESULTS = STATE / "runs" / "results"  # design 0092 (issue 296): each run's full result, by run id
@@ -109,8 +109,9 @@ def record(result, engine=None):
     changed = seal.lift(_run_ended())  # design 0129: the run ended; a change that nobody had found is found here
     if changed:  # the engines' stops do not carry it: this is where the person reads it
         print("\n".join(seal.told(changed)), file=sys.stderr)
-    if stage.NOT_CHECKED in json.dumps(result):  # in a stage's text, which nobody reads in a run that ends well
-        print(f"{stage.NOT_CHECKED}: some stage of this run was not searched for secrets, disabled tests or changed "
+    if (STATE / UNCHECKED_STAGES).exists():  # a close says it in its text, which nobody reads in a good run
+        stages = sorted(set((STATE / UNCHECKED_STAGES).read_text(encoding="utf-8").split()))
+        print(f"{stage.NOT_CHECKED}: stage {', '.join(stages)} was not searched for secrets, disabled tests or changed "
               "quality configuration. Look at its diff before you commit.", file=sys.stderr)
     path = feedback.record(result, engine or "native")
     if engine == "fallback" and path:  # design 0106: a person at the terminal gets the offer /implement makes

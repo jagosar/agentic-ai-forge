@@ -32,6 +32,7 @@ What changes:
   - the commands that Claude runs cannot write in the flow's folders, nor outside the project
   - install, update and quality --update go in a terminal of your own
   - tests that reach another host need it in sandbox.network.allowedDomains; docker needs sandbox.excludedCommands
+The tests that the flow runs by itself are outside it: the hook's at the end of a package, and all of run-pipeline's.
 To undo it: python3 .claude/bin/agentic.py sandbox off"""
 
 
@@ -128,6 +129,8 @@ def _status():
 
 def _writable():
     local = ROOT / LOCAL
+    if local.exists() and not local.is_file():  # inside the sandbox a missing one is a device
+        return False
     return os.access(local if local.exists() else local.parent, os.W_OK)
 
 
@@ -140,7 +143,7 @@ def _settings():
     """The machine's settings; one that is not what Claude Code reads is left as it is."""
     local = ROOT / LOCAL
     try:
-        data = json.loads(local.read_text(encoding="utf-8")) if local.exists() else {}
+        data = json.loads(local.read_text(encoding="utf-8")) if local.is_file() else {}
         box = data.get("sandbox", {})
         well_made = isinstance(box.get("excludedCommands", []), list) and \
             isinstance(box.get("filesystem", {}).get("denyWrite", []), list)

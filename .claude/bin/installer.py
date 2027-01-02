@@ -131,7 +131,7 @@ def sync_permissions(manifest):
         if cmd:
             rules |= {f"Bash({cmd})"} if cmd in exact_only else {f"Bash({cmd})", f"Bash({cmd}:*)"}
     local = ROOT / ".claude" / "settings.local.json"
-    was = local.read_text(encoding="utf-8") if local.exists() else ""
+    was = local.read_text(encoding="utf-8") if local.is_file() else ""  # inside the sandbox a missing one is a device
     data = json.loads(was or "{}")
     allow = data.setdefault("permissions", {}).setdefault("allow", [])
     removed = [r for r in allow if r in {f"Bash({cmd}:*)" for cmd in exact_only}]

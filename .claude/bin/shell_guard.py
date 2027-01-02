@@ -53,7 +53,7 @@ SCRIPT_PATH_RE = re.compile(r"[\w./\\-]*agentic(?:\.py)?")
 PERSON_COMMANDS = {"release", "seal", "sandbox", "stop", "install", "update", "sync-permissions", "run-pipeline",
                    "run-wave", "run-review", "run-qa", "run-acceptance", "run-docs", "pipeline-plan", "save-result",
                    # what a stage is judged against
-                   "snapshot", "open-stage", "close-stage", "mark", "baseline", "flow-history"}
+                   "snapshot", "open-stage", "close-stage", "mark", "baseline", "flow-history", "doctor --fix"}
 GATEKEEPER_RUNS = {"pipeline-plan", "open-stage", "close-stage", "baseline"}  # the engines ask it for them
 FLOW_SCRIPT_RE = re.compile(r"(?:^|[/\\])agentic(?:\.py)?$")  # whatever its folder is: a space, a drive, a `$(...)`
 RUNS_A_SCRIPT_RE = re.compile(r"python[\d.]*|py|sh|bash")
@@ -96,14 +96,24 @@ def person_command(command, agent_type):
 def _flow_commands(part):
     """The commands of agentic.py that the part runs: one, or those of a `seq`."""
     words = [part.program or "", *map(plain, part.args)]
-    script = next((i for i, w in enumerate(words) if FLOW_SCRIPT_RE.search(w)), None)
+    script = next((i for i, w in enumerate(words) if FLOW_SCRIPT_RE.search(w) or _may_be_the_flow(w)), None)
     if script is None or script and not RUNS_A_SCRIPT_RE.fullmatch(words[0]):
         return []
     said = words[script + 1:]
+    if not FLOW_SCRIPT_RE.search(words[script]):  # some script: it counts only with a command that is the flow's
+        return [name for name in said[:1] if name in PERSON_COMMANDS]
+    if said[:1] == ["doctor"] and "--fix" in said:
+        return ["doctor --fix"]
     if said[:1] != ["seq"]:
         return said[:1]
     said = said[3:] if said[1:2] == ["--tag"] else said[1:]
     return said[:1] + [after for plus, after in zip(said, said[1:]) if plus == "+"]
+
+
+def _may_be_the_flow(word):
+    """Whether the shell may read a name like that as agentic.py: `agentic.p?`, `$F`."""
+    name = re.split(r"[/\\]", word)[-1]
+    return bool(set("$`{") & set(name)) or bool(set("*?[") & set(name)) and fnmatch.fnmatch("agentic.py", name)
 
 
 def _runs_release(cmd):

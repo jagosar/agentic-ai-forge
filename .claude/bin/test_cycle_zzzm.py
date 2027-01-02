@@ -360,6 +360,28 @@ class StageTests(FlowCase):
         self.flow("save-result", stdin='{"result": "OK"}')
         self.assertFalse(self.seal_file.exists())
 
+    def test_ac_014_nor_one_of_a_plan_that_comes_back(self):
+        plan, was = self.project / "architecture.md", (self.project / "architecture.md").read_text(encoding="utf-8")
+        self.sealed()
+        self.flow("open-stage", "acceptance")
+        plan.write_text(was.replace("# A", "# B"), encoding="utf-8")
+        self.sealed()
+        self.flow("open-stage", "1")
+        plan.write_text(was, encoding="utf-8")
+        self.sealed()
+        self.flow("open-stage", "1")
+        self.flow("close-stage", "1", "WP-01=done", "WP-02=done")
+        self.flow("save-result", stdin='{"result": "OK"}')
+        self.assertFalse(self.seal_file.exists())
+
+    @POSIX_ONLY
+    def test_ac_014_a_device_of_the_sandbox_is_no_settings_file(self):
+        import hook
+        whole = hook.flow_files(self.project)["settings"]
+        (self.project / ".claude/settings.local.json").symlink_to(os.devnull)
+        self.assertEqual(hook.flow_files(self.project)["settings"], whole)
+        self.assertEqual(hook.flow_changes(self.project), [])
+
     def test_ac_014_other_line_endings_are_no_change(self):
         self.sealed()
         path = self.project / GUARD
@@ -466,7 +488,9 @@ class PersonTests(HookCase):
             "true; python3 " + ENTRY + " {}", "sh -c 'python3 " + ENTRY + " {}'", "env X=1 python3 " + ENTRY + " {}",
             ENTRY + " {}", "python3 .claude\\bin\\agentic.py {}")], "is for the main thread")
         self.refused([f'python3 {ENTRY} "stop"', f"S=stop; python3 {ENTRY} $S", f"python3 {ENTRY} s{{to,}}p",
-                      f"for c in stop; do python3 {ENTRY} \"$c\"; done", f"python3 {ENTRY} $(echo stop)"],
+                      f"for c in stop; do python3 {ENTRY} \"$c\"; done", f"python3 {ENTRY} $(echo stop)",
+                      "python3 .claude/bin/agentic.p? seal --accept", f"F={ENTRY}; python3 $F stop",
+                      f"python3 {ENTRY} doctor --fix"],
                      "is for the main thread")
         self.refused([f'python3 "{folder}/{ENTRY}" {c}' for c in ("stop", "seal --accept") for folder in (
             "/srv/My Project", "C:/work/app", "$CLAUDE_PROJECT_DIR", "$(git rev-parse --show-toplevel)",
@@ -480,8 +504,8 @@ class PersonTests(HookCase):
         self.refused(others, "is for the main thread", **GATEKEEPER)
 
     def test_ac_015_what_an_agent_runs_today(self):
-        self.allowed([f"python3 {ENTRY} {c}" for c in ("acceptance", "suite", "quality", "status", "release-notes")]
-                     + [f'grep -rn "agentic.py stop" {ENTRY}', "echo 'agentic.py seal'", "grep stop src/a.py"])
+        self.allowed([f"python3 {ENTRY} {c}" for c in ("acceptance", "suite", "quality", "status", "release-notes", "doctor")]
+                     + [f'grep -rn "agentic.py stop" {ENTRY}', "echo 'agentic.py seal'", "grep stop src/a.py", "python3 $SCRIPT x"])
 
     def test_ac_015_the_main_thread_runs_them_all(self):
         self.allowed([f"python3 {ENTRY} {c}" for c in PERSON], wp=None)
@@ -630,8 +654,14 @@ class TreeTests(unittest.TestCase):
 
 class UncheckedTests(FlowCase):
     def test_ac_016_the_end_of_the_run_says_it_too(self):
-        said = json.dumps({"result": "OK", "stages": [{"check": f"{UNCHECKED}: the state..."}]})
-        self.assertIn("Look at its diff before you commit", self.flow("save-result", stdin=said)[1])
+        self.sealed()
+        self.assertNotIn(UNCHECKED, self.flow("save-result", stdin='{"result": "OK"}')[1])
+        self.flow("open-stage", "qa")
+        (self.project / ".claude/state/tree-qa.txt").unlink()
+        self.assertIn(UNCHECKED, self.flow("close-stage", "qa", "QA=pass")[1])
+        out = self.flow("save-result", stdin='{"result": "OK"}')[1]
+        self.assertIn(f"{UNCHECKED}: stage qa was not searched", out)
+        self.sealed()
         self.assertNotIn(UNCHECKED, self.flow("save-result", stdin='{"result": "OK"}')[1])
 
     def test_ac_016_a_close_without_its_tree_says_so(self):

@@ -18,7 +18,7 @@ from core import (  # noqa: E402
     ARCHIVE_DIR, BASELINE, CLAIMS, GATE, GATE_MAX_DENIALS, GATE_MAX_LINES, GATE_STATUSES, GATE_TIMEOUT_S, ARCH,
     HOOK_SEEN, LEDGER_STATES, ManifestError, OPEN_STAGE, OWN_TESTS, ROOT, config_refused, disabled_tests, is_test_path,
     RUN_FILES, SECRET_RES,
-    STATE, WP_ID_RE, ZONE_GATE_STATUSES, at_entity, at_opened, codemap_path, die,
+    STATE, UNCHECKED_STAGES, WP_ID_RE, ZONE_GATE_STATUSES, at_entity, at_opened, codemap_path, die,
     docs_entity, entities, flow_path_refused, ignored, ledger_read, ledger_stage, ledger_update, load_manifest,
     locked_json, owns, qa_entity, review_entity, shortcut_problems, sibling, stage_of, wps
 )
@@ -175,6 +175,8 @@ def content_problems(manifest, label, changes):
     tree_file = STATE / f"tree-{label}.txt"
     if not tree_file.exists():
         print(CONTENT_NOT_CHECKED)
+        with contextlib.suppress(OSError), (STATE / UNCHECKED_STAGES).open("a", encoding="utf-8") as stages:
+            stages.write(f"{label}\n")  # for the end of the run: the engines do not keep the text of every close
         return []
     tree = tree_file.read_text(encoding="utf-8").strip()
     problems = []

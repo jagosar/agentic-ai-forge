@@ -8,7 +8,10 @@ The guardrail hook judges the text of a command. An agent may run a script of it
 - **The seal**, always on and on every system. When a run starts, the flow notes what its files are (`.claude/state/seal.json`). Once one of them changes, the agents of the flow get no more commands through, and the stage does not close.
 - **Claude Code's sandbox**, which you turn on by machine. There the write itself fails.
 
-Neither stops a determined agent: what can rewrite the hook can rewrite the seal, and Claude Code's documentation does not call its sandbox a security boundary. They catch accidents and clumsy attempts. One gap is known: the seal does not look at Python's compiled files (`__pycache__`), and the sandbox does protect them.
+Neither stops a determined agent: what can rewrite the hook can rewrite the seal, and Claude Code's documentation does not call its sandbox a security boundary. They catch accidents and clumsy attempts. Two gaps are known:
+
+- The seal does not look at Python's compiled files (`__pycache__`). The sandbox protects them.
+- The sandbox holds the commands that Claude runs, not those that the flow runs by itself: the tests that the hook runs when a package says it is done, and all those of `run-pipeline`. They load the agents' code outside the sandbox, so there only the seal is left.
 
 ## 1. What the sandbox needs
 
