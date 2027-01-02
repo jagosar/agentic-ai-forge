@@ -11,7 +11,8 @@ NOTES = {
         "agents' commands cannot write in the flow. See docs/how-to/sandbox.md.",
         "fix: the git tree of a stage is made inside that sandbox too; without it secrets and disabled tests were not "
         "looked at, and nothing said so. A close now says CONTENT NOT CHECKED.",
-        "fix: agents are refused the commands that are a person's: `stop`, `install`, `update`, `run-pipeline`...",
+        "fix: agents are refused the commands that are a person's or the engine's: `stop`, `install`, `run-pipeline`, "
+        "`open-stage`...",
     ],
     "2.51.2": [
         "fix: `stop` ends a run of the fallback engine whatever it is on: its agents are ended, the command of the "

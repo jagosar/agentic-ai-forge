@@ -460,6 +460,11 @@ def log_step(step, seconds):
     _append({"step": step, "seconds": round(seconds, 2)})
 
 
+def ran_step(step):
+    """Whether this run has run that step of the flow."""
+    return any(line.get("step") == step for line in _lines())
+
+
 def reset():
     """A run starts with no log and no cache. Of an earlier run only its greens are left, for a baseline (reuse)."""
     _keep_passed()

@@ -2,13 +2,14 @@
 seen at once. The launcher hook.py holds the reading, since it checks before any module of the flow is loaded; here it
 is taken, lifted and accepted. It finds accidents and clumsy attempts: who rewrites the guard can rewrite the seal.
 """
-import hashlib
 import subprocess
 import sys
 
 from core import READ_ONLY_AGENTS, ROOT, die
 try:  # an older hook.py may be beside a newer flow: then there is no seal
-    from hook import SEAL, SEAL_ITSELF, SETTINGS, flow_changes, flow_files, note_broken, read_seal, shown, write_seal
+    from hook import (
+        SEAL, SEAL_ITSELF, SETTINGS, flow_changes, flow_files, note_broken, read_seal, shown, text_hash, write_seal
+    )
 except ImportError:
     flow_changes = None
 
@@ -23,6 +24,7 @@ def take():
     """Seals the flow as it is, for the run that starts. Ends with 3 when it is not what an earlier seal says, found
     before or not: a run that was stopped leaves its seal, and a relaunch does not seal what an agent left."""
     if flow_changes is None:
+        print(OLD_LAUNCHER, file=sys.stderr)
         return
     names = changes()
     if names:
@@ -55,10 +57,10 @@ def found():
     return now or ((read_seal(ROOT) or {}).get("broken") or [] if flow_changes else [])
 
 
-def lift():
-    """The run ended: the seal goes, unless something changed; then it stays, and the names are returned."""
+def lift(ended=True):
+    """The names that changed, and the seal goes when there are none and the run it is of has `ended`."""
     names = found()
-    if not names:
+    if ended and not names:
         _remove(ROOT)
     return names
 
@@ -124,7 +126,7 @@ def how_to_go_on(names):
 def _in_index(name):
     """The sha256 of what git's index has for that file, or None when it has none."""
     r = subprocess.run(["git", "cat-file", "blob", f":./{name}"], cwd=ROOT, capture_output=True)
-    return hashlib.sha256(r.stdout).hexdigest() if r.returncode == 0 else None
+    return text_hash(r.stdout) if r.returncode == 0 else None
 
 
 def cmd_seal(args):

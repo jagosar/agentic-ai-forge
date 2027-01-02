@@ -13,10 +13,10 @@ if __name__ == "__main__" and not (sys.flags.isolated or getattr(sys.flags, "saf
 
 import json  # noqa: E402
 import os  # noqa: E402
-import time  # noqa: E402
+import contextlib, errno, hashlib, shutil, subprocess, time  # noqa: E401, E402, F401  - compat's, before its folder
 from pathlib import Path  # noqa: E402
 
-sys.path.append(str(Path(__file__).resolve().parent))  # last, so that no file there hides a standard module
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compat  # noqa: E402  - the operating-system layer, next to this file
 
 WAITING_FILE = "waiting.json"

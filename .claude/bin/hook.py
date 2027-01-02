@@ -160,9 +160,14 @@ def restricted(raw, env):
 
 # ---------- the seal (design 0129) ----------
 
+def text_hash(data):
+    """The sha256 of those bytes, whatever their line endings: git may write a file back with others."""
+    return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
+
+
 def _hash(path):
     try:
-        return hashlib.sha256(path.read_bytes()).hexdigest()
+        return text_hash(path.read_bytes())
     except OSError:
         return UNREADABLE
 

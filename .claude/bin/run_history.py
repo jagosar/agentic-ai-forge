@@ -8,7 +8,7 @@ import sys
 import time
 
 import command_log
-from core import STATE, die
+from core import STATE, die, ledger_read
 
 HISTORY = STATE / "runs" / "history.jsonl"
 RESULTS = STATE / "runs" / "results"  # design 0092 (issue 296): each run's full result, by run id
@@ -106,7 +106,7 @@ def record(result, engine=None):
         keep_result(result)
     except OSError:
         pass
-    changed = seal.lift()  # design 0129: the run ended; a change that nobody had found is found here
+    changed = seal.lift(_run_ended())  # design 0129: the run ended; a change that nobody had found is found here
     if changed:  # the engines' stops do not carry it: this is where the person reads it
         print("\n".join(seal.told(changed)), file=sys.stderr)
     path = feedback.record(result, engine or "native")
@@ -133,6 +133,13 @@ def save_result_args(args):
     if len(rest) > 1 or any(a.startswith("--") for a in rest) or (rest and "--from" in found):
         die(SAVE_RESULT_USAGE)
     return (rest[0] if rest else None), found.get("--run"), found.get("--from")
+
+
+def _run_ended():
+    """Whether the run that pipeline-plan started last is the one that ended: it closed some stage and has none open.
+    The result of an earlier run may be saved while another goes on, and that one keeps its seal (design 0129)."""
+    stages = ledger_read().get("_stages") or {}
+    return command_log.ran_step("close-stage") and not any("in progress" in str(v) for v in stages.values())
 
 
 def keep_result(result):

@@ -19,7 +19,7 @@ def git_tree():
         tmp = STATE / "tree.idx"
         tmp.unlink(missing_ok=True)
         if (ROOT / git_index).exists():
-            shutil.copyfile(ROOT / git_index, tmp)
+            shutil.copy2(ROOT / git_index, tmp)  # with its date: git looks again at what is as new as the index
         env = dict(os.environ, GIT_INDEX_FILE=str(tmp))
         left_out = [f":(exclude,literal){path}" for path in not_added()]
         _git("add", "-A", *(["--", ".", *left_out] if left_out else []), env=env)

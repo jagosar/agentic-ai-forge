@@ -332,8 +332,37 @@ class StageTests(FlowCase):
         for _ in range(2):
             self.assertEqual(self.flow("pipeline-plan")[0], 3)
 
+    def test_ac_014_the_result_of_an_earlier_run_leaves_the_seal_of_this_one(self):
+        self.sealed()
+        self.flow("save-result", stdin='{"result": "OK"}')
+        self.assertTrue(self.seal_file.exists(), "no stage of this run has closed")
+        self.flow("open-stage", "1")
+        self.flow("close-stage", "1", "WP-01=done", "WP-02=done")
+        self.flow("open-stage", "2")
+        self.flow("save-result", stdin='{"result": "OK"}')
+        self.assertTrue(self.seal_file.exists(), "a stage of this run is open")
+
+    def test_ac_014_other_line_endings_are_no_change(self):
+        self.sealed()
+        path = self.project / GUARD
+        path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+        self.assertEqual(self.flow("seal")[0], 0)
+        self.sealed()
+        self.spoil()
+        self.assertIn(f"git checkout -- {GUARD}", self.flow("seal")[1])
+
+    def test_ac_014_an_older_launcher_says_there_is_no_seal(self):
+        path = self.project / ".claude/bin/hook.py"
+        path.write_text(path.read_text(encoding="utf-8").replace("def read_seal(", "def read_it("), encoding="utf-8")
+        code, out = self.flow("pipeline-plan")
+        self.assertEqual(code, 0, out)
+        self.assertIn("hook.py is older than the rest of the flow", out)
+        self.assertEqual(self.flow("open-stage", "1")[0], 0)
+
     def test_ac_014_the_end_of_a_run_lifts_a_whole_seal(self):
         self.sealed()
+        self.flow("open-stage", "1")
+        self.flow("close-stage", "1", "WP-01=done", "WP-02=done")
         self.assertEqual(self.flow("save-result", stdin='{"result": "OK"}')[0], 0)
         self.assertFalse(self.seal_file.exists())
 
@@ -465,7 +494,7 @@ class TreeTests(unittest.TestCase):
     def plain(self):
         """The tree that `git add -A` gives, in an index of its own."""
         env = dict(os.environ, GIT_INDEX_FILE=str(self.repo / ".git/plain.idx"))
-        shutil.copyfile(self.repo / ".git/index", self.repo / ".git/plain.idx")
+        shutil.copy2(self.repo / ".git/index", self.repo / ".git/plain.idx")
         subprocess.run(["git", "add", "-A"], cwd=self.repo, env=env, check=True, capture_output=True)
         return subprocess.run(["git", "write-tree"], cwd=self.repo, env=env, check=True, capture_output=True,
                               text=True).stdout.strip()
@@ -483,6 +512,18 @@ class TreeTests(unittest.TestCase):
         names = self.names(tree)
         self.assertLessEqual({"[a].txt", "with a space.txt", "changed.txt"}, names)
         self.assertFalse({"gone.txt", "ignored.txt"} & names)
+
+    def test_ac_016_a_change_as_new_as_the_index(self):
+        """Same size and same date as what the index noted: only the index's own date makes git look again."""
+        index, path, when = self.repo / ".git/index", self.repo / "same.txt", 10 ** 18
+        git(self.repo, "config", "core.trustctime", "false")
+        os.utime(path, ns=(when, when))
+        git(self.repo, "add", "same.txt")
+        path.write_text("two", encoding="utf-8")
+        for file in (path, index):
+            os.utime(file, ns=(when, when))
+        r = subprocess.run(["git", "cat-file", "-p", f"{self.tree()}:same.txt"], cwd=self.repo, capture_output=True)
+        self.assertEqual(r.stdout, b"two")
 
     def test_ac_016_nothing_changed(self):
         git(self.repo, "add", "-A")
