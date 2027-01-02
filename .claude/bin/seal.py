@@ -55,16 +55,36 @@ def found():
     return now or ((read_seal(ROOT) or {}).get("broken") or [] if flow_changes else [])
 
 
-def lift(root=ROOT, checked=True):
-    """The run ended: the seal goes, unless something changed; then it stays, and the names are returned. `checked`
-    False, for install, which has just written the flow of `root`: it goes whatever it says. Never raises."""
-    names = found() if checked else []
-    if flow_changes is not None and not names:
+def lift():
+    """The run ended: the seal goes, unless something changed; then it stays, and the names are returned."""
+    names = found()
+    if not names:
+        _remove(ROOT)
+    return names
+
+
+def _remove(root):
+    if flow_changes is not None:
         try:
             (root / SEAL).unlink(missing_ok=True)
         except OSError:
             pass
-    return names
+
+
+def differing(root):
+    """What is not as the seal of `root` says, noted nowhere."""
+    return flow_changes(root) if flow_changes else []
+
+
+def installed(root, left):
+    """install has written the flow of `root`: its seal goes, unless one of the names in `left`, which had changed and
+    install did not replace, still differs. Without this, the advice to install again would bury the change."""
+    left = sorted(set(left) & set(differing(root)))
+    if not left:
+        return _remove(root)
+    note_broken(root, left)
+    print(f"{TITLE}, and install did not replace: {shown(left)}. Look at them; install --force replaces a file of the "
+          "flow, and one that is not of the flow is deleted by hand. Then, in that project: agentic.py seal --accept")
 
 
 def told(names):
@@ -97,7 +117,7 @@ def how_to_go_on(names):
     if SETTINGS in names:
         lines.append("look at hooks and disableAllHooks in .claude/settings.json and .claude/settings.local.json")
     if others:
-        lines.append(f"install the flow again: git does not track {shown(others)}")
+        lines.append(f"install the flow again, with --force: git does not track {shown(others)}")
     return [*lines, ACCEPT]
 
 

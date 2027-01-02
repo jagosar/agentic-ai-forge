@@ -309,6 +309,12 @@ class StageTests(FlowCase):
             self.assertEqual(code, 3, out)
             self.assertIn(TITLE, out)
         self.assertFalse((self.project / ".claude/state/snapshot-1.json").exists())
+        self.write(".claude/state/runs/REVIEW.json", json.dumps({"structured_output": {"status": "FAIL", "findings": [
+            {"severity": "high", "wp": "WP-01", "file": "src/a.py", "problem": "p", "evidence": "e", "fix": "f"}]}}))
+        code, out = self.flow("run-wave", "1", "WP-01", "--fix")
+        self.assertEqual(code, 3, out)
+        ledger = self.project / ".claude/state/ledger.json"
+        self.assertNotIn("fix_count", ledger.read_text(encoding="utf-8") if ledger.exists() else "")
 
     def test_ac_014_a_name_accepted_meanwhile_is_not_noted(self):
         import hook
@@ -343,14 +349,24 @@ class StageTests(FlowCase):
         self.assertEqual(self.broken(), [GUARD])
 
     @FLOW_REPO_ONLY
-    def test_ac_014_install_lifts_it(self):
+    def test_ac_014_install_lifts_it_when_nothing_changed_is_left(self):
         self.sealed()
         self.spoil()
         self.hook(wp="WP-01")
-        r = subprocess.run([sys.executable, str(BIN / "agentic.py"), "install", str(self.project), "--force",
-                            "--allow-dirty"], capture_output=True, text=True, encoding="utf-8", errors="replace")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = self.install()
+        self.assertIn(f"install did not replace: {GUARD}", out)
+        self.assertEqual(self.broken(), [GUARD])
+        self.write(".claude/bin/json.py", "")
+        self.assertIn("install did not replace: .claude/bin/json.py", self.install("--force"))
+        (self.project / ".claude/bin/json.py").unlink()
+        self.assertNotIn("did not replace", self.install("--force"))
         self.assertFalse(self.seal_file.exists())
+
+    def install(self, *flags):
+        r = subprocess.run([sys.executable, str(BIN / "agentic.py"), "install", str(self.project), "--allow-dirty",
+                            *flags], capture_output=True, text=True, encoding="utf-8", errors="replace")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return r.stdout
 
     def test_ac_014_seal_alone(self):
         self.assertEqual(self.flow("seal")[0], 0)
@@ -383,7 +399,9 @@ class StageTests(FlowCase):
 PERSON = ["release", "release WP-01", "seal", "seal --accept", "sandbox on", "stop", "stop WP-01", "install .",
           "update .", "sync-permissions", "run-pipeline", "run-wave 1", "run-review", "run-qa", "run-acceptance",
           "run-docs", "save-result", "pipeline-plan", "seq pipeline-plan",
-          "seq --tag 1 hooks-check + pipeline-plan + briefs"]
+          "seq --tag 1 hooks-check + pipeline-plan + briefs", "snapshot 1", "open-stage 1", "close-stage 1 WP-01=done",
+          "mark WP-01 done", "baseline", "flow-history"]
+STARTS = ("pipeline-plan", "open-stage", "close-stage", "baseline")
 GATEKEEPER = {"agent_id": "g1", "agent_type": "gatekeeper", "wp": None}
 
 
@@ -401,9 +419,9 @@ class PersonTests(HookCase):
             "is for the main thread")
 
     def test_ac_015_nor_the_gatekeeper_but_for_the_start(self):
-        starts = [f"python3 {ENTRY} {c}" for c in PERSON if "pipeline-plan" in c]
+        starts = [f"python3 {ENTRY} {c}" for c in PERSON if any(s in c for s in STARTS)]
         self.allowed(starts, **GATEKEEPER)
-        others = [f"python3 {ENTRY} {c}" for c in PERSON if "pipeline-plan" not in c]
+        others = [f"python3 {ENTRY} {c}" for c in PERSON if not any(s in c for s in STARTS)]
         self.refused(others, "is for the main thread", **GATEKEEPER)
 
     def test_ac_015_what_an_agent_runs_today(self):

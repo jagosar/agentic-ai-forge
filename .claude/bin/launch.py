@@ -438,6 +438,8 @@ def run_wave(manifest, wave, only=None, fix=False, include_all=False):
     for wp_id in [w for w, d in defects.items() if not d]:
         die(f"{wp_id}: no {'' if include_all else 'blocking '}defect from review or QA is attributed to it. "
             f"Read from {origins}.")
+    if not flow_is_whole():  # before a fix is counted
+        sys.exit(3)
     if fix:
         cap = int(cfg.get("max_fix_cycles", 2))
         ledger = ledger_read()

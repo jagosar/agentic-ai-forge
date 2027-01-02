@@ -135,6 +135,17 @@ class SandboxTests(unittest.TestCase):
         with mock.patch.object(Path, "write_text", cut):
             self.assertEqual(self.run_it("on")[0], 1)
         self.assertEqual(self.settings(), PERSONS)
+        self.assertFalse([p for p in self.root.rglob("settings.local.json*") if p != self.local])
+
+    @POSIX_ONLY
+    def test_ac_017_the_file_keeps_who_may_read_it(self):
+        for mode in (0o600, 0o644):
+            self.put(PERSONS)
+            self.local.chmod(mode)
+            self.run_it("on")
+            self.assertEqual(self.local.stat().st_mode & 0o777, mode)
+            self.run_it("off")
+            self.assertEqual(self.local.stat().st_mode & 0o777, mode)
 
     def test_ac_017_off_with_none(self):
         code, out = self.run_it("off")

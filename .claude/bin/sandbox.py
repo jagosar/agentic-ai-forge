@@ -184,15 +184,19 @@ def _write(data, record):
     """Writes the settings, and the record before them, so that none of the person's values is lost; when the settings
     cannot be written the record is what it was."""
     path, local = STATE / "sandbox.json", (ROOT / LOCAL).resolve()
+    tmp = STATE / f"{local.name}.tmp"  # whole or not at all, and where git ignores it: git does not keep this file
     was = path.read_bytes() if path.exists() else None
     try:
+        STATE.mkdir(parents=True, exist_ok=True)
         if record:
-            STATE.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(record, indent=2), encoding="utf-8")
-        tmp = local.with_name(f"{local.name}.tmp")  # whole or not at all: git does not keep this file
+        tmp.touch(mode=0o600)  # it may hold a token
         tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        if local.exists():
+            shutil.copymode(local, tmp)
         os.replace(str(tmp), str(local))
     except OSError:
+        tmp.unlink(missing_ok=True)
         if was is None:
             _forget()
         else:

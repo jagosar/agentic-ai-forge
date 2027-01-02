@@ -158,9 +158,12 @@ def install(target, force=False, dry_run=False, allow_dirty=False):
     target = target.resolve()
     prep = install_plan(target, upgrade, force)
     problems = install_guard(target, prep, dry_run, allow_dirty)
+    seal = sibling("seal")
+    changed = [] if dry_run else seal.differing(target)
     written = install_write(target, prep, dry_run)
     if not dry_run:
-        sibling("seal").lift(target, checked=False)
+        kept = written[0]["modified by you (left alone)"]
+        seal.installed(target, [name for name in changed if name not in prep["sources"] or name in kept])
     install_report(target, prep, written, dry_run, problems)
 
 

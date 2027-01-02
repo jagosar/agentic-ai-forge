@@ -51,8 +51,10 @@ RELEASE_RE = re.compile(r"(?:^|[\s;&|(])(?:(?:python3?|sh)\s+)?[\w./\\-]*agentic
 SCRIPT_PATH_RE = re.compile(r"[\w./\\-]*agentic(?:\.py)?")
 # The commands of agentic.py that decide something for a person, start agents or write the flow (designs 0040 and 0129).
 PERSON_COMMANDS = {"release", "seal", "sandbox", "stop", "install", "update", "sync-permissions", "run-pipeline",
-                   "run-wave", "run-review", "run-qa", "run-acceptance", "run-docs", "pipeline-plan", "save-result"}
-GATEKEEPER_RUNS = {"pipeline-plan"}  # the engines start a run through it
+                   "run-wave", "run-review", "run-qa", "run-acceptance", "run-docs", "pipeline-plan", "save-result",
+                   # what a stage is judged against
+                   "snapshot", "open-stage", "close-stage", "mark", "baseline", "flow-history"}
+GATEKEEPER_RUNS = {"pipeline-plan", "open-stage", "close-stage", "baseline"}  # the engines ask it for them
 FLOW_SCRIPT_RE = re.compile(r"(?:^|[/\\])agentic(?:\.py)?$")  # whatever its folder is: a space, a drive, a `$(...)`
 RUNS_A_SCRIPT_RE = re.compile(r"python[\d.]*|py|sh|bash")
 SCRATCH_RE = re.compile(r"(?:/tmp|\$TMPDIR|\$\{TMPDIR\}|(?:\./)?\.agentic-tmp)/")
@@ -80,7 +82,7 @@ def protected_refusal(command, cwd):
 
 def person_command(command, agent_type):
     """The first command of agentic.py in `command`, the steps of a `seq` included, that an agent of this type may not
-    run, or None. `pipeline-plan` is one for every type but `gatekeeper`; `save-result` and the rest, for all."""
+    run, or None. Those of GATEKEEPER_RUNS are for every type but `gatekeeper`; the rest, for all."""
     refused = PERSON_COMMANDS - (GATEKEEPER_RUNS if agent_type == "gatekeeper" else set())
     for slashes in (True, False) if "\\" in command else (True,):
         for part in parts(command, slashes):
